@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-rag-backend"
+version = "0.1.0"
+description = "Local-first RAG knowledge base backend"
+requires-python = ">=3.12"
+dependencies = [
+  "beautifulsoup4>=4.12",
+  "docling>=2.60",
+  "fastapi>=0.115",
+  "httpx>=0.28",
+  "jieba>=0.42.1",
+  "keyring>=25.5",
+  "lancedb>=0.25",
+  "numpy>=2.1",
+  "openai>=1.68",
+  "pydantic-settings>=2.8",
+  "python-multipart>=0.0.20",
+  "sentence-transformers>=3.4",
+  "sqlalchemy>=2.0.38",
+  "tiktoken>=0.9",
+  "uvicorn[standard]>=0.34",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.25",
+  "ruff>=0.9",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

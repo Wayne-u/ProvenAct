@@ -1,0 +1,24 @@
+Metadata-Version: 2.4
+Name: local-rag-backend
+Version: 0.1.0
+Summary: Local-first RAG knowledge base backend
+Requires-Python: >=3.12
+Requires-Dist: beautifulsoup4>=4.12
+Requires-Dist: docling>=2.60
+Requires-Dist: fastapi>=0.115
+Requires-Dist: httpx>=0.28
+Requires-Dist: jieba>=0.42.1
+Requires-Dist: keyring>=25.5
+Requires-Dist: lancedb>=0.25
+Requires-Dist: numpy>=2.1
+Requires-Dist: openai>=1.68
+Requires-Dist: pydantic-settings>=2.8
+Requires-Dist: python-multipart>=0.0.20
+Requires-Dist: sentence-transformers>=3.4
+Requires-Dist: sqlalchemy>=2.0.38
+Requires-Dist: tiktoken>=0.9
+Requires-Dist: uvicorn[standard]>=0.34
+Provides-Extra: dev
+Requires-Dist: pytest>=8.3; extra == "dev"
+Requires-Dist: pytest-asyncio>=0.25; extra == "dev"
+Requires-Dist: ruff>=0.9; extra == "dev"

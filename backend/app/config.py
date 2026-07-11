@@ -1,0 +1,50 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="RAG_", env_file=PROJECT_ROOT / ".env")
+
+    app_name: str = "Local RAG"
+    api_prefix: str = "/api"
+    data_dir: Path = PROJECT_ROOT / "data"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    chat_model: str = "qwen3.5:4b"
+    embedding_model: str = "qwen3-embedding:0.6b"
+    embedding_dimensions: int = 1024
+    reranker_model: str = "Qwen/Qwen3-Reranker-0.6B"
+    reranker_device: str = "cpu"
+    evidence_threshold: float = 0.35
+    ollama_base_url: str = "http://localhost:11434/v1"
+    max_upload_mb: int = 200
+
+    @property
+    def database_url(self) -> str:
+        return f"sqlite:///{(self.data_dir / 'metadata.db').as_posix()}"
+
+    @property
+    def lance_dir(self) -> Path:
+        return self.data_dir / "lance"
+
+    @property
+    def upload_dir(self) -> Path:
+        return self.data_dir / "uploads"
+
+    @property
+    def artifact_dir(self) -> Path:
+        return self.data_dir / "artifacts"
+
+    def ensure_directories(self) -> None:
+        for path in (self.data_dir, self.lance_dir, self.upload_dir, self.artifact_dir):
+            path.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+

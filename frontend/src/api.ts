@@ -1,0 +1,55 @@
+import type { Citation, RetrievalTrace } from './types'
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers)
+  if (init?.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
+  const response = await fetch(`/api${path}`, { ...init, headers })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({ detail: response.statusText }))
+    throw new Error(body.detail || '请求失败')
+  }
+  if (response.status === 204) return undefined as T
+  return response.json()
+}
+
+export interface StreamHandlers {
+  retrieval?: (trace: RetrievalTrace) => void
+  token?: (content: string) => void
+  citations?: (items: Citation[]) => void
+  done?: (payload: { message_id: string }) => void
+}
+
+export async function streamChat(
+  conversationId: string,
+  content: string,
+  handlers: StreamHandlers,
+): Promise<void> {
+  const response = await fetch(`/api/conversations/${conversationId}/messages/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  })
+  if (!response.ok || !response.body) throw new Error('无法建立流式连接')
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    buffer += decoder.decode(value, { stream: !done })
+    const blocks = buffer.split('\n\n')
+    buffer = blocks.pop() || ''
+    for (const block of blocks) {
+      const event = block.match(/^event: (.+)$/m)?.[1]
+      const raw = block.match(/^data: (.+)$/m)?.[1]
+      if (!event || !raw) continue
+      const payload = JSON.parse(raw)
+      if (event === 'error') throw new Error(payload.message)
+      if (event === 'retrieval') handlers.retrieval?.(payload)
+      if (event === 'token') handlers.token?.(payload.content)
+      if (event === 'citations') handlers.citations?.(payload)
+      if (event === 'done') handlers.done?.(payload)
+    }
+    if (done) break
+  }
+}
+

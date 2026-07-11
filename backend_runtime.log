@@ -1,0 +1,12 @@
+INFO:     127.0.0.1:56894 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56895 - "GET /openapi.json HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57686 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57686 - "GET /assets/index-DkmJHxp_.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64724 - "GET /assets/index-C0W6pDpw.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57686 - "GET /api/knowledge-bases HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62723 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64724 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62723 - "GET /api/evaluations/datasets HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57686 - "GET /api/evaluations/datasets?knowledge_base_id=ddfb23a8-d2a1-4f8f-ae97-12985d22bf94 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64724 - "GET /api/evaluations/runs HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57686 - "GET /api/evaluations/runs HTTP/1.1" 200 OK
