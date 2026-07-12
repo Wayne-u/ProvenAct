@@ -1,6 +1,6 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -23,9 +23,43 @@ def get_session() -> Generator[Session, None, None]:
 
 def init_database() -> None:
     from . import models  # noqa: F401
+    from .features.agent import models as agent_models  # noqa: F401
 
     Base.metadata.create_all(engine)
+    migrate_database()
     seed_model_profiles()
+    from .features.auth import bootstrap_admin
+
+    bootstrap_admin()
+
+
+def migrate_database() -> None:
+    conversation_columns = {
+        column["name"] for column in inspect(engine).get_columns("conversations")
+    }
+    conversation_additions = {
+        "chat_profile_id": "VARCHAR(36)",
+        "thinking_enabled": "BOOLEAN NOT NULL DEFAULT 0",
+        "thinking_effort": "VARCHAR(16) NOT NULL DEFAULT 'medium'",
+    }
+    message_columns = {column["name"] for column in inspect(engine).get_columns("messages")}
+    message_additions = {
+        "status": "VARCHAR(24) NOT NULL DEFAULT 'succeeded'",
+        "error": "TEXT",
+    }
+    with engine.begin() as connection:
+        for name, definition in conversation_additions.items():
+            if name not in conversation_columns:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE conversations ADD COLUMN {name} {definition}"
+                )
+        for name, definition in message_additions.items():
+            if name not in message_columns:
+                connection.exec_driver_sql(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
+        connection.exec_driver_sql(
+            "UPDATE messages SET status = 'failed', error = '模型未返回正文，请重新发送' "
+            "WHERE role = 'assistant' AND trim(content) = '' AND status = 'succeeded'"
+        )
 
 
 def seed_model_profiles() -> None:
@@ -58,4 +92,3 @@ def seed_model_profiles() -> None:
             ]
         )
         session.commit()
-

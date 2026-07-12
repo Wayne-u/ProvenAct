@@ -1,0 +1,31 @@
+﻿$Ollama = Get-Command ollama -ErrorAction SilentlyContinue
+if (-not $Ollama) {
+    throw "未找到 Ollama。"
+}
+
+$env:OLLAMA_MODELS = Join-Path $Root "ollama_models"
+$LogDir = Join-Path $Root "logs"
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+$RequiredModels = @("qwen3.5:4b", "qwen3-embedding:0.6b")
+$InstalledModels = @()
+try {
+    $InstalledModels = (Invoke-RestMethod "http://127.0.0.1:11434/api/tags" -TimeoutSec 3).models.name
+}
+catch {}
+
+if (@($RequiredModels | Where-Object { $_ -notin $InstalledModels }).Count -eq 0) {
+    return
+}
+
+Get-Process | Where-Object { $_.ProcessName -in @("ollama", "ollama app") } | Stop-Process -Force
+Start-Sleep -Seconds 2
+Start-Process -FilePath $Ollama.Source -ArgumentList @("serve") -WorkingDirectory $Root `
+    -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogDir "ollama.log") `
+    -RedirectStandardError (Join-Path $LogDir "ollama.error.log")
+Start-Sleep -Seconds 4
+
+$InstalledModels = (Invoke-RestMethod "http://127.0.0.1:11434/api/tags" -TimeoutSec 10).models.name
+$Missing = @($RequiredModels | Where-Object { $_ -notin $InstalledModels })
+if ($Missing.Count) {
+    throw "Ollama 缺少模型：$($Missing -join ', ')"
+}

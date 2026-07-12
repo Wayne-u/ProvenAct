@@ -15,6 +15,7 @@ def test_vector_and_chinese_fts_search(tmp_path):
     )
     assert store.vector_search("kb", [1.0, 0.0, 0.0], 1)[0]["chunk_id"] == chunks[0].id
     assert store.fts_search("kb", "知识库", 1)[0]["chunk_id"] == chunks[0].id
+    assert store.document_chunks("kb", "doc")[0]["document_id"] == "doc"
 
 
 def test_revision_replaces_old_document_chunks(tmp_path):
@@ -25,4 +26,3 @@ def test_revision_replaces_old_document_chunks(tmp_path):
     store.add_document("kb", "doc", "doc", [second], [[0.0, 1.0]], 2, "r2")
     hits = store.vector_search("kb", [0.0, 1.0], 10)
     assert [item["chunk_id"] for item in hits] == [second.id]
-

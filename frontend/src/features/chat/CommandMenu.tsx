@@ -1,0 +1,10 @@
+import type { SlashCommand } from './commands'
+
+export function CommandMenu({ commands, activeIndex, onSelect }: {
+  commands: SlashCommand[]
+  activeIndex: number
+  onSelect: (command: SlashCommand) => void
+}) {
+  if (!commands.length) return null
+  return <div className="command-menu" role="listbox">{commands.map((command, index) => <button type="button" role="option" aria-selected={index === activeIndex} className={index === activeIndex ? 'active' : ''} key={command.name} onMouseDown={(event) => { event.preventDefault(); onSelect(command) }}><code>{command.usage}</code><span>{command.description}</span></button>)}</div>
+}

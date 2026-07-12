@@ -6,9 +6,9 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .model_client import ModelClient
-from .models import KnowledgeBase, ModelProfile
-from .schemas import Citation, RetrievalTrace
+from ...model_client import ModelClient
+from ...models import KnowledgeBase, ModelProfile
+from ...schemas import Citation, RetrievalTrace
 
 
 def citations_from_trace(trace: RetrievalTrace, limit: int = 8) -> list[Citation]:
@@ -45,8 +45,10 @@ def build_grounded_messages(question: str, citations: list[Citation]) -> list[di
         {
             "role": "system",
             "content": (
-                "你是严格依据证据回答的知识库助手。只能使用给定证据陈述事实；每个事实后标注证据编号，"
-                "格式为 [1]。不要引用不存在的编号。证据不足时明确说无法从知识库确认。"
+                "你是知识库研究助手。先直接给出归纳性结论，再按主题分点总结和比较。"
+                "只能使用给定证据陈述事实，每个关键结论后标注证据编号，格式为 [1]。"
+                "不要逐段复述原文，不要输出证据清单，不要只罗列引用。"
+                "证据不足时明确说明无法从知识库确认。回答使用清晰、简洁的中文。"
             ),
         },
         {"role": "user", "content": f"问题：{question}\n\n证据：\n{evidence}"},
@@ -73,4 +75,3 @@ async def answer_from_trace(
 
 def citations_json(citations: list[Citation]) -> str:
     return json.dumps([item.model_dump() for item in citations], ensure_ascii=False)
-

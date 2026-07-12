@@ -1,4 +1,14 @@
-from app.chat import validate_citation_markers
+import json
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import delete, select
+
+from app.database import SessionLocal
+from app.features.rag import chat_jobs
+from app.features.rag.chat import validate_citation_markers
+from app.models import Conversation, IngestionJob, KnowledgeBase, Message, ModelProfile
+from app.schemas import RetrievalTrace
 
 
 def test_invalid_citation_markers_are_removed():
@@ -6,3 +16,64 @@ def test_invalid_citation_markers_are_removed():
     assert "[1]" in answer
     assert "[9]" not in answer
 
+
+@pytest.mark.asyncio
+async def test_chat_job_finishes_without_stream_client(monkeypatch):
+    async def no_hits(*_args, **_kwargs):
+        return RetrievalTrace(
+            original_query="后台问题",
+            rewritten_query="后台问题",
+            hits=[],
+            elapsed_ms=5,
+        )
+
+    monkeypatch.setattr(chat_jobs, "retrieve", no_hits)
+    with SessionLocal() as session:
+        embedding = session.scalar(select(ModelProfile).where(ModelProfile.kind == "embedding"))
+        chat = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        kb = KnowledgeBase(name=f"后台问答测试库-{uuid4()}", embedding_profile_id=embedding.id)
+        session.add(kb)
+        session.flush()
+        conversation = Conversation(
+            knowledge_base_id=kb.id,
+            title="后台测试",
+            chat_profile_id=chat.id,
+        )
+        session.add(conversation)
+        session.flush()
+        user = Message(conversation_id=conversation.id, role="user", content="后台问题")
+        assistant = Message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content="",
+            status="queued",
+        )
+        session.add_all([user, assistant])
+        session.flush()
+        job = IngestionJob(
+            knowledge_base_id=kb.id,
+            job_type="chat",
+            payload_json=json.dumps(
+                {
+                    "conversation_id": conversation.id,
+                    "user_message_id": user.id,
+                    "assistant_message_id": assistant.id,
+                }
+            ),
+        )
+        session.add(job)
+        session.commit()
+        ids = job.id, assistant.id, conversation.id, kb.id
+
+    await chat_jobs.process_chat_job(ids[0])
+
+    with SessionLocal() as session:
+        assistant = session.get(Message, ids[1])
+        assert assistant.status == "succeeded"
+        assert assistant.content
+        assert session.get(IngestionJob, ids[0]).status == "succeeded"
+        session.execute(delete(IngestionJob).where(IngestionJob.id == ids[0]))
+        session.execute(delete(Message).where(Message.conversation_id == ids[2]))
+        session.execute(delete(Conversation).where(Conversation.id == ids[2]))
+        session.execute(delete(KnowledgeBase).where(KnowledgeBase.id == ids[3]))
+        session.commit()

@@ -8,15 +8,42 @@ class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
+class AuthUserRead(BaseModel):
+    username: str
+    is_admin: bool
+    must_change_password: bool
+
+
 class ModelProfileCreate(BaseModel):
     name: str
     kind: Literal["chat", "embedding"]
-    provider: Literal["openai_compatible"] = "openai_compatible"
+    provider: Literal["ollama", "openai", "deepseek", "siliconflow", "openai_compatible"] = (
+        "openai_compatible"
+    )
     base_url: str
     model: str
     dimensions: int | None = None
     api_key: str | None = None
     is_default: bool = False
+
+
+class ModelProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    provider: Literal["ollama", "openai", "deepseek", "siliconflow", "openai_compatible"] | None = None
+    base_url: str | None = Field(default=None, min_length=1, max_length=500)
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    dimensions: int | None = Field(default=None, ge=1)
+    api_key: str | None = None
 
 
 class ModelProfileRead(ORMModel):
@@ -28,6 +55,7 @@ class ModelProfileRead(ORMModel):
     model: str
     dimensions: int | None
     is_default: bool
+    has_api_key: bool
     created_at: datetime
 
 
@@ -96,12 +124,25 @@ class ZoteroSyncRead(BaseModel):
 class ConversationCreate(BaseModel):
     knowledge_base_id: str
     title: str = "新对话"
+    chat_profile_id: str | None = None
+    thinking_enabled: bool = False
+    thinking_effort: Literal["low", "medium", "high", "xhigh"] = "medium"
+
+
+class ConversationUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    chat_profile_id: str | None = None
+    thinking_enabled: bool | None = None
+    thinking_effort: Literal["low", "medium", "high", "xhigh"] | None = None
 
 
 class ConversationRead(ORMModel):
     id: str
     knowledge_base_id: str
     title: str
+    chat_profile_id: str | None
+    thinking_enabled: bool
+    thinking_effort: str
     created_at: datetime
     updated_at: datetime
 
@@ -111,11 +152,16 @@ class MessageRead(ORMModel):
     role: str
     content: str
     citations: list[dict[str, Any]] = []
+    status: str = "succeeded"
+    error: str | None = None
     created_at: datetime
 
 
 class ChatRequest(BaseModel):
     content: str = Field(min_length=1)
+    chat_profile_id: str | None = None
+    thinking_enabled: bool | None = None
+    thinking_effort: Literal["low", "medium", "high", "xhigh"] | None = None
 
 
 class Citation(BaseModel):

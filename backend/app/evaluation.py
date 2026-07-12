@@ -5,11 +5,11 @@ import math
 
 from sqlalchemy import select
 
-from .chat import answer_from_trace
+from .features.rag.chat import answer_from_trace
 from .database import SessionLocal
 from .model_client import ModelClient
 from .models import EvaluationCase, EvaluationDataset, EvaluationRun, ModelProfile
-from .retrieval import retrieve
+from .features.rag.retrieval import retrieve
 
 
 def recall_at_k(retrieved: list[str], relevant: set[str], k: int) -> float:
@@ -129,4 +129,3 @@ async def process_evaluation_run(run_id: str) -> None:
             run.error = str(exc)
             session.commit()
             raise
-

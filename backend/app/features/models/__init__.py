@@ -1,0 +1,1 @@
+"""Model provider integration domain."""

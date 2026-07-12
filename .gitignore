@@ -11,4 +11,5 @@ coverage/
 data/
 frontend/playwright-report/
 frontend/test-results/
-
+logs/
+.codex-remote-attachments/

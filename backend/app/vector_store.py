@@ -143,6 +143,19 @@ class VectorStore:
             .to_list()
         )
 
+    def document_chunks(self, knowledge_base_id: str, document_id: str) -> list[dict[str, Any]]:
+        if not self.has_table(knowledge_base_id):
+            return []
+        table = self.db.open_table(self.table_name(knowledge_base_id))
+        safe_id = document_id.replace("'", "''")
+        return (
+            table.search()
+            .where(f"document_id = '{safe_id}'", prefilter=True)
+            .select(["chunk_id", "document_id", "document_name", "text", "section", "page", "locator"])
+            .limit(10000)
+            .to_list()
+        )
+
     def optimize(self, knowledge_base_id: str) -> None:
         if self.has_table(knowledge_base_id):
             self.db.open_table(self.table_name(knowledge_base_id)).optimize()

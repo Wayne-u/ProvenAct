@@ -1,18 +1,21 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from typing import Any
 
+import httpx
 from openai import AsyncOpenAI
 
 from .models import ModelProfile
+from .features.models.providers import provider_adapter
 from .security import read_api_key
 
 
 class ModelClient:
     def __init__(self, profile: ModelProfile):
         self.profile = profile
+        self.provider = provider_adapter(profile.provider, profile.base_url)
         self.client = AsyncOpenAI(
-            base_url=profile.base_url.rstrip("/") + "/",
+            base_url=self.provider.normalize_base_url(profile.base_url) + "/",
             api_key=read_api_key(profile.api_key_ref),
         )
 
@@ -23,37 +26,55 @@ class ModelClient:
         response = await self.client.embeddings.create(**kwargs)
         return [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
 
+    async def unload(self) -> None:
+        base_url = self.profile.base_url.rstrip("/")
+        if not self.provider.is_local:
+            return
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.post(
+                base_url.removesuffix("/v1") + "/api/generate",
+                json={"model": self.profile.model, "keep_alive": 0, "stream": False},
+            )
+            response.raise_for_status()
+
     async def complete(
         self,
         messages: list[dict[str, str]],
         *,
         temperature: float = 0.1,
         max_tokens: int = 1200,
+        thinking_enabled: bool = False,
+        thinking_effort: str = "medium",
     ) -> str:
+        kwargs = {
+            "model": self.profile.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        kwargs.update(self.provider.thinking_options(thinking_enabled, thinking_effort))
         response = await self.client.chat.completions.create(
-            model=self.profile.model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
+            **kwargs,
         )
         return response.choices[0].message.content or ""
 
-    async def stream(
+    async def tool_decision(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
         *,
-        temperature: float = 0.1,
-        max_tokens: int = 1600,
-    ) -> AsyncIterator[str]:
-        response = await self.client.chat.completions.create(
-            model=self.profile.model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            stream=True,
-        )
-        async for event in response:
-            content = event.choices[0].delta.content if event.choices else None
-            if content:
-                yield content
-
+        thinking_effort: str = "medium",
+        tool_choice: str = "auto",
+    ) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "model": self.profile.model,
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": tool_choice,
+            "temperature": 0.1,
+            "max_tokens": 1600,
+        }
+        enabled = thinking_effort != "off"
+        kwargs.update(self.provider.thinking_options(enabled, thinking_effort))
+        response = await self.client.chat.completions.create(**kwargs)
+        return response.choices[0].message.model_dump(exclude_none=True)

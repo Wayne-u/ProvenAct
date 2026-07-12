@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/test/app.test.tsx","./src/test/setup.ts"],"version":"5.7.3"}
+{"root":["./src/main.tsx","./src/app/app.tsx","./src/features/agent/agentpage.tsx","./src/features/auth/authscreens.tsx","./src/features/chat/commandmenu.tsx","./src/features/chat/commands.ts","./src/shared/dialog.tsx","./src/shared/api.ts","./src/shared/types.ts","./src/test/agentpage.test.tsx","./src/test/app.test.tsx","./src/test/commands.test.ts","./src/test/setup.ts"],"version":"5.7.3"}

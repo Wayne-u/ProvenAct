@@ -19,9 +19,19 @@ class Settings(BaseSettings):
     embedding_dimensions: int = 1024
     reranker_model: str = "Qwen/Qwen3-Reranker-0.6B"
     reranker_device: str = "cpu"
+    reranker_batch_size: int = 2
+    docling_device: str = "cpu"
+    docling_num_threads: int = 12
+    docling_layout_batch_size: int = 2
+    docling_ocr_batch_size: int = 1
+    docling_table_batch_size: int = 1
     evidence_threshold: float = 0.35
     ollama_base_url: str = "http://localhost:11434/v1"
     max_upload_mb: int = 200
+    session_hours: int = 24
+    secure_cookies: bool = False
+    allowed_hosts: str = "localhost,127.0.0.1,10.61.64.60,testserver"
+    public_https: bool = False
 
     @property
     def database_url(self) -> str:
@@ -39,12 +49,25 @@ class Settings(BaseSettings):
     def artifact_dir(self) -> Path:
         return self.data_dir / "artifacts"
 
+    @property
+    def log_dir(self) -> Path:
+        return PROJECT_ROOT / "logs"
+
     def ensure_directories(self) -> None:
-        for path in (self.data_dir, self.lance_dir, self.upload_dir, self.artifact_dir):
+        for path in (
+            self.data_dir,
+            self.lance_dir,
+            self.upload_dir,
+            self.artifact_dir,
+            self.log_dir,
+        ):
             path.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def trusted_hosts(self) -> list[str]:
+        return [host.strip() for host in self.allowed_hosts.split(",") if host.strip()]
 
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-

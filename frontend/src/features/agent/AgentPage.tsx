@@ -1,0 +1,420 @@
+import {
+  Activity,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  LoaderCircle,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Square,
+  Trash2,
+} from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+
+import { api } from "../../shared/api";
+import { ConfirmDialog } from "../../shared/Dialog";
+import type {
+  AgentEvent,
+  AgentTask,
+  KnowledgeBase,
+  ModelProfile,
+} from "../../shared/types";
+
+const statusNames: Record<string, string> = {
+  queued: "等待",
+  running: "运行中",
+  paused: "已暂停",
+  canceling: "正在取消",
+  canceled: "已取消",
+  succeeded: "已完成",
+  failed: "失败",
+};
+
+function eventDetail(event: AgentEvent): string {
+  const { arguments: args, citations, elapsed_ms: elapsed, message, plan } = event.payload;
+  if (args && typeof args === "object") return JSON.stringify(args, null, 2);
+  if (Array.isArray(citations)) {
+    const sources = citations.slice(0, 8).map((item) => {
+      const citation = item as Record<string, unknown>;
+      return `${citation.document_name || citation.document_id || "文档"}${citation.page ? ` · 第 ${citation.page} 页` : ""}`;
+    });
+    return [`耗时 ${elapsed || 0} ms`, ...sources].join("\n");
+  }
+  if (typeof message === "string") return message;
+  if (Array.isArray(plan)) return plan.join("\n");
+  return "没有额外的公开执行详情。";
+}
+
+function AgentStep({ event }: { event: AgentEvent }) {
+  return (
+    <details className={`agent-step ${event.event_type}`}>
+      <summary>
+        <span className="agent-step-icon">{event.event_type === "tool_call" || event.event_type === "tool_result" ? <Activity size={12} /> : event.event_type === "error" ? "!" : "•"}</span>
+        <span><strong>{event.summary}</strong><small>{new Date(event.created_at).toLocaleString()}</small></span>
+        <ChevronRight className="agent-step-chevron" size={13} />
+      </summary>
+      <pre>{eventDetail(event)}</pre>
+    </details>
+  );
+}
+
+export function AgentPage({
+  knowledgeBases,
+}: {
+  knowledgeBases: KnowledgeBase[];
+}) {
+  const { taskId } = useParams();
+  const navigate = useNavigate();
+  const [tasks, setTasks] = useState<AgentTask[]>([]);
+  const [task, setTask] = useState<AgentTask | null>(null);
+  const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [profiles, setProfiles] = useState<ModelProfile[]>([]);
+  const [showCreate, setShowCreate] = useState(false);
+  const [form, setForm] = useState({
+    knowledge_base_id: "",
+    objective: "",
+    model_profile_id: "",
+    thinking_effort: "medium",
+  });
+  const [error, setError] = useState("");
+  const [deleteTask, setDeleteTask] = useState<AgentTask | null>(null);
+  const [stepsExpanded, setStepsExpanded] = useState(true);
+
+  const refreshTasks = async () => {
+    const items = await api<AgentTask[]>("/agent/tasks");
+    setTasks(items);
+    if (taskId) {
+      setTask(items.find((item) => item.id === taskId) || null);
+      return;
+    }
+    setTask(null);
+    if (!window.location.search.includes("create=1")) {
+      const active =
+        items.find((item) => ["running", "canceling"].includes(item.status)) ||
+        items.find((item) => item.status === "queued");
+      if (active) navigate(`/agents/${active.id}`, { replace: true });
+    }
+  };
+  useEffect(() => {
+    void Promise.all([
+      refreshTasks(),
+      api<ModelProfile[]>("/model-profiles").then((items) => {
+        const chat = items.filter((item) => item.kind === "chat");
+        setProfiles(chat);
+        setForm((current) => ({
+          ...current,
+          model_profile_id:
+            current.model_profile_id ||
+            chat.find((item) => item.is_default)?.id ||
+            "",
+        }));
+      }),
+    ]);
+  }, [taskId]);
+  useEffect(() => {
+    if (!form.knowledge_base_id && knowledgeBases[0])
+      setForm((current) => ({
+        ...current,
+        knowledge_base_id: knowledgeBases[0].id,
+      }));
+    if (window.location.search.includes("create=1")) setShowCreate(true);
+  }, [knowledgeBases]);
+  useEffect(() => {
+    if (!taskId) {
+      setEvents([]);
+      return;
+    }
+    let active = true;
+    const poll = async () => {
+      const [latest, newEvents] = await Promise.all([
+        api<AgentTask>(`/agent/tasks/${taskId}`),
+        api<AgentEvent[]>(`/agent/tasks/${taskId}/events`),
+      ]);
+      if (active) {
+        setTask(latest);
+        setEvents(newEvents);
+        setTasks((items) => items.map((item) => item.id === latest.id ? latest : item));
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [taskId]);
+  const create = async (event: FormEvent) => {
+    event.preventDefault();
+    setError("");
+    try {
+      const created = await api<AgentTask>("/agent/tasks", {
+        method: "POST",
+        body: JSON.stringify(form),
+      });
+      setShowCreate(false);
+      setForm({ ...form, objective: "" });
+      navigate(`/agents/${created.id}`);
+    } catch (value) {
+      setError((value as Error).message);
+    }
+  };
+  const action = async (name: "pause" | "resume" | "cancel") => {
+    if (!task) return;
+    setTask(await api(`/agent/tasks/${task.id}/${name}`, { method: "POST" }));
+  };
+  const remove = async (item: AgentTask) => {
+    await api(`/agent/tasks/${item.id}`, { method: "DELETE" });
+    setDeleteTask(null);
+    if (taskId === item.id) navigate("/agents");
+    await refreshTasks();
+  };
+  const retry = async () => {
+    if (!task) return;
+    setTask(await api(`/agent/tasks/${task.id}/retry`, { method: "POST" }));
+  };
+  const regenerateReport = async () => {
+    if (!task) return;
+    setTask(await api(`/agent/tasks/${task.id}/regenerate-report`, { method: "POST" }));
+  };
+
+  return (
+    <div className="agent-page">
+      <aside className="agent-sidebar session-panel">
+        <div className="agent-sidebar-head session-heading">
+          <div>
+            <span className="eyebrow">RESEARCH</span>
+            <h3>研究 Agent</h3>
+          </div>
+          <button onClick={() => setShowCreate(true)}>
+            <Plus size={15} />
+          </button>
+        </div>
+        <div className="agent-task-list session-list">
+          {tasks.map((item) => (
+            <div
+              className={`agent-task-item session-item ${item.id === taskId ? "active" : ""}`}
+              key={item.id}
+            >
+              <button className="agent-task-open session-open" onClick={() => navigate(`/agents/${item.id}`)}>
+                <Activity size={14} />
+                <span>
+                  <strong title={item.title}>{item.title}</strong>
+                  <small>{statusNames[item.status] || item.status} · {item.step_count}/{item.max_steps}</small>
+                </span>
+              </button>
+              {!["queued", "running", "canceling"].includes(item.status) && (
+                <div className="agent-task-actions session-actions">
+                  <button title="删除" onClick={() => setDeleteTask(item)}><Trash2 size={12} /></button>
+                </div>
+              )}
+            </div>
+          ))}
+          {!tasks.length && <p className="agent-sidebar-empty">暂无研究任务</p>}
+        </div>
+      </aside>
+      <main className="agent-main">
+        {showCreate && (
+          <form className="agent-create" onSubmit={create}>
+            <h3>新建研究任务</h3>
+            <label>
+              知识库
+              <select
+                value={form.knowledge_base_id}
+                onChange={(e) =>
+                  setForm({ ...form, knowledge_base_id: e.target.value })
+                }
+              >
+                {knowledgeBases.map((kb) => (
+                  <option key={kb.id} value={kb.id}>
+                    {kb.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              研究目标
+              <textarea
+                value={form.objective}
+                onChange={(e) =>
+                  setForm({ ...form, objective: e.target.value })
+                }
+                minLength={8}
+                required
+              />
+            </label>
+            <div>
+              <label>
+                模型
+                <select
+                  value={form.model_profile_id}
+                  onChange={(e) =>
+                    setForm({ ...form, model_profile_id: e.target.value })
+                  }
+                >
+                  {profiles.map((profile) => (
+                    <option key={profile.id} value={profile.id}>
+                      {profile.name} · {profile.model}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Thinking
+                <select
+                  value={form.thinking_effort}
+                  onChange={(e) =>
+                    setForm({ ...form, thinking_effort: e.target.value })
+                  }
+                >
+                  <option value="off">关</option>
+                  <option value="low">低</option>
+                  <option value="medium">中</option>
+                  <option value="high">高</option>
+                  <option value="xhigh">极高</option>
+                </select>
+              </label>
+            </div>
+            {error && <p className="row-error">{error}</p>}
+            <div className="button-row">
+              <button type="button" onClick={() => setShowCreate(false)}>
+                取消
+              </button>
+              <button className="primary">创建任务</button>
+            </div>
+          </form>
+        )}
+        {!task && !showCreate && (
+          <div className="agent-empty">
+            <span><Activity size={24} /></span>
+            <h3>选择或创建研究任务</h3>
+            <p>Agent 会在当前知识库中自主检索、深读并生成报告。</p>
+            <button className="primary" onClick={() => setShowCreate(true)}>
+              <Plus size={16} />
+              新建任务
+            </button>
+          </div>
+        )}
+        {task && (
+          <>
+            <header className="agent-header">
+              <div>
+                <span className="eyebrow">{statusNames[task.status]}</span>
+                <h1>{task.title}</h1>
+                <p>{task.objective}</p>
+              </div>
+              <div className="button-row">
+                {task.status === "running" || task.status === "queued" ? (
+                  <button onClick={() => void action("pause")}>
+                    <Pause size={14} />
+                    暂停
+                  </button>
+                ) : task.status === "paused" ? (
+                  <button onClick={() => void action("resume")}>
+                    <Play size={14} />
+                    继续
+                  </button>
+                ) : null}
+                {["queued", "running", "paused"].includes(task.status) && (
+                  <button
+                    className="danger"
+                    onClick={() => void action("cancel")}
+                  >
+                    <Square size={13} />
+                    取消
+                  </button>
+                )}
+                {task.report_markdown && (
+                  <a
+                    className="button-link"
+                    href={`/api/agent/tasks/${task.id}/report.md`}
+                  >
+                    <Download size={14} />
+                    下载 Markdown
+                  </a>
+                )}
+                {task.status === "succeeded" && (
+                  <button onClick={() => void regenerateReport()}>
+                    <RefreshCw size={14} />
+                    重新生成报告
+                  </button>
+                )}
+                {task.status === "failed" && (
+                  <button onClick={() => void retry()}>
+                    <RefreshCw size={14} />
+                    重试任务
+                  </button>
+                )}
+              </div>
+            </header>
+            <div className="agent-progress">
+              <span>
+                <i
+                  style={{
+                    width: `${Math.min(100, (task.step_count / task.max_steps) * 100)}%`,
+                  }}
+                />
+              </span>
+              <small>
+                {task.current_step} · 工具 {task.tool_calls_used}/
+                {task.max_tool_calls}
+              </small>
+            </div>
+            <section className="agent-content">
+              <div className="agent-timeline">
+                <button className="agent-timeline-toggle" aria-expanded={stepsExpanded} onClick={() => setStepsExpanded((value) => !value)}>
+                  <span>{stepsExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<strong>计划与执行</strong></span>
+                  <small>{events.length} 条记录</small>
+                </button>
+                {stepsExpanded && (
+                  <div className="agent-timeline-body">
+                    {task.plan.length > 0 && <ol>{task.plan.map((item, index) => <li key={index}>{item}</li>)}</ol>}
+                    {events.map((item) => <AgentStep key={item.id} event={item} />)}
+                    {["queued", "running", "canceling"].includes(task.status) && (
+                      <div className="agent-running"><LoaderCircle className="spin" size={15} />{task.current_step}</div>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="agent-report">
+                <h3>研究报告</h3>
+                {task.report_markdown ? (
+                  <div className="answer-text">{task.report_markdown}</div>
+                ) : (
+                  <p>报告将在研究完成后显示。任务过程不会暴露内部思维链。</p>
+                )}
+                {task.citations.length > 0 && (
+                  <div className="agent-citations">
+                    <h4>可追溯引用</h4>
+                    {task.citations.map((citation, index) => (
+                      <a
+                        key={`${citation.document_id}-${citation.page}-${index}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        href={`/api/documents/${citation.document_id}/source${citation.page ? `#page=${citation.page}` : ""}`}
+                      >
+                        [{index + 1}] {citation.document_name}
+                        {citation.page ? ` · 第 ${citation.page} 页` : ""}
+                      </a>
+                    ))}
+                  </div>
+                )}
+                {task.error && <p className="row-error">{task.error}</p>}
+              </div>
+            </section>
+          </>
+        )}
+      </main>
+      {deleteTask && (
+        <ConfirmDialog
+          title="删除研究任务"
+          description={`确定删除“${deleteTask.title}”及其报告和执行记录？`}
+          onClose={() => setDeleteTask(null)}
+          onConfirm={() => void remove(deleteTask)}
+        />
+      )}
+    </div>
+  );
+}

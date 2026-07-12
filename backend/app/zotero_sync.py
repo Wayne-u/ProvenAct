@@ -67,13 +67,20 @@ class ZoteroClient:
     async def __aexit__(self, *_args):
         await self.client.aclose()
 
-    async def _json(self, path: str):
+    async def _response(self, path: str) -> httpx.Response:
         try:
             response = await self.client.get(f"{ZOTERO_BASE_URL}/{path.lstrip('/')}")
             response.raise_for_status()
-            return response.json()
-        except (httpx.HTTPError, ValueError) as exc:
+            return response
+        except httpx.HTTPError as exc:
             raise ZoteroUnavailable("无法连接 Zotero，请先启动 Zotero 桌面程序并启用本地 API") from exc
+
+    async def _json(self, path: str):
+        response = await self._response(path)
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ZoteroUnavailable(f"Zotero API 返回了无效数据：{path}") from exc
 
     async def top_items(self) -> list[dict]:
         items: list[dict] = []
@@ -89,7 +96,8 @@ class ZoteroClient:
         return await self._json(f"items/{item_key}/children?limit=100")
 
     async def attachment_path(self, attachment_key: str) -> Path:
-        raw = await self._json(f"items/{attachment_key}/file/view/url")
+        response = await self._response(f"items/{attachment_key}/file/view/url")
+        raw = response.text.strip()
         parsed = urlparse(raw)
         if parsed.scheme != "file":
             raise ZoteroUnavailable(f"Zotero 附件 {attachment_key} 不是本地文件")
@@ -132,6 +140,31 @@ def _create_or_update(
         return "skipped", None
     if existing and existing.sha256 == digest:
         existing.name = name
+        missing_file = not Path(existing.stored_path).is_file()
+        if missing_file:
+            final_dir = settings.upload_dir / kb.id / existing.id
+            shutil.rmtree(final_dir, ignore_errors=True)
+            final_dir.mkdir(parents=True)
+            final_path = final_dir / temporary.name
+            shutil.move(temporary, final_path)
+            existing.stored_path = str(final_path)
+            existing.mime_type = mime_type
+        if existing.status == "failed" or missing_file:
+            existing.status = "queued"
+            existing.error = None
+            job = session.scalar(
+                select(IngestionJob).where(
+                    IngestionJob.document_id == existing.id,
+                    IngestionJob.status.in_(["queued", "running"]),
+                )
+            )
+            if not job:
+                job = IngestionJob(knowledge_base_id=kb.id, document_id=existing.id)
+                session.add(job)
+            session.commit()
+            if not missing_file:
+                temporary.unlink(missing_ok=True)
+            return "updated", job
         session.commit()
         temporary.unlink(missing_ok=True)
         return "unchanged", None

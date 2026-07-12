@@ -9,6 +9,9 @@ from .database import SessionLocal
 from .evaluation import process_evaluation_run
 from .ingestion import process_ingestion_job
 from .models import IngestionJob
+from .features.agent.models import AgentTask
+from .features.agent.runner import process_agent_step
+from .features.rag.chat_jobs import process_chat_job
 
 
 class JobWorker:
@@ -17,11 +20,22 @@ class JobWorker:
         self.stopping = False
 
     async def start(self) -> None:
+        self.stopping = False
         with SessionLocal() as session:
             session.execute(
                 update(IngestionJob)
                 .where(IngestionJob.status == "running")
                 .values(status="queued", progress=0, error=None)
+            )
+            session.execute(
+                update(AgentTask)
+                .where(AgentTask.status == "running")
+                .values(status="queued", current_step="服务重启后恢复")
+            )
+            session.execute(
+                update(AgentTask)
+                .where(AgentTask.status == "canceling")
+                .values(status="canceled")
             )
             session.commit()
         self.task = asyncio.create_task(self.run())
@@ -44,6 +58,16 @@ class JobWorker:
                 job_type = job.job_type if job else None
                 payload = json.loads(job.payload_json) if job else {}
             if not job_id:
+                with SessionLocal() as session:
+                    agent_task_id = session.scalar(
+                        select(AgentTask.id)
+                        .where(AgentTask.status == "queued")
+                        .order_by(AgentTask.created_at)
+                        .limit(1)
+                    )
+                if agent_task_id:
+                    await process_agent_step(agent_task_id)
+                    continue
                 await asyncio.sleep(0.5)
                 continue
             try:
@@ -55,6 +79,8 @@ class JobWorker:
                             job.status = "succeeded"
                             job.progress = 100
                             session.commit()
+                elif job_type == "chat":
+                    await process_chat_job(job_id)
                 else:
                     await process_ingestion_job(job_id)
             except Exception:
@@ -66,4 +92,3 @@ class JobWorker:
 
 
 worker = JobWorker()
-

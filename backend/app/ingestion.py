@@ -11,7 +11,7 @@ from .config import get_settings
 from .database import SessionLocal
 from .model_client import ModelClient
 from .models import Document, IngestionJob, KnowledgeBase, ModelProfile, utcnow
-from .parsing import parse_document
+from .parsing import parse_document_isolated
 from .vector_store import VectorStore
 
 
@@ -43,7 +43,7 @@ async def process_ingestion_job(job_id: str) -> None:
         try:
             artifact_path = settings.artifact_dir / kb.id / f"{document.id}.json"
             blocks = await asyncio.to_thread(
-                parse_document, Path(document.stored_path), artifact_path
+                parse_document_isolated, Path(document.stored_path), artifact_path
             )
             document.parsed_path = str(artifact_path) if artifact_path.exists() else None
             _update(session, job, 30)
@@ -58,6 +58,7 @@ async def process_ingestion_job(job_id: str) -> None:
                 vectors.extend(await client.embeddings([chunk.text for chunk in batch]))
                 job.progress = 45 + int(40 * min(start + len(batch), len(chunks)) / len(chunks))
                 session.commit()
+            await client.unload()
             store = VectorStore(settings.lance_dir)
             revision = str(uuid.uuid4())
             await asyncio.to_thread(

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import App from '../App'
+import App from '../app/App'
 
 describe('App', () => {
   beforeEach(() => {
@@ -21,4 +21,3 @@ describe('App', () => {
     expect(screen.getByText('创建第一个知识库')).toBeInTheDocument()
   })
 })
-
