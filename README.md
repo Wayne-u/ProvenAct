@@ -49,10 +49,17 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\dev.ps1
 ```
 
-访问 `http://localhost:5173`。Vite 会热更新前端，Uvicorn 会在 Python 文件变化后自动重载后端。
-如果 8000 端口已有健康的 Local RAG 后端，`dev.ps1` 会复用它并继续启动前端。
+默认会弹出两个 PowerShell 窗口，分别运行后端（`http://127.0.0.1:8000`）和前端（`http://localhost:5173`），方便单独查看日志和关闭。访问 `http://localhost:5173` 即可使用。Vite 会热更新前端，Uvicorn 会在 Python 文件变化后自动重载后端。
 
-也可以用两个 PowerShell 窗口分别启动，便于独立观察和重启：
+如果 8000 端口已有健康的 Local RAG 后端，`dev.ps1` 会复用它并只启动前端窗口。
+
+若希望在前一个窗口内运行（旧行为），可加上 `-Inline`：
+
+```powershell
+.\scripts\dev.ps1 -Inline
+```
+
+也可以用两个 PowerShell 窗口分别启动：
 
 窗口一——后端：
 
@@ -74,7 +81,13 @@ npm run dev
 .\scripts\start.ps1
 ```
 
-脚本会先执行前端生产构建，再由 FastAPI 同时提供 API 和前端页面。访问 `http://127.0.0.1:8000`。
+脚本会先执行前端生产构建，再弹出一个 PowerShell 窗口运行 FastAPI，同时提供 API 和前端页面。访问 `http://127.0.0.1:8000`。
+
+若希望在前一个窗口内运行（旧行为），可加上 `-Inline`：
+
+```powershell
+.\scripts\start.ps1 -Inline
+```
 
 ## 停止和重启
 

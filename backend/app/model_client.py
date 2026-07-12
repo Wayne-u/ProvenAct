@@ -66,7 +66,7 @@ class ModelClient:
         thinking_enabled: bool = False,
         thinking_effort: str = "medium",
         response_format: dict[str, Any] | None = None,
-    ) -> tuple[str, dict[str, int]]:
+    ) -> tuple[str, dict[str, Any]]:
         kwargs = {
             "model": self.profile.model,
             "messages": messages,
@@ -75,7 +75,13 @@ class ModelClient:
         }
         if response_format:
             kwargs["response_format"] = response_format
-        kwargs.update(self.provider.thinking_options(thinking_enabled, thinking_effort))
+        kwargs.update(
+            self.provider.thinking_options_for_model(
+                self.profile.model,
+                thinking_enabled,
+                thinking_effort,
+            )
+        )
         response = await self.client.chat.completions.create(
             **kwargs,
         )
@@ -84,6 +90,7 @@ class ModelClient:
             "input_tokens": int(usage.prompt_tokens or 0) if usage else 0,
             "output_tokens": int(usage.completion_tokens or 0) if usage else 0,
             "total_tokens": int(usage.total_tokens or 0) if usage else 0,
+            "finish_reason": response.choices[0].finish_reason or "",
         }
 
     async def tool_decision(
@@ -109,7 +116,7 @@ class ModelClient:
         *,
         thinking_effort: str = "medium",
         tool_choice: str = "auto",
-    ) -> tuple[dict[str, Any], dict[str, int]]:
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         kwargs: dict[str, Any] = {
             "model": self.profile.model,
             "messages": messages,
@@ -118,13 +125,22 @@ class ModelClient:
             "max_tokens": 1600,
         }
         enabled = thinking_effort != "off"
-        if not (enabled and self.provider.rejects_tool_choice_with_thinking):
+        if self.provider.supports_tool_choice and not (
+            enabled and self.provider.rejects_tool_choice_with_thinking
+        ):
             kwargs["tool_choice"] = tool_choice
-        kwargs.update(self.provider.thinking_options(enabled, thinking_effort))
+        kwargs.update(
+            self.provider.thinking_options_for_model(
+                self.profile.model,
+                enabled,
+                thinking_effort,
+            )
+        )
         response = await self.client.chat.completions.create(**kwargs)
         usage = response.usage
         return response.choices[0].message.model_dump(exclude_none=True), {
             "input_tokens": int(usage.prompt_tokens or 0) if usage else 0,
             "output_tokens": int(usage.completion_tokens or 0) if usage else 0,
             "total_tokens": int(usage.total_tokens or 0) if usage else 0,
+            "finish_reason": response.choices[0].finish_reason or "",
         }

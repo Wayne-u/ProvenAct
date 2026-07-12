@@ -6,7 +6,7 @@ from sqlalchemy import delete, select
 
 from app.database import SessionLocal
 from app.features.rag import chat_jobs
-from app.features.rag.chat import validate_citation_markers
+from app.features.rag.chat import build_grounded_messages, validate_citation_markers
 from app.models import Conversation, IngestionJob, KnowledgeBase, Message, ModelProfile
 from app.schemas import RetrievalTrace
 
@@ -15,6 +15,18 @@ def test_invalid_citation_markers_are_removed():
     answer = validate_citation_markers("事实一 [1]，未知来源 [9]。", 2)
     assert "[1]" in answer
     assert "[9]" not in answer
+
+
+def test_grounded_messages_keep_session_history_before_current_question():
+    history = [
+        {"role": "user", "content": "第一轮问题"},
+        {"role": "assistant", "content": "第一轮回答"},
+    ]
+
+    messages = build_grounded_messages("继续比较", [], history)
+
+    assert messages[1:3] == history
+    assert messages[-1]["content"].startswith("问题：继续比较")
 
 
 @pytest.mark.asyncio

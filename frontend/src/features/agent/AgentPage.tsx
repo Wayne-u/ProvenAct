@@ -288,7 +288,7 @@ export function AgentPage({
               </label>
               <label>
                 研究目标
-                {folderSuggestions.length > 0 && <div className="mention-menu agent-mentions">{folderSuggestions.map((folder) => <button type="button" key={folder.id} onClick={() => setForm({ ...form, objective: form.objective.replace(/@([^@]*)$/, `@${agentFolderPath(folder, folders)} `), retrieval_folder_ids: form.retrieval_folder_ids.includes(folder.id) ? form.retrieval_folder_ids : [...form.retrieval_folder_ids, folder.id] })}><Folder size={13} />@{agentFolderPath(folder, folders)}</button>)}</div>}
+                {folderSuggestions.length > 0 && <div className="suggestion-menu mention-menu agent-mentions">{folderSuggestions.map((folder) => <button type="button" key={folder.id} onClick={() => setForm({ ...form, objective: form.objective.replace(/@([^@]*)$/, `@${agentFolderPath(folder, folders)} `), retrieval_folder_ids: form.retrieval_folder_ids.includes(folder.id) ? form.retrieval_folder_ids : [...form.retrieval_folder_ids, folder.id] })}><span className="mention-path"><Folder size={13} />@{agentFolderPath(folder, folders)}</span><span className="mention-count">{folder.total_document_count}</span></button>)}</div>}
                 <textarea
                   autoFocus
                   value={form.objective}

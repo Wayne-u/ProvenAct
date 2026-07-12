@@ -83,6 +83,10 @@ def migrate_database() -> None:
         },
     }
     with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE IF NOT EXISTS schema_migrations "
+            "(version VARCHAR(120) PRIMARY KEY)"
+        )
         for name, definition in conversation_additions.items():
             if name not in conversation_columns:
                 connection.exec_driver_sql(
@@ -132,6 +136,21 @@ def migrate_database() -> None:
             "THEN 12000 ELSE 200000 END "
             "WHERE kind = 'chat' AND context_window IS NULL"
         )
+        remote_context_migration = "20260713_remote_context_defaults"
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (remote_context_migration,),
+        ).first()
+        if not migrated:
+            connection.exec_driver_sql(
+                "UPDATE model_profiles SET context_window = 200000 "
+                "WHERE kind = 'chat' AND context_window = 12000 "
+                "AND provider IN ('deepseek', 'opencode_go', 'openai', 'siliconflow')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (remote_context_migration,),
+            )
         connection.exec_driver_sql(
             "UPDATE model_profiles SET model = 'qwen3-embedding:0.6b-rag' "
             "WHERE kind = 'embedding' AND model = 'qwen3-embedding:0.6b' "

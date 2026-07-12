@@ -226,6 +226,7 @@ def test_model_profile_can_be_edited_and_keeps_provider_contract():
         assert created.status_code == 201
         profile = created.json()
         assert profile["base_url"] == "https://api.deepseek.com"
+        assert profile["context_window"] == 200000
         assert profile["has_api_key"] is True
         updated = client.patch(
             f"/api/model-profiles/{profile['id']}",
@@ -248,6 +249,7 @@ def test_model_profile_can_be_edited_and_keeps_provider_contract():
         )
         assert go.status_code == 201
         assert go.json()["base_url"] == "https://opencode.ai/zen/go/v1"
+        assert go.json()["context_window"] == 200000
         assert client.delete(f"/api/model-profiles/{go.json()['id']}").status_code == 204
 
 

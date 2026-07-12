@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from app.chunking import ParsedBlock, build_chunk_tree, code_blocks, markdown_blocks, token_count
-from app.parsing import _looks_like_pdf_heading, _markdown_table, _pdf_table_cells
+from app.chunking import CODE_EXTENSIONS, ParsedBlock, build_chunk_tree, code_blocks, markdown_blocks, token_count
+from app.parsing import _looks_like_pdf_heading, _markdown_table, _pdf_table_cells, parse_document
 
 
 def test_markdown_preserves_sections():
@@ -77,3 +77,26 @@ def test_large_text_is_split_with_target_size():
     tree = build_chunk_tree("doc", "长文.md", [ParsedBlock("内容 " * 1200, section="长文")])
     assert len(tree.children) > 2
     assert max(token_count(chunk.text) for chunk in tree.children) <= 350
+
+
+def test_c_file_is_treated_as_single_code_block(tmp_path: Path) -> None:
+    source = tmp_path / "sample.c"
+    source.write_text("#include <stdio.h>\n\nint main(void) {\n    return 0;\n}\n", encoding="utf-8")
+    artifact = tmp_path / "artifact.json"
+    blocks = parse_document(source, artifact)
+    assert len(blocks) == 1
+    assert blocks[0].kind == "code"
+    assert "main" in blocks[0].text
+
+
+def test_header_file_is_treated_as_code(tmp_path: Path) -> None:
+    source = tmp_path / "led_control.h"
+    source.write_text("#ifndef LED_CONTROL_H\n#define LED_CONTROL_H\nvoid led_init(void);\n#endif\n", encoding="utf-8")
+    artifact = tmp_path / "artifact.json"
+    blocks = parse_document(source, artifact)
+    assert all(block.kind == "code" for block in blocks)
+    assert any("led_init" in block.text for block in blocks)
+
+
+def test_common_code_extensions_are_recognized() -> None:
+    assert {".c", ".h", ".cpp", ".hpp", ".cs", ".rb", ".php", ".swift", ".kt", ".sh", ".json", ".yaml"}.issubset(CODE_EXTENSIONS)

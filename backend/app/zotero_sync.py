@@ -25,9 +25,30 @@ from .models import (
 settings = get_settings()
 ZOTERO_BASE_URL = "http://127.0.0.1:23119/api/users/0"
 
+# 按知识库记录的 Zotero 同步取消请求
+_zotero_cancel_flags: set[str] = set()
+
 
 class ZoteroUnavailable(Exception):
     pass
+
+
+class ZoteroCanceled(ZoteroUnavailable):
+    """用户主动取消同步。"""
+
+    pass
+
+
+def request_zotero_cancel(knowledge_base_id: str) -> None:
+    _zotero_cancel_flags.add(str(knowledge_base_id))
+
+
+def clear_zotero_cancel(knowledge_base_id: str) -> None:
+    _zotero_cancel_flags.discard(str(knowledge_base_id))
+
+
+def is_zotero_canceled(knowledge_base_id: str) -> bool:
+    return str(knowledge_base_id) in _zotero_cancel_flags
 
 
 def _safe_name(name: str) -> str:
@@ -307,6 +328,9 @@ async def sync_zotero_library(
         items_by_key: dict[str, dict] = {}
         selected_collection_items: dict[str, set[str]] = {}
         for key in collection_keys:
+            if is_zotero_canceled(str(kb.id)):
+                clear_zotero_cancel(str(kb.id))
+                raise ZoteroCanceled("Zotero 同步已被用户取消")
             collection_items = await zotero.collection_items(key)
             selected_collection_items[key] = set()
             for item in collection_items:
@@ -345,6 +369,9 @@ async def sync_zotero_library(
                         items_by_key[item_key] = item
         items = list(items_by_key.values())
         for item in items:
+            if is_zotero_canceled(str(kb.id)):
+                clear_zotero_cancel(str(kb.id))
+                raise ZoteroCanceled("Zotero 同步已被用户取消")
             data = item.get("data", {})
             item_type = data.get("itemType")
             if item_type in {"note", "annotation"}:

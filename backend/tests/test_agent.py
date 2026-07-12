@@ -68,7 +68,7 @@ def test_agent_working_memory_is_compacted_for_local_model():
     compacted = _compact_agent_messages(messages, task, profile)
     assert compacted[:2] == messages[:2]
     assert len(compacted) < len(messages)
-    assert any("证据账本" in item.get("content", "") for item in compacted)
+    assert any("研究覆盖表" in item.get("content", "") for item in compacted)
 
 
 def test_initial_credential_cleanup_failure_is_nonfatal(monkeypatch):

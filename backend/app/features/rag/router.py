@@ -16,7 +16,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -56,6 +56,7 @@ from ...schemas import (
     EvaluationRunCreate,
     EvaluationResultReview,
     FolderCreate,
+    FolderDeleteImpactRead,
     FolderMembershipBulk,
     FolderRead,
     FolderUpdate,
@@ -77,15 +78,20 @@ from ...schemas import (
 )
 from ...security import delete_api_key, read_api_key, save_api_key
 from ...vector_store import VectorStore
+from ...parsing import is_supported_document
 from ...zotero_sync import (
+    ZoteroCanceled,
     ZoteroUnavailable,
+    clear_zotero_cancel,
     list_zotero_collections,
+    request_zotero_cancel,
     sync_zotero_library,
 )
 from .folders import (
     add_memberships,
     descendant_folder_ids,
     ensure_document_membership,
+    folder_delete_impact as compute_folder_delete_impact,
     remove_folder_memberships,
     system_folders,
 )
@@ -558,15 +564,91 @@ def update_folder(folder_id: str, body: FolderUpdate, session: Session = Depends
     return FolderRead.model_validate(folder)
 
 
-@router.delete("/folders/{folder_id}", status_code=204)
-def delete_folder(folder_id: str, session: Session = Depends(get_session)):
+def _delete_document_index_only(session: Session, document: Document) -> None:
+    """仅删除资料的向量/全文索引，保留数据库记录和原始文件。"""
+    document.chunk_count = 0
+    document.index_revision = None
+    document.status = "unindexed"
+    session.add(document)
+    try:
+        VectorStore(settings.lance_dir).delete_document(document.knowledge_base_id, document.id)
+    except Exception:
+        pass
+
+
+def _delete_document_fully(session: Session, document: Document) -> None:
+    """彻底删除资料：记录、索引、文件全部删除。"""
+    knowledge_base_id = document.knowledge_base_id
+    document_id = document.id
+    session.execute(delete(IngestionJob).where(IngestionJob.document_id == document_id))
+    session.execute(
+        delete(DocumentFolderMembership).where(DocumentFolderMembership.document_id == document_id)
+    )
+    session.delete(document)
+    session.commit()
+    try:
+        VectorStore(settings.lance_dir).delete_document(knowledge_base_id, document_id)
+    except Exception:
+        pass
+    _delete_document_files(document)
+
+
+@router.get("/folders/{folder_id}/delete-impact", response_model=FolderDeleteImpactRead)
+def folder_delete_impact(folder_id: str, session: Session = Depends(get_session)):
     folder = session.get(DocumentFolder, folder_id)
     if not folder:
         raise HTTPException(404, "文件夹不存在")
     if folder.is_system:
         raise HTTPException(409, "系统文件夹不能删除")
+    return compute_folder_delete_impact(session, folder.knowledge_base_id, folder.id)
+
+
+@router.delete("/folders/{folder_id}", status_code=204)
+def delete_folder(
+    folder_id: str,
+    mode: str = "folder_only",
+    include_shared: bool = False,
+    session: Session = Depends(get_session),
+):
+    folder = session.get(DocumentFolder, folder_id)
+    if not folder:
+        raise HTTPException(404, "文件夹不存在")
+    if folder.is_system:
+        raise HTTPException(409, "系统文件夹不能删除")
+    if mode not in {"folder_only", "delete_index", "delete_data"}:
+        raise HTTPException(422, "mode 必须是 folder_only、delete_index 或 delete_data")
+
     folder_ids = descendant_folder_ids(session, folder.knowledge_base_id, [folder.id])
-    remove_folder_memberships(session, folder_ids)
+
+    if mode == "folder_only":
+        remove_folder_memberships(session, folder_ids)
+    else:
+        impact = compute_folder_delete_impact(session, folder.knowledge_base_id, folder.id)
+        all_doc_ids = set(impact["document_ids"])
+        target_doc_ids = set(impact["document_ids"])
+        if not include_shared:
+            target_doc_ids = set(impact["exclusive_document_ids"])
+        shared_doc_ids = all_doc_ids - target_doc_ids
+
+        # 共享资料仅移除在被删文件夹中的归属，保留其他文件夹归属
+        if shared_doc_ids:
+            session.execute(
+                delete(DocumentFolderMembership).where(
+                    DocumentFolderMembership.folder_id.in_(folder_ids),
+                    DocumentFolderMembership.document_id.in_(shared_doc_ids),
+                )
+            )
+
+        # 目标资料按模式处理
+        for doc_id in target_doc_ids:
+            document = session.get(Document, doc_id)
+            if not document:
+                continue
+            if mode == "delete_index":
+                _delete_document_index_only(session, document)
+            elif mode == "delete_data":
+                _delete_document_fully(session, document)
+
     session.execute(delete(DocumentFolder).where(DocumentFolder.id.in_(folder_ids)))
     session.commit()
 
@@ -768,14 +850,20 @@ async def upload_documents(
     for relative_path in relative_paths:
         _safe_relative_path(relative_path)
     jobs = []
+    skipped: list[str] = []
     for index, upload in enumerate(files):
-        path, sha256, _size = await _persist_upload(kb_id, upload)
         relative_path = relative_paths[index] if relative_paths else upload.filename
+        file_name = PurePosixPath((relative_path or upload.filename or "file").replace("\\", "/")).name
+        if not is_supported_document(Path(file_name)):
+            skipped.append(file_name)
+            await upload.close()
+            continue
+        path, sha256, _size = await _persist_upload(kb_id, upload)
         target = _upload_target_folder(session, kb_id, folder_id, relative_path)
         _document, job = _create_document_job(
             session,
             kb,
-            PurePosixPath((relative_path or upload.filename or path.name).replace("\\", "/")).name,
+            file_name,
             "file",
             None,
             path,
@@ -785,6 +873,14 @@ async def upload_documents(
         )
         if job:
             jobs.append(job)
+    if skipped:
+        # 通过响应头把跳过的文件告诉前端，不阻断正常文件的导入
+        content = [JobRead.model_validate(job) for job in jobs]
+        return JSONResponse(
+            content=[item.model_dump(mode="json") for item in content],
+            headers={"X-Skipped-Files": ", ".join(skipped)},
+            status_code=202,
+        )
     return jobs
 
 
@@ -837,8 +933,18 @@ async def import_zotero_library(
         raise HTTPException(404, "知识库不存在")
     try:
         return await sync_zotero_library(session, kb, body.collection_keys, body.include_unfiled)
+    except ZoteroCanceled as exc:
+        raise HTTPException(499, str(exc)) from exc
     except ZoteroUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
+    finally:
+        clear_zotero_cancel(kb_id)
+
+
+@router.post("/knowledge-bases/{kb_id}/sources/zotero/cancel", status_code=204)
+async def cancel_zotero_sync(kb_id: str):
+    request_zotero_cancel(kb_id)
+    return Response(status_code=204)
 
 
 @router.get("/sources/zotero/collections", response_model=list[ZoteroCollectionRead])
@@ -928,9 +1034,12 @@ def cancel_job(job_id: str, session: Session = Depends(get_session)):
     job = session.get(IngestionJob, job_id)
     if not job:
         raise HTTPException(404, "任务不存在")
-    if job.status != "queued":
-        raise HTTPException(409, "只能取消尚未开始的任务")
-    job.status = "canceled"
+    if job.status == "canceled":
+        return job
+    if job.status not in {"queued", "running", "canceling"}:
+        raise HTTPException(409, "只能取消队列中或运行中的任务")
+    # running 任务先标记为 canceling，由工作线程在检查点转为 canceled
+    job.status = "canceling" if job.status == "running" else "canceled"
     session.commit()
     return job
 

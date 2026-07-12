@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ...database import SessionLocal
@@ -156,3 +156,51 @@ def remove_folder_memberships(session: Session, folder_ids: list[str]) -> None:
     )
     for document in session.scalars(select(Document).where(Document.id.in_(document_ids))):
         ensure_document_membership(session, document)
+
+
+def folder_delete_impact(session: Session, knowledge_base_id: str, folder_id: str) -> dict:
+    """分析删除文件夹会影响哪些资料，返回独占资料和共享资料的 ID。"""
+    folder_ids = descendant_folder_ids(session, knowledge_base_id, [folder_id])
+    document_ids = list(
+        session.scalars(
+            select(DocumentFolderMembership.document_id)
+            .where(DocumentFolderMembership.folder_id.in_(folder_ids))
+            .distinct()
+        )
+    )
+    exclusive: list[str] = []
+    shared: list[str] = []
+    for doc_id in document_ids:
+        other_count = session.scalar(
+            select(func.count(DocumentFolderMembership.id)).where(
+                DocumentFolderMembership.document_id == doc_id,
+                DocumentFolderMembership.folder_id.notin_(folder_ids),
+            )
+        )
+        if other_count and other_count > 0:
+            shared.append(doc_id)
+        else:
+            exclusive.append(doc_id)
+    return {
+        "folder_ids": folder_ids,
+        "document_ids": document_ids,
+        "exclusive_document_ids": exclusive,
+        "shared_document_ids": shared,
+        "total_documents": len(document_ids),
+        "shared_count": len(shared),
+    }
+
+
+def exclusive_documents(session: Session, folder_ids: list[str], document_ids: list[str]) -> list[str]:
+    """从资料列表中过滤出仅属于这些文件夹的资料。"""
+    result: list[str] = []
+    for doc_id in document_ids:
+        other_count = session.scalar(
+            select(func.count(DocumentFolderMembership.id)).where(
+                DocumentFolderMembership.document_id == doc_id,
+                DocumentFolderMembership.folder_id.notin_(folder_ids),
+            )
+        )
+        if not other_count:
+            result.append(doc_id)
+    return result

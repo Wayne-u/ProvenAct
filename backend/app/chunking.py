@@ -11,7 +11,33 @@ from typing import Any
 import tiktoken
 
 
-CODE_EXTENSIONS = {".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".go", ".rs"}
+CODE_EXTENSIONS = {
+    ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
+    ".java", ".go", ".rs", ".rlib",
+    ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".c++", ".h++",
+    ".cs", ".vb",
+    ".rb", ".erb",
+    ".php", ".phtml",
+    ".swift",
+    ".kt", ".kts",
+    ".scala", ".sc",
+    ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd",
+    ".sql",
+    ".json", ".jsonc", ".jsonl",
+    ".yaml", ".yml",
+    ".xml", ".xsl", ".xslt",
+    ".toml",
+    ".ini", ".cfg", ".conf", ".config",
+    ".log",
+    ".dockerfile", ".makefile", ".mk",
+    ".cmake", ".cmake.in",
+    ".graphql", ".gql",
+    ".vue", ".svelte", ".astro",
+    ".pl", ".pm",
+    ".lua",
+    ".r",
+    ".m", ".mm",
+}
 _encoding = tiktoken.get_encoding("cl100k_base")
 _namespace = uuid.UUID("ba239d31-4140-4ff1-972d-94c915f8a22f")
 

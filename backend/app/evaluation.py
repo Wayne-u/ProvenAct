@@ -60,7 +60,7 @@ async def _judge(
     answer: str,
     evidence: str,
     answerable: bool,
-) -> dict[str, float]:
+) -> tuple[dict[str, float], dict]:
     prompt = f"""评估知识库答案，只返回严格 JSON：
 {{"correctness":0到1,"relevance":0到1,"faithfulness":0到1,"citation_support":0到1,"citation_completeness":0到1}}
 问题：{question}
@@ -69,7 +69,7 @@ async def _judge(
 证据：{evidence}
 答案：{answer}
 """
-    raw = await ModelClient(profile).complete(
+    raw, usage = await ModelClient(profile).complete_with_usage(
         [
             {"role": "system", "content": "你是严格的 RAG 评测器。"},
             {"role": "user", "content": prompt},
@@ -79,7 +79,7 @@ async def _judge(
         response_format={"type": "json_object"},
     )
     values = json.loads(raw[raw.find("{") : raw.rfind("}") + 1])
-    return {
+    metrics = {
         key: max(0.0, min(1.0, float(values[key])))
         for key in (
             "correctness",
@@ -89,6 +89,8 @@ async def _judge(
             "citation_completeness",
         )
     }
+    usage.update({"budget_type": "evaluation_judge", "output_limit": 180})
+    return metrics, usage
 
 
 async def process_evaluation_run(run_id: str) -> None:
@@ -146,7 +148,7 @@ async def process_evaluation_run(run_id: str) -> None:
                 evidence_texts = [item.support_text for item in trace.selected_evidence]
                 normalized_evidence = "\n".join(evidence_texts).casefold()
                 refused = not citations
-                judge = await _judge(
+                judge, judge_usage = await _judge(
                     judge_profile,
                     case.question,
                     case.reference_answer,
@@ -190,14 +192,18 @@ async def process_evaluation_run(run_id: str) -> None:
                     "generation_ms": float(generation_ms),
                     "total_ms": float(int((time.perf_counter() - started) * 1000)),
                 }
+                model_calls = trace.model_calls + [provider_usage, judge_usage]
                 usage = {
                     "evidence_tokens": float(
                         sum(item.token_count for item in trace.selected_evidence)
                     ),
                     "answer_tokens": float(token_count(answer)),
-                    "input_tokens": float(provider_usage["input_tokens"]),
-                    "output_tokens": float(provider_usage["output_tokens"]),
-                    "total_tokens": float(provider_usage["total_tokens"]),
+                    "input_tokens": float(sum(call.get("input_tokens", 0) for call in model_calls)),
+                    "output_tokens": float(
+                        sum(call.get("output_tokens", 0) for call in model_calls)
+                    ),
+                    "total_tokens": float(sum(call.get("total_tokens", 0) for call in model_calls)),
+                    "model_calls": model_calls,
                 }
                 latency_rows.append(latency)
                 token_rows.append(usage)

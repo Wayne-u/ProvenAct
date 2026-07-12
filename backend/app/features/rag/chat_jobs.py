@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from ...chunking import token_count, truncate_tokens
 from ...database import SessionLocal
+from ...model_budget import chat_budget
 from ...model_client import ModelClient
 from ...models import Conversation, IngestionJob, KnowledgeBase, Message, ModelProfile, utcnow
 from ...schemas import RetrievalTrace
@@ -33,10 +34,8 @@ def _pack_history(messages: list[Message], limit: int) -> list[dict[str, str]]:
     return selected
 
 
-def _history_budget(profile: ModelProfile | None, intent: str | None = None) -> int:
-    if not profile or (profile.context_window or 12000) <= 16000:
-        return 800
-    return 6000 if intent in {"comparison", "exploratory"} else 4000 if intent else 6000
+def _history_budget(profile: ModelProfile | None, intent: str = "summary") -> int:
+    return chat_budget(profile.context_window if profile else None, intent).history_tokens
 
 
 async def process_chat_job(job_id: str) -> None:
@@ -116,21 +115,9 @@ async def process_chat_job(job_id: str) -> None:
                 if not profile:
                     raise RuntimeError("尚未配置对话模型")
                 stage = "generation"
-                local = (profile.context_window or 12000) <= 16000
-                max_tokens = (
-                    2000
-                    if local
-                    else {
-                        "fact": 2500,
-                        "summary": 4000,
-                        "procedural": 4000,
-                        "code": 4000,
-                        "comparison": 6000,
-                        "exploratory": 6000,
-                    }.get(trace.intent, 4000)
-                )
+                budget = chat_budget(profile.context_window, trace.intent)
                 generation_history = _pack_history(
-                    previous_messages, _history_budget(profile, trace.intent)
+                    previous_messages, budget.history_tokens
                 )
                 answer, provider_usage = await ModelClient(profile).complete_with_usage(
                     build_grounded_messages(
@@ -138,23 +125,44 @@ async def process_chat_job(job_id: str) -> None:
                         citations,
                         generation_history,
                     ),
-                    max_tokens=max_tokens,
+                    max_tokens=budget.output_tokens,
                     thinking_enabled=conversation.thinking_enabled,
                     thinking_effort=conversation.thinking_effort,
                 )
                 answer = validate_citation_markers(answer.strip(), len(citations))
+                if provider_usage.get("finish_reason") == "length":
+                    raise RuntimeError("模型输出达到预算上限，回答未完整生成")
                 if len(answer) < 20:
                     raise RuntimeError("模型完成了请求，但没有返回可显示的正文")
             if not citations:
                 provider_usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
             payload["token_usage"] = {
-                "budget_type": "local_12k"
-                if (profile and (profile.context_window or 0) <= 16000)
-                else trace.intent,
+                "budget_type": budget.budget_type if citations else "no_evidence",
+                "evidence_limit": budget.evidence_tokens if citations else 0,
+                "history_limit": budget.history_tokens if citations else 0,
+                "output_limit": budget.output_tokens if citations else 0,
                 "evidence_tokens": sum(item.token_count for item in trace.selected_evidence),
-                "history_tokens": sum(token_count(item["content"]) for item in history),
+                "history_tokens": sum(
+                    token_count(item["content"])
+                    for item in (generation_history if citations else history)
+                ),
                 "estimated_output_tokens": token_count(answer),
+                "model_calls": trace.model_calls
+                + (
+                    [
+                        {
+                            "budget_type": budget.budget_type,
+                            "evidence_limit": budget.evidence_tokens,
+                            "history_limit": budget.history_tokens,
+                            "output_limit": budget.output_tokens,
+                            "model": profile.model,
+                            **provider_usage,
+                        }
+                    ]
+                    if citations
+                    else []
+                ),
                 **provider_usage,
             }
             job.payload_json = json.dumps(payload, ensure_ascii=False)

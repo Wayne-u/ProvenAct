@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from .database import SessionLocal
 from .evaluation import process_evaluation_run
@@ -26,6 +26,11 @@ class JobWorker:
                 update(IngestionJob)
                 .where(IngestionJob.status == "running")
                 .values(status="queued", progress=0, error=None)
+            )
+            session.execute(
+                update(IngestionJob)
+                .where(IngestionJob.status == "canceling")
+                .values(status="canceled", error="服务重启，取消状态丢失", finished_at=func.now())
             )
             session.execute(
                 update(AgentTask)

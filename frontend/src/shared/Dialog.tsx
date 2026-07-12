@@ -83,3 +83,56 @@ export function TextInputDialog({
     </DialogFrame>
   );
 }
+
+export function FolderDeleteDialog({
+  folderName,
+  onClose,
+  onChoose,
+}: {
+  folderName: string;
+  onClose: () => void;
+  onChoose: (mode: 'folder_only' | 'delete_index' | 'delete_data') => void;
+}) {
+  return (
+    <DialogFrame title="删除文件夹" onClose={onClose}>
+      <p className="dialog-description">
+        请选择对「{folderName}」及其子文件夹中资料的处理方式。
+      </p>
+      <div className="dialog-actions folder-delete-actions">
+        <button onClick={onClose}>取消</button>
+        <button onClick={() => onChoose('delete_index')}>删除索引</button>
+        <button className="danger-button" onClick={() => onChoose('delete_data')}>删除数据</button>
+      </div>
+    </DialogFrame>
+  );
+}
+
+export function FolderDeleteCascadeDialog({
+  folderName,
+  mode,
+  sharedCount,
+  onClose,
+  onKeepShared,
+  onCascade,
+}: {
+  folderName: string;
+  mode: 'folder_only' | 'delete_index' | 'delete_data';
+  sharedCount: number;
+  onClose: () => void;
+  onKeepShared: () => void;
+  onCascade: () => void;
+}) {
+  const actionText = mode === 'delete_index' ? '删除索引' : '删除数据';
+  return (
+    <DialogFrame title={`发现共享资料`} onClose={onClose}>
+      <p className="dialog-description">
+        「{folderName}」中有 {sharedCount} 份资料还属于其他文件夹。请选择处理方式。
+      </p>
+      <div className="dialog-actions folder-delete-actions">
+        <button onClick={onClose}>取消</button>
+        <button onClick={onKeepShared}>保留共享资料</button>
+        <button className="danger-button" onClick={onCascade}>级联{actionText}</button>
+      </div>
+    </DialogFrame>
+  );
+}

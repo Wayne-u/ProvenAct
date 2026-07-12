@@ -6,9 +6,18 @@ from typing import Any
 class ProviderAdapter:
     is_local = False
     rejects_tool_choice_with_thinking = False
+    supports_tool_choice = True
 
     def normalize_base_url(self, base_url: str) -> str:
         return base_url.rstrip("/")
 
     def thinking_options(self, enabled: bool, effort: str) -> dict[str, Any]:
         return {"reasoning_effort": effort} if enabled else {}
+
+    def thinking_options_for_model(
+        self,
+        model: str,
+        enabled: bool,
+        effort: str,
+    ) -> dict[str, Any]:
+        return self.thinking_options(enabled, effort)

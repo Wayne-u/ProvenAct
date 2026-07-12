@@ -1,6 +1,7 @@
 import json
 
 from app.features.models.providers import provider_adapter
+from app.model_budget import agent_decision_budget, agent_final_budget, chat_budget
 from app.parsing import _html_blocks
 
 
@@ -19,6 +20,39 @@ def test_deepseek_adapter_uses_official_api_and_thinking_contract():
 def test_opencode_go_adapter_uses_go_openai_endpoint():
     adapter = provider_adapter("opencode_go", "https://example.com")
     assert adapter.normalize_base_url("https://example.com") == "https://opencode.ai/zen/go/v1"
+    assert adapter.supports_tool_choice is False
+    assert adapter.thinking_options(True, "medium") == {}
+    assert adapter.thinking_options_for_model("mimo-v2.5", True, "high") == {}
+    deepseek_thinking = adapter.thinking_options_for_model(
+        "deepseek-v4-flash", True, "xhigh"
+    )
+    assert deepseek_thinking["reasoning_effort"] == "max"
+    assert deepseek_thinking["extra_body"]["thinking"]["type"] == "enabled"
+
+
+def test_reference_model_budgets_match_intent_and_context():
+    assert chat_budget(200000, "fact").__dict__ == {
+        "budget_type": "chat_fact",
+        "evidence_tokens": 8000,
+        "history_tokens": 4000,
+        "output_tokens": 2500,
+    }
+    assert chat_budget(200000, "comparison").evidence_tokens == 32000
+    assert chat_budget(12000, "comparison").evidence_tokens == 5500
+    assert agent_decision_budget(200000).evidence_tokens + agent_decision_budget(
+        200000
+    ).history_tokens == 20000
+    assert agent_final_budget(200000).evidence_tokens == 64000
+    assert agent_final_budget(200000).history_tokens == 12000
+    assert agent_final_budget(200000).output_tokens == 8000
+    constrained = agent_final_budget(32000)
+    assert (
+        constrained.evidence_tokens
+        + constrained.history_tokens
+        + constrained.output_tokens
+        + 1000
+        <= 32000
+    )
 
 
 def test_modelscope_embedded_readme_is_extracted_from_dynamic_html():

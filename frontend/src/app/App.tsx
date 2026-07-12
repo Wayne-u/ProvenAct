@@ -5,6 +5,8 @@ import {
   Bot,
   Brain,
   Check,
+  ChevronDown,
+  ChevronRight,
   CircleAlert,
   Database,
   FileSearch,
@@ -42,7 +44,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { ConfirmDialog, TextInputDialog } from '../shared/Dialog'
+import { ConfirmDialog, FolderDeleteCascadeDialog, FolderDeleteDialog, TextInputDialog } from '../shared/Dialog'
 import { MarkdownContent } from '../shared/MarkdownContent'
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { LoginPage, ChangePasswordPage, type AuthUser } from '../features/auth/AuthScreens'
@@ -297,6 +299,30 @@ function orderedFolders(folders: DocumentFolder[]): Array<{ folder: DocumentFold
   visit(null, 0); return result
 }
 
+function folderChildren(folders: DocumentFolder[], parentId: string | null): DocumentFolder[] {
+  return folders.filter((item) => item.parent_id === parentId).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+function folderHasChildren(folders: DocumentFolder[], folderId: string): boolean {
+  return folders.some((item) => item.parent_id === folderId)
+}
+
+const EXPANDED_KEY = (kbId: string) => `kb:${kbId}:expandedFolders`
+
+function loadExpandedFolders(kbId: string): Set<string> | null {
+  const saved = localStorage.getItem(EXPANDED_KEY(kbId))
+  if (saved === null) return null
+  try {
+    return new Set(JSON.parse(saved))
+  } catch {
+    return new Set()
+  }
+}
+
+function saveExpandedFolders(kbId: string, expanded: Set<string>) {
+  localStorage.setItem(EXPANDED_KEY(kbId), JSON.stringify([...expanded]))
+}
+
 function orderedZoteroCollections(collections: ZoteroCollection[]): Array<{ collection: ZoteroCollection; depth: number }> {
   const result: Array<{ collection: ZoteroCollection; depth: number }> = []
   const visit = (parent: string | null, depth: number) => collections.filter((item) => item.parent_key === parent).sort((a, b) => a.name.localeCompare(b.name)).forEach((collection) => { result.push({ collection, depth }); visit(collection.key, depth + 1) })
@@ -320,17 +346,36 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   const [moveFolderOpen, setMoveFolderOpen] = useState(false)
   const [moveFolderTarget, setMoveFolderTarget] = useState('')
   const [deleteFolderOpen, setDeleteFolderOpen] = useState(false)
+  const [folderDeleteMode, setFolderDeleteMode] = useState<'folder_only' | 'delete_index' | 'delete_data' | null>(null)
+  const [folderDeleteImpact, setFolderDeleteImpact] = useState<{ total_documents: number; shared_count: number } | null>(null)
   const [deleteId, setDeleteId] = useState<string | null>(null)
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => loadExpandedFolders(kb.id) || new Set())
   const [url, setUrl] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [uploading, setUploading] = useState(false)
+  const [uploadJobIds, setUploadJobIds] = useState<string[]>([])
   const [importingWeb, setImportingWeb] = useState(false)
   const [syncingZotero, setSyncingZotero] = useState(false)
   const [zoteroCollections, setZoteroCollections] = useState<ZoteroCollection[] | null>(null)
   const [selectedCollections, setSelectedCollections] = useState<string[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
   const directoryInput = useRef<HTMLInputElement>(null)
+  const zoteroAbort = useRef<AbortController | null>(null)
+  const initializedExpand = useRef(false)
+
+  useEffect(() => {
+    if (folders.length && !initializedExpand.current) {
+      initializedExpand.current = true
+      if (loadExpandedFolders(kb.id) === null) {
+        // 首次进入默认全部展开，保持与老行为一致
+        setExpandedFolders(new Set(folders.map((folder) => folder.id)))
+      }
+    }
+  }, [kb.id, folders])
+
+  useEffect(() => { saveExpandedFolders(kb.id, expandedFolders) }, [kb.id, expandedFolders])
 
   const refresh = async () => {
     const query = selectedFolder ? `?folder_id=${selectedFolder}` : ''
@@ -345,12 +390,20 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
 
   const upload = async (files: FileList | null) => {
     if (!files?.length) return
-    setUploading(true); setError('')
+    setUploading(true); setError(''); setUploadJobIds([])
     const form = new FormData()
     Array.from(files).forEach((file) => { form.append('files', file, file.name); form.append('relative_paths', file.webkitRelativePath || file.name) })
     if (selectedFolder) form.append('folder_id', selectedFolder)
-    try { await api(`/knowledge-bases/${kb.id}/documents`, { method: 'POST', body: form }); await refresh() }
-    catch (value) { setError((value as Error).message) } finally { setUploading(false) }
+    try {
+      const jobs = await api<Job[]>(`/knowledge-bases/${kb.id}/documents`, { method: 'POST', body: form })
+      setUploadJobIds(jobs.map((job) => job.id))
+      await refresh()
+    } catch (value) { setError((value as Error).message) } finally { setUploading(false) }
+  }
+  const cancelUpload = async () => {
+    await Promise.all(uploadJobIds.map((id) => api(`/jobs/${id}/cancel`, { method: 'POST' }).catch(() => null)))
+    setUploadJobIds([])
+    await refresh()
   }
   const createFolder = async () => {
     const name = newFolderName?.trim(); if (!name) return
@@ -367,6 +420,11 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
     await api('/documents/folders/bulk', { method: 'POST', body: JSON.stringify({ document_ids: selectedDocs, add_folder_ids: [], remove_folder_ids: [selectedFolder] }) })
     setSelectedDocs([]); await refresh()
   }
+  const bulkDelete = async () => {
+    if (!selectedDocs.length) return
+    await Promise.all(selectedDocs.map((id) => api(`/documents/${id}`, { method: 'DELETE' }).catch(() => null)))
+    setSelectedDocs([]); setBulkDeleteOpen(false); await refresh()
+  }
   const renameFolder = async () => {
     const name = renameFolderName?.trim(); if (!selectedFolder || !name) return
     await api(`/folders/${selectedFolder}`, { method: 'PATCH', body: JSON.stringify({ name }) })
@@ -377,10 +435,32 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
     await api(`/folders/${selectedFolder}`, { method: 'PATCH', body: JSON.stringify({ parent_id: moveFolderTarget || null }) })
     setMoveFolderOpen(false); setMoveFolderTarget(''); await refresh()
   }
-  const deleteFolder = async () => {
+  const deleteFolder = async (mode: 'folder_only' | 'delete_index' | 'delete_data', includeShared: boolean) => {
     if (!selectedFolder) return
-    await api(`/folders/${selectedFolder}`, { method: 'DELETE' })
-    setSelectedFolder(null); setDeleteFolderOpen(false); await refresh()
+    await api(`/folders/${selectedFolder}?mode=${mode}&include_shared=${includeShared}`, { method: 'DELETE' })
+    setSelectedFolder(null)
+    setDeleteFolderOpen(false)
+    setFolderDeleteMode(null)
+    setFolderDeleteImpact(null)
+    await refresh()
+  }
+  const chooseFolderDeleteMode = async (mode: 'folder_only' | 'delete_index' | 'delete_data') => {
+    if (!selectedFolder) return
+    if (mode === 'folder_only') {
+      await deleteFolder('folder_only', false)
+      return
+    }
+    setFolderDeleteMode(mode)
+    try {
+      const impact = await api<{ total_documents: number; shared_count: number }>(`/folders/${selectedFolder}/delete-impact`)
+      setFolderDeleteImpact(impact)
+      if (impact.shared_count === 0) {
+        await deleteFolder(mode, true)
+      }
+    } catch (value) {
+      setError((value as Error).message)
+      setFolderDeleteMode(null)
+    }
   }
   const importUrl = async (event: FormEvent) => {
     event.preventDefault(); setImportingWeb(true); setError('')
@@ -393,11 +473,26 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   }
   const syncZotero = async () => {
     setSyncingZotero(true); setError('')
+    zoteroAbort.current = new AbortController()
     try {
-      const result = await api<ZoteroSyncResult>(`/knowledge-bases/${kb.id}/sources/zotero`, { method: 'POST', body: JSON.stringify({ collection_keys: selectedCollections, include_unfiled: false }) })
+      const result = await api<ZoteroSyncResult>(`/knowledge-bases/${kb.id}/sources/zotero`, {
+        method: 'POST',
+        body: JSON.stringify({ collection_keys: selectedCollections, include_unfiled: false }),
+        signal: zoteroAbort.current.signal,
+      })
       setNotice(`扫描 ${result.total}：新增 ${result.imported}，更新 ${result.updated}，重新归类 ${result.reclassified}，未变化 ${result.unchanged}`)
       setZoteroCollections(null); setSelectedCollections([]); await refresh()
-    } catch (value) { setError((value as Error).message) } finally { setSyncingZotero(false) }
+    } catch (value) {
+      if ((value as Error).name !== 'AbortError') setError((value as Error).message)
+    } finally {
+      setSyncingZotero(false)
+      zoteroAbort.current = null
+    }
+  }
+  const cancelZotero = async () => {
+    zoteroAbort.current?.abort()
+    await api(`/knowledge-bases/${kb.id}/sources/zotero/cancel`, { method: 'POST' }).catch(() => null)
+    setSyncingZotero(false)
   }
   const remove = async (id: string) => { try { await api(`/documents/${id}`, { method: 'DELETE' }); setDeleteId(null); await refresh() } catch (value) { setError((value as Error).message) } }
   const activeJobs = jobs.filter((job) => job.job_type === 'ingest' && ['queued', 'running'].includes(job.status))
@@ -408,16 +503,66 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
       <aside className="folder-panel">
         <div className="folder-heading"><div><span className="eyebrow">FOLDERS</span><h3>资料文件夹</h3></div><button aria-label="新建文件夹" onClick={() => setNewFolderName('')}><FolderPlus size={16} /></button></div>
         <button className={!selectedFolder ? 'folder-row active' : 'folder-row'} onClick={() => setSelectedFolder(null)}><Database size={14} /><span>全部资料</span></button>
-        {orderedFolders(folders).map(({ folder, depth }) => <button key={folder.id} className={selectedFolder === folder.id ? 'folder-row active' : 'folder-row'} style={{ paddingLeft: 12 + depth * 16 }} onClick={() => setSelectedFolder(folder.id)}><Folder size={14} /><span>{folder.name}</span><small>{folder.total_document_count}</small></button>)}
-        {selectedFolderRecord && !selectedFolderRecord.is_system && <div className="folder-actions"><button onClick={() => setRenameFolderName(selectedFolderRecord.name)}>重命名</button><button onClick={() => setMoveFolderOpen(true)}>移动</button><button className="danger" onClick={() => setDeleteFolderOpen(true)}>删除</button></div>}
+        {(() => {
+          const render = (parentId: string | null, depth: number): ReactNode => folderChildren(folders, parentId).map((folder) => {
+            const isExpanded = expandedFolders.has(folder.id)
+            const isSelected = selectedFolder === folder.id
+            const hasChildren = folderHasChildren(folders, folder.id)
+            return (
+              <div key={folder.id}>
+                <div className={`folder-row ${isSelected ? 'active' : ''}`} style={{ paddingLeft: 9 + depth * 14 }}>
+                  <button
+                    type="button"
+                    className="folder-toggle"
+                    disabled={!hasChildren}
+                    aria-expanded={hasChildren ? isExpanded : undefined}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setExpandedFolders((prev) => {
+                        const next = new Set(prev)
+                        if (next.has(folder.id)) next.delete(folder.id)
+                        else next.add(folder.id)
+                        return next
+                      })
+                    }}
+                  >
+                    {hasChildren ? (isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />) : <span className="folder-toggle-spacer" />}
+                  </button>
+                  <button type="button" className="folder-select" onClick={() => setSelectedFolder(folder.id)}>
+                    <Folder size={14} /><span>{folder.name}</span><small>{folder.total_document_count}</small>
+                  </button>
+                  {!folder.is_system && (
+                      <button
+                      type="button"
+                      className="folder-row-delete"
+                      title="删除文件夹"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setSelectedFolder(folder.id)
+                        setDeleteFolderOpen(true)
+                        setFolderDeleteMode(null)
+                        setFolderDeleteImpact(null)
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </div>
+                {isExpanded && render(folder.id, depth + 1)}
+              </div>
+            )
+          })
+          return render(null, 0)
+        })()}
+        {selectedFolderRecord && !selectedFolderRecord.is_system && <div className="folder-actions"><button onClick={() => setRenameFolderName(selectedFolderRecord.name)}>重命名</button><button onClick={() => setMoveFolderOpen(true)}>移动</button><button className="danger" onClick={() => { setDeleteFolderOpen(true); setFolderDeleteMode(null); setFolderDeleteImpact(null) }}>删除</button></div>}
       </aside>
       <section className="document-main">
-        <div className="panel-heading"><div><span className="eyebrow">SOURCES</span><h2>{selectedFolder ? folderPath(folders.find((item) => item.id === selectedFolder)!, folders) : '全部资料'}</h2><p>父子索引会保留章节、表格、代码符号与可追溯位置。</p></div><div className="button-row"><button disabled={uploading} onClick={() => directoryInput.current?.click()}><FolderUp size={16} />导入目录</button><button className="primary" disabled={uploading} onClick={() => fileInput.current?.click()}>{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}上传文件</button></div></div>
+        <div className="panel-heading"><div><span className="eyebrow">SOURCES</span><h2>{selectedFolder ? folderPath(folders.find((item) => item.id === selectedFolder)!, folders) : '全部资料'}</h2><p>父子索引会保留章节、表格、代码符号与可追溯位置。</p></div><div className="button-row"><button disabled={uploading} onClick={() => directoryInput.current?.click()}><FolderUp size={16} />导入目录</button><button className="primary" disabled={uploading && !uploadJobIds.length} onClick={() => uploading ? void cancelUpload() : fileInput.current?.click()}>{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}{uploading ? '停止上传' : '上传文件'}</button></div></div>
         <input hidden multiple ref={fileInput} type="file" onChange={(e) => void upload(e.target.files)} />
         <input hidden multiple ref={directoryInput} type="file" {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => void upload(e.target.files)} />
         {error && <ErrorNote>{error}</ErrorNote>}{notice && <div className="toast-note">{notice}<button onClick={() => setNotice('')}><X size={14} /></button></div>}
         {!!activeJobs.length && <div className="job-strip"><LoaderCircle className="spin" size={17} /><div><strong>{activeJobs.length} 项资料正在建立 v2 索引</strong><span><i style={{ width: `${Math.max(...activeJobs.map((item) => item.progress || 0))}%` }} /></span></div></div>}
-        {!!selectedDocs.length && <div className="bulk-bar"><span>已选择 {selectedDocs.length} 项</span><select defaultValue="" onChange={(event) => { if (event.target.value) void bulkAdd(event.target.value) }}><option value="">添加到文件夹…</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select>{selectedFolder && <button onClick={() => void bulkRemove()}>从当前文件夹移除</button>}</div>}
+        {!!selectedDocs.length && <div className="bulk-bar"><span>已选择 {selectedDocs.length} 项</span><select defaultValue="" onChange={(event) => { if (event.target.value) void bulkAdd(event.target.value) }}><option value="">添加到文件夹…</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select>{selectedFolder && <button onClick={() => void bulkRemove()}>从当前文件夹移除</button>}<button className="danger" onClick={() => setBulkDeleteOpen(true)}><Trash2 size={14} />删除选中</button></div>}
         <div className="document-table">
           <div className="table-row table-head"><span>资料</span><span>状态</span><span>子块</span><span>更新时间</span><span /></div>
           {documents.map((doc) => <div className="table-row" key={doc.id}><span className="document-name"><input type="checkbox" checked={selectedDocs.includes(doc.id)} onChange={(event) => setSelectedDocs((items) => event.target.checked ? [...items, doc.id] : items.filter((id) => id !== doc.id))} /><FileText size={18} /><span><strong>{doc.name}</strong><small>{doc.source_type === 'web' ? doc.source_uri : doc.mime_type || '文件'}</small></span></span><span><StatusBadge status={doc.status} /></span><span>{doc.chunk_count || '—'}</span><span>{new Date(doc.updated_at).toLocaleString()}</span><button className="icon-button danger" title="删除" onClick={() => setDeleteId(doc.id)}><Trash2 size={16} /></button>{doc.error && <small className="row-error" title={doc.error}>{doc.error}</small>}</div>)}
@@ -428,15 +573,26 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
       {newFolderName !== null && <TextInputDialog title="新建文件夹" value={newFolderName} onChange={setNewFolderName} onClose={() => setNewFolderName(null)} onConfirm={() => void createFolder()} />}
       {renameFolderName !== null && <TextInputDialog title="重命名文件夹" value={renameFolderName} onChange={setRenameFolderName} onClose={() => setRenameFolderName(null)} onConfirm={() => void renameFolder()} />}
       {moveFolderOpen && selectedFolderRecord && <Modal title="移动文件夹" onClose={() => setMoveFolderOpen(false)}><label>新的上级文件夹<select value={moveFolderTarget} onChange={(event) => setMoveFolderTarget(event.target.value)}><option value="">根目录</option>{folders.filter((folder) => folder.id !== selectedFolder && !isFolderDescendant(folder, selectedFolderRecord.id, folders)).map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select></label><button className="primary wide" onClick={() => void moveFolder()}>确认移动</button></Modal>}
-      {deleteFolderOpen && selectedFolderRecord && <ConfirmDialog title="删除文件夹" description={`删除“${selectedFolderRecord.name}”及其子文件夹？资料不会被删除，失去归属的资料会进入“未分类”。`} onClose={() => setDeleteFolderOpen(false)} onConfirm={() => void deleteFolder()} />}
+      {deleteFolderOpen && selectedFolderRecord && !folderDeleteMode && <FolderDeleteDialog folderName={selectedFolderRecord.name} onClose={() => setDeleteFolderOpen(false)} onChoose={(mode) => void chooseFolderDeleteMode(mode)} />}
+      {deleteFolderOpen && selectedFolderRecord && folderDeleteMode && folderDeleteImpact && folderDeleteImpact.shared_count > 0 && (
+        <FolderDeleteCascadeDialog
+          folderName={selectedFolderRecord.name}
+          mode={folderDeleteMode}
+          sharedCount={folderDeleteImpact.shared_count}
+          onClose={() => { setDeleteFolderOpen(false); setFolderDeleteMode(null); setFolderDeleteImpact(null) }}
+          onKeepShared={() => void deleteFolder(folderDeleteMode, false)}
+          onCascade={() => void deleteFolder(folderDeleteMode, true)}
+        />
+      )}
       {deleteId && <ConfirmDialog title="删除资料" description="将删除该资料和 v2 索引，此操作无法撤销。" onClose={() => setDeleteId(null)} onConfirm={() => void remove(deleteId)} />}
-      {zoteroCollections && <Modal title="选择 Zotero Collection" onClose={() => setZoteroCollections(null)}><div className="zotero-collection-list">{orderedZoteroCollections(zoteroCollections).map(({ collection, depth }) => <label key={collection.key} style={{ paddingLeft: 12 + depth * 18 }}><input type="checkbox" checked={selectedCollections.includes(collection.key)} onChange={(event) => setSelectedCollections((values) => event.target.checked ? [...values, collection.key] : values.filter((key) => key !== collection.key))} /><span>{collection.name}</span><small>{collection.item_count}</small></label>)}</div><button className="primary wide" disabled={!selectedCollections.length || syncingZotero} onClick={() => void syncZotero()}>{syncingZotero ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}同步选中项目</button></Modal>}
+      {bulkDeleteOpen && <ConfirmDialog title="删除选中资料" description={`将删除 ${selectedDocs.length} 项资料及其 v2 索引，此操作无法撤销。`} onClose={() => setBulkDeleteOpen(false)} onConfirm={() => void bulkDelete()} />}
+      {zoteroCollections && <Modal title="选择 Zotero Collection" onClose={() => setZoteroCollections(null)}><div className="zotero-collection-list">{orderedZoteroCollections(zoteroCollections).map(({ collection, depth }) => <label key={collection.key} style={{ paddingLeft: 12 + depth * 18 }}><input type="checkbox" checked={selectedCollections.includes(collection.key)} onChange={(event) => setSelectedCollections((values) => event.target.checked ? [...values, collection.key] : values.filter((key) => key !== collection.key))} /><span>{collection.name}</span><small>{collection.item_count}</small></label>)}</div><button className="primary wide" disabled={!syncingZotero && !selectedCollections.length} onClick={() => syncingZotero ? void cancelZotero() : void syncZotero()}>{syncingZotero ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}{syncingZotero ? '取消同步' : '同步选中项目'}</button></Modal>}
     </div>
   )
 }
 
 function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, string> = { queued: '等待', running: '处理中', succeeded: '可用', deferred: '待同步', failed: '失败', canceled: '已取消' }
+  const map: Record<string, string> = { queued: '等待', running: '处理中', succeeded: '可用', deferred: '待同步', failed: '失败', canceled: '已取消', unindexed: '已移出索引' }
   return <span className={`status-badge ${status}`}>{status === 'running' && <LoaderCircle className="spin" size={12} />}{map[status] || status}</span>
 }
 
@@ -458,17 +614,25 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
   const [effort, setEffort] = useState<'low' | 'medium' | 'high' | 'xhigh'>('medium')
   const [renderMarkdown, setRenderMarkdown] = useState(true)
   const bottom = useRef<HTMLDivElement>(null)
+  const chatScroll = useRef<HTMLDivElement>(null)
+  const followLatest = useRef(true)
   const modelSelect = useRef<HTMLSelectElement>(null)
   const composerInput = useRef<HTMLTextAreaElement>(null)
   const [commandIndex, setCommandIndex] = useState(0)
+  const [mentionIndex, setMentionIndex] = useState(0)
   const [renameItem, setRenameItem] = useState<Conversation | null>(null)
   const [renameTitle, setRenameTitle] = useState('')
   const [deleteItem, setDeleteItem] = useState<Conversation | null>(null)
   const [mentionFolderIds, setMentionFolderIds] = useState<string[]>([])
   const commands = matchingCommands(input)
+  const mentionMatch = input.match(/@([^@]*)$/)
+  const mentionSuggestions = mentionMatch ? folders.filter((folder) => folderPath(folder, folders).toLowerCase().includes(mentionMatch[1].trim().toLowerCase())).slice(0, 8) : []
 
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
+  useEffect(() => {
+    if (followLatest.current) bottom.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages])
   useEffect(() => { setCommandIndex(0) }, [input])
+  useEffect(() => { setMentionIndex(0) }, [mentionSuggestions.length])
   useEffect(() => {
     let active = true
     setConversation(null); setMessages([]); setTrace(null)
@@ -514,12 +678,14 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
   }
   const openConversation = async (item: Conversation) => {
     if (sending) return
+    followLatest.current = true
     setConversation(item); setTrace(null)
     setProfileId(item.chat_profile_id || profiles.find((profile) => profile.is_default)?.id || '')
     setThinking(item.thinking_enabled); setEffort(item.thinking_effort)
     setMessages(await api<Message[]>(`/conversations/${item.id}/messages`))
   }
   const createConversation = async (title = '新对话') => {
+    followLatest.current = true
     const created = await api<Conversation>('/conversations', {
       method: 'POST',
       body: JSON.stringify({ knowledge_base_id: kb.id, title, chat_profile_id: profileId || null, thinking_enabled: thinking, thinking_effort: effort }),
@@ -599,6 +765,7 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     const resetsScope = /@全部资料|从\s*全部资料中|基于\s*全部资料|检索\s*全部资料|在\s*整个知识库中|不要限制文件夹/.test(question)
     const scopeAction = resetsScope ? 'reset' : mentionFolderIds.length ? 'set' : 'inherit'
     const effectiveMentionIds = resetsScope ? [] : mentionFolderIds
+    followLatest.current = true
     setInput(''); setMentionFolderIds([]); setSending(true); setTrace(null)
     const selectedProfile = profiles.find((profile) => profile.id === profileId)
     setMessages((current) => [...current, { role: 'user', content: question, citations: [], retrieval_folder_ids: effectiveMentionIds, scope_source: scopeAction === 'set' ? 'mention' : scopeAction === 'reset' ? 'reset' : 'inherited', status: 'succeeded' }, { role: 'assistant', content: '', citations: [], model_label: selectedProfile ? `${selectedProfile.name} · ${selectedProfile.model}` : '', status: 'queued' }])
@@ -626,8 +793,6 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     await api(`/evaluations/datasets/${evaluationDatasetId}/cases/from-message/${evaluationMessageId}`, { method: 'POST' })
     setEvaluationMessageId(null)
   }
-  const mentionMatch = input.match(/@([^@]*)$/)
-  const mentionSuggestions = mentionMatch ? folders.filter((folder) => folderPath(folder, folders).toLowerCase().includes(mentionMatch[1].trim().toLowerCase())).slice(0, 8) : []
   const chooseFolderMention = (folder: DocumentFolder) => {
     const path = folderPath(folder, folders)
     const value = input.replace(/@([^@]*)$/, `@${path} `)
@@ -649,7 +814,14 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
       </aside>
       <section className="chat-main">
         <div className="chat-view-toolbar"><span>{conversation?.active_retrieval_folder_ids.length ? `范围：${conversation.active_retrieval_folder_ids.map((id) => folders.find((item) => item.id === id)).filter(Boolean).map((item) => `@${folderPath(item!, folders)}`).join('、')}` : '范围：全部资料'}</span><div>{Boolean(conversation?.active_retrieval_folder_ids.length) && <button onClick={() => void resetRetrievalScope()}>清除范围</button>}<button onClick={() => setRenderMarkdown((value) => !value)}>{renderMarkdown ? 'Markdown' : '纯文本'}</button></div></div>
-        <div className="chat-scroll">
+        <div
+          className="chat-scroll"
+          ref={chatScroll}
+          onScroll={() => {
+            const element = chatScroll.current
+            if (element) followLatest.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80
+          }}
+        >
           {!messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>从知识库开始提问</h2><p>回答会严格依据检索到的资料，并附上可追溯引用。</p><div className="prompt-suggestions">{['总结这批资料的核心内容', '有哪些值得注意的关键结论？', '比较不同文档中的相关观点'].map((text) => <button key={text} onClick={() => setInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
           {messages.map((message, index) => (
             <article key={index} className={`message ${message.role}`}>
@@ -659,7 +831,7 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
           ))}
           <div ref={bottom} />
         </div>
-        <form className="chat-composer" onSubmit={send}><CommandMenu commands={commands} activeIndex={commandIndex} onSelect={(command) => setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : ''))} />{mentionSuggestions.length > 0 && <div className="mention-menu">{mentionSuggestions.map((folder) => <button type="button" key={folder.id} onClick={() => chooseFolderMention(folder)}><Folder size={13} />@{folderPath(folder, folders)}<small>{folder.total_document_count}</small></button>)}</div>}<textarea ref={composerInput} rows={2} value={input} onChange={(e) => { const value = e.target.value; setInput(value); setMentionFolderIds((ids) => ids.filter((id) => { const folder = folders.find((item) => item.id === id); return folder ? value.includes(`@${folderPath(folder, folders)}`) : false })) }} onKeyDown={(e) => { if (commands.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setCommandIndex((current) => (current + (e.key === 'ArrowDown' ? 1 : commands.length - 1)) % commands.length); return } if (commands.length && e.key === 'Tab') { e.preventDefault(); const command = commands[commandIndex]; setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : '')); return } if (e.key === 'Escape') { setInput(input.startsWith('/') ? '' : input); return } if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (commands.length && !commands.some((command) => command.name === input.trim())) { const command = commands[commandIndex]; setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : '')); return } e.currentTarget.form?.requestSubmit() } }} placeholder="提问，输入 @ 限定文件夹，或输入 / 查看命令…" /><div className="composer-toolbar"><div className="model-controls"><select ref={modelSelect} aria-label="对话模型" value={profileId} onChange={(e) => { setProfileId(e.target.value); void patchConversation({ chat_profile_id: e.target.value }) }}>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {profile.model}</option>)}</select><span className={`thinking-select ${thinking ? 'active' : ''}`}><Brain size={13} /><select aria-label="Thinking 强度" value={thinking ? effort : 'off'} onChange={(e) => { const value = e.target.value as 'off' | 'low' | 'medium' | 'high' | 'xhigh'; const enabled = value !== 'off'; setThinking(enabled); if (enabled) setEffort(value); void patchConversation({ thinking_enabled: enabled, ...(enabled ? { thinking_effort: value } : {}) }) }}><option value="off">Thinking 关</option><option value="low">Thinking 低</option><option value="medium">Thinking 中</option><option value="high">Thinking 高</option><option value="xhigh">Thinking 极高</option></select></span><span><Database size={13} />动态证据预算</span></div><button className="send-button" disabled={sending || !input.trim() || messages.some((message) => message.role === 'assistant' && ['queued', 'running'].includes(message.status || ''))}><Send size={17} /></button></div></form>
+        <form className="chat-composer" onSubmit={send}><CommandMenu commands={commands} activeIndex={commandIndex} onSelect={(command) => setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : ''))} />{mentionSuggestions.length > 0 && <div className="suggestion-menu mention-menu" role="listbox">{mentionSuggestions.map((folder, index) => <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? 'active' : ''} key={folder.id} onMouseDown={(event) => { event.preventDefault(); chooseFolderMention(folder) }}><span className="mention-path"><Folder size={13} />@{folderPath(folder, folders)}</span><span className="mention-count">{folder.total_document_count}</span></button>)}</div>}<textarea ref={composerInput} rows={2} value={input} onChange={(e) => { const value = e.target.value; setInput(value); setMentionFolderIds((ids) => ids.filter((id) => { const folder = folders.find((item) => item.id === id); return folder ? value.includes(`@${folderPath(folder, folders)}`) : false })) }} onKeyDown={(e) => { if (mentionSuggestions.length) { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setMentionIndex((current) => (current + (e.key === 'ArrowDown' ? 1 : mentionSuggestions.length - 1)) % mentionSuggestions.length); return } if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); chooseFolderMention(mentionSuggestions[mentionIndex]); return } if (e.key === 'Escape') { e.preventDefault(); setInput(input.replace(/@([^@]*)$/, '')); return } } if (commands.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setCommandIndex((current) => (current + (e.key === 'ArrowDown' ? 1 : commands.length - 1)) % commands.length); return } if (commands.length && e.key === 'Tab') { e.preventDefault(); const command = commands[commandIndex]; setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : '')); return } if (e.key === 'Escape') { setInput(input.startsWith('/') ? '' : input); return } if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (commands.length && !commands.some((command) => command.name === input.trim())) { const command = commands[commandIndex]; setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : '')); return } e.currentTarget.form?.requestSubmit() } }} placeholder="提问，输入 @ 限定文件夹，或输入 / 查看命令…" /><div className="composer-toolbar"><div className="model-controls"><select ref={modelSelect} aria-label="对话模型" value={profileId} onChange={(e) => { setProfileId(e.target.value); void patchConversation({ chat_profile_id: e.target.value }) }}>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {profile.model}</option>)}</select><span className={`thinking-select ${thinking ? 'active' : ''}`}><Brain size={13} /><select aria-label="Thinking 强度" value={thinking ? effort : 'off'} onChange={(e) => { const value = e.target.value as 'off' | 'low' | 'medium' | 'high' | 'xhigh'; const enabled = value !== 'off'; setThinking(enabled); if (enabled) setEffort(value); void patchConversation({ thinking_enabled: enabled, ...(enabled ? { thinking_effort: value } : {}) }) }}><option value="off">Thinking 关</option><option value="low">Thinking 低</option><option value="medium">Thinking 中</option><option value="high">Thinking 高</option><option value="xhigh">Thinking 极高</option></select></span><span><Database size={13} />动态证据预算</span></div><button className="send-button" disabled={sending || !input.trim() || messages.some((message) => message.role === 'assistant' && ['queued', 'running'].includes(message.status || ''))}><Send size={17} /></button></div></form>
       </section>
       <aside className="evidence-panel">
         <div className="evidence-heading"><div><span className="eyebrow">EVIDENCE</span><h3>证据与检索</h3></div><div className="evidence-actions">{trace && <span>{trace.elapsed_ms} ms</span>}<button onClick={() => void clearConversation()}>清空</button></div></div>
@@ -813,13 +985,13 @@ function SettingsPage() {
         <aside className="settings-form">
           <h3>{editingId ? '编辑模型配置' : '添加供应商 / 模型'}</h3>
           <form className="form-stack" onSubmit={save}>
-            <label>供应商<select value={form.provider} onChange={(e) => { const provider = e.target.value; setForm({ ...form, provider, base_url: providerUrls[provider], model: provider === 'opencode_go' ? 'deepseek-v4-flash' : form.model }) }}><option value="ollama">Ollama（本地）</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="siliconflow">SiliconFlow</option><option value="opencode_go">OpenCode Go</option><option value="openai_compatible">其他 OpenAI 兼容服务</option></select></label>
+            <label>供应商<select value={form.provider} onChange={(e) => { const provider = e.target.value; setForm({ ...form, provider, base_url: providerUrls[provider], model: provider === 'opencode_go' ? 'deepseek-v4-flash' : form.model, context_window: provider === 'ollama' ? '12000' : '200000' }) }}><option value="ollama">Ollama（本地）</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="siliconflow">SiliconFlow</option><option value="opencode_go">OpenCode Go</option><option value="openai_compatible">其他 OpenAI 兼容服务</option></select></label>
             <label>显示名称<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
             <label>用途<select disabled={!!editingId} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}><option value="chat">对话生成</option><option value="embedding">Embedding</option></select></label>
             <label>Base URL<input value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} disabled={lockedBaseUrl} required /></label>
             <label>模型名称<input list={modelList} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder={form.provider === 'opencode_go' || form.provider === 'deepseek' ? 'deepseek-v4-flash' : 'qwen3.5:4b-rag'} required /><datalist id="local-models">{localModels.map((model) => <option value={model} key={model} />)}</datalist><datalist id="opencode-go-models">{openCodeGoModels.map((model) => <option value={model} key={model} />)}</datalist></label>
             {form.kind === 'embedding' && <label>向量维度<input type="number" value={form.dimensions} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} required /></label>}
-            {form.kind === 'chat' && <label>上下文窗口<input type="number" min="4096" max="2000000" value={form.context_window} onChange={(e) => setForm({ ...form, context_window: e.target.value })} required /><small>远程 API 建议按实际能力填写；本地兜底保持 12000。</small></label>}
+            {form.kind === 'chat' && <label>上下文窗口<input type="number" min="4096" max="2000000" value={form.context_window} onChange={(e) => setForm({ ...form, context_window: e.target.value })} required /><small>Ollama 默认 12000；DeepSeek、OpenCode 与远程 API 默认 200000，可按模型实际能力修改。</small></label>}
             <label>API Key<div className="secret-input"><input type={showApiKey ? 'text' : 'password'} value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} placeholder={form.provider === 'ollama' ? '本地 Ollama 可留空' : '输入供应商 API Key'} /><button type="button" aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'} onClick={() => setShowApiKey((value) => !value)}>{showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
             <div className="button-row">{editingId && <button type="button" onClick={cancelEdit}>取消</button>}<button className="primary wide">{editingId ? '保存修改' : '保存配置'}</button></div>
           </form>

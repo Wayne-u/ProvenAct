@@ -18,6 +18,38 @@ from .config import get_settings
 TEXT_EXTENSIONS = {".txt", ".csv"}
 MARKUP_EXTENSIONS = {".md", ".markdown"}
 HTML_EXTENSIONS = {".html", ".htm"}
+
+# DocumentConverter / Docling 支持的常见 Office 与图片格式
+OFFICE_EXTENSIONS = {
+    ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt",
+    ".odt", ".ods", ".odp", ".rtf", ".epub",
+}
+IMAGE_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff", ".tif", ".webp",
+}
+
+SUPPORTED_EXTENSIONS = (
+    CODE_EXTENSIONS
+    | TEXT_EXTENSIONS
+    | MARKUP_EXTENSIONS
+    | HTML_EXTENSIONS
+    | OFFICE_EXTENSIONS
+    | IMAGE_EXTENSIONS
+    | {".pdf"}
+)
+
+
+def is_supported_document(path: Path) -> bool:
+    """判断文件是否属于可解析的资料格式。"""
+    suffix = path.suffix.lower()
+    if not suffix:
+        return False
+    # Dockerfile / Makefile 等无点后缀但常以特定文件名出现
+    if path.name.lower() in {"dockerfile", "makefile", "gnumakefile"}:
+        return True
+    return suffix in SUPPORTED_EXTENSIONS
+
+
 settings = get_settings()
 
 
@@ -328,7 +360,8 @@ def _docling_blocks(path: Path, artifact_path: Path) -> list[ParsedBlock]:
         temporary.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, temporary)
         input_path = temporary
-    converter = _document_converter(_needs_ocr(input_path))
+    needs_ocr = input_path.suffix.lower() == ".pdf" and _needs_ocr(input_path)
+    converter = _document_converter(needs_ocr)
     result = converter.convert(input_path)
     document = result.document
     artifact_path.parent.mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from ...chunking import token_count, truncate_tokens
 from ...config import get_settings
 from ...database import SessionLocal
+from ...model_budget import agent_decision_budget, agent_final_budget
 from ...model_client import ModelClient
 from ...models import ModelProfile, utcnow
 from .models import AgentEvent, AgentTask, AgentToolExecution
@@ -82,7 +83,7 @@ def _elapsed_minutes(task: AgentTask) -> float:
     return (utcnow() - started).total_seconds() / 60
 
 
-def _record_usage(task: AgentTask, usage: dict[str, int]) -> None:
+def _record_usage(task: AgentTask, usage: dict) -> None:
     task.input_tokens += usage.get("input_tokens", 0)
     task.output_tokens += usage.get("output_tokens", 0)
 
@@ -92,31 +93,55 @@ def _compact_agent_messages(
     task: AgentTask,
     profile: ModelProfile,
 ) -> list[dict]:
-    budget = 7000 if (profile.context_window or 12000) <= 16000 else 16000
+    budget = agent_decision_budget(profile.context_window)
     fixed = messages[:2]
     fixed_tokens = sum(token_count(json.dumps(item, ensure_ascii=False)) for item in fixed)
-    remaining = max(1000, budget - fixed_tokens - 1200)
-    recent: list[dict] = []
-    for item in reversed(messages[2:]):
-        size = token_count(json.dumps(item, ensure_ascii=False))
-        if size > remaining:
-            break
-        recent.append(item)
-        remaining -= size
-    recent.reverse()
-    while recent and recent[0].get("role") != "user":
-        recent.pop(0)
     evidence = json.loads(task.evidence_json or "[]")
-    ledger = "\n".join(
-        f"- {item.get('document_name')} | page={item.get('page')} | "
-        f"section={item.get('section')} | {item.get('excerpt', '')}"
-        for item in evidence[-20:]
+    coverage: dict[str, list[str]] = {}
+    for item in evidence:
+        location = str(item.get("page") or item.get("section") or "未标注位置")
+        coverage.setdefault(item.get("document_name") or "未知文档", []).append(location)
+    coverage_table = "\n".join(
+        f"- {name}: {len(locations)} 条证据；位置 {', '.join(dict.fromkeys(locations))}"
+        for name, locations in coverage.items()
     )
+    relevant = "\n".join(
+        f"- {item.get('document_name')} | {item.get('page') or item.get('section')} | "
+        f"{item.get('excerpt', '')}"
+        for item in evidence[-12:]
+    )
+    input_limit = budget.evidence_tokens + budget.history_tokens
+    summary_limit = max(0, min(budget.evidence_tokens, input_limit - fixed_tokens - 1_000))
     summary = {
         "role": "user",
-        "content": "当前证据账本（已去重）：\n" + truncate_tokens(ledger, 1000),
+        "content": truncate_tokens(
+            "研究覆盖表：\n" + coverage_table + "\n\n当前相关证据：\n" + relevant,
+            summary_limit,
+        ),
     }
-    return fixed + ([summary] if ledger else []) + recent
+    tail = [
+        item
+        for item in messages[2:]
+        if not str(item.get("content", "")).startswith("研究覆盖表：")
+    ]
+    user_starts = [index for index, item in enumerate(tail) if item.get("role") == "user"]
+    segments = [
+        tail[start : user_starts[index + 1] if index + 1 < len(user_starts) else len(tail)]
+        for index, start in enumerate(user_starts)
+    ][-3:]
+    remaining = max(
+        0,
+        input_limit - fixed_tokens - token_count(summary["content"]),
+    )
+    recent_segments: list[list[dict]] = []
+    for segment in reversed(segments):
+        size = token_count(json.dumps(segment, ensure_ascii=False))
+        if size > remaining:
+            break
+        recent_segments.append(segment)
+        remaining -= size
+    recent = [item for segment in reversed(recent_segments) for item in segment]
+    return fixed + ([summary] if summary["content"] else []) + recent
 
 
 async def _force_report(
@@ -130,30 +155,46 @@ async def _force_report(
         if key not in seen:
             seen.add(key)
             evidence.append(item)
-        if len(evidence) >= 40:
-            break
     evidence_text = "\n\n".join(
         f"[{index}] {item.get('document_name')} | page={item.get('page')} | "
         f"section={item.get('section')}\n{item.get('excerpt', '')}"
         for index, item in enumerate(evidence, start=1)
     )
-    local = (profile.context_window or 12000) <= 16000
-    evidence_text = truncate_tokens(evidence_text, 5500 if local else 64000)
+    budget = agent_final_budget(profile.context_window)
+    evidence_text = truncate_tokens(evidence_text, budget.evidence_tokens)
+    plan = json.loads(task.plan_json or "[]")
+    recent_tool_results = [
+        item.get("content", "")
+        for item in json.loads(task.messages_json or "[]")
+        if item.get("role") == "tool"
+    ][-3:]
+    research_context = truncate_tokens(
+        "计划：\n"
+        + "\n".join(f"{index}. {step}" for index, step in enumerate(plan, 1))
+        + "\n\n最近工具结果：\n"
+        + "\n\n".join(recent_tool_results),
+        budget.history_tokens,
+    )
     prompt = (
         f"研究目标：{task.objective}\n\n"
         "根据以下已验证证据生成一份严格回答上述研究目标、有实质研究内容的最终 Markdown 报告。"
         "不得把目标替换成通用综述，不得添加证据之外的事实。"
         "结构包含综合结论、主题发现、比较、争议、研究空白、引用清单、未解决问题。"
         "先综合归纳再引用，不得只输出文献或引用清单；正文不少于 600 个中文字符。"
-        "每个关键事实后必须使用与证据编号一致的 [1] 格式引用。\n\n" + evidence_text
+        "每个关键事实后必须使用与证据编号一致的 [1] 格式引用。\n\n"
+        + research_context
+        + "\n\n证据：\n"
+        + evidence_text
     )
     report, usage = await ModelClient(profile).complete_with_usage(
         [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
-        max_tokens=2000 if local else 8000,
+        max_tokens=budget.output_tokens,
         thinking_enabled=False,
         thinking_effort="off",
     )
     _record_usage(task, usage)
+    if usage.get("finish_reason") == "length":
+        raise RuntimeError("模型输出达到 Agent 最终综合预算上限，报告未完整生成")
     if len(report.strip()) < 300:
         raise RuntimeError("模型未生成有效研究报告正文")
     citations = [
@@ -167,6 +208,10 @@ async def _force_report(
             for index, item in enumerate(citations, start=1)
         )
         report = without_reference_section(report) + "\n\n## 引用清单\n\n" + references
+    usage["budget_type"] = budget.budget_type
+    usage["evidence_limit"] = budget.evidence_tokens
+    usage["history_limit"] = budget.history_tokens
+    usage["output_limit"] = budget.output_tokens
     return report.strip(), citations, usage
 
 
@@ -233,7 +278,12 @@ async def process_agent_step(task_id: str) -> None:
                     task.id,
                     "plan",
                     "研究计划已生成",
-                    {"plan": plan, "usage": usage},
+                    {
+                        "plan": plan,
+                        "usage": usage,
+                        "budget_type": "agent_plan",
+                        "output_limit": 800,
+                    },
                 )
                 messages = [
                     {"role": "system", "content": SYSTEM_PROMPT},
@@ -248,6 +298,7 @@ async def process_agent_step(task_id: str) -> None:
             session.commit()
             messages = _compact_agent_messages(messages, task, profile)
             task.messages_json = json.dumps(messages, ensure_ascii=False)
+            decision_budget = agent_decision_budget(profile.context_window)
             decision, usage = await ModelClient(profile).tool_decision_with_usage(
                 messages,
                 tool_definitions(),
@@ -255,6 +306,7 @@ async def process_agent_step(task_id: str) -> None:
                 tool_choice="required",
             )
             _record_usage(task, usage)
+            session.commit()
             session.refresh(task)
             if task.status == "canceling":
                 task.status = "canceled"
@@ -265,6 +317,8 @@ async def process_agent_step(task_id: str) -> None:
             if task.status == "paused":
                 session.commit()
                 return
+            if usage.get("finish_reason") == "length":
+                raise RuntimeError("Agent 决策输出达到预算上限，工具调用未完整生成")
 
             tool_calls = decision.get("tool_calls") or []
             content = (decision.get("content") or "").strip()
@@ -304,7 +358,15 @@ async def process_agent_step(task_id: str) -> None:
                 task.id,
                 "tool_call",
                 f"调用 {name}",
-                {"arguments": arguments, "usage": usage},
+                {
+                    "arguments": arguments,
+                    "usage": usage,
+                    "budget_type": decision_budget.budget_type,
+                    "input_limit": (
+                        decision_budget.evidence_tokens + decision_budget.history_tokens
+                    ),
+                    "output_limit": decision_budget.output_tokens,
+                },
             )
             session.commit()
             started = time.perf_counter()

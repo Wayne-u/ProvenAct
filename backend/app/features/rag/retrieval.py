@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from ...chunking import token_count, truncate_tokens
 from ...config import get_settings
+from ...model_budget import chat_budget
 from ...model_client import ModelClient
 from ...models import KnowledgeBase, ModelProfile
 from ...schemas import RetrievalHit, RetrievalTrace, SelectedEvidence
@@ -128,7 +129,7 @@ async def _plan_query(
     selected_profile: ModelProfile | None,
     planner_profile_id: str | None = None,
     force: bool = False,
-) -> dict:
+) -> tuple[dict, list[dict]]:
     standalone = _standalone(query, history)
     if not force and not _needs_plan(query, history):
         return {
@@ -137,7 +138,7 @@ async def _plan_query(
             "standalone_question": standalone,
             "queries": [standalone],
             "required_source_count": 1,
-        }
+        }, []
     profile = (
         session.get(ModelProfile, planner_profile_id or kb.planner_profile_id)
         if planner_profile_id or kb.planner_profile_id
@@ -154,7 +155,7 @@ async def _plan_query(
         f"历史：{json.dumps(history or [], ensure_ascii=False)}\n问题：{query}"
     )
     client = ModelClient(profile)
-    raw = await client.complete(
+    raw, usage = await client.complete_with_usage(
         [
             {"role": "system", "content": "你是检索查询规划器。"},
             {"role": "user", "content": prompt},
@@ -164,10 +165,18 @@ async def _plan_query(
         thinking_enabled=False,
         response_format={"type": "json_object"},
     )
+    model_calls = [
+        {
+            "budget_type": "retrieval_plan",
+            "output_limit": 600,
+            "model": profile.model,
+            **usage,
+        }
+    ]
     try:
-        return _validate_plan(raw, standalone)
+        return _validate_plan(raw, standalone), model_calls
     except (ValueError, json.JSONDecodeError):
-        repaired = await client.complete(
+        repaired, repair_usage = await client.complete_with_usage(
             [
                 {"role": "system", "content": "修正为严格合法JSON，不要解释。"},
                 {"role": "user", "content": raw},
@@ -177,7 +186,15 @@ async def _plan_query(
             thinking_enabled=False,
             response_format={"type": "json_object"},
         )
-        return _validate_plan(repaired, standalone)
+        model_calls.append(
+            {
+                "budget_type": "retrieval_plan_repair",
+                "output_limit": 600,
+                "model": profile.model,
+                **repair_usage,
+            }
+        )
+        return _validate_plan(repaired, standalone), model_calls
 
 
 def fuse_results(result_sets: list[tuple[list[dict], list[dict]]], k: int = 60) -> list[dict]:
@@ -214,17 +231,9 @@ def _evidence_budget(
     intent: str,
     policy: str = "adaptive",
 ) -> int:
-    context = profile.context_window if profile and profile.context_window else 12000
-    if context <= 16000 or policy == "local_12k":
-        return 5500
-    budget = {
-        "fact": 8000,
-        "summary": 16000,
-        "procedural": 16000,
-        "code": 16000,
-        "comparison": 32000,
-        "exploratory": 32000,
-    }.get(intent, 16000)
+    budget = chat_budget(profile.context_window if profile else None, intent).evidence_tokens
+    if policy == "local_12k":
+        return min(5_500, budget)
     return max(4000, budget // 2) if policy == "economy" else budget
 
 
@@ -325,7 +334,7 @@ async def retrieve(
         session.get(ModelProfile, chat_profile_id) if chat_profile_id else _default_chat(session)
     )
     mark = time.perf_counter()
-    plan = await _plan_query(
+    plan, model_calls = await _plan_query(
         session,
         kb,
         query,
@@ -386,7 +395,7 @@ async def retrieve(
     )
     if weak_single:
         mark = time.perf_counter()
-        retry_plan = await _plan_query(
+        retry_plan, retry_calls = await _plan_query(
             session,
             kb,
             query,
@@ -395,6 +404,7 @@ async def retrieve(
             planner_profile_id,
             force=True,
         )
+        model_calls.extend(retry_calls)
         timings["planner_ms"] += int((time.perf_counter() - mark) * 1000)
         if retry_plan["queries"] != plan["queries"]:
             plan = retry_plan
@@ -419,6 +429,7 @@ async def retrieve(
         subqueries=plan["queries"],
         candidates=[_hit(item) for item in rerank_items],
         selected_evidence=selected,
+        model_calls=model_calls,
         timings=timings,
         elapsed_ms=int((time.perf_counter() - started) * 1000),
     )

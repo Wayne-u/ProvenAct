@@ -8,7 +8,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const csrf = document.cookie.split('; ').find((item) => item.startsWith('rag_csrf='))?.split('=')[1]
     if (csrf) headers.set('X-CSRF-Token', decodeURIComponent(csrf))
   }
-  const response = await fetch(`/api${path}`, { ...init, headers, credentials: 'same-origin' })
+  const response = await fetch(`/api${path}`, { ...init, headers, credentials: 'same-origin', signal: init?.signal })
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: response.statusText }))
     throw new Error(body.detail || '请求失败')

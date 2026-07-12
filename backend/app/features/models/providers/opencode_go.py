@@ -1,8 +1,30 @@
 from __future__ import annotations
 
+from typing import Any
+
 from .base import ProviderAdapter
 
 
 class OpenCodeGoAdapter(ProviderAdapter):
+    supports_tool_choice = False
+
     def normalize_base_url(self, _base_url: str) -> str:
         return "https://opencode.ai/zen/go/v1"
+
+    def thinking_options(self, enabled: bool, effort: str) -> dict[str, Any]:
+        return {}
+
+    def thinking_options_for_model(
+        self,
+        model: str,
+        enabled: bool,
+        effort: str,
+    ) -> dict[str, Any]:
+        if not model.startswith("deepseek-v4"):
+            return {}
+        options: dict[str, Any] = {
+            "extra_body": {"thinking": {"type": "enabled" if enabled else "disabled"}}
+        }
+        if enabled:
+            options["reasoning_effort"] = "max" if effort == "xhigh" else "high"
+        return options

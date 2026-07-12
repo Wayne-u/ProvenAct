@@ -136,6 +136,7 @@ export interface RetrievalTrace {
   subqueries: string[]
   candidates: RetrievalHit[]
   selected_evidence: SelectedEvidence[]
+  model_calls: Array<Record<string, unknown>>
   timings: Record<string, number>
   elapsed_ms: number
 }

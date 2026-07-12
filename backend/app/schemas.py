@@ -154,6 +154,15 @@ class FolderMembershipBulk(BaseModel):
     remove_folder_ids: list[str] = Field(default_factory=list)
 
 
+class FolderDeleteImpactRead(BaseModel):
+    folder_ids: list[str]
+    document_ids: list[str]
+    exclusive_document_ids: list[str]
+    shared_document_ids: list[str]
+    total_documents: int
+    shared_count: int
+
+
 class WebSourceCreate(BaseModel):
     url: str
     folder_id: str | None = None
@@ -282,6 +291,7 @@ class RetrievalTrace(BaseModel):
     subqueries: list[str]
     candidates: list[RetrievalHit]
     selected_evidence: list[SelectedEvidence]
+    model_calls: list[dict[str, Any]] = Field(default_factory=list)
     timings: dict[str, int] = Field(default_factory=dict)
     elapsed_ms: int
 

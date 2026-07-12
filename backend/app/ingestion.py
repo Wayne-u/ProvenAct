@@ -25,6 +25,20 @@ def _update(session: Session, job: IngestionJob, progress: int, status: str | No
     session.commit()
 
 
+def _check_canceled(session: Session, job: IngestionJob, document: Document) -> bool:
+    """检查任务是否被用户取消；若取消则提交状态并返回 True。"""
+    session.refresh(job)
+    if job.status == "canceling":
+        document.status = "canceled"
+        document.error = "用户取消"
+        job.status = "canceled"
+        job.error = "用户取消"
+        job.finished_at = utcnow()
+        session.commit()
+        return True
+    return False
+
+
 async def process_ingestion_job(
     job_id: str, refresh_fts: bool = True, unload_model: bool = True
 ) -> None:
@@ -42,17 +56,24 @@ async def process_ingestion_job(
         job.started_at = utcnow()
         document.status = "running"
         _update(session, job, 5, "running")
+        client: ModelClient | None = None
         try:
+            if _check_canceled(session, job, document):
+                return
             artifact_path = settings.artifact_dir / kb.id / f"{document.id}.json"
             blocks = await asyncio.to_thread(
                 parse_document_isolated, Path(document.stored_path), artifact_path
             )
             document.parsed_path = str(artifact_path) if artifact_path.exists() else None
             _update(session, job, 30)
+            if _check_canceled(session, job, document):
+                return
             tree = build_chunk_tree(document.id, document.name, blocks)
             if not tree.children:
                 raise ValueError("文档没有可索引内容")
             _update(session, job, 45)
+            if _check_canceled(session, job, document):
+                return
             client = ModelClient(profile)
             vectors: list[list[float]] = []
             for start in range(0, len(tree.children), 32):
@@ -62,6 +83,8 @@ async def process_ingestion_job(
                     40 * min(start + len(batch), len(tree.children)) / len(tree.children)
                 )
                 session.commit()
+                if _check_canceled(session, job, document):
+                    return
             if unload_model:
                 await client.unload()
             store = VectorStore(settings.lance_dir)
@@ -78,6 +101,9 @@ async def process_ingestion_job(
                 revision,
                 refresh_fts,
             )
+            # 写入向量库后、标记成功前再检查一次，避免取消窗口期被漏掉
+            if _check_canceled(session, job, document):
+                return
             document.chunk_count = len(tree.children)
             document.index_revision = revision
             document.status = "succeeded"
@@ -87,6 +113,9 @@ async def process_ingestion_job(
             job.finished_at = utcnow()
             session.commit()
         except Exception as exc:
+            # 取消状态由 _check_canceled 自己处理，这里不再覆盖
+            if job.status == "canceled":
+                return
             document.status = "failed"
             document.error = str(exc)
             job.status = "failed"
@@ -94,3 +123,9 @@ async def process_ingestion_job(
             job.finished_at = utcnow()
             session.commit()
             raise
+        finally:
+            if client and unload_model:
+                try:
+                    await client.unload()
+                except Exception:
+                    pass
