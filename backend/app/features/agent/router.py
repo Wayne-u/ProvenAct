@@ -11,6 +11,7 @@ from ...database import get_session
 from ...models import Conversation, KnowledgeBase, ModelProfile, User, utcnow
 from .models import AgentEvent, AgentTask, AgentToolExecution
 from .runner import add_event
+from ..rag.folders import descendant_folder_ids
 from .schemas import AgentEventRead, AgentTaskCreate, AgentTaskRead
 
 
@@ -37,6 +38,8 @@ def _reset_research(session: Session, task: AgentTask, summary: str) -> None:
     task.status = "queued"
     task.tool_calls_used = 0
     task.step_count = 0
+    task.input_tokens = 0
+    task.output_tokens = 0
     task.no_new_evidence_count = 0
     task.plan_json = "[]"
     task.messages_json = "[]"
@@ -65,11 +68,17 @@ def _read(task: AgentTask) -> AgentTaskRead:
         max_minutes=task.max_minutes,
         tool_calls_used=task.tool_calls_used,
         step_count=task.step_count,
+        input_tokens=task.input_tokens,
+        output_tokens=task.output_tokens,
         current_step=task.current_step,
         plan=json.loads(task.plan_json),
         report_markdown=task.report_markdown,
         citations=json.loads(task.citations_json),
         error=task.error,
+        retrieval_folder_ids=json.loads(task.retrieval_folder_ids_json or "[]"),
+        model_chain=json.loads(task.model_chain_json or "[]"),
+        locally_retryable=task.locally_retryable,
+        failure_stage=task.failure_stage,
         created_at=task.created_at,
         updated_at=task.updated_at,
     )
@@ -99,6 +108,10 @@ def create_task(
     )
     if not profile or profile.kind != "chat":
         raise HTTPException(422, "Agent 对话模型无效")
+    try:
+        descendant_folder_ids(session, body.knowledge_base_id, body.retrieval_folder_ids)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     task = AgentTask(
         user_id=user.id,
         knowledge_base_id=body.knowledge_base_id,
@@ -110,6 +123,8 @@ def create_task(
         max_tool_calls=body.max_tool_calls,
         max_steps=body.max_steps,
         max_minutes=body.max_minutes,
+        retrieval_folder_ids_json=json.dumps(body.retrieval_folder_ids),
+        model_chain_json=json.dumps([profile.id]),
     )
     session.add(task)
     session.flush()
@@ -203,6 +218,35 @@ def regenerate_report(task_id: str, request: Request, session: Session = Depends
     if task.status != "succeeded" or not json.loads(task.evidence_json):
         raise HTTPException(409, "当前任务没有可用于重新生成报告的证据")
     _reset_research(session, task, "已清空旧计划与执行记录，开始重新研究并生成报告")
+    session.commit()
+    return _read(task)
+
+
+@router.post("/tasks/{task_id}/retry-local", response_model=AgentTaskRead)
+def retry_task_locally(
+    task_id: str,
+    request: Request,
+    session: Session = Depends(get_session),
+):
+    task = _task(session, task_id, _user(request).id)
+    if task.status != "failed" or not task.locally_retryable:
+        raise HTTPException(409, "该 Agent 任务不能使用本地模型继续")
+    kb = session.get(KnowledgeBase, task.knowledge_base_id)
+    profile = session.get(ModelProfile, kb.local_fallback_profile_id) if kb else None
+    if not profile or profile.kind != "chat" or (profile.context_window or 0) > 16000:
+        raise HTTPException(409, "知识库尚未配置 12K 本地兜底模型")
+    chain = json.loads(task.model_chain_json or "[]")
+    if not chain or chain[-1] != profile.id:
+        chain.append(profile.id)
+    task.model_chain_json = json.dumps(chain)
+    task.model_profile_id = profile.id
+    task.status = "queued"
+    task.error = None
+    task.locally_retryable = False
+    task.failure_stage = None
+    task.finished_at = None
+    task.current_step = "已切换本地模型，等待继续"
+    add_event(session, task.id, "status", f"已切换本地模型：{profile.name} · {profile.model}")
     session.commit()
     return _read(task)
 

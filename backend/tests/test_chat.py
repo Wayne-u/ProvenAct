@@ -22,8 +22,12 @@ async def test_chat_job_finishes_without_stream_client(monkeypatch):
     async def no_hits(*_args, **_kwargs):
         return RetrievalTrace(
             original_query="后台问题",
-            rewritten_query="后台问题",
-            hits=[],
+            standalone_question="后台问题",
+            route="single",
+            intent="fact",
+            subqueries=["后台问题"],
+            candidates=[],
+            selected_evidence=[],
             elapsed_ms=5,
         )
 

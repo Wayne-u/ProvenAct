@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  Folder,
   LoaderCircle,
   Pause,
   Play,
@@ -20,9 +21,22 @@ import { MarkdownContent } from "../../shared/MarkdownContent";
 import type {
   AgentEvent,
   AgentTask,
+  DocumentFolder,
   KnowledgeBase,
   ModelProfile,
 } from "../../shared/types";
+
+function agentFolderPath(folder: DocumentFolder, folders: DocumentFolder[]): string {
+  const parts = [folder.name];
+  let parent = folder.parent_id;
+  while (parent) {
+    const item = folders.find((value) => value.id === parent);
+    if (!item) break;
+    parts.unshift(item.name);
+    parent = item.parent_id;
+  }
+  return parts.join("/");
+}
 
 const statusNames: Record<string, string> = {
   queued: "等待",
@@ -77,12 +91,14 @@ export function AgentPage({
   const [task, setTask] = useState<AgentTask | null>(null);
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [profiles, setProfiles] = useState<ModelProfile[]>([]);
+  const [folders, setFolders] = useState<DocumentFolder[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({
     knowledge_base_id: "",
     objective: "",
     model_profile_id: "",
     thinking_effort: "medium",
+    retrieval_folder_ids: [] as string[],
   });
   const [error, setError] = useState("");
   const [deleteTask, setDeleteTask] = useState<AgentTask | null>(null);
@@ -129,6 +145,10 @@ export function AgentPage({
     if (window.location.search.includes("create=1")) setShowCreate(true);
   }, [knowledgeBases]);
   useEffect(() => {
+    if (!form.knowledge_base_id) return;
+    void api<DocumentFolder[]>(`/knowledge-bases/${form.knowledge_base_id}/folders`).then(setFolders);
+  }, [form.knowledge_base_id]);
+  useEffect(() => {
     if (!taskId) {
       setEvents([]);
       return;
@@ -161,7 +181,7 @@ export function AgentPage({
         body: JSON.stringify(form),
       });
       setShowCreate(false);
-      setForm({ ...form, objective: "" });
+      setForm({ ...form, objective: "", retrieval_folder_ids: [] });
       navigate(`/agents/${created.id}`);
     } catch (value) {
       setError((value as Error).message);
@@ -187,6 +207,14 @@ export function AgentPage({
     setTask(await api(`/agent/tasks/${task.id}/regenerate-report`, { method: "POST" }));
     setEvents([]);
   };
+  const retryLocal = async () => {
+    if (!task) return;
+    setTask(await api(`/agent/tasks/${task.id}/retry-local`, { method: "POST" }));
+  };
+  const mention = form.objective.match(/@([^@]*)$/);
+  const folderSuggestions = mention
+    ? folders.filter((folder) => agentFolderPath(folder, folders).toLowerCase().includes(mention[1].trim().toLowerCase())).slice(0, 8)
+    : [];
   const citations = task?.citations.filter((citation, index, items) =>
     items.findIndex((item) => item.document_id === citation.document_id && item.page === citation.page && item.section === citation.section) === index,
   ) || [];
@@ -260,12 +288,14 @@ export function AgentPage({
               </label>
               <label>
                 研究目标
+                {folderSuggestions.length > 0 && <div className="mention-menu agent-mentions">{folderSuggestions.map((folder) => <button type="button" key={folder.id} onClick={() => setForm({ ...form, objective: form.objective.replace(/@([^@]*)$/, `@${agentFolderPath(folder, folders)} `), retrieval_folder_ids: form.retrieval_folder_ids.includes(folder.id) ? form.retrieval_folder_ids : [...form.retrieval_folder_ids, folder.id] })}><Folder size={13} />@{agentFolderPath(folder, folders)}</button>)}</div>}
                 <textarea
                   autoFocus
                   value={form.objective}
-                  onChange={(e) =>
-                    setForm({ ...form, objective: e.target.value })
-                  }
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setForm({ ...form, objective: value, retrieval_folder_ids: form.retrieval_folder_ids.filter((id) => { const folder = folders.find((item) => item.id === id); return folder ? value.includes(`@${agentFolderPath(folder, folders)}`) : false; }) });
+                  }}
                   minLength={8}
                   required
                 />
@@ -374,6 +404,12 @@ export function AgentPage({
                   <button onClick={() => void retry()}>
                     <RefreshCw size={14} />
                     重试任务
+                  </button>
+                )}
+                {task.status === "failed" && task.locally_retryable && (
+                  <button onClick={() => void retryLocal()}>
+                    <RefreshCw size={14} />
+                    使用本地模型继续
                   </button>
                 )}
               </div>

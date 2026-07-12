@@ -15,13 +15,13 @@ class Settings(BaseSettings):
     data_dir: Path = PROJECT_ROOT / "data"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     chat_model: str = "qwen3.5:4b-rag"
-    embedding_model: str = "qwen3-embedding:0.6b"
+    embedding_model: str = "qwen3-embedding:0.6b-rag"
     embedding_dimensions: int = 1024
     reranker_model: str = "Qwen/Qwen3-Reranker-0.6B"
-    reranker_device: str = "cpu"
+    reranker_device: str = "cuda"
     reranker_batch_size: int = 2
     docling_device: str = "cpu"
-    docling_num_threads: int = 12
+    docling_num_threads: int = 2
     docling_layout_batch_size: int = 2
     docling_ocr_batch_size: int = 1
     docling_table_batch_size: int = 1

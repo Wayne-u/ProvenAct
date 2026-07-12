@@ -11,7 +11,7 @@ from ...models import KnowledgeBase, ModelProfile
 from ...schemas import Citation, RetrievalTrace
 
 
-def citations_from_trace(trace: RetrievalTrace, limit: int = 8) -> list[Citation]:
+def citations_from_trace(trace: RetrievalTrace) -> list[Citation]:
     return [
         Citation(
             index=index,
@@ -21,10 +21,12 @@ def citations_from_trace(trace: RetrievalTrace, limit: int = 8) -> list[Citation
             section=hit.section,
             page=hit.page,
             locator=hit.locator,
-            excerpt=hit.text[:500],
+            excerpt=hit.text,
             score=hit.rerank_score or 0,
+            parent_id=hit.parent_id,
+            support_text=hit.support_text,
         )
-        for index, hit in enumerate(trace.hits[:limit], start=1)
+        for index, hit in enumerate(trace.selected_evidence, start=1)
     ]
 
 
@@ -36,9 +38,13 @@ def validate_citation_markers(text: str, citation_count: int) -> str:
     return re.sub(r"\[(\d+)\]", replace, text)
 
 
-def build_grounded_messages(question: str, citations: list[Citation]) -> list[dict[str, str]]:
+def build_grounded_messages(
+    question: str,
+    citations: list[Citation],
+    history: list[dict[str, str]] | None = None,
+) -> list[dict[str, str]]:
     evidence = "\n\n".join(
-        f"[{item.index}] {item.document_name} | {item.locator or item.section or '未标注位置'}\n{item.excerpt}"
+        f"[{item.index}] {item.document_name} | {item.locator or item.section or '未标注位置'}\n{item.support_text or item.excerpt}"
         for item in citations
     )
     return [
@@ -51,26 +57,46 @@ def build_grounded_messages(question: str, citations: list[Citation]) -> list[di
                 "证据不足时明确说明无法从知识库确认。回答使用清晰、简洁的中文。"
             ),
         },
+        *(history or []),
         {"role": "user", "content": f"问题：{question}\n\n证据：\n{evidence}"},
     ]
 
 
 async def answer_from_trace(
-    session: Session, knowledge_base_id: str, question: str, trace: RetrievalTrace
-) -> tuple[str, list[Citation]]:
+    session: Session,
+    knowledge_base_id: str,
+    question: str,
+    trace: RetrievalTrace,
+    profile_id: str | None = None,
+) -> tuple[str, list[Citation], dict[str, int]]:
     kb = session.get(KnowledgeBase, knowledge_base_id)
     if not kb:
         raise ValueError("知识库不存在")
-    if not trace.hits or (trace.hits[0].rerank_score or 0) < kb.evidence_threshold:
-        return "知识库中没有找到足够可靠的依据，暂时无法回答这个问题。", []
+    if (
+        not trace.selected_evidence
+        or (trace.selected_evidence[0].rerank_score or 0) < kb.evidence_threshold
+    ):
+        return (
+            "知识库中没有找到足够可靠的依据，暂时无法回答这个问题。",
+            [],
+            {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+        )
     citations = citations_from_trace(trace)
-    profile = session.scalar(
-        select(ModelProfile).where(ModelProfile.kind == "chat", ModelProfile.is_default.is_(True))
+    profile = (
+        session.get(ModelProfile, profile_id)
+        if profile_id
+        else session.scalar(
+            select(ModelProfile).where(
+                ModelProfile.kind == "chat", ModelProfile.is_default.is_(True)
+            )
+        )
     )
     if not profile:
         raise ValueError("尚未配置默认对话模型")
-    answer = await ModelClient(profile).complete(build_grounded_messages(question, citations))
-    return validate_citation_markers(answer.strip(), len(citations)), citations
+    answer, usage = await ModelClient(profile).complete_with_usage(
+        build_grounded_messages(question, citations)
+    )
+    return validate_citation_markers(answer.strip(), len(citations)), citations, usage
 
 
 def citations_json(citations: list[Citation]) -> str:

@@ -5,7 +5,12 @@ if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
-$Required = @("qwen3.5:4b", "qwen3.5:4b-rag", "qwen3-embedding:0.6b")
+$Required = @(
+    "qwen3.5:4b",
+    "qwen3.5:4b-rag",
+    "qwen3-embedding:0.6b",
+    "qwen3-embedding:0.6b-rag"
+)
 $Installed = ollama list
 foreach ($Model in $Required) {
     if ($Installed -match [regex]::Escape($Model)) {

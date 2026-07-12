@@ -1,0 +1,203 @@
+import { expect, test } from '@playwright/test'
+
+const sessionToken = process.env.E2E_SESSION_TOKEN
+const csrfToken = process.env.E2E_CSRF_TOKEN
+const baseURL = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173'
+
+test.beforeEach(async ({ context }) => {
+  test.skip(!sessionToken || !csrfToken, 'Authenticated RAG v2 checks require test session tokens')
+  await context.addCookies([
+    { name: 'rag_session', value: sessionToken!, url: baseURL, httpOnly: true, sameSite: 'Strict' },
+    { name: 'rag_csrf', value: csrfToken!, url: baseURL, sameSite: 'Strict' },
+  ])
+})
+
+test('validates folders, chat scope controls and model routing', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '你的本地知识工作台' })).toBeVisible()
+
+  const response = await page.request.get('/api/knowledge-bases')
+  expect(response.ok()).toBeTruthy()
+  const [knowledgeBase] = await response.json()
+  expect(knowledgeBase).toBeTruthy()
+
+  const folderName = `RAG v2 验收 ${Date.now()}`
+  const created = await page.request.post(`/api/knowledge-bases/${knowledgeBase.id}/folders`, {
+    headers: { 'X-CSRF-Token': csrfToken! },
+    data: { name: folderName, parent_id: null },
+  })
+  expect(created.status()).toBe(201)
+  const folder = await created.json()
+
+  await page.goto(`/kb/${knowledgeBase.id}/documents`)
+  await expect(page.getByRole('heading', { name: '资料文件夹' })).toBeVisible()
+  await expect(page.getByText(folderName)).toBeVisible()
+  await page.getByText(folderName).click()
+  await expect(page.getByRole('button', { name: '重命名' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '移动' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '删除' }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: '选择并同步' })).toBeVisible()
+
+  await page.goto(`/kb/${knowledgeBase.id}/chat`)
+  await expect(page.getByText('范围：全部资料')).toBeVisible()
+  const composer = page.getByPlaceholder(/输入 @ 限定文件夹/)
+  await composer.fill('@')
+  await expect(page.locator('.mention-menu')).toBeVisible()
+  await expect(page.locator('.mention-menu button').first()).toBeVisible()
+
+  await page.goto('/settings')
+  await expect(page.getByRole('heading', { name: '知识库规划与兜底模型' })).toBeVisible()
+  await expect(page.getByText('查询规划模型').first()).toBeVisible()
+  await expect(page.getByText('12K 本地兜底').first()).toBeVisible()
+
+  const removed = await page.request.delete(`/api/folders/${folder.id}`, {
+    headers: { 'X-CSRF-Token': csrfToken! },
+  })
+  expect(removed.status()).toBe(204)
+})
+
+test('keeps primary v2 pages usable in a portrait viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const response = await page.request.get('/api/knowledge-bases')
+  const [knowledgeBase] = await response.json()
+  for (const path of [
+    `/kb/${knowledgeBase.id}/documents`,
+    `/kb/${knowledgeBase.id}/chat`,
+    '/agents',
+    '/evaluations',
+    '/settings',
+  ]) {
+    await page.goto(path)
+    await expect(page.locator('main.main-content')).toBeVisible()
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(overflow, `${path} has horizontal overflow`).toBeLessThanOrEqual(1)
+  }
+})
+
+test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
+  test.setTimeout(240_000)
+  const headers = { 'X-CSRF-Token': csrfToken! }
+  const kbName = `RAG v2 浏览器验收 ${Date.now()}`
+  const kbResponse = await page.request.post('/api/knowledge-bases', {
+    headers,
+    data: { name: kbName, description: '浏览器端到端临时数据' },
+  })
+  expect(kbResponse.status()).toBe(201)
+  const kb = await kbResponse.json()
+  try {
+    const folderResponse = await page.request.post(`/api/knowledge-bases/${kb.id}/folders`, {
+      headers,
+      data: { name: '验收资料', parent_id: null },
+    })
+    const folder = await folderResponse.json()
+    const fixtures = [
+      {
+        name: '启动手册.md',
+        path: '操作手册/启动手册.md',
+        mimeType: 'text/markdown',
+        body: '# 安全启动\n生产环境的安全启动命令是 `pwsh scripts/start.ps1`。\n\n## 校准表\n| 模式 | 误差 |\n|---|---|\n| TCXO | 0.5 ppm |',
+      },
+      {
+        name: '时钟模块.md',
+        path: '项目文档/时钟模块.md',
+        mimeType: 'text/markdown',
+        body: '# 时钟模块\n时钟模块先读取温度传感器，再应用二次多项式补偿。',
+      },
+      {
+        name: 'clock.py',
+        path: '代码库/clock.py',
+        mimeType: 'text/x-python',
+        body: 'class Clock:\n    def compensate(self, temperature):\n        return 0.02 * temperature ** 2\n',
+      },
+    ]
+    for (const fixture of fixtures) {
+      const upload = await page.request.post(`/api/knowledge-bases/${kb.id}/documents`, {
+        headers,
+        multipart: {
+          folder_id: folder.id,
+          relative_paths: fixture.path,
+          files: { name: fixture.name, mimeType: fixture.mimeType, buffer: Buffer.from(fixture.body) },
+        },
+      })
+      expect(upload.status()).toBe(202)
+    }
+    await expect.poll(async () => {
+      const response = await page.request.get(`/api/knowledge-bases/${kb.id}/documents`)
+      const documents = await response.json()
+      return documents.items.map((item: { status: string }) => item.status)
+    }, { timeout: 90_000 }).toEqual(['succeeded', 'succeeded', 'succeeded'])
+
+    await page.goto('/retrieval')
+    await page.locator('.search-console select').selectOption(kb.id)
+    await page.getByLabel('@验收资料', { exact: true }).check()
+    await page.getByPlaceholder('输入需要检索的问题或关键词').fill('安全启动命令是什么')
+    await page.getByRole('button', { name: '运行检索' }).click()
+    await expect(page.getByText(/实际入模证据 · [1-9]/)).toBeVisible({ timeout: 90_000 })
+    await expect(page.getByText('启动手册.md').first()).toBeVisible()
+
+    await page.goto(`/kb/${kb.id}/chat`)
+    const composer = page.getByPlaceholder(/输入 @ 限定文件夹/)
+    await composer.fill('@验收资料')
+    await page.getByRole('button', { name: '@验收资料 3', exact: true }).click()
+    await composer.pressSequentially('安全启动命令是什么？')
+    await page.locator('.send-button').click()
+    await expect(page.locator('.message.assistant .citation-chips a').first()).toBeVisible({ timeout: 120_000 })
+    await expect(page.locator('.message.assistant .message-model').last()).toContainText('deepseek-v4-flash')
+    await expect(page.getByText(/范围：@验收资料/)).toBeVisible({ timeout: 15_000 })
+    await page.getByRole('button', { name: '清除范围' }).click()
+    await expect(page.getByText('范围：全部资料')).toBeVisible()
+
+    const datasetResponse = await page.request.post('/api/evaluations/datasets', {
+      headers,
+      data: { knowledge_base_id: kb.id, name: '浏览器验收集' },
+    })
+    const dataset = await datasetResponse.json()
+    const caseResponse = await page.request.post(`/api/evaluations/datasets/${dataset.id}/cases`, {
+      headers,
+      data: {
+        question: '安全启动命令是什么？',
+        reference_answer: 'pwsh scripts/start.ps1',
+        answerable: true,
+        retrieval_folder_ids: [folder.id],
+        tags: ['manual'],
+        status: 'draft',
+      },
+    })
+    const evaluationCase = await caseResponse.json()
+    await page.goto('/evaluations')
+    await page.getByLabel('知识库').selectOption(kb.id)
+    await page.getByLabel('当前评测集').selectOption(dataset.id)
+    await expect(page.getByText('安全启动命令是什么？').first()).toBeVisible()
+    await page.getByRole('button', { name: '审核通过' }).click()
+    await expect.poll(async () => {
+      const reviewed = await page.request.get(`/api/evaluations/datasets/${dataset.id}/cases`)
+      return (await reviewed.json()).find((item: { id: string }) => item.id === evaluationCase.id).status
+    }).toBe('approved')
+
+    const runButton = page.getByRole('button', { name: '运行评测' })
+    await expect(runButton).toBeEnabled()
+    await runButton.click()
+    await expect.poll(async () => {
+      const response = await page.request.get(`/api/evaluations/runs?dataset_id=${dataset.id}`)
+      return (await response.json())[0]?.status
+    }, { timeout: 120_000 }).toBe('succeeded')
+
+    const profiles = await (await page.request.get('/api/model-profiles')).json()
+    const profile = profiles.find((item: { kind: string; is_default: boolean }) => item.kind === 'chat' && item.is_default)
+    const agentResponse = await page.request.post('/api/agent/tasks', {
+      headers,
+      data: {
+        knowledge_base_id: kb.id,
+        objective: '基于 @验收资料 总结安全启动方式',
+        model_profile_id: profile.id,
+        retrieval_folder_ids: [folder.id],
+      },
+    })
+    const agent = await agentResponse.json()
+    expect(agent.retrieval_folder_ids).toEqual([folder.id])
+    await page.request.post(`/api/agent/tasks/${agent.id}/cancel`, { headers })
+  } finally {
+    const removed = await page.request.delete(`/api/knowledge-bases/${kb.id}`, { headers })
+    expect(removed.status()).toBe(204)
+  }
+})

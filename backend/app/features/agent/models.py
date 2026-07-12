@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ...database import Base
@@ -19,6 +19,10 @@ class AgentTask(Base, TimestampMixin):
     model_profile_id: Mapped[str] = mapped_column(ForeignKey("model_profiles.id"))
     title: Mapped[str] = mapped_column(String(200))
     objective: Mapped[str] = mapped_column(Text)
+    retrieval_folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    model_chain_json: Mapped[str] = mapped_column(Text, default="[]")
+    locally_retryable: Mapped[bool] = mapped_column(Boolean, default=False)
+    failure_stage: Mapped[str | None] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
     thinking_effort: Mapped[str] = mapped_column(String(16), default="medium")
     max_tool_calls: Mapped[int] = mapped_column(Integer, default=16)
@@ -26,6 +30,8 @@ class AgentTask(Base, TimestampMixin):
     max_minutes: Mapped[int] = mapped_column(Integer, default=20)
     tool_calls_used: Mapped[int] = mapped_column(Integer, default=0)
     step_count: Mapped[int] = mapped_column(Integer, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     no_new_evidence_count: Mapped[int] = mapped_column(Integer, default=0)
     current_step: Mapped[str] = mapped_column(Text, default="等待开始")
     plan_json: Mapped[str] = mapped_column(Text, default="[]")

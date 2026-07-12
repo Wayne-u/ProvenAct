@@ -13,6 +13,7 @@ from ...config import get_settings
 from ...models import Document
 from ...vector_store import VectorStore
 from ..rag.retrieval import retrieve
+from ..rag.folders import scoped_document_ids
 from .models import AgentTask
 
 
@@ -109,7 +110,11 @@ def tool_definitions() -> list[dict[str, Any]]:
 def _document(session: Session, task: AgentTask, document_id: str) -> Document:
     document = session.get(Document, document_id)
     if not document or document.knowledge_base_id != task.knowledge_base_id:
-        raise ValueError("文档不属于当前 Agent 的知识库")
+        raise ToolInputError("文档不属于当前 Agent 的知识库")
+    folder_ids = json.loads(task.retrieval_folder_ids_json or "[]")
+    allowed = scoped_document_ids(session, task.knowledge_base_id, folder_ids)
+    if allowed is not None and document_id not in allowed:
+        raise ToolInputError("文档不属于当前 Agent 的 @文件夹范围")
     return document
 
 
@@ -117,8 +122,8 @@ def _citation(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "document_id": row["document_id"],
         "document_name": row["document_name"],
-        "page": row.get("page"),
-        "section": row.get("section") or None,
+        "page": row.get("page") or row.get("page_start"),
+        "section": row.get("section") or row.get("heading_path") or None,
         "locator": row.get("locator") or None,
         "excerpt": row["text"][:700],
     }
@@ -141,8 +146,14 @@ async def execute_tool(
     citations: list[dict[str, Any]] = []
 
     if isinstance(params, SearchKnowledgeBase):
-        trace = await retrieve(session, task.knowledge_base_id, params.query)
-        hits = trace.hits
+        trace = await retrieve(
+            session,
+            task.knowledge_base_id,
+            params.query,
+            chat_profile_id=task.model_profile_id,
+            retrieval_folder_ids=json.loads(task.retrieval_folder_ids_json or "[]"),
+        )
+        hits = trace.selected_evidence
         if params.document_ids:
             allowed = set(params.document_ids)
             for document_id in allowed:
@@ -150,7 +161,7 @@ async def execute_tool(
             hits = [hit for hit in hits if hit.document_id in allowed]
         rows = [hit.model_dump() for hit in hits[: params.max_results]]
         citations = [_citation(row) for row in rows]
-        return {"query": trace.rewritten_query, "results": citations}, citations
+        return {"query": trace.standalone_question, "results": citations}, citations
 
     if isinstance(params, ListDocuments):
         query = select(Document).where(
@@ -161,6 +172,13 @@ async def execute_tool(
             query = query.where(Document.name.contains(params.name_contains))
         if params.source_type:
             query = query.where(Document.source_type == params.source_type)
+        allowed = scoped_document_ids(
+            session,
+            task.knowledge_base_id,
+            json.loads(task.retrieval_folder_ids_json or "[]"),
+        )
+        if allowed is not None:
+            query = query.where(Document.id.in_(allowed))
         documents = list(session.scalars(query.order_by(Document.name).limit(params.max_results)))
         return {
             "documents": [
@@ -184,7 +202,10 @@ async def execute_tool(
         sections = []
         seen = set()
         for row in chunks:
-            key = (row.get("page"), row.get("section") or row.get("locator"))
+            key = (
+                row.get("page_start"),
+                row.get("heading_path") or row.get("locator"),
+            )
             if key not in seen:
                 seen.add(key)
                 sections.append({"page": key[0], "section": key[1]})
@@ -214,10 +235,10 @@ async def execute_tool(
         selected = [
             row
             for row in chunks
-            if (params.page is None or row.get("page") == params.page)
+            if (params.page is None or row.get("page_start") == params.page)
             and (
                 not params.section
-                or params.section.casefold() in (row.get("section") or "").casefold()
+                or params.section.casefold() in (row.get("heading_path") or "").casefold()
             )
         ]
         text = "\n\n".join(row["text"] for row in selected)[: params.max_chars]

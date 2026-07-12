@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timezone
 
@@ -34,6 +35,7 @@ class ModelProfile(Base, TimestampMixin):
     base_url: Mapped[str] = mapped_column(String(500))
     model: Mapped[str] = mapped_column(String(200))
     dimensions: Mapped[int | None] = mapped_column(Integer)
+    context_window: Mapped[int | None] = mapped_column(Integer)
     api_key_ref: Mapped[str | None] = mapped_column(String(200))
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -70,9 +72,11 @@ class KnowledgeBase(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(160), unique=True)
     description: Mapped[str] = mapped_column(Text, default="")
     embedding_profile_id: Mapped[str] = mapped_column(ForeignKey("model_profiles.id"))
+    planner_profile_id: Mapped[str | None] = mapped_column(ForeignKey("model_profiles.id"))
+    local_fallback_profile_id: Mapped[str | None] = mapped_column(ForeignKey("model_profiles.id"))
     evidence_threshold: Mapped[float] = mapped_column(Float, default=0.35)
 
-    embedding_profile: Mapped[ModelProfile] = relationship()
+    embedding_profile: Mapped[ModelProfile] = relationship(foreign_keys=[embedding_profile_id])
     documents: Mapped[list[Document]] = relationship(back_populates="knowledge_base")
 
 
@@ -95,6 +99,35 @@ class Document(Base, TimestampMixin):
     index_revision: Mapped[str | None] = mapped_column(String(36))
 
     knowledge_base: Mapped[KnowledgeBase] = relationship(back_populates="documents")
+
+    @property
+    def folder_ids(self) -> list[str]:
+        return [item.folder_id for item in getattr(self, "folder_memberships", [])]
+
+
+class DocumentFolder(Base, TimestampMixin):
+    __tablename__ = "document_folders"
+    __table_args__ = (
+        UniqueConstraint("knowledge_base_id", "parent_id", "name", name="uq_folder_sibling"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    knowledge_base_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
+    parent_id: Mapped[str | None] = mapped_column(ForeignKey("document_folders.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    source_kind: Mapped[str] = mapped_column(String(24), default="manual")
+    external_key: Mapped[str | None] = mapped_column(String(120), index=True)
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class DocumentFolderMembership(Base):
+    __tablename__ = "document_folder_memberships"
+    __table_args__ = (UniqueConstraint("document_id", "folder_id", name="uq_document_folder"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    folder_id: Mapped[str] = mapped_column(ForeignKey("document_folders.id"), index=True)
+    document: Mapped[Document] = relationship(backref="folder_memberships")
 
 
 class IngestionJob(Base, TimestampMixin):
@@ -121,9 +154,14 @@ class Conversation(Base, TimestampMixin):
     chat_profile_id: Mapped[str | None] = mapped_column(ForeignKey("model_profiles.id"))
     thinking_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     thinking_effort: Mapped[str] = mapped_column(String(16), default="medium")
+    active_retrieval_folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     messages: Mapped[list[Message]] = relationship(
         back_populates="conversation", cascade="all, delete-orphan"
     )
+
+    @property
+    def active_retrieval_folder_ids(self) -> list[str]:
+        return json.loads(self.active_retrieval_folder_ids_json or "[]")
 
 
 class Message(Base):
@@ -135,6 +173,10 @@ class Message(Base):
     content: Mapped[str] = mapped_column(Text)
     citations_json: Mapped[str] = mapped_column(Text, default="[]")
     model_label: Mapped[str] = mapped_column(String(360), default="")
+    retrieval_folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    scope_source: Mapped[str] = mapped_column(String(24), default="default")
+    failure_stage: Mapped[str | None] = mapped_column(String(32))
+    locally_retryable: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(24), default="succeeded", index=True)
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -160,8 +202,13 @@ class EvaluationCase(Base, TimestampMixin):
     dataset_id: Mapped[str] = mapped_column(ForeignKey("evaluation_datasets.id"), index=True)
     question: Mapped[str] = mapped_column(Text)
     reference_answer: Mapped[str] = mapped_column(Text, default="")
-    relevant_document_ids_json: Mapped[str] = mapped_column(Text, default="[]")
-    relevant_chunk_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    answerable: Mapped[bool] = mapped_column(Boolean, default=True)
+    expected_document_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    expected_evidence_texts_json: Mapped[str] = mapped_column(Text, default="[]")
+    retrieval_folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    tags_json: Mapped[str] = mapped_column(Text, default="[]")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(24), default="draft")
 
     dataset: Mapped[EvaluationDataset] = relationship(back_populates="cases")
 
@@ -174,5 +221,21 @@ class EvaluationRun(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(24), default="queued")
     config_json: Mapped[str] = mapped_column(Text, default="{}")
     metrics_json: Mapped[str] = mapped_column(Text, default="{}")
-    results_json: Mapped[str] = mapped_column(Text, default="[]")
     error: Mapped[str | None] = mapped_column(Text)
+
+
+class EvaluationResult(Base, TimestampMixin):
+    __tablename__ = "evaluation_results"
+    __table_args__ = (UniqueConstraint("run_id", "case_id", name="uq_evaluation_result"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    run_id: Mapped[str] = mapped_column(ForeignKey("evaluation_runs.id"), index=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("evaluation_cases.id"), index=True)
+    answer: Mapped[str] = mapped_column(Text, default="")
+    trace_json: Mapped[str] = mapped_column(Text, default="{}")
+    citations_json: Mapped[str] = mapped_column(Text, default="[]")
+    metrics_json: Mapped[str] = mapped_column(Text, default="{}")
+    latency_json: Mapped[str] = mapped_column(Text, default="{}")
+    token_usage_json: Mapped[str] = mapped_column(Text, default="{}")
+    human_score: Mapped[int | None] = mapped_column(Integer)
+    human_notes: Mapped[str] = mapped_column(Text, default="")

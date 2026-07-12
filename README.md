@@ -1,14 +1,16 @@
-# Local RAG
+# Local RAG v2
 
 单用户、本地优先的 RAG 知识库。文档、索引、聊天记录和评测结果保存在本机；支持本地 Ollama 与 DeepSeek 等 OpenAI 兼容模型，不依赖 Docker。
 
 ## 功能
 
-- 多知识库、持久化对话与可追溯原文引用
+- 多知识库、资料文件夹、持久化对话与可追溯原文引用
 - PDF、Office、Markdown、HTML、图片和常见源码导入
 - Zotero 文献库与 PDF 附件增量同步
-- Docling OCR、版面/表格解析和结构化切分
-- LanceDB 向量检索、Jieba/BM25、RRF 与 Qwen3 Reranker
+- 类型感知父子索引：章节、表格、代码符号和页码/行号定位
+- Docling OCR 与复杂版面解析；可提取文字的 PDF 使用低内存结构化路径
+- LanceDB Vector + FTS、RRF、多查询与 Qwen3 Reranker
+- `@文件夹` 检索范围、跨轮继承和 `@全部资料` 重置
 - 本地/远程模型切换、Thinking 强度控制和系统凭据库 API Key
 - 研究 Agent：计划、检索、深读、执行记录与 Markdown 报告
 - 检索调试及 Recall、MRR、nDCG 等评测
@@ -104,7 +106,7 @@ Get-NetTCPConnection -LocalPort 8000,5173 -State Listen -ErrorAction SilentlyCon
 ## 本地模型与上下文
 
 - 对话：`qwen3.5:4b-rag`，共享 `qwen3.5:4b` 权重，当前上下文为 12000
-- Embedding：`qwen3-embedding:0.6b`，1024 维
+- Embedding：`qwen3-embedding:0.6b-rag`，1024 维，2048 上下文
 - Reranker：`Qwen/Qwen3-Reranker-0.6B`，首次检索时下载
 
 RAG 模型配置位于 `scripts/qwen3.5-rag.Modelfile`。修改 `num_ctx` 后需要重新创建模型并停止旧实例：
@@ -125,7 +127,17 @@ ollama ps
 
 ## Zotero
 
-在知识库“资料”页点击“一键导入 / 更新”。同步期间需保持 Zotero Desktop 运行，并在 Zotero 设置中启用本地 API。
+在知识库“资料”页点击“同步 Zotero”，先选择要同步的 collection。同步期间需保持 Zotero Desktop 运行，并在 Zotero 设置中启用本地 API。
+
+RAG v2 首次迁移只重建最近更新的 30 篇 Zotero 资料，其余资料显示为“待同步”，不会在启动时自动继续。之后由资料页按 collection 手动增量同步；内容未变化时不会重新解析或重建索引。
+
+资料可以属于多个文件夹。上传目录会保留相对层级；相同 SHA256 的文件只增加文件夹归属，不重复保存和索引。聊天输入 `@` 可选择一个或多个文件夹，后续追问会继承范围；使用 `@全部资料`、 “从全部资料中……”或界面的清除按钮恢复全库检索。
+
+## RAG v2 上下文预算
+
+远程模型的能力窗口默认记录为 200K，但检索不会填满窗口：事实、总结/流程、跨资料比较和 Agent 最终综合的证据上限分别为 8K、16K、32K 和 64K。Ollama 12K 仅作为用户手动选择的兜底模型，证据预算约 5.5K，不会在远程模型失败时自动切换。
+
+知识库设置可分别选择查询规划模型和本地兜底模型。只有比较、综合、多条件和依赖历史的追问会直接调用查询规划器；简单事实问题走单查询。
 
 ## OpenCode Go
 
@@ -145,6 +157,14 @@ https://opencode.ai/zen/go/v1
 - `lance/`：向量及全文索引
 - `uploads/`：原始资料
 - `artifacts/`：Docling 结构化解析结果
+
+执行断代迁移前先停止服务并备份 `metadata.db`，然后运行：
+
+```powershell
+.\scripts\migrate-rag-v2.ps1
+```
+
+迁移会删除 v1 Lance 表并重建 v2 父子索引，因此不要在服务运行时执行。失败时保持停服并查看终端与 `logs/parsing.log`；修复后可用 `python -m app.migrate_v2 --retry-failed` 仅重试失败资料。
 
 `data/` 已加入 `.gitignore`。删除知识库或资料时，对应文件和索引会一并清理。
 

@@ -47,6 +47,26 @@ class ModelClient:
         thinking_effort: str = "medium",
         response_format: dict[str, Any] | None = None,
     ) -> str:
+        content, _usage = await self.complete_with_usage(
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            thinking_enabled=thinking_enabled,
+            thinking_effort=thinking_effort,
+            response_format=response_format,
+        )
+        return content
+
+    async def complete_with_usage(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float = 0.1,
+        max_tokens: int = 1200,
+        thinking_enabled: bool = False,
+        thinking_effort: str = "medium",
+        response_format: dict[str, Any] | None = None,
+    ) -> tuple[str, dict[str, int]]:
         kwargs = {
             "model": self.profile.model,
             "messages": messages,
@@ -59,7 +79,12 @@ class ModelClient:
         response = await self.client.chat.completions.create(
             **kwargs,
         )
-        return response.choices[0].message.content or ""
+        usage = response.usage
+        return response.choices[0].message.content or "", {
+            "input_tokens": int(usage.prompt_tokens or 0) if usage else 0,
+            "output_tokens": int(usage.completion_tokens or 0) if usage else 0,
+            "total_tokens": int(usage.total_tokens or 0) if usage else 0,
+        }
 
     async def tool_decision(
         self,
@@ -69,6 +94,22 @@ class ModelClient:
         thinking_effort: str = "medium",
         tool_choice: str = "auto",
     ) -> dict[str, Any]:
+        decision, _usage = await self.tool_decision_with_usage(
+            messages,
+            tools,
+            thinking_effort=thinking_effort,
+            tool_choice=tool_choice,
+        )
+        return decision
+
+    async def tool_decision_with_usage(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        thinking_effort: str = "medium",
+        tool_choice: str = "auto",
+    ) -> tuple[dict[str, Any], dict[str, int]]:
         kwargs: dict[str, Any] = {
             "model": self.profile.model,
             "messages": messages,
@@ -81,4 +122,9 @@ class ModelClient:
             kwargs["tool_choice"] = tool_choice
         kwargs.update(self.provider.thinking_options(enabled, thinking_effort))
         response = await self.client.chat.completions.create(**kwargs)
-        return response.choices[0].message.model_dump(exclude_none=True)
+        usage = response.usage
+        return response.choices[0].message.model_dump(exclude_none=True), {
+            "input_tokens": int(usage.prompt_tokens or 0) if usage else 0,
+            "output_tokens": int(usage.completion_tokens or 0) if usage else 0,
+            "total_tokens": int(usage.total_tokens or 0) if usage else 0,
+        }

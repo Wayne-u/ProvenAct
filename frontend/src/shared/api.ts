@@ -27,11 +27,21 @@ export interface StreamHandlers {
   done?: (payload: { message_id: string }) => void
 }
 
+export class ChatStreamError extends Error {
+  messageId?: string
+  locallyRetryable: boolean
+  constructor(message: string, messageId?: string, locallyRetryable = false) {
+    super(message)
+    this.messageId = messageId
+    this.locallyRetryable = locallyRetryable
+  }
+}
+
 export async function streamChat(
   conversationId: string,
   content: string,
   handlers: StreamHandlers,
-  settings?: { chat_profile_id?: string; thinking_enabled?: boolean; thinking_effort?: 'low' | 'medium' | 'high' | 'xhigh' },
+  settings?: { chat_profile_id?: string; thinking_enabled?: boolean; thinking_effort?: 'low' | 'medium' | 'high' | 'xhigh'; retrieval_folder_ids?: string[]; scope_action?: 'set' | 'inherit' | 'reset' },
 ): Promise<void> {
   const response = await fetch(`/api/conversations/${conversationId}/messages/stream`, {
     method: 'POST',
@@ -56,7 +66,7 @@ export async function streamChat(
       const raw = block.match(/^data: (.+)$/m)?.[1]
       if (!event || !raw) continue
       const payload = JSON.parse(raw)
-      if (event === 'error') throw new Error(payload.message)
+      if (event === 'error') throw new ChatStreamError(payload.message, payload.message_id, payload.locally_retryable === true)
       if (event === 'retrieval') handlers.retrieval?.(payload)
       if (event === 'token') handlers.token?.(payload.content, payload.replace === true)
       if (event === 'citations') handlers.citations?.(payload)

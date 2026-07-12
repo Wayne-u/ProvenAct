@@ -9,6 +9,8 @@ import {
   Database,
   FileSearch,
   FileText,
+  Folder,
+  FolderPlus,
   FlaskConical,
   FolderUp,
   Gauge,
@@ -47,11 +49,14 @@ import { LoginPage, ChangePasswordPage, type AuthUser } from '../features/auth/A
 import { AgentPage } from '../features/agent/AgentPage'
 import { CommandMenu } from '../features/chat/CommandMenu'
 import { matchingCommands, slashCommands } from '../features/chat/commands'
-import { api, streamChat } from '../shared/api'
+import { api, ChatStreamError, streamChat } from '../shared/api'
 import type {
   Conversation,
   Document,
+  DocumentFolder,
+  DocumentList,
   EvaluationDataset,
+  EvaluationCase,
   EvaluationRun,
   Job,
   KnowledgeBase,
@@ -59,6 +64,7 @@ import type {
   ModelProfile,
   RetrievalTrace,
   ZoteroSyncResult,
+  ZoteroCollection,
 } from '../shared/types'
 
 interface Health {
@@ -279,105 +285,158 @@ function KnowledgeBasePage() {
   )
 }
 
+function folderPath(folder: DocumentFolder, folders: DocumentFolder[]): string {
+  const parts = [folder.name]; let parent = folder.parent_id
+  while (parent) { const item = folders.find((value) => value.id === parent); if (!item) break; parts.unshift(item.name); parent = item.parent_id }
+  return parts.join('/')
+}
+
+function orderedFolders(folders: DocumentFolder[]): Array<{ folder: DocumentFolder; depth: number }> {
+  const result: Array<{ folder: DocumentFolder; depth: number }> = []
+  const visit = (parent: string | null, depth: number) => folders.filter((item) => item.parent_id === parent).sort((a, b) => a.name.localeCompare(b.name)).forEach((folder) => { result.push({ folder, depth }); visit(folder.id, depth + 1) })
+  visit(null, 0); return result
+}
+
+function orderedZoteroCollections(collections: ZoteroCollection[]): Array<{ collection: ZoteroCollection; depth: number }> {
+  const result: Array<{ collection: ZoteroCollection; depth: number }> = []
+  const visit = (parent: string | null, depth: number) => collections.filter((item) => item.parent_key === parent).sort((a, b) => a.name.localeCompare(b.name)).forEach((collection) => { result.push({ collection, depth }); visit(collection.key, depth + 1) })
+  visit(null, 0); return result
+}
+
+function isFolderDescendant(folder: DocumentFolder, ancestorId: string, folders: DocumentFolder[]): boolean {
+  let parent = folder.parent_id
+  while (parent) { if (parent === ancestorId) return true; parent = folders.find((item) => item.id === parent)?.parent_id || null }
+  return false
+}
+
 function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   const [documents, setDocuments] = useState<Document[]>([])
+  const [folders, setFolders] = useState<DocumentFolder[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null)
+  const [selectedDocs, setSelectedDocs] = useState<string[]>([])
+  const [newFolderName, setNewFolderName] = useState<string | null>(null)
+  const [renameFolderName, setRenameFolderName] = useState<string | null>(null)
+  const [moveFolderOpen, setMoveFolderOpen] = useState(false)
+  const [moveFolderTarget, setMoveFolderTarget] = useState('')
+  const [deleteFolderOpen, setDeleteFolderOpen] = useState(false)
+  const [deleteId, setDeleteId] = useState<string | null>(null)
   const [url, setUrl] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [uploading, setUploading] = useState(false)
   const [importingWeb, setImportingWeb] = useState(false)
   const [syncingZotero, setSyncingZotero] = useState(false)
-  const [deleteId, setDeleteId] = useState<string | null>(null)
-  const [error, setError] = useState('')
-  const [zoteroMessage, setZoteroMessage] = useState('')
+  const [zoteroCollections, setZoteroCollections] = useState<ZoteroCollection[] | null>(null)
+  const [selectedCollections, setSelectedCollections] = useState<string[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
-  const folderInput = useRef<HTMLInputElement>(null)
+  const directoryInput = useRef<HTMLInputElement>(null)
 
   const refresh = async () => {
-    const [docs, currentJobs] = await Promise.all([
-      api<Document[]>(`/knowledge-bases/${kb.id}/documents`),
+    const query = selectedFolder ? `?folder_id=${selectedFolder}` : ''
+    const [docs, folderData, currentJobs] = await Promise.all([
+      api<DocumentList>(`/knowledge-bases/${kb.id}/documents${query}`),
+      api<DocumentFolder[]>(`/knowledge-bases/${kb.id}/folders`),
       api<Job[]>(`/jobs?knowledge_base_id=${kb.id}`),
     ])
-    setDocuments(docs); setJobs(currentJobs)
+    setDocuments(docs.items); setFolders(folderData); setJobs(currentJobs)
   }
-  useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 2500); return () => clearInterval(timer) }, [kb.id])
+  useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 2500); return () => clearInterval(timer) }, [kb.id, selectedFolder])
 
   const upload = async (files: FileList | null) => {
     if (!files?.length) return
     setUploading(true); setError('')
-    const form = new FormData(); Array.from(files).forEach((file) => form.append('files', file, file.webkitRelativePath || file.name))
+    const form = new FormData()
+    Array.from(files).forEach((file) => { form.append('files', file, file.name); form.append('relative_paths', file.webkitRelativePath || file.name) })
+    if (selectedFolder) form.append('folder_id', selectedFolder)
     try { await api(`/knowledge-bases/${kb.id}/documents`, { method: 'POST', body: form }); await refresh() }
+    catch (value) { setError((value as Error).message) } finally { setUploading(false) }
+  }
+  const createFolder = async () => {
+    const name = newFolderName?.trim(); if (!name) return
+    try { await api(`/knowledge-bases/${kb.id}/folders`, { method: 'POST', body: JSON.stringify({ name, parent_id: selectedFolder }) }); setNewFolderName(null); await refresh() }
     catch (value) { setError((value as Error).message) }
-    finally { setUploading(false) }
+  }
+  const bulkAdd = async (folderId: string) => {
+    if (!selectedDocs.length || !folderId) return
+    await api('/documents/folders/bulk', { method: 'POST', body: JSON.stringify({ document_ids: selectedDocs, add_folder_ids: [folderId], remove_folder_ids: [] }) })
+    setSelectedDocs([]); await refresh()
+  }
+  const bulkRemove = async () => {
+    if (!selectedDocs.length || !selectedFolder) return
+    await api('/documents/folders/bulk', { method: 'POST', body: JSON.stringify({ document_ids: selectedDocs, add_folder_ids: [], remove_folder_ids: [selectedFolder] }) })
+    setSelectedDocs([]); await refresh()
+  }
+  const renameFolder = async () => {
+    const name = renameFolderName?.trim(); if (!selectedFolder || !name) return
+    await api(`/folders/${selectedFolder}`, { method: 'PATCH', body: JSON.stringify({ name }) })
+    setRenameFolderName(null); await refresh()
+  }
+  const moveFolder = async () => {
+    if (!selectedFolder) return
+    await api(`/folders/${selectedFolder}`, { method: 'PATCH', body: JSON.stringify({ parent_id: moveFolderTarget || null }) })
+    setMoveFolderOpen(false); setMoveFolderTarget(''); await refresh()
+  }
+  const deleteFolder = async () => {
+    if (!selectedFolder) return
+    await api(`/folders/${selectedFolder}`, { method: 'DELETE' })
+    setSelectedFolder(null); setDeleteFolderOpen(false); await refresh()
   }
   const importUrl = async (event: FormEvent) => {
     event.preventDefault(); setImportingWeb(true); setError('')
-    try { await api(`/knowledge-bases/${kb.id}/sources/web`, { method: 'POST', body: JSON.stringify({ url }) }); setUrl(''); await refresh() }
+    try { await api(`/knowledge-bases/${kb.id}/sources/web`, { method: 'POST', body: JSON.stringify({ url, folder_id: selectedFolder }) }); setUrl(''); await refresh() }
+    catch (value) { setError((value as Error).message) } finally { setImportingWeb(false) }
+  }
+  const openZotero = async () => {
+    try { setZoteroCollections(await api<ZoteroCollection[]>('/sources/zotero/collections')) }
     catch (value) { setError((value as Error).message) }
-    finally { setImportingWeb(false) }
   }
   const syncZotero = async () => {
-    setSyncingZotero(true); setError(''); setZoteroMessage('')
+    setSyncingZotero(true); setError('')
     try {
-      const result = await api<ZoteroSyncResult>(`/knowledge-bases/${kb.id}/sources/zotero`, { method: 'POST' })
-      setZoteroMessage(`扫描 ${result.total} 篇：新增 ${result.imported}，更新 ${result.updated}，未变化 ${result.unchanged}${result.skipped ? `，跳过 ${result.skipped}` : ''}`)
-      await refresh()
-    } catch (value) { setError((value as Error).message) }
-    finally { setSyncingZotero(false) }
+      const result = await api<ZoteroSyncResult>(`/knowledge-bases/${kb.id}/sources/zotero`, { method: 'POST', body: JSON.stringify({ collection_keys: selectedCollections, include_unfiled: false }) })
+      setNotice(`扫描 ${result.total}：新增 ${result.imported}，更新 ${result.updated}，重新归类 ${result.reclassified}，未变化 ${result.unchanged}`)
+      setZoteroCollections(null); setSelectedCollections([]); await refresh()
+    } catch (value) { setError((value as Error).message) } finally { setSyncingZotero(false) }
   }
-  const remove = async (id: string) => {
-    try { await api(`/documents/${id}`, { method: 'DELETE' }); setDeleteId(null); await refresh() }
-    catch (value) { setError((value as Error).message) }
-  }
+  const remove = async (id: string) => { try { await api(`/documents/${id}`, { method: 'DELETE' }); setDeleteId(null); await refresh() } catch (value) { setError((value as Error).message) } }
   const activeJobs = jobs.filter((job) => job.job_type === 'ingest' && ['queued', 'running'].includes(job.status))
-  const runningJob = activeJobs.find((job) => job.status === 'running') || activeJobs[0]
-  const runningCount = activeJobs.filter((job) => job.status === 'running').length
-  const queuedCount = activeJobs.filter((job) => job.status === 'queued').length
-  const failedCount = documents.filter((doc) => doc.status === 'failed').length
-  const finishedCount = documents.filter((doc) => ['succeeded', 'failed'].includes(doc.status)).length
-  const overallProgress = documents.length
-    ? Math.round(100 * (finishedCount + (runningJob?.progress || 0) / 100) / documents.length)
-    : 0
-  const retryFailed = async () => {
-    setError('')
-    try { await api(`/knowledge-bases/${kb.id}/jobs/retry-failed`, { method: 'POST' }); await refresh() }
-    catch (value) { setError((value as Error).message) }
-  }
+  const selectedFolderRecord = folders.find((item) => item.id === selectedFolder)
 
   return (
-    <div className="documents-layout">
+    <div className="documents-layout v2">
+      <aside className="folder-panel">
+        <div className="folder-heading"><div><span className="eyebrow">FOLDERS</span><h3>资料文件夹</h3></div><button aria-label="新建文件夹" onClick={() => setNewFolderName('')}><FolderPlus size={16} /></button></div>
+        <button className={!selectedFolder ? 'folder-row active' : 'folder-row'} onClick={() => setSelectedFolder(null)}><Database size={14} /><span>全部资料</span></button>
+        {orderedFolders(folders).map(({ folder, depth }) => <button key={folder.id} className={selectedFolder === folder.id ? 'folder-row active' : 'folder-row'} style={{ paddingLeft: 12 + depth * 16 }} onClick={() => setSelectedFolder(folder.id)}><Folder size={14} /><span>{folder.name}</span><small>{folder.total_document_count}</small></button>)}
+        {selectedFolderRecord && !selectedFolderRecord.is_system && <div className="folder-actions"><button onClick={() => setRenameFolderName(selectedFolderRecord.name)}>重命名</button><button onClick={() => setMoveFolderOpen(true)}>移动</button><button className="danger" onClick={() => setDeleteFolderOpen(true)}>删除</button></div>}
+      </aside>
       <section className="document-main">
-        <div className="panel-heading"><div><span className="eyebrow">SOURCES</span><h2>资料与索引</h2><p>上传后会自动解析、切分并建立混合检索索引。</p></div><div className="button-row"><button disabled={uploading} onClick={() => folderInput.current?.click()}><FolderUp size={16} />导入目录</button><button className="primary" disabled={uploading} onClick={() => fileInput.current?.click()}>{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}上传文件</button></div></div>
+        <div className="panel-heading"><div><span className="eyebrow">SOURCES</span><h2>{selectedFolder ? folderPath(folders.find((item) => item.id === selectedFolder)!, folders) : '全部资料'}</h2><p>父子索引会保留章节、表格、代码符号与可追溯位置。</p></div><div className="button-row"><button disabled={uploading} onClick={() => directoryInput.current?.click()}><FolderUp size={16} />导入目录</button><button className="primary" disabled={uploading} onClick={() => fileInput.current?.click()}>{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}上传文件</button></div></div>
         <input hidden multiple ref={fileInput} type="file" onChange={(e) => void upload(e.target.files)} />
-        <input hidden multiple ref={folderInput} type="file" {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => void upload(e.target.files)} />
-        {error && <ErrorNote>{error}</ErrorNote>}
-        {zoteroMessage && <div className="toast-note">{zoteroMessage}<button onClick={() => setZoteroMessage('')}><X size={14} /></button></div>}
-        {runningJob && <div className="job-strip"><LoaderCircle className="spin" size={17} /><div><strong>资料导入 · 已完成 {finishedCount}/{documents.length}，{runningCount} 个进行中，{queuedCount} 个等待</strong><span><i style={{ width: `${overallProgress}%` }} /></span></div><b>{overallProgress}%</b></div>}
-        {failedCount > 0 && <div className="retry-strip"><span>{failedCount} 篇处理失败</span><button onClick={() => void retryFailed()}><RefreshCw size={14} />重试失败项</button></div>}
+        <input hidden multiple ref={directoryInput} type="file" {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => void upload(e.target.files)} />
+        {error && <ErrorNote>{error}</ErrorNote>}{notice && <div className="toast-note">{notice}<button onClick={() => setNotice('')}><X size={14} /></button></div>}
+        {!!activeJobs.length && <div className="job-strip"><LoaderCircle className="spin" size={17} /><div><strong>{activeJobs.length} 项资料正在建立 v2 索引</strong><span><i style={{ width: `${Math.max(...activeJobs.map((item) => item.progress || 0))}%` }} /></span></div></div>}
+        {!!selectedDocs.length && <div className="bulk-bar"><span>已选择 {selectedDocs.length} 项</span><select defaultValue="" onChange={(event) => { if (event.target.value) void bulkAdd(event.target.value) }}><option value="">添加到文件夹…</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select>{selectedFolder && <button onClick={() => void bulkRemove()}>从当前文件夹移除</button>}</div>}
         <div className="document-table">
-          <div className="table-row table-head"><span>资料</span><span>状态</span><span>文本块</span><span>更新时间</span><span /></div>
-          {documents.map((doc) => (
-            <div className="table-row" key={doc.id}>
-              <span className="document-name"><FileText size={18} /><span><strong>{doc.name}</strong><small>{doc.source_type === 'web' ? doc.source_uri : doc.mime_type || '文件'}</small></span></span>
-              <span><StatusBadge status={doc.status} /></span><span>{doc.chunk_count || '—'}</span><span>{new Date(doc.updated_at).toLocaleString()}</span>
-              <button className="icon-button danger" title="删除" onClick={() => setDeleteId(doc.id)}><Trash2 size={16} /></button>
-              {doc.error && <small className="row-error" title={doc.error}>{doc.error}</small>}
-            </div>
-          ))}
-          {!documents.length && <div className="table-empty"><FileText size={28} /><strong>还没有资料</strong><span>支持 PDF、Office、Markdown、图片和常见源码</span></div>}
+          <div className="table-row table-head"><span>资料</span><span>状态</span><span>子块</span><span>更新时间</span><span /></div>
+          {documents.map((doc) => <div className="table-row" key={doc.id}><span className="document-name"><input type="checkbox" checked={selectedDocs.includes(doc.id)} onChange={(event) => setSelectedDocs((items) => event.target.checked ? [...items, doc.id] : items.filter((id) => id !== doc.id))} /><FileText size={18} /><span><strong>{doc.name}</strong><small>{doc.source_type === 'web' ? doc.source_uri : doc.mime_type || '文件'}</small></span></span><span><StatusBadge status={doc.status} /></span><span>{doc.chunk_count || '—'}</span><span>{new Date(doc.updated_at).toLocaleString()}</span><button className="icon-button danger" title="删除" onClick={() => setDeleteId(doc.id)}><Trash2 size={16} /></button>{doc.error && <small className="row-error" title={doc.error}>{doc.error}</small>}</div>)}
+          {!documents.length && <div className="table-empty"><FileText size={28} /><strong>当前文件夹没有资料</strong><span>可上传 PDF、Office、Markdown、代码或网页</span></div>}
         </div>
       </section>
-      <aside className="source-aside">
-        <div className="aside-card"><span className="aside-icon"><BookOpen size={18} /></span><h3>Zotero 文献库</h3><p>把本机 Zotero 中的全部文献及 PDF 附件同步到当前知识库；再次点击会更新变化的文献。</p><button className="primary wide" disabled={syncingZotero || importingWeb} onClick={() => void syncZotero()}>{syncingZotero ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}一键导入 / 更新</button></div>
-        <div className="aside-card"><span className="aside-icon"><LinkIcon size={18} /></span><h3>导入网页</h3><p>抓取一个公开页面并保存为本地资料，不递归爬取站点。</p><form onSubmit={importUrl}><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" required /><button className="primary wide" disabled={importingWeb || syncingZotero}>{importingWeb && <LoaderCircle className="spin" size={16} />}导入网页</button></form></div>
-        <div className="aside-card tip"><span className="aside-icon"><Sparkles size={18} /></span><h3>结构化解析</h3><p>Office、PDF 和图片由 Docling 提取标题、页码、表格与 OCR 内容；代码按符号切分。</p></div>
-      </aside>
-      {deleteId && <ConfirmDialog title="删除资料" description="将删除该文档及它的全部索引，此操作无法撤销。" onClose={() => setDeleteId(null)} onConfirm={() => void remove(deleteId)} />}
+      <aside className="source-aside"><div className="aside-card"><span className="aside-icon"><BookOpen size={18} /></span><h3>Zotero Collections</h3><p>选择需要同步的 collection，其余资料稍后手动同步。</p><button className="primary wide" disabled={syncingZotero} onClick={() => void openZotero()}><RefreshCw size={16} />选择并同步</button></div><div className="aside-card"><span className="aside-icon"><LinkIcon size={18} /></span><h3>导入网页</h3><form onSubmit={importUrl}><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" required /><button className="primary wide" disabled={importingWeb}>{importingWeb && <LoaderCircle className="spin" size={16} />}导入当前文件夹</button></form></div></aside>
+      {newFolderName !== null && <TextInputDialog title="新建文件夹" value={newFolderName} onChange={setNewFolderName} onClose={() => setNewFolderName(null)} onConfirm={() => void createFolder()} />}
+      {renameFolderName !== null && <TextInputDialog title="重命名文件夹" value={renameFolderName} onChange={setRenameFolderName} onClose={() => setRenameFolderName(null)} onConfirm={() => void renameFolder()} />}
+      {moveFolderOpen && selectedFolderRecord && <Modal title="移动文件夹" onClose={() => setMoveFolderOpen(false)}><label>新的上级文件夹<select value={moveFolderTarget} onChange={(event) => setMoveFolderTarget(event.target.value)}><option value="">根目录</option>{folders.filter((folder) => folder.id !== selectedFolder && !isFolderDescendant(folder, selectedFolderRecord.id, folders)).map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select></label><button className="primary wide" onClick={() => void moveFolder()}>确认移动</button></Modal>}
+      {deleteFolderOpen && selectedFolderRecord && <ConfirmDialog title="删除文件夹" description={`删除“${selectedFolderRecord.name}”及其子文件夹？资料不会被删除，失去归属的资料会进入“未分类”。`} onClose={() => setDeleteFolderOpen(false)} onConfirm={() => void deleteFolder()} />}
+      {deleteId && <ConfirmDialog title="删除资料" description="将删除该资料和 v2 索引，此操作无法撤销。" onClose={() => setDeleteId(null)} onConfirm={() => void remove(deleteId)} />}
+      {zoteroCollections && <Modal title="选择 Zotero Collection" onClose={() => setZoteroCollections(null)}><div className="zotero-collection-list">{orderedZoteroCollections(zoteroCollections).map(({ collection, depth }) => <label key={collection.key} style={{ paddingLeft: 12 + depth * 18 }}><input type="checkbox" checked={selectedCollections.includes(collection.key)} onChange={(event) => setSelectedCollections((values) => event.target.checked ? [...values, collection.key] : values.filter((key) => key !== collection.key))} /><span>{collection.name}</span><small>{collection.item_count}</small></label>)}</div><button className="primary wide" disabled={!selectedCollections.length || syncingZotero} onClick={() => void syncZotero()}>{syncingZotero ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}同步选中项目</button></Modal>}
     </div>
   )
 }
 
 function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, string> = { queued: '等待', running: '处理中', succeeded: '可用', failed: '失败', canceled: '已取消' }
+  const map: Record<string, string> = { queued: '等待', running: '处理中', succeeded: '可用', deferred: '待同步', failed: '失败', canceled: '已取消' }
   return <span className={`status-badge ${status}`}>{status === 'running' && <LoaderCircle className="spin" size={12} />}{map[status] || status}</span>
 }
 
@@ -385,6 +444,10 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
   const navigate = useNavigate()
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [profiles, setProfiles] = useState<ModelProfile[]>([])
+  const [folders, setFolders] = useState<DocumentFolder[]>([])
+  const [evaluationDatasets, setEvaluationDatasets] = useState<EvaluationDataset[]>([])
+  const [evaluationMessageId, setEvaluationMessageId] = useState<string | null>(null)
+  const [evaluationDatasetId, setEvaluationDatasetId] = useState('')
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
@@ -396,10 +459,12 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
   const [renderMarkdown, setRenderMarkdown] = useState(true)
   const bottom = useRef<HTMLDivElement>(null)
   const modelSelect = useRef<HTMLSelectElement>(null)
+  const composerInput = useRef<HTMLTextAreaElement>(null)
   const [commandIndex, setCommandIndex] = useState(0)
   const [renameItem, setRenameItem] = useState<Conversation | null>(null)
   const [renameTitle, setRenameTitle] = useState('')
   const [deleteItem, setDeleteItem] = useState<Conversation | null>(null)
+  const [mentionFolderIds, setMentionFolderIds] = useState<string[]>([])
   const commands = matchingCommands(input)
 
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
@@ -410,10 +475,13 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     void Promise.all([
       api<Conversation[]>(`/conversations?knowledge_base_id=${kb.id}`),
       api<ModelProfile[]>('/model-profiles'),
-    ]).then(async ([items, modelProfiles]) => {
+      api<DocumentFolder[]>(`/knowledge-bases/${kb.id}/folders`),
+      api<EvaluationDataset[]>(`/evaluations/datasets?knowledge_base_id=${kb.id}`),
+    ]).then(async ([items, modelProfiles, folderItems, datasetItems]) => {
       if (!active) return
       const chatProfiles = modelProfiles.filter((item) => item.kind === 'chat')
-      setConversations(items); setProfiles(chatProfiles)
+      setConversations(items); setProfiles(chatProfiles); setFolders(folderItems)
+      setEvaluationDatasets(datasetItems); setEvaluationDatasetId(datasetItems[0]?.id || '')
       setProfileId(chatProfiles.find((item) => item.is_default)?.id || chatProfiles[0]?.id || '')
       if (!items[0]) return
       const latest = items[0]
@@ -438,10 +506,11 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     return () => { active = false; clearInterval(timer) }
   }, [conversation?.id])
 
-  const refreshConversations = async () => {
+  const refreshConversations = async (conversationId?: string) => {
     const items = await api<Conversation[]>(`/conversations?knowledge_base_id=${kb.id}`)
     setConversations(items)
-    if (conversation) setConversation(items.find((item) => item.id === conversation.id) || conversation)
+    const targetId = conversationId || conversation?.id
+    if (targetId) setConversation(items.find((item) => item.id === targetId) || conversation)
   }
   const openConversation = async (item: Conversation) => {
     if (sending) return
@@ -484,6 +553,12 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     await api(`/conversations/${conversation.id}/messages`, { method: 'DELETE' })
     setMessages([]); setTrace(null); await refreshConversations()
   }
+  const resetRetrievalScope = async () => {
+    if (!conversation) return
+    const updated = await api<Conversation>(`/conversations/${conversation.id}/retrieval-scope/reset`, { method: 'POST' })
+    setConversation(updated)
+    setConversations((items) => items.map((item) => item.id === updated.id ? updated : item))
+  }
   const removeConversation = async (item: Conversation) => {
     await api(`/conversations/${item.id}`, { method: 'DELETE' })
     setDeleteItem(null)
@@ -521,20 +596,47 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
       }
       setMessages((items) => [...items, { role: 'assistant', content: `未知命令：${command}。输入 /help 查看可用命令。`, citations: [] }]); return
     }
-    setInput(''); setSending(true); setTrace(null)
+    const resetsScope = /@全部资料|从\s*全部资料中|基于\s*全部资料|检索\s*全部资料|在\s*整个知识库中|不要限制文件夹/.test(question)
+    const scopeAction = resetsScope ? 'reset' : mentionFolderIds.length ? 'set' : 'inherit'
+    const effectiveMentionIds = resetsScope ? [] : mentionFolderIds
+    setInput(''); setMentionFolderIds([]); setSending(true); setTrace(null)
     const selectedProfile = profiles.find((profile) => profile.id === profileId)
-    setMessages((current) => [...current, { role: 'user', content: question, citations: [], status: 'succeeded' }, { role: 'assistant', content: '', citations: [], model_label: selectedProfile ? `${selectedProfile.name} · ${selectedProfile.model}` : '', status: 'queued' }])
+    setMessages((current) => [...current, { role: 'user', content: question, citations: [], retrieval_folder_ids: effectiveMentionIds, scope_source: scopeAction === 'set' ? 'mention' : scopeAction === 'reset' ? 'reset' : 'inherited', status: 'succeeded' }, { role: 'assistant', content: '', citations: [], model_label: selectedProfile ? `${selectedProfile.name} · ${selectedProfile.model}` : '', status: 'queued' }])
     try {
       const currentConversation = await ensureConversation()
       await streamChat(currentConversation.id, question, {
         retrieval: setTrace,
         token: (token, replace) => setMessages((current) => current.map((message, index) => index === current.length - 1 ? { ...message, content: replace ? token : message.content + token, status: 'succeeded' } : message)),
         citations: (citations) => setMessages((current) => current.map((message, index) => index === current.length - 1 ? { ...message, citations } : message)),
-        done: () => void refreshConversations(),
-      }, { chat_profile_id: profileId, thinking_enabled: thinking, thinking_effort: effort })
+      }, { chat_profile_id: profileId, thinking_enabled: thinking, thinking_effort: effort, retrieval_folder_ids: effectiveMentionIds, scope_action: scopeAction })
+      await refreshConversations(currentConversation.id)
     } catch (value) {
-      setMessages((current) => current.map((message, index) => index === current.length - 1 ? { ...message, content: `请求失败：${(value as Error).message}` } : message))
+      const failure = value as ChatStreamError
+      setMessages((current) => current.map((message, index) => index === current.length - 1 ? { ...message, id: failure.messageId, status: 'failed', error: failure.message, locally_retryable: failure.locallyRetryable } : message))
     } finally { setSending(false) }
+  }
+
+  const retryLocal = async (message: Message) => {
+    if (!message.id) return
+    await api(`/messages/${message.id}/retry-local`, { method: 'POST' })
+    if (conversation) setMessages(await api<Message[]>(`/conversations/${conversation.id}/messages`))
+  }
+  const addMessageToEvaluation = async () => {
+    if (!evaluationMessageId || !evaluationDatasetId) return
+    await api(`/evaluations/datasets/${evaluationDatasetId}/cases/from-message/${evaluationMessageId}`, { method: 'POST' })
+    setEvaluationMessageId(null)
+  }
+  const mentionMatch = input.match(/@([^@]*)$/)
+  const mentionSuggestions = mentionMatch ? folders.filter((folder) => folderPath(folder, folders).toLowerCase().includes(mentionMatch[1].trim().toLowerCase())).slice(0, 8) : []
+  const chooseFolderMention = (folder: DocumentFolder) => {
+    const path = folderPath(folder, folders)
+    const value = input.replace(/@([^@]*)$/, `@${path} `)
+    setInput(value)
+    setMentionFolderIds((items) => items.includes(folder.id) ? items : [...items, folder.id])
+    requestAnimationFrame(() => {
+      composerInput.current?.focus()
+      composerInput.current?.setSelectionRange(value.length, value.length)
+    })
   }
 
   return (
@@ -546,25 +648,26 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
         <div className="session-help"><code>/new [名称]</code><span>新建会话</span><code>/clear</code><span>清空当前会话</span></div>
       </aside>
       <section className="chat-main">
-        <div className="chat-view-toolbar"><button onClick={() => setRenderMarkdown((value) => !value)}>{renderMarkdown ? 'Markdown' : '纯文本'}</button></div>
+        <div className="chat-view-toolbar"><span>{conversation?.active_retrieval_folder_ids.length ? `范围：${conversation.active_retrieval_folder_ids.map((id) => folders.find((item) => item.id === id)).filter(Boolean).map((item) => `@${folderPath(item!, folders)}`).join('、')}` : '范围：全部资料'}</span><div>{Boolean(conversation?.active_retrieval_folder_ids.length) && <button onClick={() => void resetRetrievalScope()}>清除范围</button>}<button onClick={() => setRenderMarkdown((value) => !value)}>{renderMarkdown ? 'Markdown' : '纯文本'}</button></div></div>
         <div className="chat-scroll">
           {!messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>从知识库开始提问</h2><p>回答会严格依据检索到的资料，并附上可追溯引用。</p><div className="prompt-suggestions">{['总结这批资料的核心内容', '有哪些值得注意的关键结论？', '比较不同文档中的相关观点'].map((text) => <button key={text} onClick={() => setInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
           {messages.map((message, index) => (
             <article key={index} className={`message ${message.role}`}>
               <div className="message-avatar">{message.role === 'user' ? '你' : <Bot size={17} />}</div>
-              <div className="message-body"><div className="message-label">{message.role === 'user' ? '你' : 'Local RAG'}</div><MarkdownContent enabled={message.role === 'assistant' && renderMarkdown} text={message.content || (message.status === 'failed' ? `生成失败：${message.error || '未知错误'}` : ['queued', 'running'].includes(message.status || '') ? '正在后台检索与组织答案…' : sending ? '正在提交后台任务…' : '')} />{message.citations.length > 0 && <div className="citation-chips">{message.citations.map((citation) => <a key={`${citation.chunk_id}-${citation.index}`} href={`/api/documents/${citation.document_id}/source${citation.page ? `#page=${citation.page}` : ''}`} target="_blank" rel="noreferrer"><span>{citation.index}</span>{citation.document_name}{citation.page ? ` · 第 ${citation.page} 页` : ''}</a>)}</div>}{message.role === 'assistant' && message.model_label && <small className="message-model">{message.model_label}</small>}</div>
+              <div className="message-body"><div className="message-label">{message.role === 'user' ? '你' : 'Local RAG'}</div><MarkdownContent enabled={message.role === 'assistant' && renderMarkdown} text={message.content || (message.status === 'failed' ? `生成失败：${message.error || '未知错误'}` : ['queued', 'running'].includes(message.status || '') ? '正在后台检索与组织答案…' : sending ? '正在提交后台任务…' : '')} />{message.role === 'user' && message.retrieval_folder_ids?.length ? <small className="message-scope">{message.scope_source === 'inherited' ? '沿用 ' : ''}{message.retrieval_folder_ids.map((id) => folders.find((item) => item.id === id)).filter(Boolean).map((item) => `@${folderPath(item!, folders)}`).join('、')}</small> : null}{message.role === 'user' && message.id && evaluationDatasets.length > 0 && <button className="message-evaluation" onClick={() => setEvaluationMessageId(message.id!)}><FlaskConical size={13} />加入评测</button>}{message.citations.length > 0 && <div className="citation-chips">{message.citations.map((citation) => <a key={`${citation.chunk_id}-${citation.index}`} href={`/api/documents/${citation.document_id}/source${citation.page ? `#page=${citation.page}` : ''}`} target="_blank" rel="noreferrer"><span>{citation.index}</span>{citation.document_name}{citation.page ? ` · 第 ${citation.page} 页` : ''}</a>)}</div>}{message.role === 'assistant' && message.locally_retryable && <button className="retry-local" onClick={() => void retryLocal(message)}>使用本地模型重试</button>}{message.role === 'assistant' && message.model_label && <small className="message-model">{message.model_label}</small>}</div>
             </article>
           ))}
           <div ref={bottom} />
         </div>
-        <form className="chat-composer" onSubmit={send}><CommandMenu commands={commands} activeIndex={commandIndex} onSelect={(command) => setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : ''))} /><textarea rows={2} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (commands.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setCommandIndex((current) => (current + (e.key === 'ArrowDown' ? 1 : commands.length - 1)) % commands.length); return } if (commands.length && e.key === 'Tab') { e.preventDefault(); const command = commands[commandIndex]; setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : '')); return } if (e.key === 'Escape') { setInput(input.startsWith('/') ? '' : input); return } if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (commands.length && !commands.some((command) => command.name === input.trim())) { const command = commands[commandIndex]; setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : '')); return } e.currentTarget.form?.requestSubmit() } }} placeholder="提问，或输入 / 查看命令…" /><div className="composer-toolbar"><div className="model-controls"><select ref={modelSelect} aria-label="对话模型" value={profileId} onChange={(e) => { setProfileId(e.target.value); void patchConversation({ chat_profile_id: e.target.value }) }}>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {profile.model}</option>)}</select><span className={`thinking-select ${thinking ? 'active' : ''}`}><Brain size={13} /><select aria-label="Thinking 强度" value={thinking ? effort : 'off'} onChange={(e) => { const value = e.target.value as 'off' | 'low' | 'medium' | 'high' | 'xhigh'; const enabled = value !== 'off'; setThinking(enabled); if (enabled) setEffort(value); void patchConversation({ thinking_enabled: enabled, ...(enabled ? { thinking_effort: value } : {}) }) }}><option value="off">Thinking 关</option><option value="low">Thinking 低</option><option value="medium">Thinking 中</option><option value="high">Thinking 高</option><option value="xhigh">Thinking 极高</option></select></span><span><Database size={13} />最多 8 条证据</span></div><button className="send-button" disabled={sending || !input.trim() || messages.some((message) => message.role === 'assistant' && ['queued', 'running'].includes(message.status || ''))}><Send size={17} /></button></div></form>
+        <form className="chat-composer" onSubmit={send}><CommandMenu commands={commands} activeIndex={commandIndex} onSelect={(command) => setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : ''))} />{mentionSuggestions.length > 0 && <div className="mention-menu">{mentionSuggestions.map((folder) => <button type="button" key={folder.id} onClick={() => chooseFolderMention(folder)}><Folder size={13} />@{folderPath(folder, folders)}<small>{folder.total_document_count}</small></button>)}</div>}<textarea ref={composerInput} rows={2} value={input} onChange={(e) => { const value = e.target.value; setInput(value); setMentionFolderIds((ids) => ids.filter((id) => { const folder = folders.find((item) => item.id === id); return folder ? value.includes(`@${folderPath(folder, folders)}`) : false })) }} onKeyDown={(e) => { if (commands.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setCommandIndex((current) => (current + (e.key === 'ArrowDown' ? 1 : commands.length - 1)) % commands.length); return } if (commands.length && e.key === 'Tab') { e.preventDefault(); const command = commands[commandIndex]; setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : '')); return } if (e.key === 'Escape') { setInput(input.startsWith('/') ? '' : input); return } if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (commands.length && !commands.some((command) => command.name === input.trim())) { const command = commands[commandIndex]; setInput(command.name + (command.usage.includes('<') || command.usage.includes('[') ? ' ' : '')); return } e.currentTarget.form?.requestSubmit() } }} placeholder="提问，输入 @ 限定文件夹，或输入 / 查看命令…" /><div className="composer-toolbar"><div className="model-controls"><select ref={modelSelect} aria-label="对话模型" value={profileId} onChange={(e) => { setProfileId(e.target.value); void patchConversation({ chat_profile_id: e.target.value }) }}>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {profile.model}</option>)}</select><span className={`thinking-select ${thinking ? 'active' : ''}`}><Brain size={13} /><select aria-label="Thinking 强度" value={thinking ? effort : 'off'} onChange={(e) => { const value = e.target.value as 'off' | 'low' | 'medium' | 'high' | 'xhigh'; const enabled = value !== 'off'; setThinking(enabled); if (enabled) setEffort(value); void patchConversation({ thinking_enabled: enabled, ...(enabled ? { thinking_effort: value } : {}) }) }}><option value="off">Thinking 关</option><option value="low">Thinking 低</option><option value="medium">Thinking 中</option><option value="high">Thinking 高</option><option value="xhigh">Thinking 极高</option></select></span><span><Database size={13} />动态证据预算</span></div><button className="send-button" disabled={sending || !input.trim() || messages.some((message) => message.role === 'assistant' && ['queued', 'running'].includes(message.status || ''))}><Send size={17} /></button></div></form>
       </section>
       <aside className="evidence-panel">
         <div className="evidence-heading"><div><span className="eyebrow">EVIDENCE</span><h3>证据与检索</h3></div><div className="evidence-actions">{trace && <span>{trace.elapsed_ms} ms</span>}<button onClick={() => void clearConversation()}>清空</button></div></div>
-        {trace ? <><div className="query-rewrite"><small>检索问题</small><p>{trace.rewritten_query}</p></div>{trace.hits.slice(0, 8).map((hit, index) => <article className="evidence-hit" key={hit.chunk_id}><span>{index + 1}</span><div><strong>{hit.document_name}</strong><p>{hit.text}</p><small>重排 {hit.rerank_score?.toFixed(3)} · RRF {hit.rrf_score.toFixed(4)}</small><a target="_blank" rel="noreferrer" href={`/api/documents/${hit.document_id}/source${hit.page ? `#page=${hit.page}` : ''}`}>打开原始资料<ArrowRight size={12} /></a></div></article>)}</> : <div className="panel-placeholder"><Search size={26} /><p>发送问题后，这里会展示实际提供给模型的证据。</p></div>}
+        {trace ? <><div className="query-rewrite"><small>{trace.route === 'multi' ? `多查询 · ${trace.intent}` : `单查询 · ${trace.intent}`}</small><p>{trace.standalone_question}</p>{trace.subqueries.length > 1 && <ul>{trace.subqueries.map((query) => <li key={query}>{query}</li>)}</ul>}</div>{trace.selected_evidence.map((hit, index) => <article className="evidence-hit" key={hit.chunk_id}><span>{index + 1}</span><div><strong>{hit.document_name}</strong><p>{hit.support_text}</p><small>{hit.token_count} tokens · 重排 {hit.rerank_score?.toFixed(3)}</small><a target="_blank" rel="noreferrer" href={`/api/documents/${hit.document_id}/source${hit.page ? `#page=${hit.page}` : ''}`}>打开原始资料<ArrowRight size={12} /></a></div></article>)}</> : <div className="panel-placeholder"><Search size={26} /><p>发送问题后，这里会展示实际提供给模型的证据。</p></div>}
       </aside>
       {renameItem && <TextInputDialog title="重命名会话" value={renameTitle} onChange={setRenameTitle} onClose={() => setRenameItem(null)} onConfirm={() => void renameConversation()} />}
       {deleteItem && <ConfirmDialog title="删除会话" description={`确定删除“${deleteItem.title}”及其聊天记录？`} onClose={() => setDeleteItem(null)} onConfirm={() => void removeConversation(deleteItem)} />}
+      {evaluationMessageId && <Modal title="加入评测集" onClose={() => setEvaluationMessageId(null)}><label>评测集<select value={evaluationDatasetId} onChange={(event) => setEvaluationDatasetId(event.target.value)}>{evaluationDatasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><p>将保存该轮实际检索文件夹范围，并以草稿状态等待审核。</p><button className="primary wide" onClick={() => void addMessageToEvaluation()}>加入评测</button></Modal>}
     </div>
   )
 }
@@ -572,13 +675,20 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
 function RetrievalPage() {
   const { knowledgeBases } = useApp()
   const [kbId, setKbId] = useState('')
+  const [folders, setFolders] = useState<DocumentFolder[]>([])
+  const [folderIds, setFolderIds] = useState<string[]>([])
   const [query, setQuery] = useState('')
   const [trace, setTrace] = useState<RetrievalTrace | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => { if (!kbId && knowledgeBases[0]) setKbId(knowledgeBases[0].id) }, [knowledgeBases])
-  const run = async (event: FormEvent) => { event.preventDefault(); setBusy(true); setError(''); try { setTrace(await api('/retrieval/debug', { method: 'POST', body: JSON.stringify({ knowledge_base_id: kbId, query }) })) } catch (value) { setError((value as Error).message) } finally { setBusy(false) } }
-  return <div className="page"><PageHeader eyebrow="RETRIEVAL LAB" title="检索调试" description="查看向量、全文、RRF 融合和重排阶段的真实结果。" /><form className="search-console" onSubmit={run}><select value={kbId} onChange={(e) => setKbId(e.target.value)} required><option value="">选择知识库</option>{knowledgeBases.map((kb) => <option key={kb.id} value={kb.id}>{kb.name}</option>)}</select><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="输入需要检索的问题或关键词" required /><button className="primary" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <Search size={17} />}运行检索</button></form>{error && <ErrorNote>{error}</ErrorNote>}{trace ? <section className="trace-results"><div className="trace-summary"><div><small>原始问题</small><p>{trace.original_query}</p></div><ArrowRight size={18} /><div><small>独立检索问题</small><p>{trace.rewritten_query}</p></div><span>{trace.elapsed_ms} ms</span></div><div className="trace-table"><div className="trace-row trace-head"><span>#</span><span>命中内容</span><span>向量</span><span>全文</span><span>RRF</span><span>重排</span></div>{trace.hits.map((hit, index) => <div className="trace-row" key={hit.chunk_id}><span>{index + 1}</span><span><strong>{hit.document_name}</strong><small>{hit.section || hit.locator}</small><p>{hit.text}</p></span><span>{hit.vector_rank ? `#${hit.vector_rank}` : '—'}</span><span>{hit.fts_rank ? `#${hit.fts_rank}` : '—'}</span><span>{hit.rrf_score.toFixed(4)}</span><span className="score-strong">{hit.rerank_score?.toFixed(3)}</span></div>)}</div></section> : <div className="blank-canvas"><FileSearch size={34} /><h3>检索过程会完整显示在这里</h3><p>适合排查“为什么搜到这段”以及调整知识库阈值。</p></div>}</div>
+  useEffect(() => {
+    setFolderIds([])
+    if (!kbId) { setFolders([]); return }
+    void api<DocumentFolder[]>(`/knowledge-bases/${kbId}/folders`).then(setFolders)
+  }, [kbId])
+  const run = async (event: FormEvent) => { event.preventDefault(); setBusy(true); setError(''); try { setTrace(await api('/retrieval/debug', { method: 'POST', body: JSON.stringify({ knowledge_base_id: kbId, query, retrieval_folder_ids: folderIds }) })) } catch (value) { setError((value as Error).message) } finally { setBusy(false) } }
+  return <div className="page"><PageHeader eyebrow="RETRIEVAL LAB" title="检索调试" description="查看查询规划、混合检索、全局重排和实际入模证据。" /><form className="search-console" onSubmit={run}><select value={kbId} onChange={(e) => setKbId(e.target.value)} required><option value="">选择知识库</option>{knowledgeBases.map((kb) => <option key={kb.id} value={kb.id}>{kb.name}</option>)}</select><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="输入需要检索的问题或关键词" required /><button className="primary" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <Search size={17} />}运行检索</button><fieldset className="retrieval-scope"><legend>检索范围 · {folderIds.length ? `${folderIds.length} 个文件夹` : '全部资料'}</legend>{folders.map((folder) => <label key={folder.id}><input type="checkbox" checked={folderIds.includes(folder.id)} onChange={() => setFolderIds((items) => items.includes(folder.id) ? items.filter((id) => id !== folder.id) : [...items, folder.id])} />@{folderPath(folder, folders)}</label>)}</fieldset></form>{error && <ErrorNote>{error}</ErrorNote>}{trace ? <section className="trace-results"><div className="trace-summary"><div><small>原始问题</small><p>{trace.original_query}</p></div><ArrowRight size={18} /><div><small>{trace.route} · {trace.intent}</small><p>{trace.standalone_question}</p></div><span>{trace.elapsed_ms} ms</span></div><div className="trace-table"><div className="trace-row trace-head"><span>#</span><span>候选内容</span><span>向量</span><span>全文</span><span>RRF</span><span>重排</span></div>{trace.candidates.map((hit, index) => <div className="trace-row" key={hit.chunk_id}><span>{index + 1}</span><span><strong>{hit.document_name}</strong><small>{hit.heading_path || hit.locator}</small><p>{hit.text}</p></span><span>{hit.vector_rank ? `#${hit.vector_rank}` : '—'}</span><span>{hit.fts_rank ? `#${hit.fts_rank}` : '—'}</span><span>{hit.rrf_score.toFixed(4)}</span><span className="score-strong">{hit.rerank_score?.toFixed(3)}</span></div>)}</div><h3>实际入模证据 · {trace.selected_evidence.length} 组</h3>{trace.selected_evidence.map((item) => <div className="run-card" key={item.chunk_id}><strong>{item.document_name} · {item.heading_path}</strong><p>{item.support_text}</p><small>{item.token_count} tokens</small></div>)}</section> : <div className="blank-canvas"><FileSearch size={34} /><h3>检索过程会完整显示在这里</h3><p>适合排查查询规划、候选排序和证据选择。</p></div>}</div>
 }
 
 function EvaluationPage() {
@@ -586,18 +696,48 @@ function EvaluationPage() {
   const [kbId, setKbId] = useState('')
   const [datasets, setDatasets] = useState<EvaluationDataset[]>([])
   const [datasetId, setDatasetId] = useState('')
+  const [cases, setCases] = useState<EvaluationCase[]>([])
   const [runs, setRuns] = useState<EvaluationRun[]>([])
+  const [folders, setFolders] = useState<DocumentFolder[]>([])
+  const [folderIds, setFolderIds] = useState<string[]>([])
+  const [profiles, setProfiles] = useState<ModelProfile[]>([])
+  const [answerProfileId, setAnswerProfileId] = useState('')
+  const [judgeProfileId, setJudgeProfileId] = useState('')
+  const [plannerProfileId, setPlannerProfileId] = useState('')
+  const [budgetPolicy, setBudgetPolicy] = useState<'adaptive' | 'economy' | 'local_12k'>('adaptive')
   const [datasetName, setDatasetName] = useState('')
   const [question, setQuestion] = useState('')
   const [reference, setReference] = useState('')
   const [relevantDocs, setRelevantDocs] = useState('')
+  const [expectedEvidence, setExpectedEvidence] = useState('')
+  const [tags, setTags] = useState('')
+  const [notes, setNotes] = useState('')
+  const [answerable, setAnswerable] = useState(true)
+  const [caseStatus, setCaseStatus] = useState<'draft' | 'approved'>('draft')
+  const importInput = useRef<HTMLInputElement>(null)
   useEffect(() => { if (!kbId && knowledgeBases[0]) setKbId(knowledgeBases[0].id) }, [knowledgeBases])
-  const refresh = async () => { const [data, runData] = await Promise.all([api<EvaluationDataset[]>(`/evaluations/datasets${kbId ? `?knowledge_base_id=${kbId}` : ''}`), api<EvaluationRun[]>(`/evaluations/runs${datasetId ? `?dataset_id=${datasetId}` : ''}`)]); setDatasets(data); setRuns(runData); if (!datasetId && data[0]) setDatasetId(data[0].id) }
+  useEffect(() => { void api<ModelProfile[]>('/model-profiles').then((items) => { const chat = items.filter((item) => item.kind === 'chat'); setProfiles(chat); const preferred = chat.find((item) => item.is_default)?.id || chat[0]?.id || ''; setAnswerProfileId(preferred); setJudgeProfileId(preferred); setPlannerProfileId(preferred) }) }, [])
+  useEffect(() => { setFolderIds([]); if (!kbId) { setFolders([]); return }; void api<DocumentFolder[]>(`/knowledge-bases/${kbId}/folders`).then(setFolders) }, [kbId])
+  const refresh = async () => {
+    const [data, runData, caseData] = await Promise.all([
+      api<EvaluationDataset[]>(`/evaluations/datasets${kbId ? `?knowledge_base_id=${kbId}` : ''}`),
+      api<EvaluationRun[]>(`/evaluations/runs${datasetId ? `?dataset_id=${datasetId}` : ''}`),
+      datasetId ? api<EvaluationCase[]>(`/evaluations/datasets/${datasetId}/cases`) : Promise.resolve([]),
+    ])
+    setDatasets(data); setRuns(runData); setCases(caseData)
+    if (!datasetId && data[0]) setDatasetId(data[0].id)
+  }
   useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 3000); return () => clearInterval(timer) }, [kbId, datasetId])
   const createDataset = async (e: FormEvent) => { e.preventDefault(); const created = await api<EvaluationDataset>('/evaluations/datasets', { method: 'POST', body: JSON.stringify({ knowledge_base_id: kbId, name: datasetName }) }); setDatasetName(''); setDatasetId(created.id); await refresh() }
-  const addCase = async (e: FormEvent) => { e.preventDefault(); await api(`/evaluations/datasets/${datasetId}/cases`, { method: 'POST', body: JSON.stringify({ question, reference_answer: reference, relevant_document_ids: relevantDocs.split(',').map((item) => item.trim()).filter(Boolean) }) }); setQuestion(''); setReference(''); setRelevantDocs('') }
-  const startRun = async () => { await api(`/evaluations/datasets/${datasetId}/runs`, { method: 'POST' }); await refresh() }
-  return <div className="page"><PageHeader eyebrow="EVALUATION" title="评测实验" description="用固定问题集比较检索召回与答案忠实度，保存每次配置快照。" actions={<button className="primary" disabled={!datasetId} onClick={() => void startRun()}><FlaskConical size={17} />运行评测</button>} /><div className="evaluation-grid"><section className="eval-builder"><h3>评测集</h3><label>知识库<select value={kbId} onChange={(e) => { setKbId(e.target.value); setDatasetId('') }}><option value="">选择知识库</option>{knowledgeBases.map((kb) => <option value={kb.id} key={kb.id}>{kb.name}</option>)}</select></label><form className="inline-form" onSubmit={createDataset}><input value={datasetName} onChange={(e) => setDatasetName(e.target.value)} placeholder="新评测集名称" required /><button><Plus size={16} />创建</button></form><label>当前评测集<select value={datasetId} onChange={(e) => setDatasetId(e.target.value)}><option value="">请选择</option>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><hr /><h3>添加问题</h3><form className="form-stack" onSubmit={addCase}><label>问题<textarea value={question} onChange={(e) => setQuestion(e.target.value)} required /></label><label>参考答案<textarea value={reference} onChange={(e) => setReference(e.target.value)} /></label><label>相关文档 ID<input value={relevantDocs} onChange={(e) => setRelevantDocs(e.target.value)} placeholder="多个 ID 用逗号分隔" /></label><button disabled={!datasetId}>添加用例</button></form></section><section className="eval-results"><div className="panel-heading"><div><span className="eyebrow">RUNS</span><h2>评测结果</h2></div></div>{runs.map((run) => { const metrics = JSON.parse(run.metrics_json || '{}'); return <article className="run-card" key={run.id}><div className="run-card-head"><div><StatusBadge status={run.status} /><time>{new Date(run.created_at).toLocaleString()}</time></div><code>{run.id.slice(0, 8)}</code></div>{run.status === 'succeeded' && <div className="metric-grid">{Object.entries(metrics).map(([name, value]) => <div key={name}><small>{name.replace('_', '@')}</small><strong>{Number(value).toFixed(3)}</strong></div>)}</div>}{run.error && <ErrorNote>{run.error}</ErrorNote>}</article>})}{!runs.length && <div className="blank-canvas compact"><FlaskConical size={30} /><h3>暂无评测运行</h3><p>添加用例后开始第一次评测。</p></div>}</section></div></div>
+  const addCase = async (e: FormEvent) => {
+    e.preventDefault()
+    await api(`/evaluations/datasets/${datasetId}/cases`, { method: 'POST', body: JSON.stringify({ question, reference_answer: reference, answerable, expected_document_ids: relevantDocs.split(',').map((item) => item.trim()).filter(Boolean), expected_evidence_texts: expectedEvidence.split('\n').map((item) => item.trim()).filter(Boolean), retrieval_folder_ids: folderIds, tags: tags.split(',').map((item) => item.trim()).filter(Boolean), notes, status: caseStatus }) })
+    setQuestion(''); setReference(''); setRelevantDocs(''); setExpectedEvidence(''); setTags(''); setNotes(''); setFolderIds([]); setCaseStatus('draft'); await refresh()
+  }
+  const approveCase = async (item: EvaluationCase) => { await api(`/evaluations/cases/${item.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'approved' }) }); await refresh() }
+  const importCases = async (file: File) => { const body = new FormData(); body.append('file', file); await api(`/evaluations/datasets/${datasetId}/cases/import`, { method: 'POST', body }); if (importInput.current) importInput.current.value = ''; await refresh() }
+  const startRun = async () => { await api(`/evaluations/datasets/${datasetId}/runs`, { method: 'POST', body: JSON.stringify({ answer_profile_id: answerProfileId, judge_profile_id: judgeProfileId, planner_profile_id: plannerProfileId, context_budget_policy: budgetPolicy }) }); await refresh() }
+  return <div className="page"><PageHeader eyebrow="EVALUATION" title="评测实验" description="端到端比较检索、回答、引用、拒答和 token 成本。" actions={<button className="primary" disabled={!datasetId || !answerProfileId || !judgeProfileId || !plannerProfileId || !cases.some((item) => item.status === 'approved')} onClick={() => void startRun()}><FlaskConical size={17} />运行评测</button>} /><div className="evaluation-grid"><section className="eval-builder"><h3>评测集</h3><label>知识库<select value={kbId} onChange={(e) => { setKbId(e.target.value); setDatasetId('') }}><option value="">选择知识库</option>{knowledgeBases.map((kb) => <option value={kb.id} key={kb.id}>{kb.name}</option>)}</select></label><form className="inline-form" onSubmit={createDataset}><input value={datasetName} onChange={(e) => setDatasetName(e.target.value)} placeholder="新评测集名称" required /><button><Plus size={16} />创建</button></form><label>当前评测集<select value={datasetId} onChange={(e) => setDatasetId(e.target.value)}><option value="">请选择</option>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><div className="eval-transfer"><button type="button" disabled={!datasetId} onClick={() => importInput.current?.click()}><Upload size={14} />导入 JSON/CSV</button><input ref={importInput} hidden type="file" accept=".json,.csv" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importCases(file) }} />{datasetId && <><a href={`/api/evaluations/datasets/${datasetId}/cases/export?format=json`}>导出 JSON</a><a href={`/api/evaluations/datasets/${datasetId}/cases/export?format=csv`}>导出 CSV</a></>}</div><label>被测模型<select value={answerProfileId} onChange={(e) => setAnswerProfileId(e.target.value)}>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}</select></label><label>裁判模型<select value={judgeProfileId} onChange={(e) => setJudgeProfileId(e.target.value)}>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}</select></label><label>规划模型<select value={plannerProfileId} onChange={(e) => setPlannerProfileId(e.target.value)}>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}</select></label><label>上下文预算<select value={budgetPolicy} onChange={(e) => setBudgetPolicy(e.target.value as 'adaptive' | 'economy' | 'local_12k')}><option value="adaptive">自适应 8K/16K/32K</option><option value="economy">经济模式 4K/8K/16K</option><option value="local_12k">本地 12K</option></select></label><hr /><h3>添加评测问题</h3><form className="form-stack" onSubmit={addCase}><label>问题<textarea value={question} onChange={(e) => setQuestion(e.target.value)} required /></label><label>参考答案<textarea value={reference} onChange={(e) => setReference(e.target.value)} /></label><label>预期文档 ID<input value={relevantDocs} onChange={(e) => setRelevantDocs(e.target.value)} placeholder="多个 ID 用逗号分隔" /></label><label>预期证据（每行一条）<textarea value={expectedEvidence} onChange={(e) => setExpectedEvidence(e.target.value)} /></label><label>标签<input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="fact, manual, code" /></label><label>备注<textarea value={notes} onChange={(e) => setNotes(e.target.value)} /></label><fieldset className="retrieval-scope"><legend>用例检索范围 · {folderIds.length ? `${folderIds.length} 个文件夹` : '全部资料'}</legend>{folders.map((folder) => <label key={folder.id}><input type="checkbox" checked={folderIds.includes(folder.id)} onChange={() => setFolderIds((items) => items.includes(folder.id) ? items.filter((id) => id !== folder.id) : [...items, folder.id])} />@{folderPath(folder, folders)}</label>)}</fieldset><label className="checkbox-line"><input type="checkbox" checked={answerable} onChange={(e) => setAnswerable(e.target.checked)} />资料中可回答</label><label>状态<select value={caseStatus} onChange={(e) => setCaseStatus(e.target.value as 'draft' | 'approved')}><option value="draft">草稿（推荐先审核）</option><option value="approved">已审核</option></select></label><button disabled={!datasetId}>添加用例</button></form></section><section className="eval-results"><div className="panel-heading"><div><span className="eyebrow">CASES</span><h2>用例与运行</h2></div><span>{cases.filter((item) => item.status === 'approved').length}/{cases.length} 已审核</span></div><div className="eval-case-list">{cases.map((item) => <article className="run-card" key={item.id}><div className="run-card-head"><strong>{item.question}</strong><StatusBadge status={item.status} /></div><small>{item.answerable ? '可回答' : '应拒答'} · {item.retrieval_folder_ids.length ? `${item.retrieval_folder_ids.length} 个文件夹` : '全部资料'}</small>{item.status === 'draft' && <button onClick={() => void approveCase(item)}><Check size={14} />审核通过</button>}</article>)}</div><div className="panel-heading"><div><span className="eyebrow">RUNS</span><h2>评测结果</h2></div></div>{runs.map((run) => { const metrics = JSON.parse(run.metrics_json || '{}'); return <article className="run-card" key={run.id}><div className="run-card-head"><div><StatusBadge status={run.status} /><time>{new Date(run.created_at).toLocaleString()}</time></div><code>{run.id.slice(0, 8)}</code></div>{run.status === 'succeeded' && <div className="metric-grid">{Object.entries(metrics).map(([name, value]) => <div key={name}><small>{name.replace('_', '@')}</small><strong>{typeof value === 'number' ? value.toFixed(3) : String(value)}</strong></div>)}</div>}{run.error && <ErrorNote>{run.error}</ErrorNote>}</article>})}{!runs.length && <div className="blank-canvas compact"><FlaskConical size={30} /><h3>暂无评测运行</h3><p>审核用例后开始第一次评测。</p></div>}</section></div></div>
 }
 
 const openCodeGoModels = [
@@ -612,9 +752,10 @@ const openCodeGoModels = [
 ]
 
 function SettingsPage() {
+  const { knowledgeBases, refreshKnowledgeBases } = useApp()
   const [profiles, setProfiles] = useState<ModelProfile[]>([])
   const [localModels, setLocalModels] = useState<string[]>([])
-  const emptyForm = { name: '', kind: 'chat', provider: 'ollama', base_url: 'http://localhost:11434/v1', model: '', dimensions: '', api_key: '' }
+  const emptyForm = { name: '', kind: 'chat', provider: 'ollama', base_url: 'http://localhost:11434/v1', model: '', dimensions: '', context_window: '12000', api_key: '' }
   const [form, setForm] = useState(emptyForm)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [message, setMessage] = useState('')
@@ -627,7 +768,7 @@ function SettingsPage() {
   useEffect(() => { void api<string[]>('/local-models').then(setLocalModels) }, [])
   const save = async (e: FormEvent) => {
     e.preventDefault(); setMessage('')
-    const payload = { ...form, dimensions: form.kind === 'embedding' ? Number(form.dimensions) : null, api_key: form.api_key || null }
+    const payload = { ...form, dimensions: form.kind === 'embedding' ? Number(form.dimensions) : null, context_window: form.kind === 'chat' ? Number(form.context_window) : null, api_key: form.api_key || null }
     try {
       await api(editingId ? `/model-profiles/${editingId}` : '/model-profiles', { method: editingId ? 'PATCH' : 'POST', body: JSON.stringify(payload) })
       setEditingId(null); setForm(emptyForm); setShowApiKey(false); await refresh()
@@ -636,7 +777,7 @@ function SettingsPage() {
   const edit = async (profile: ModelProfile) => {
     const request = ++editRequest.current
     setEditingId(profile.id)
-    setForm({ name: profile.name, kind: profile.kind, provider: profile.provider, base_url: profile.base_url, model: profile.model, dimensions: profile.dimensions?.toString() || '', api_key: '' })
+    setForm({ name: profile.name, kind: profile.kind, provider: profile.provider, base_url: profile.base_url, model: profile.model, dimensions: profile.dimensions?.toString() || '', context_window: profile.context_window?.toString() || (profile.provider === 'ollama' ? '12000' : '200000'), api_key: '' })
     setShowApiKey(false)
     setMessage('')
     try {
@@ -662,7 +803,7 @@ function SettingsPage() {
             {profiles.map((profile) => (
               <article key={profile.id} className={`profile-card ${editingId === profile.id ? 'editing' : ''}`}>
                 <span className="profile-icon">{profile.kind === 'chat' ? <Bot size={20} /> : <Database size={20} />}</span>
-                <div><strong>{profile.name}{profile.is_default && <em>默认</em>}</strong><p>{profile.model}</p><small>{profile.provider} · {profile.base_url}{profile.dimensions ? ` · ${profile.dimensions} 维` : ''}{profile.has_api_key ? ' · 已保存密钥' : ''}</small></div>
+                <div><strong>{profile.name}{profile.is_default && <em>默认</em>}</strong><p>{profile.model}</p><small>{profile.provider} · {profile.base_url}{profile.dimensions ? ` · ${profile.dimensions} 维` : ''}{profile.context_window ? ` · ${profile.context_window.toLocaleString()} ctx` : ''}{profile.has_api_key ? ' · 已保存密钥' : ''}</small></div>
                 <div className="profile-actions"><button onClick={() => void edit(profile)}><Pencil size={12} />编辑</button><button onClick={() => void test(profile.id)}>测试</button>{!profile.is_default && <button onClick={() => void makeDefault(profile.id)}>设为默认</button>}{!profile.is_default && <button className="danger" onClick={() => setDeleteProfile(profile)}><Trash2 size={13} /></button>}</div>
               </article>
             ))}
@@ -678,11 +819,13 @@ function SettingsPage() {
             <label>Base URL<input value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} disabled={lockedBaseUrl} required /></label>
             <label>模型名称<input list={modelList} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder={form.provider === 'opencode_go' || form.provider === 'deepseek' ? 'deepseek-v4-flash' : 'qwen3.5:4b-rag'} required /><datalist id="local-models">{localModels.map((model) => <option value={model} key={model} />)}</datalist><datalist id="opencode-go-models">{openCodeGoModels.map((model) => <option value={model} key={model} />)}</datalist></label>
             {form.kind === 'embedding' && <label>向量维度<input type="number" value={form.dimensions} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} required /></label>}
+            {form.kind === 'chat' && <label>上下文窗口<input type="number" min="4096" max="2000000" value={form.context_window} onChange={(e) => setForm({ ...form, context_window: e.target.value })} required /><small>远程 API 建议按实际能力填写；本地兜底保持 12000。</small></label>}
             <label>API Key<div className="secret-input"><input type={showApiKey ? 'text' : 'password'} value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} placeholder={form.provider === 'ollama' ? '本地 Ollama 可留空' : '输入供应商 API Key'} /><button type="button" aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'} onClick={() => setShowApiKey((value) => !value)}>{showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
             <div className="button-row">{editingId && <button type="button" onClick={cancelEdit}>取消</button>}<button className="primary wide">{editingId ? '保存修改' : '保存配置'}</button></div>
           </form>
         </aside>
       </div>
+      <section className="section-block"><div className="section-title"><div><span className="eyebrow">RAG ROUTING</span><h2>知识库规划与兜底模型</h2></div></div><div className="profile-list">{knowledgeBases.map((kb) => <article className="run-card kb-routing" key={kb.id}><strong>{kb.name}</strong><label>查询规划模型<select value={kb.planner_profile_id || ''} onChange={async (event) => { await api(`/knowledge-bases/${kb.id}`, { method: 'PATCH', body: JSON.stringify({ planner_profile_id: event.target.value || null }) }); await refreshKnowledgeBases() }}><option value="">默认对话模型</option>{profiles.filter((item) => item.kind === 'chat').map((item) => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}</select></label><label>12K 本地兜底<select value={kb.local_fallback_profile_id || ''} onChange={async (event) => { await api(`/knowledge-bases/${kb.id}`, { method: 'PATCH', body: JSON.stringify({ local_fallback_profile_id: event.target.value || null }) }); await refreshKnowledgeBases() }}><option value="">未配置</option>{profiles.filter((item) => item.kind === 'chat' && (item.context_window || 0) <= 16000).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}</select></label></article>)}</div></section>
       {deleteProfile && <ConfirmDialog title="删除模型配置" description={`确定删除“${deleteProfile.name}”？`} onClose={() => setDeleteProfile(null)} onConfirm={() => void remove(deleteProfile)} />}
     </div>
   )

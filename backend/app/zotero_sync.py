@@ -12,7 +12,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .models import Document, IngestionJob, KnowledgeBase
+from .features.rag.folders import add_memberships, ensure_document_membership, system_folders
+from .models import (
+    Document,
+    DocumentFolder,
+    DocumentFolderMembership,
+    IngestionJob,
+    KnowledgeBase,
+)
 
 
 settings = get_settings()
@@ -85,14 +92,24 @@ class ZoteroClient:
             raise ZoteroUnavailable(f"Zotero API 返回了无效数据：{path}") from exc
 
     async def top_items(self) -> list[dict]:
+        return await self._paged("items/top")
+
+    async def _paged(self, path: str) -> list[dict]:
         items: list[dict] = []
         start = 0
         while True:
-            page = await self._json(f"items/top?limit=100&start={start}")
+            separator = "&" if "?" in path else "?"
+            page = await self._json(f"{path}{separator}limit=100&start={start}")
             items.extend(page)
             if len(page) < 100:
                 return items
             start += len(page)
+
+    async def collections(self) -> list[dict]:
+        return await self._paged("collections")
+
+    async def collection_items(self, collection_key: str) -> list[dict]:
+        return await self._paged(f"collections/{collection_key}/items/top")
 
     async def children(self, item_key: str) -> list[dict]:
         return await self._json(f"items/{item_key}/children?limit=100")
@@ -121,6 +138,7 @@ def _create_or_update(
     temporary: Path,
     digest: str,
     mime_type: str,
+    folder_ids: list[str],
 ) -> tuple[str, IngestionJob | None]:
     source_uri = f"zotero://select/library/items/{item_key}"
     existing = session.scalar(
@@ -139,9 +157,12 @@ def _create_or_update(
     )
     if duplicate:
         temporary.unlink(missing_ok=True)
-        return "skipped", None
+        add_memberships(session, [duplicate.id], folder_ids)
+        session.commit()
+        return "reclassified", None
     if existing and existing.sha256 == digest:
         existing.name = name
+        add_memberships(session, [existing.id], folder_ids)
         missing_file = not Path(existing.stored_path).is_file()
         if missing_file:
             final_dir = settings.upload_dir / kb.id / existing.id
@@ -151,7 +172,7 @@ def _create_or_update(
             shutil.move(temporary, final_path)
             existing.stored_path = str(final_path)
             existing.mime_type = mime_type
-        if existing.status == "failed" or missing_file:
+        if existing.status in {"failed", "deferred"} or missing_file or not existing.index_revision:
             existing.status = "queued"
             existing.error = None
             job = session.scalar(
@@ -197,18 +218,132 @@ def _create_or_update(
     document.error = None
     job = IngestionJob(knowledge_base_id=kb.id, document_id=document.id)
     session.add(job)
+    add_memberships(session, [document.id], folder_ids)
     session.commit()
     return ("updated" if existing else "imported"), job
 
 
-async def sync_zotero_library(session: Session, kb: KnowledgeBase) -> dict:
-    counts = {"total": 0, "imported": 0, "updated": 0, "unchanged": 0, "skipped": 0}
+def _mirror_collection_folders(
+    session: Session, kb: KnowledgeBase, collections: list[dict]
+) -> dict[str, DocumentFolder]:
+    root = system_folders(session, kb.id)["zotero"]
+    by_key = {item.get("key") or item.get("data", {}).get("key"): item for item in collections}
+    folders: dict[str, DocumentFolder] = {}
+
+    def ensure(key: str) -> DocumentFolder:
+        if key in folders:
+            return folders[key]
+        item = by_key[key]
+        data = item.get("data", {})
+        parent_key = data.get("parentCollection") or None
+        parent = ensure(parent_key) if parent_key and parent_key in by_key else root
+        folder = session.scalar(
+            select(DocumentFolder).where(
+                DocumentFolder.knowledge_base_id == kb.id,
+                DocumentFolder.source_kind == "zotero",
+                DocumentFolder.external_key == key,
+            )
+        )
+        if not folder:
+            folder = DocumentFolder(
+                knowledge_base_id=kb.id,
+                parent_id=parent.id,
+                name=data.get("name") or key,
+                source_kind="zotero",
+                external_key=key,
+            )
+            session.add(folder)
+            session.flush()
+        else:
+            folder.parent_id = parent.id
+            folder.name = data.get("name") or key
+        folders[key] = folder
+        return folder
+
+    for key in by_key:
+        if key:
+            ensure(key)
+    return folders
+
+
+async def list_zotero_collections() -> list[dict]:
+    async with ZoteroClient() as zotero:
+        collections = await zotero.collections()
+    return [
+        {
+            "key": item.get("key") or item.get("data", {}).get("key"),
+            "name": item.get("data", {}).get("name") or item.get("key"),
+            "parent_key": item.get("data", {}).get("parentCollection") or None,
+            "item_count": int(item.get("meta", {}).get("numItems") or 0),
+        }
+        for item in collections
+    ]
+
+
+async def sync_zotero_library(
+    session: Session,
+    kb: KnowledgeBase,
+    collection_keys: list[str],
+    include_unfiled: bool,
+) -> dict:
+    counts = {
+        "total": 0,
+        "imported": 0,
+        "updated": 0,
+        "unchanged": 0,
+        "reclassified": 0,
+        "skipped": 0,
+    }
     job_ids: list[str] = []
     temp_dir = settings.upload_dir / kb.id / "zotero-sync"
     temp_dir.mkdir(parents=True, exist_ok=True)
 
     async with ZoteroClient() as zotero:
-        items = await zotero.top_items()
+        collections = await zotero.collections()
+        collection_folders = _mirror_collection_folders(session, kb, collections)
+        unknown = set(collection_keys) - set(collection_folders)
+        if unknown:
+            raise ZoteroUnavailable(f"Zotero collection 不存在：{', '.join(sorted(unknown))}")
+        items_by_key: dict[str, dict] = {}
+        selected_collection_items: dict[str, set[str]] = {}
+        for key in collection_keys:
+            collection_items = await zotero.collection_items(key)
+            selected_collection_items[key] = set()
+            for item in collection_items:
+                item_key = item.get("key") or item.get("data", {}).get("key")
+                if item_key:
+                    items_by_key[item_key] = item
+                    selected_collection_items[key].add(item_key)
+        removed_documents: list[Document] = []
+        for key, item_keys in selected_collection_items.items():
+            folder = collection_folders[key]
+            memberships = list(
+                session.execute(
+                    select(DocumentFolderMembership, Document)
+                    .join(Document, Document.id == DocumentFolderMembership.document_id)
+                    .where(
+                        DocumentFolderMembership.folder_id == folder.id,
+                        Document.source_type == "zotero",
+                    )
+                )
+            )
+            for membership, document in memberships:
+                document_key = (document.source_uri or "").rsplit("/", 1)[-1]
+                if document_key not in item_keys:
+                    session.delete(membership)
+                    removed_documents.append(document)
+                    counts["reclassified"] += 1
+        session.flush()
+        for document in removed_documents:
+            ensure_document_membership(session, document)
+        session.commit()
+        if include_unfiled:
+            for item in await zotero.top_items():
+                if not item.get("data", {}).get("collections"):
+                    item_key = item.get("key") or item.get("data", {}).get("key")
+                    if item_key:
+                        items_by_key[item_key] = item
+        items = list(items_by_key.values())
         for item in items:
             data = item.get("data", {})
             item_type = data.get("itemType")
@@ -250,6 +385,14 @@ async def sync_zotero_library(session: Session, kb: KnowledgeBase) -> dict:
                 counts["skipped"] += 1
                 continue
             digest = hashlib.sha256(temporary.read_bytes()).hexdigest()
+            item_collection_keys = data.get("collections") or []
+            folder_ids = [
+                collection_folders[key].id
+                for key in item_collection_keys
+                if key in collection_folders and (not collection_keys or key in collection_keys)
+            ]
+            if not folder_ids:
+                folder_ids = [system_folders(session, kb.id)["zotero_unfiled"].id]
             status, job = _create_or_update(
                 session,
                 kb,
@@ -258,6 +401,7 @@ async def sync_zotero_library(session: Session, kb: KnowledgeBase) -> dict:
                 temporary=temporary,
                 digest=digest,
                 mime_type=mime_type or mimetypes.guess_type(name)[0] or "application/octet-stream",
+                folder_ids=folder_ids,
             )
             counts[status] += 1
             if job:

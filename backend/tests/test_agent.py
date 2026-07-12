@@ -1,12 +1,24 @@
 from pathlib import Path
+import json
 
 from app.features.agent.prompts import SYSTEM_PROMPT
-from app.features.agent.runner import _parse_plan
+from app.features.agent.runner import _compact_agent_messages, _parse_plan
 from app.features.agent import tools as agent_tools
 import pytest
 
 from app.features.agent.tools import TOOL_MODELS, ToolInputError, execute_tool, tool_definitions
 from app.features.auth import service as auth_service
+from app.database import SessionLocal, init_database
+from app.features.agent.models import AgentTask
+from app.models import (
+    Document,
+    DocumentFolder,
+    DocumentFolderMembership,
+    KnowledgeBase,
+    ModelProfile,
+    User,
+)
+from sqlalchemy import select
 
 
 def test_agent_tools_are_explicit_read_only_whitelist():
@@ -31,6 +43,34 @@ def test_agent_plan_requires_explicit_json_steps():
         _parse_plan('["检索资料"]')
 
 
+def test_agent_working_memory_is_compacted_for_local_model():
+    task = type(
+        "TaskStub",
+        (),
+        {
+            "evidence_json": json.dumps(
+                [{"document_name": "手册", "page": 3, "section": "启动", "excerpt": "步骤" * 500}]
+            )
+        },
+    )()
+    profile = type("ProfileStub", (), {"context_window": 12000})()
+    messages = [
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "objective"},
+    ]
+    for index in range(30):
+        messages.extend(
+            [
+                {"role": "user", "content": f"step {index}" + "资料" * 1000},
+                {"role": "assistant", "content": "分析" * 1000},
+            ]
+        )
+    compacted = _compact_agent_messages(messages, task, profile)
+    assert compacted[:2] == messages[:2]
+    assert len(compacted) < len(messages)
+    assert any("证据账本" in item.get("content", "") for item in compacted)
+
+
 def test_initial_credential_cleanup_failure_is_nonfatal(monkeypatch):
     def denied(*_args, **_kwargs):
         raise PermissionError("denied")
@@ -45,6 +85,51 @@ async def test_invalid_tool_arguments_are_recoverable():
         await execute_tool(
             None, None, "search_knowledge_base", {"query": "时间同步", "max_results": 15}
         )
+
+
+@pytest.mark.asyncio
+async def test_agent_rejects_documents_outside_folder_scope():
+    init_database()
+    with SessionLocal() as session:
+        embedding = session.scalar(select(ModelProfile).where(ModelProfile.kind == "embedding"))
+        chat = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        user = session.scalar(select(User))
+        kb = KnowledgeBase(name="Agent 文件夹范围测试", embedding_profile_id=embedding.id)
+        session.add(kb)
+        session.flush()
+        allowed = DocumentFolder(knowledge_base_id=kb.id, name="允许")
+        blocked = DocumentFolder(knowledge_base_id=kb.id, name="禁止")
+        session.add_all([allowed, blocked])
+        session.flush()
+        document = Document(
+            knowledge_base_id=kb.id,
+            name="范围外资料.md",
+            source_type="file",
+            stored_path="scope-test.md",
+            sha256="scope-test-document",
+            mime_type="text/markdown",
+            status="succeeded",
+        )
+        session.add(document)
+        session.flush()
+        session.add(DocumentFolderMembership(document_id=document.id, folder_id=blocked.id))
+        task = AgentTask(
+            user_id=user.id,
+            knowledge_base_id=kb.id,
+            model_profile_id=chat.id,
+            title="范围测试",
+            objective="验证 Agent 文件夹范围",
+            retrieval_folder_ids_json=json.dumps([allowed.id]),
+        )
+        session.add(task)
+        session.commit()
+        with pytest.raises(ToolInputError, match="@文件夹范围"):
+            await execute_tool(
+                session,
+                task,
+                "get_document_metadata",
+                {"document_id": document.id},
+            )
 
 
 @pytest.mark.asyncio

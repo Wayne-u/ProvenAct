@@ -6,7 +6,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from .chunking import chunk_blocks
+from .chunking import build_chunk_tree
 from .config import get_settings
 from .database import SessionLocal
 from .model_client import ModelClient
@@ -25,7 +25,9 @@ def _update(session: Session, job: IngestionJob, progress: int, status: str | No
     session.commit()
 
 
-async def process_ingestion_job(job_id: str) -> None:
+async def process_ingestion_job(
+    job_id: str, refresh_fts: bool = True, unload_model: bool = True
+) -> None:
     with SessionLocal() as session:
         job = session.get(IngestionJob, job_id)
         if not job or not job.document_id:
@@ -47,18 +49,21 @@ async def process_ingestion_job(job_id: str) -> None:
             )
             document.parsed_path = str(artifact_path) if artifact_path.exists() else None
             _update(session, job, 30)
-            chunks = chunk_blocks(blocks)
-            if not chunks:
+            tree = build_chunk_tree(document.id, document.name, blocks)
+            if not tree.children:
                 raise ValueError("文档没有可索引内容")
             _update(session, job, 45)
             client = ModelClient(profile)
             vectors: list[list[float]] = []
-            for start in range(0, len(chunks), 32):
-                batch = chunks[start : start + 32]
-                vectors.extend(await client.embeddings([chunk.text for chunk in batch]))
-                job.progress = 45 + int(40 * min(start + len(batch), len(chunks)) / len(chunks))
+            for start in range(0, len(tree.children), 32):
+                batch = tree.children[start : start + 32]
+                vectors.extend(await client.embeddings([chunk.embedding_text for chunk in batch]))
+                job.progress = 45 + int(
+                    40 * min(start + len(batch), len(tree.children)) / len(tree.children)
+                )
                 session.commit()
-            await client.unload()
+            if unload_model:
+                await client.unload()
             store = VectorStore(settings.lance_dir)
             revision = str(uuid.uuid4())
             await asyncio.to_thread(
@@ -66,12 +71,14 @@ async def process_ingestion_job(job_id: str) -> None:
                 kb.id,
                 document.id,
                 document.name,
-                chunks,
+                tree.parents,
+                tree.children,
                 vectors,
                 profile.dimensions,
                 revision,
+                refresh_fts,
             )
-            document.chunk_count = len(chunks)
+            document.chunk_count = len(tree.children)
             document.index_revision = revision
             document.status = "succeeded"
             document.error = None

@@ -6,8 +6,10 @@ import re
 import time
 from datetime import timezone
 
+from openai import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
 from sqlalchemy import func, select
 
+from ...chunking import token_count, truncate_tokens
 from ...config import get_settings
 from ...database import SessionLocal
 from ...model_client import ModelClient
@@ -80,7 +82,46 @@ def _elapsed_minutes(task: AgentTask) -> float:
     return (utcnow() - started).total_seconds() / 60
 
 
-async def _force_report(task: AgentTask, profile: ModelProfile) -> tuple[str, list[dict]]:
+def _record_usage(task: AgentTask, usage: dict[str, int]) -> None:
+    task.input_tokens += usage.get("input_tokens", 0)
+    task.output_tokens += usage.get("output_tokens", 0)
+
+
+def _compact_agent_messages(
+    messages: list[dict],
+    task: AgentTask,
+    profile: ModelProfile,
+) -> list[dict]:
+    budget = 7000 if (profile.context_window or 12000) <= 16000 else 16000
+    fixed = messages[:2]
+    fixed_tokens = sum(token_count(json.dumps(item, ensure_ascii=False)) for item in fixed)
+    remaining = max(1000, budget - fixed_tokens - 1200)
+    recent: list[dict] = []
+    for item in reversed(messages[2:]):
+        size = token_count(json.dumps(item, ensure_ascii=False))
+        if size > remaining:
+            break
+        recent.append(item)
+        remaining -= size
+    recent.reverse()
+    while recent and recent[0].get("role") != "user":
+        recent.pop(0)
+    evidence = json.loads(task.evidence_json or "[]")
+    ledger = "\n".join(
+        f"- {item.get('document_name')} | page={item.get('page')} | "
+        f"section={item.get('section')} | {item.get('excerpt', '')}"
+        for item in evidence[-20:]
+    )
+    summary = {
+        "role": "user",
+        "content": "当前证据账本（已去重）：\n" + truncate_tokens(ledger, 1000),
+    }
+    return fixed + ([summary] if ledger else []) + recent
+
+
+async def _force_report(
+    task: AgentTask, profile: ModelProfile
+) -> tuple[str, list[dict], dict[str, int]]:
     raw_evidence = json.loads(task.evidence_json)
     evidence = []
     seen = set()
@@ -95,7 +136,9 @@ async def _force_report(task: AgentTask, profile: ModelProfile) -> tuple[str, li
         f"[{index}] {item.get('document_name')} | page={item.get('page')} | "
         f"section={item.get('section')}\n{item.get('excerpt', '')}"
         for index, item in enumerate(evidence, start=1)
-    )[:24000]
+    )
+    local = (profile.context_window or 12000) <= 16000
+    evidence_text = truncate_tokens(evidence_text, 5500 if local else 64000)
     prompt = (
         f"研究目标：{task.objective}\n\n"
         "根据以下已验证证据生成一份严格回答上述研究目标、有实质研究内容的最终 Markdown 报告。"
@@ -104,12 +147,13 @@ async def _force_report(task: AgentTask, profile: ModelProfile) -> tuple[str, li
         "先综合归纳再引用，不得只输出文献或引用清单；正文不少于 600 个中文字符。"
         "每个关键事实后必须使用与证据编号一致的 [1] 格式引用。\n\n" + evidence_text
     )
-    report = await ModelClient(profile).complete(
+    report, usage = await ModelClient(profile).complete_with_usage(
         [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
-        max_tokens=3200,
+        max_tokens=2000 if local else 8000,
         thinking_enabled=False,
         thinking_effort="off",
     )
+    _record_usage(task, usage)
     if len(report.strip()) < 300:
         raise RuntimeError("模型未生成有效研究报告正文")
     citations = [
@@ -123,7 +167,7 @@ async def _force_report(task: AgentTask, profile: ModelProfile) -> tuple[str, li
             for index, item in enumerate(citations, start=1)
         )
         report = without_reference_section(report) + "\n\n## 引用清单\n\n" + references
-    return report.strip(), citations
+    return report.strip(), citations, usage
 
 
 async def process_agent_step(task_id: str) -> None:
@@ -151,18 +195,24 @@ async def process_agent_step(task_id: str) -> None:
             if budget_exhausted:
                 task.current_step = "根据现有证据生成阶段性报告"
                 session.commit()
-                report, citations = await _force_report(task, profile)
+                report, citations, usage = await _force_report(task, profile)
                 task.report_markdown = report
                 task.citations_json = json.dumps(citations, ensure_ascii=False)
                 task.status = "succeeded"
                 task.finished_at = utcnow()
-                add_event(session, task.id, "report", "已根据现有证据生成阶段性报告")
+                add_event(
+                    session,
+                    task.id,
+                    "report",
+                    "已根据现有证据生成阶段性报告",
+                    {"usage": usage},
+                )
                 session.commit()
                 return
 
             messages = json.loads(task.messages_json)
             if not messages:
-                raw_plan = await ModelClient(profile).complete(
+                raw_plan, usage = await ModelClient(profile).complete_with_usage(
                     [
                         {
                             "role": "system",
@@ -175,9 +225,16 @@ async def process_agent_step(task_id: str) -> None:
                     thinking_effort="off",
                     response_format={"type": "json_object"},
                 )
+                _record_usage(task, usage)
                 plan = _parse_plan(raw_plan)
                 task.plan_json = json.dumps(plan, ensure_ascii=False)
-                add_event(session, task.id, "plan", "研究计划已生成", {"plan": plan})
+                add_event(
+                    session,
+                    task.id,
+                    "plan",
+                    "研究计划已生成",
+                    {"plan": plan, "usage": usage},
+                )
                 messages = [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {
@@ -189,12 +246,15 @@ async def process_agent_step(task_id: str) -> None:
                 ]
             task.current_step = f"执行研究步骤 {task.step_count + 1}"
             session.commit()
-            decision = await ModelClient(profile).tool_decision(
+            messages = _compact_agent_messages(messages, task, profile)
+            task.messages_json = json.dumps(messages, ensure_ascii=False)
+            decision, usage = await ModelClient(profile).tool_decision_with_usage(
                 messages,
                 tool_definitions(),
                 thinking_effort=task.thinking_effort,
                 tool_choice="required",
             )
+            _record_usage(task, usage)
             session.refresh(task)
             if task.status == "canceling":
                 task.status = "canceled"
@@ -239,7 +299,13 @@ async def process_agent_step(task_id: str) -> None:
                 arguments_json=json.dumps(arguments, ensure_ascii=False),
             )
             session.add(execution)
-            add_event(session, task.id, "tool_call", f"调用 {name}", {"arguments": arguments})
+            add_event(
+                session,
+                task.id,
+                "tool_call",
+                f"调用 {name}",
+                {"arguments": arguments, "usage": usage},
+            )
             session.commit()
             started = time.perf_counter()
             try:
@@ -344,6 +410,10 @@ async def process_agent_step(task_id: str) -> None:
             task = session.get(AgentTask, task_id)
             task.status = "failed"
             task.error = str(exc)[:2000]
+            task.failure_stage = "agent_step"
+            task.locally_retryable = isinstance(
+                exc, (APIConnectionError, APITimeoutError, RateLimitError)
+            ) or (isinstance(exc, APIStatusError) and exc.status_code >= 500)
             task.finished_at = utcnow()
             add_event(session, task.id, "error", "Agent 步骤执行失败", {"message": str(exc)[:500]})
             session.commit()

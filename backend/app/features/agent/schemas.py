@@ -16,6 +16,7 @@ class AgentTaskCreate(BaseModel):
     max_tool_calls: int = Field(default=16, ge=1, le=32)
     max_steps: int = Field(default=12, ge=1, le=24)
     max_minutes: int = Field(default=20, ge=1, le=60)
+    retrieval_folder_ids: list[str] = Field(default_factory=list)
 
 
 class AgentTaskRead(BaseModel):
@@ -32,11 +33,17 @@ class AgentTaskRead(BaseModel):
     max_minutes: int
     tool_calls_used: int
     step_count: int
+    input_tokens: int
+    output_tokens: int
     current_step: str
     plan: list[str]
     report_markdown: str
     citations: list[dict[str, Any]]
     error: str | None
+    retrieval_folder_ids: list[str]
+    model_chain: list[str]
+    locally_retryable: bool
+    failure_stage: str | None
     created_at: datetime
     updated_at: datetime
 

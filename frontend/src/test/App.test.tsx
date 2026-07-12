@@ -8,7 +8,7 @@ describe('App', () => {
     vi.stubGlobal('fetch', vi.fn((input: string | URL | Request) => {
       const url = String(input)
       const data = url.includes('/health')
-        ? { status: 'ok', database: true, ollama: false, chat_model: 'qwen3.5:4b', embedding_model: 'qwen3-embedding:0.6b' }
+        ? { status: 'ok', database: true, ollama: false, chat_model: 'qwen3.5:4b', embedding_model: 'qwen3-embedding:0.6b-rag' }
         : []
       return Promise.resolve(new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     }))

@@ -3,6 +3,8 @@ export interface KnowledgeBase {
   name: string
   description: string
   embedding_profile_id: string
+  planner_profile_id: string | null
+  local_fallback_profile_id: string | null
   evidence_threshold: number
   created_at: string
   updated_at: string
@@ -18,9 +20,26 @@ export interface Document {
   status: 'queued' | 'running' | 'succeeded' | 'failed'
   error: string | null
   chunk_count: number
+  folder_ids: string[]
   created_at: string
   updated_at: string
 }
+
+export interface DocumentList { items: Document[]; total: number }
+
+export interface DocumentFolder {
+  id: string
+  knowledge_base_id: string
+  parent_id: string | null
+  name: string
+  source_kind: 'manual' | 'zotero'
+  external_key: string | null
+  is_system: boolean
+  direct_document_count: number
+  total_document_count: number
+}
+
+export interface ZoteroCollection { key: string; name: string; parent_key: string | null; item_count: number }
 
 export interface Job {
   id: string
@@ -38,6 +57,7 @@ export interface ZoteroSyncResult {
   imported: number
   updated: number
   unchanged: number
+  reclassified: number
   skipped: number
   job_ids: string[]
 }
@@ -52,6 +72,8 @@ export interface Citation {
   locator: string | null
   excerpt: string
   score: number
+  parent_id?: string | null
+  support_text?: string
 }
 
 export interface Message {
@@ -62,6 +84,10 @@ export interface Message {
   model_label?: string
   status?: 'queued' | 'running' | 'succeeded' | 'failed'
   error?: string | null
+  retrieval_folder_ids?: string[]
+  scope_source?: 'default' | 'mention' | 'inherited' | 'reset'
+  failure_stage?: string | null
+  locally_retryable?: boolean
   created_at?: string
 }
 
@@ -72,6 +98,7 @@ export interface Conversation {
   chat_profile_id: string | null
   thinking_enabled: boolean
   thinking_effort: 'low' | 'medium' | 'high' | 'xhigh'
+  active_retrieval_folder_ids: string[]
   created_at: string
   updated_at: string
 }
@@ -90,12 +117,26 @@ interface RetrievalHit {
   fts_score: number | null
   rrf_score: number
   rerank_score: number | null
+  parent_id: string
+  heading_path: string
+  content_kind: string
+  page_start: number | null
+  page_end: number | null
+  line_start: number | null
+  line_end: number | null
 }
+
+interface SelectedEvidence extends RetrievalHit { support_text: string; token_count: number }
 
 export interface RetrievalTrace {
   original_query: string
-  rewritten_query: string
-  hits: RetrievalHit[]
+  standalone_question: string
+  route: string
+  intent: string
+  subqueries: string[]
+  candidates: RetrievalHit[]
+  selected_evidence: SelectedEvidence[]
+  timings: Record<string, number>
   elapsed_ms: number
 }
 
@@ -107,6 +148,7 @@ export interface ModelProfile {
   base_url: string
   model: string
   dimensions: number | null
+  context_window: number | null
   is_default: boolean
   has_api_key: boolean
   created_at: string
@@ -125,9 +167,21 @@ export interface EvaluationRun {
   status: string
   config_json: string
   metrics_json: string
-  results_json: string
   error: string | null
   created_at: string
+}
+
+export interface EvaluationCase {
+  id: string
+  question: string
+  reference_answer: string
+  answerable: boolean
+  expected_document_ids: string[]
+  expected_evidence_texts: string[]
+  retrieval_folder_ids: string[]
+  tags: string[]
+  notes: string
+  status: 'draft' | 'approved'
 }
 
 export interface AgentTask {
@@ -144,11 +198,17 @@ export interface AgentTask {
   max_minutes: number
   tool_calls_used: number
   step_count: number
+  input_tokens: number
+  output_tokens: number
   current_step: string
   plan: string[]
   report_markdown: string
   citations: Array<{ document_id: string; document_name: string; page?: number; section?: string }>
   error: string | null
+  retrieval_folder_ids: string[]
+  model_chain: string[]
+  locally_retryable: boolean
+  failure_stage: string | null
   created_at: string
   updated_at: string
 }

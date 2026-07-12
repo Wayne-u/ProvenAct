@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 
 import pytest
 from fastapi import HTTPException
@@ -9,7 +10,12 @@ from app.main import app
 from app.config import get_settings
 from app.database import SessionLocal
 from app.features.agent.models import AgentTask, AgentToolExecution
-from app.features.rag.router import _assert_public_web_url
+from app.models import Conversation
+from app.features.rag.router import (
+    _assert_public_web_url,
+    _requests_full_scope,
+    _safe_relative_path,
+)
 
 
 TEST_PASSWORD = "TestAdminPassword!2026"
@@ -25,6 +31,13 @@ def test_web_url_allows_proxy_fake_dns_but_not_literal_fake_ip(monkeypatch):
     asyncio.run(_assert_public_web_url("https://example.com"))
     with pytest.raises(HTTPException):
         asyncio.run(_assert_public_web_url("https://198.18.0.93"))
+
+
+def test_full_scope_reset_requires_an_explicit_retrieval_instruction():
+    assert _requests_full_scope("@全部资料 比较这些方案")
+    assert _requests_full_scope("请从全部资料中重新检索")
+    assert _requests_full_scope("不要限制文件夹，重新回答")
+    assert not _requests_full_scope("这份文档解释了‘全部资料’这个字段")
 
 
 def authenticate(client: TestClient) -> None:
@@ -76,6 +89,45 @@ def test_health_and_knowledge_base_crud():
         assert client.delete(f"/api/knowledge-bases/{kb_id}").status_code == 204
 
 
+def test_folder_crud_cycle_protection_and_path_safety():
+    with TestClient(app) as client:
+        authenticate(client)
+        kb = client.post("/api/knowledge-bases", json={"name": "文件夹测试库"}).json()
+        folders = client.get(f"/api/knowledge-bases/{kb['id']}/folders").json()
+        assert {item["name"] for item in folders} >= {"未分类", "Zotero"}
+        system_folder = next(item for item in folders if item["name"] == "未分类")
+        assert client.delete(f"/api/folders/{system_folder['id']}").status_code == 409
+
+        parent = client.post(
+            f"/api/knowledge-bases/{kb['id']}/folders",
+            json={"name": "项目文档", "parent_id": None},
+        ).json()
+        child = client.post(
+            f"/api/knowledge-bases/{kb['id']}/folders",
+            json={"name": "时钟模块", "parent_id": parent["id"]},
+        ).json()
+        duplicate = client.post(
+            f"/api/knowledge-bases/{kb['id']}/folders",
+            json={"name": "时钟模块", "parent_id": parent["id"]},
+        )
+        assert duplicate.status_code == 409
+        assert (
+            client.patch(
+                f"/api/folders/{parent['id']}", json={"parent_id": child["id"]}
+            ).status_code
+            == 422
+        )
+        renamed = client.patch(f"/api/folders/{child['id']}", json={"name": "晶振校准"})
+        assert renamed.json()["name"] == "晶振校准"
+        assert client.delete(f"/api/folders/{parent['id']}").status_code == 204
+        assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
+
+    for value in ("../secret.txt", "C:/secret.txt", "/root/secret.txt", "docs/./bad.txt"):
+        with pytest.raises(HTTPException):
+            _safe_relative_path(value)
+    assert _safe_relative_path("docs/manual/start.md").as_posix() == "docs/manual/start.md"
+
+
 def test_conversation_management():
     with TestClient(app) as client:
         authenticate(client)
@@ -98,9 +150,62 @@ def test_conversation_management():
         assert updated["title"] == "手动命名"
         assert updated["thinking_enabled"] is True
         assert updated["thinking_effort"] == "high"
+        with SessionLocal() as session:
+            saved = session.get(Conversation, conversation["id"])
+            saved.active_retrieval_folder_ids_json = '["folder-a"]'
+            session.commit()
+        reset = client.post(f"/api/conversations/{conversation['id']}/retrieval-scope/reset")
+        assert reset.status_code == 200
+        assert reset.json()["active_retrieval_folder_ids"] == []
         assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 204
         assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 204
         assert client.get(f"/api/conversations/{conversation['id']}/messages").status_code == 404
+        assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
+
+
+def test_evaluation_case_json_and_csv_exchange():
+    with TestClient(app) as client:
+        authenticate(client)
+        kb = client.post("/api/knowledge-bases", json={"name": "评测导入导出测试"}).json()
+        dataset = client.post(
+            "/api/evaluations/datasets",
+            json={"knowledge_base_id": kb["id"], "name": "混合资料基线"},
+        ).json()
+        payload = [
+            {
+                "question": "操作手册如何启动服务？",
+                "reference_answer": "运行启动脚本。",
+                "answerable": True,
+                "expected_document_ids": ["doc-manual"],
+                "tags": ["manual"],
+                "status": "approved",
+            }
+        ]
+        imported = client.post(
+            f"/api/evaluations/datasets/{dataset['id']}/cases/import",
+            files={
+                "file": (
+                    "cases.json",
+                    json.dumps(payload, ensure_ascii=False).encode(),
+                    "application/json",
+                )
+            },
+        )
+        assert imported.json()["imported"] == 1
+        cases = client.get(f"/api/evaluations/datasets/{dataset['id']}/cases").json()
+        assert cases[0]["tags"] == ["manual"]
+        reviewed = client.patch(
+            f"/api/evaluations/cases/{cases[0]['id']}", json={"status": "draft"}
+        )
+        assert reviewed.json()["status"] == "draft"
+        exported_json = client.get(
+            f"/api/evaluations/datasets/{dataset['id']}/cases/export?format=json"
+        )
+        assert exported_json.json()[0]["question"] == payload[0]["question"]
+        exported_csv = client.get(
+            f"/api/evaluations/datasets/{dataset['id']}/cases/export?format=csv"
+        )
+        assert "expected_document_ids" in exported_csv.text
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
 
 

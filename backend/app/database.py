@@ -28,25 +28,59 @@ def init_database() -> None:
     Base.metadata.create_all(engine)
     migrate_database()
     seed_model_profiles()
+    initialize_knowledge_base_profiles()
+    from .features.rag.folders import initialize_folder_structure
+
+    initialize_folder_structure()
     from .features.auth import bootstrap_admin
 
     bootstrap_admin()
 
 
 def migrate_database() -> None:
-    conversation_columns = {
-        column["name"] for column in inspect(engine).get_columns("conversations")
-    }
+    inspector = inspect(engine)
+    conversation_columns = {column["name"] for column in inspector.get_columns("conversations")}
     conversation_additions = {
         "chat_profile_id": "VARCHAR(36)",
         "thinking_enabled": "BOOLEAN NOT NULL DEFAULT 0",
         "thinking_effort": "VARCHAR(16) NOT NULL DEFAULT 'medium'",
+        "active_retrieval_folder_ids_json": "TEXT NOT NULL DEFAULT '[]'",
     }
-    message_columns = {column["name"] for column in inspect(engine).get_columns("messages")}
+    message_columns = {column["name"] for column in inspector.get_columns("messages")}
     message_additions = {
         "status": "VARCHAR(24) NOT NULL DEFAULT 'succeeded'",
         "error": "TEXT",
         "model_label": "VARCHAR(360) NOT NULL DEFAULT ''",
+        "retrieval_folder_ids_json": "TEXT NOT NULL DEFAULT '[]'",
+        "scope_source": "VARCHAR(24) NOT NULL DEFAULT 'default'",
+        "failure_stage": "VARCHAR(32)",
+        "locally_retryable": "BOOLEAN NOT NULL DEFAULT 0",
+    }
+    table_additions = {
+        "model_profiles": {
+            "context_window": "INTEGER",
+        },
+        "knowledge_bases": {
+            "planner_profile_id": "VARCHAR(36)",
+            "local_fallback_profile_id": "VARCHAR(36)",
+        },
+        "agent_tasks": {
+            "retrieval_folder_ids_json": "TEXT NOT NULL DEFAULT '[]'",
+            "model_chain_json": "TEXT NOT NULL DEFAULT '[]'",
+            "locally_retryable": "BOOLEAN NOT NULL DEFAULT 0",
+            "failure_stage": "VARCHAR(32)",
+            "input_tokens": "INTEGER NOT NULL DEFAULT 0",
+            "output_tokens": "INTEGER NOT NULL DEFAULT 0",
+        },
+        "evaluation_cases": {
+            "answerable": "BOOLEAN NOT NULL DEFAULT 1",
+            "expected_document_ids_json": "TEXT NOT NULL DEFAULT '[]'",
+            "expected_evidence_texts_json": "TEXT NOT NULL DEFAULT '[]'",
+            "retrieval_folder_ids_json": "TEXT NOT NULL DEFAULT '[]'",
+            "tags_json": "TEXT NOT NULL DEFAULT '[]'",
+            "notes": "TEXT NOT NULL DEFAULT ''",
+            "status": "VARCHAR(24) NOT NULL DEFAULT 'draft'",
+        },
     }
     with engine.begin() as connection:
         for name, definition in conversation_additions.items():
@@ -57,6 +91,29 @@ def migrate_database() -> None:
         for name, definition in message_additions.items():
             if name not in message_columns:
                 connection.exec_driver_sql(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
+        for table, additions in table_additions.items():
+            if table not in inspector.get_table_names():
+                continue
+            columns = {column["name"] for column in inspector.get_columns(table)}
+            for name, definition in additions.items():
+                if name not in columns:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
+                    )
+        obsolete_columns = {
+            "evaluation_cases": (
+                "relevant_document_ids_json",
+                "relevant_chunk_ids_json",
+            ),
+            "evaluation_runs": ("results_json",),
+        }
+        for table, names in obsolete_columns.items():
+            if table not in inspector.get_table_names():
+                continue
+            columns = {column["name"] for column in inspect(engine).get_columns(table)}
+            for name in names:
+                if name in columns:
+                    connection.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {name}")
         connection.exec_driver_sql(
             "UPDATE messages SET status = 'failed', error = '模型未返回正文，请重新发送' "
             "WHERE role = 'assistant' AND trim(content) = '' AND status = 'succeeded'"
@@ -69,6 +126,31 @@ def migrate_database() -> None:
             "WHERE conversations.id = messages.conversation_id), '') "
             "WHERE role = 'assistant' AND model_label = ''"
         )
+        connection.exec_driver_sql(
+            "UPDATE model_profiles SET context_window = "
+            "CASE WHEN lower(base_url) LIKE '%localhost%' OR lower(base_url) LIKE '%127.0.0.1%' "
+            "THEN 12000 ELSE 200000 END "
+            "WHERE kind = 'chat' AND context_window IS NULL"
+        )
+        connection.exec_driver_sql(
+            "UPDATE model_profiles SET model = 'qwen3-embedding:0.6b-rag' "
+            "WHERE kind = 'embedding' AND model = 'qwen3-embedding:0.6b' "
+            "AND (lower(base_url) LIKE '%localhost%' OR lower(base_url) LIKE '%127.0.0.1%')"
+        )
+        connection.exec_driver_sql(
+            "UPDATE ingestion_jobs SET status = 'canceled', error = 'RAG v2 升级期间终止' "
+            "WHERE status IN ('queued', 'running', 'canceling')"
+        )
+        if "agent_tasks" in inspector.get_table_names():
+            connection.exec_driver_sql(
+                "UPDATE agent_tasks SET status = 'failed', error = 'RAG v2 升级期间终止' "
+                "WHERE status IN ('queued', 'running', 'canceling', 'paused')"
+            )
+        if "evaluation_runs" in inspector.get_table_names():
+            connection.exec_driver_sql(
+                "UPDATE evaluation_runs SET status = 'canceled', error = 'RAG v2 升级期间终止' "
+                "WHERE status IN ('queued', 'running')"
+            )
 
 
 def seed_model_profiles() -> None:
@@ -87,6 +169,7 @@ def seed_model_profiles() -> None:
                     provider="openai_compatible",
                     base_url=settings.ollama_base_url,
                     model=settings.chat_model,
+                    context_window=12000,
                     is_default=True,
                 ),
                 ModelProfile(
@@ -101,3 +184,51 @@ def seed_model_profiles() -> None:
             ]
         )
         session.commit()
+
+
+def initialize_knowledge_base_profiles() -> None:
+    from sqlalchemy import select
+
+    from .models import KnowledgeBase, ModelProfile
+
+    with SessionLocal() as session:
+        chat_profiles = list(
+            session.scalars(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        )
+        remote = next(
+            (
+                profile
+                for profile in chat_profiles
+                if "localhost" not in profile.base_url.lower()
+                and "127.0.0.1" not in profile.base_url.lower()
+                and profile.is_default
+            ),
+            next(
+                (
+                    profile
+                    for profile in chat_profiles
+                    if "localhost" not in profile.base_url.lower()
+                    and "127.0.0.1" not in profile.base_url.lower()
+                ),
+                None,
+            ),
+        )
+        local = next(
+            (
+                profile
+                for profile in chat_profiles
+                if "localhost" in profile.base_url.lower()
+                or "127.0.0.1" in profile.base_url.lower()
+            ),
+            None,
+        )
+        changed = False
+        for knowledge_base in session.scalars(select(KnowledgeBase)):
+            if not knowledge_base.planner_profile_id and remote:
+                knowledge_base.planner_profile_id = remote.id
+                changed = True
+            if not knowledge_base.local_fallback_profile_id and local:
+                knowledge_base.local_fallback_profile_id = local.id
+                changed = True
+        if changed:
+            session.commit()
