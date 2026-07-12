@@ -77,6 +77,11 @@ class ToolInputError(ValueError):
     """A recoverable tool-call error that the model can correct."""
 
 
+def without_reference_section(content: str) -> str:
+    heading = r"^#{1,6}\s*(?:\*{1,2})?\s*(?:引用清单|可追溯引用)\s*(?:\*{1,2})?\s*$"
+    return re.split(heading, content, maxsplit=1, flags=re.MULTILINE)[0].rstrip()
+
+
 def tool_definitions() -> list[dict[str, Any]]:
     descriptions = {
         "search_knowledge_base": "在当前知识库进行混合语义与全文检索。",
@@ -175,9 +180,7 @@ async def execute_tool(
                 "mime_type": document.mime_type,
                 "chunk_count": document.chunk_count,
             }, []
-        chunks = await asyncio.to_thread(
-            store.document_chunks, task.knowledge_base_id, document.id
-        )
+        chunks = await asyncio.to_thread(store.document_chunks, task.knowledge_base_id, document.id)
         sections = []
         seen = set()
         for row in chunks:
@@ -207,14 +210,15 @@ async def execute_tool(
 
     if isinstance(params, ReadDocumentSection):
         document = _document(session, task, params.document_id)
-        chunks = await asyncio.to_thread(
-            store.document_chunks, task.knowledge_base_id, document.id
-        )
+        chunks = await asyncio.to_thread(store.document_chunks, task.knowledge_base_id, document.id)
         selected = [
             row
             for row in chunks
             if (params.page is None or row.get("page") == params.page)
-            and (not params.section or params.section.casefold() in (row.get("section") or "").casefold())
+            and (
+                not params.section
+                or params.section.casefold() in (row.get("section") or "").casefold()
+            )
         ]
         text = "\n\n".join(row["text"] for row in selected)[: params.max_chars]
         citations = [_citation(row) for row in selected[:20]]
@@ -227,10 +231,17 @@ async def execute_tool(
     content = params.content.strip()
     research_body = re.split(r"^##\s*引用清单", content, maxsplit=1, flags=re.MULTILINE)[0]
     if len(research_body) < 300 or "综合结论" not in research_body:
-        raise ToolInputError("报告必须包含至少 300 字的研究综合正文和“综合结论”，不能只提交引用清单")
+        raise ToolInputError(
+            "报告必须包含至少 300 字的研究综合正文和“综合结论”，不能只提交引用清单"
+        )
     verified = []
+    seen = set()
     for citation in params.citations:
         document = _document(session, task, citation.document_id)
+        key = (document.id, citation.page, citation.section)
+        if key in seen:
+            continue
+        seen.add(key)
         verified.append(
             {
                 "document_id": document.id,
@@ -239,13 +250,13 @@ async def execute_tool(
                 "section": citation.section,
             }
         )
-    if verified and not re.search(r"\[\d+\]", content):
+    if verified:
         references = "\n".join(
             f"[{index}] {item['document_name']}"
             + (f"，第 {item['page']} 页" if item.get("page") else "")
             for index, item in enumerate(verified, start=1)
         )
-        content = content.rstrip() + "\n\n## 引用清单\n\n" + references
+        content = without_reference_section(content) + "\n\n## 引用清单\n\n" + references
     return {"finished": True, "content": content, "citations": verified}, verified
 
 

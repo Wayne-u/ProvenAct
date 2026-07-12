@@ -45,6 +45,7 @@ class ModelClient:
         max_tokens: int = 1200,
         thinking_enabled: bool = False,
         thinking_effort: str = "medium",
+        response_format: dict[str, Any] | None = None,
     ) -> str:
         kwargs = {
             "model": self.profile.model,
@@ -52,6 +53,8 @@ class ModelClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        if response_format:
+            kwargs["response_format"] = response_format
         kwargs.update(self.provider.thinking_options(thinking_enabled, thinking_effort))
         response = await self.client.chat.completions.create(
             **kwargs,
@@ -70,11 +73,12 @@ class ModelClient:
             "model": self.profile.model,
             "messages": messages,
             "tools": tools,
-            "tool_choice": tool_choice,
             "temperature": 0.1,
             "max_tokens": 1600,
         }
         enabled = thinking_effort != "off"
+        if not (enabled and self.provider.rejects_tool_choice_with_thinking):
+            kwargs["tool_choice"] = tool_choice
         kwargs.update(self.provider.thinking_options(enabled, thinking_effort))
         response = await self.client.chat.completions.create(**kwargs)
         return response.choices[0].message.model_dump(exclude_none=True)

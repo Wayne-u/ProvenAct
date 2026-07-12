@@ -27,9 +27,9 @@ class AuthUserRead(BaseModel):
 class ModelProfileCreate(BaseModel):
     name: str
     kind: Literal["chat", "embedding"]
-    provider: Literal["ollama", "openai", "deepseek", "siliconflow", "openai_compatible"] = (
-        "openai_compatible"
-    )
+    provider: Literal[
+        "ollama", "openai", "deepseek", "siliconflow", "opencode_go", "openai_compatible"
+    ] = "openai_compatible"
     base_url: str
     model: str
     dimensions: int | None = None
@@ -39,7 +39,10 @@ class ModelProfileCreate(BaseModel):
 
 class ModelProfileUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    provider: Literal["ollama", "openai", "deepseek", "siliconflow", "openai_compatible"] | None = None
+    provider: (
+        Literal["ollama", "openai", "deepseek", "siliconflow", "opencode_go", "openai_compatible"]
+        | None
+    ) = None
     base_url: str | None = Field(default=None, min_length=1, max_length=500)
     model: str | None = Field(default=None, min_length=1, max_length=200)
     dimensions: int | None = Field(default=None, ge=1)
@@ -152,6 +155,7 @@ class MessageRead(ORMModel):
     role: str
     content: str
     citations: list[dict[str, Any]] = []
+    model_label: str = ""
     status: str = "succeeded"
     error: str | None = None
     created_at: datetime

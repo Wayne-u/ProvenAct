@@ -31,6 +31,25 @@ def _task(session: Session, task_id: str, user_id: str) -> AgentTask:
     return task
 
 
+def _reset_research(session: Session, task: AgentTask, summary: str) -> None:
+    session.execute(delete(AgentEvent).where(AgentEvent.task_id == task.id))
+    session.execute(delete(AgentToolExecution).where(AgentToolExecution.task_id == task.id))
+    task.status = "queued"
+    task.tool_calls_used = 0
+    task.step_count = 0
+    task.no_new_evidence_count = 0
+    task.plan_json = "[]"
+    task.messages_json = "[]"
+    task.evidence_json = "[]"
+    task.report_markdown = ""
+    task.citations_json = "[]"
+    task.error = None
+    task.started_at = None
+    task.finished_at = None
+    task.current_step = "等待重新研究"
+    add_event(session, task.id, "status", summary)
+
+
 def _read(task: AgentTask) -> AgentTaskRead:
     return AgentTaskRead(
         id=task.id,
@@ -69,8 +88,14 @@ def create_task(
     if conversation and conversation.knowledge_base_id != body.knowledge_base_id:
         raise HTTPException(422, "来源会话不属于当前知识库")
     profile_id = body.model_profile_id or (conversation.chat_profile_id if conversation else None)
-    profile = session.get(ModelProfile, profile_id) if profile_id else session.scalar(
-        select(ModelProfile).where(ModelProfile.kind == "chat", ModelProfile.is_default.is_(True))
+    profile = (
+        session.get(ModelProfile, profile_id)
+        if profile_id
+        else session.scalar(
+            select(ModelProfile).where(
+                ModelProfile.kind == "chat", ModelProfile.is_default.is_(True)
+            )
+        )
     )
     if not profile or profile.kind != "chat":
         raise HTTPException(422, "Agent 对话模型无效")
@@ -167,11 +192,7 @@ def retry_task(task_id: str, request: Request, session: Session = Depends(get_se
     task = _task(session, task_id, _user(request).id)
     if task.status != "failed":
         raise HTTPException(409, "只有失败任务可以重试")
-    task.status = "queued"
-    task.error = None
-    task.finished_at = None
-    task.current_step = "等待重试"
-    add_event(session, task.id, "status", "失败任务已重新进入队列")
+    _reset_research(session, task, "失败任务已清空旧记录并重新进入队列")
     session.commit()
     return _read(task)
 
@@ -181,13 +202,7 @@ def regenerate_report(task_id: str, request: Request, session: Session = Depends
     task = _task(session, task_id, _user(request).id)
     if task.status != "succeeded" or not json.loads(task.evidence_json):
         raise HTTPException(409, "当前任务没有可用于重新生成报告的证据")
-    task.status = "queued"
-    task.report_markdown = ""
-    task.citations_json = "[]"
-    task.error = None
-    task.finished_at = None
-    task.current_step = "重新综合研究报告"
-    add_event(session, task.id, "status", "已请求重新生成研究报告")
+    _reset_research(session, task, "已清空旧计划与执行记录，开始重新研究并生成报告")
     session.commit()
     return _read(task)
 

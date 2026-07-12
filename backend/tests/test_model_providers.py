@@ -13,6 +13,12 @@ def test_deepseek_adapter_uses_official_api_and_thinking_contract():
     enabled = adapter.thinking_options(True, "xhigh")
     assert enabled["reasoning_effort"] == "max"
     assert enabled["extra_body"]["thinking"]["type"] == "enabled"
+    assert adapter.rejects_tool_choice_with_thinking is True
+
+
+def test_opencode_go_adapter_uses_go_openai_endpoint():
+    adapter = provider_adapter("opencode_go", "https://example.com")
+    assert adapter.normalize_base_url("https://example.com") == "https://opencode.ai/zen/go/v1"
 
 
 def test_modelscope_embedded_readme_is_extracted_from_dynamic_html():

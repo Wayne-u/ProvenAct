@@ -38,7 +38,10 @@ def parse_document(path: Path, artifact_path: Path) -> list[ParsedBlock]:
 
 
 def parse_document_isolated(path: Path, artifact_path: Path) -> list[ParsedBlock]:
-    if path.suffix.lower() in CODE_EXTENSIONS | TEXT_EXTENSIONS | MARKUP_EXTENSIONS | HTML_EXTENSIONS:
+    if (
+        path.suffix.lower()
+        in CODE_EXTENSIONS | TEXT_EXTENSIONS | MARKUP_EXTENSIONS | HTML_EXTENSIONS
+    ):
         return parse_document(path, artifact_path)
     if path.suffix.lower() == ".pdf" and not _needs_ocr(path):
         return _pdf_text_blocks(path)
@@ -190,9 +193,7 @@ def _document_converter(ocr: bool):
             pipeline_options=pdf_options,
         )
     pdf_options.table_structure_options.mode = TableFormerMode.ACCURATE
-    return DocumentConverter(
-        format_options={InputFormat.PDF: pdf_format}
-    )
+    return DocumentConverter(format_options={InputFormat.PDF: pdf_format})
 
 
 def _docling_blocks(path: Path, artifact_path: Path) -> list[ParsedBlock]:

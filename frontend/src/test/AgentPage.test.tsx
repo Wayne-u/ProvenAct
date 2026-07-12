@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -37,7 +37,7 @@ describe("AgentPage", () => {
   it("restores a running task and can collapse its execution steps", async () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path === "/agent/tasks") return [task];
-      if (path === "/model-profiles") return [];
+      if (path === "/model-profiles") return [{ id: "model-1", name: "本地研究模型", kind: "chat", provider: "ollama", base_url: "http://localhost:11434/v1", model: "qwen3.5:4b-rag", dimensions: null, is_default: true, has_api_key: false, created_at: task.created_at }];
       if (path.endsWith("/events")) {
         return [{ id: "event-1", sequence: 1, event_type: "tool_call", summary: "调用检索工具", payload: {}, created_at: task.updated_at }];
       }
@@ -54,8 +54,16 @@ describe("AgentPage", () => {
     );
 
     expect(await screen.findByRole("button", { name: "暂停" })).toBeInTheDocument();
+    expect(await screen.findByText("本地研究模型 · qwen3.5:4b-rag")).toBeInTheDocument();
     expect(await screen.findByText("调用检索工具")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /计划与执行/ }));
     expect(screen.queryByText("调用检索工具")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "新建研究任务" }));
+    const dialog = screen.getByRole("dialog", { name: "新建研究任务" });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: task.title })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog", { name: "新建研究任务" })).not.toBeInTheDocument();
   });
 });

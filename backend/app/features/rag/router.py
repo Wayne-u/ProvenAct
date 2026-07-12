@@ -60,7 +60,7 @@ from ...schemas import (
     WebSourceCreate,
     ZoteroSyncRead,
 )
-from ...security import delete_api_key, save_api_key
+from ...security import delete_api_key, read_api_key, save_api_key
 from ...vector_store import VectorStore
 from ...zotero_sync import ZoteroUnavailable, sync_zotero_library
 
@@ -169,14 +169,14 @@ async def health(session: Session = Depends(get_session)) -> HealthRead:
 
 @router.get("/model-profiles", response_model=list[ModelProfileRead])
 def list_profiles(session: Session = Depends(get_session)):
-    return list(session.scalars(select(ModelProfile).order_by(ModelProfile.kind, ModelProfile.name)))
+    return list(
+        session.scalars(select(ModelProfile).order_by(ModelProfile.kind, ModelProfile.name))
+    )
 
 
 @router.get("/local-models")
 async def list_local_models(session: Session = Depends(get_session)):
-    profile = session.scalar(
-        select(ModelProfile).where(ModelProfile.base_url.contains(":11434"))
-    )
+    profile = session.scalar(select(ModelProfile).where(ModelProfile.base_url.contains(":11434")))
     if not profile:
         return []
     async with httpx.AsyncClient(timeout=5) as client:
@@ -185,12 +185,22 @@ async def list_local_models(session: Session = Depends(get_session)):
     return [item["id"] for item in response.json().get("data", [])]
 
 
+@router.get("/model-profiles/{profile_id}/api-key")
+def get_profile_api_key(profile_id: str, session: Session = Depends(get_session)):
+    profile = session.get(ModelProfile, profile_id)
+    if not profile:
+        raise HTTPException(404, "模型配置不存在")
+    return {"api_key": read_api_key(profile.api_key_ref) if profile.api_key_ref else ""}
+
+
 @router.post("/model-profiles", response_model=ModelProfileRead, status_code=201)
 def create_profile(body: ModelProfileCreate, session: Session = Depends(get_session)):
     if body.kind == "embedding" and not body.dimensions:
         raise HTTPException(422, "Embedding 配置必须指定向量维度")
     values = body.model_dump(exclude={"api_key"})
-    values["base_url"] = provider_adapter(body.provider, body.base_url).normalize_base_url(body.base_url)
+    values["base_url"] = provider_adapter(body.provider, body.base_url).normalize_base_url(
+        body.base_url
+    )
     profile = ModelProfile(**values)
     session.add(profile)
     session.flush()
@@ -236,9 +246,7 @@ def set_default_profile(profile_id: str, session: Session = Depends(get_session)
     if not profile:
         raise HTTPException(404, "模型配置不存在")
     session.execute(
-        update(ModelProfile)
-        .where(ModelProfile.kind == profile.kind)
-        .values(is_default=False)
+        update(ModelProfile).where(ModelProfile.kind == profile.kind).values(is_default=False)
     )
     profile.is_default = True
     session.commit()
@@ -264,7 +272,20 @@ async def test_profile(profile_id: str, session: Session = Depends(get_session))
         try:
             decision = await ModelClient(profile).tool_decision(
                 [{"role": "user", "content": "调用 echo 工具，参数 text 必须为 OK"}],
-                [{"type": "function", "function": {"name": "echo", "description": "回显文本", "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}}],
+                [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "echo",
+                            "description": "回显文本",
+                            "parameters": {
+                                "type": "object",
+                                "properties": {"text": {"type": "string"}},
+                                "required": ["text"],
+                            },
+                        },
+                    }
+                ],
                 thinking_effort="off",
                 tool_choice="required",
             )
@@ -272,7 +293,12 @@ async def test_profile(profile_id: str, session: Session = Depends(get_session))
         except Exception as exc:
             tools_supported = False
             tool_error = str(exc)[:500]
-        return {"ok": True, "response": answer, "tools_supported": tools_supported, "tool_error": tool_error}
+        return {
+            "ok": True,
+            "response": answer,
+            "tools_supported": tools_supported,
+            "tool_error": tool_error,
+        }
     except Exception as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -342,9 +368,7 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
     kb = session.get(KnowledgeBase, kb_id)
     if not kb:
         raise HTTPException(404, "知识库不存在")
-    documents = list(
-        session.scalars(select(Document).where(Document.knowledge_base_id == kb_id))
-    )
+    documents = list(session.scalars(select(Document).where(Document.knowledge_base_id == kb_id)))
     session.execute(delete(IngestionJob).where(IngestionJob.knowledge_base_id == kb_id))
     conversations = list(
         session.scalars(select(Conversation.id).where(Conversation.knowledge_base_id == kb_id))
@@ -412,9 +436,7 @@ def _create_document_job(
     mime_type: str | None,
 ) -> tuple[Document, IngestionJob]:
     existing = session.scalar(
-        select(Document).where(
-            Document.knowledge_base_id == kb.id, Document.sha256 == sha256
-        )
+        select(Document).where(Document.knowledge_base_id == kb.id, Document.sha256 == sha256)
     )
     if existing:
         path.unlink(missing_ok=True)
@@ -476,7 +498,11 @@ async def import_web_source(
         raise HTTPException(404, "知识库不存在")
     content, final_url, mime_type = await _download_public_page(body.url)
     soup = BeautifulSoup(content, "html.parser")
-    title = soup.title.string.strip() if soup.title and soup.title.string else urlparse(final_url).netloc
+    title = (
+        soup.title.string.strip()
+        if soup.title and soup.title.string
+        else urlparse(final_url).netloc
+    )
     safe = re.sub(r"[^\w\-\u4e00-\u9fff]+", "_", title)[:100] + ".html"
     temp = settings.upload_dir / kb_id / ("tmp_" + safe)
     temp.parent.mkdir(parents=True, exist_ok=True)
@@ -706,6 +732,7 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
             role=item.role,
             content=item.content,
             citations=json.loads(item.citations_json),
+            model_label=item.model_label,
             status=item.status,
             error=item.error,
             created_at=item.created_at,
@@ -744,6 +771,7 @@ def stream_message(conversation_id: str, body: ChatRequest):
             conversation.thinking_enabled = body.thinking_enabled
         if body.thinking_effort is not None:
             conversation.thinking_effort = body.thinking_effort
+        message_profile = session.get(ModelProfile, conversation.chat_profile_id)
         user_message = Message(
             conversation_id=conversation_id,
             role="user",
@@ -754,6 +782,9 @@ def stream_message(conversation_id: str, body: ChatRequest):
             conversation_id=conversation_id,
             role="assistant",
             content="",
+            model_label=(
+                f"{message_profile.name} · {message_profile.model}" if message_profile else ""
+            ),
             status="queued",
         )
         session.add_all([user_message, assistant])
@@ -867,7 +898,9 @@ def list_evaluation_cases(dataset_id: str, session: Session = Depends(get_sessio
     ]
 
 
-@router.post("/evaluations/datasets/{dataset_id}/runs", response_model=EvaluationRunRead, status_code=202)
+@router.post(
+    "/evaluations/datasets/{dataset_id}/runs", response_model=EvaluationRunRead, status_code=202
+)
 def start_evaluation(dataset_id: str, session: Session = Depends(get_session)):
     dataset = session.get(EvaluationDataset, dataset_id)
     if not dataset:

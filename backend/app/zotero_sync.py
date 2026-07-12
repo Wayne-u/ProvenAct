@@ -73,7 +73,9 @@ class ZoteroClient:
             response.raise_for_status()
             return response
         except httpx.HTTPError as exc:
-            raise ZoteroUnavailable("无法连接 Zotero，请先启动 Zotero 桌面程序并启用本地 API") from exc
+            raise ZoteroUnavailable(
+                "无法连接 Zotero，请先启动 Zotero 桌面程序并启用本地 API"
+            ) from exc
 
     async def _json(self, path: str):
         response = await self._response(path)
@@ -217,14 +219,18 @@ async def sync_zotero_library(session: Session, kb: KnowledgeBase) -> dict:
                 continue
             counts["total"] += 1
             children = [] if item_type == "attachment" else await zotero.children(item_key)
-            pdf = item if item_type == "attachment" and data.get("contentType") == "application/pdf" else next(
-                (
-                    child
-                    for child in children
-                    if child.get("data", {}).get("itemType") == "attachment"
-                    and child.get("data", {}).get("contentType") == "application/pdf"
-                ),
-                None,
+            pdf = (
+                item
+                if item_type == "attachment" and data.get("contentType") == "application/pdf"
+                else next(
+                    (
+                        child
+                        for child in children
+                        if child.get("data", {}).get("itemType") == "attachment"
+                        and child.get("data", {}).get("contentType") == "application/pdf"
+                    ),
+                    None,
+                )
             )
             title = data.get("title") or item_key
             if pdf:

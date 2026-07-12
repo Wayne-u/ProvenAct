@@ -21,4 +21,3 @@ def delete_api_key(reference: str | None) -> None:
         keyring.delete_password(SERVICE_NAME, reference)
     except keyring.errors.PasswordDeleteError:
         pass
-

@@ -33,7 +33,7 @@ if (-not $SkipModels) {
     }
     ollama pull qwen3.5:4b
     ollama pull qwen3-embedding:0.6b
+    ollama create qwen3.5:4b-rag -f (Join-Path $PSScriptRoot "qwen3.5-rag.Modelfile")
 }
 
 Write-Host "安装完成。运行 scripts\dev.ps1 启动开发环境。" -ForegroundColor Green
-

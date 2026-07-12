@@ -21,6 +21,13 @@ def task_prompt(objective: str, max_tool_calls: int, max_steps: int) -> str:
     return (
         f"研究目标：{objective}\n"
         f"预算：最多 {max_tool_calls} 次工具调用、{max_steps} 个步骤。\n"
-        "把研究目标视为不可替换的验收标准。先列出 3 至 6 步计划，每步说明将回答目标中的哪一项，"
-        "不要加入与目标无关的通用研究流程，然后开始调用工具。"
+        "把研究目标视为不可替换的验收标准。研究计划已经记录；现在直接调用工具收集证据。"
+    )
+
+
+def plan_prompt(objective: str) -> str:
+    return (
+        f"研究目标：{objective}\n\n"
+        '只输出 JSON 对象，格式为 {"steps": ["步骤一", "步骤二", "步骤三"]}，包含 3 至 6 个可执行研究步骤。'
+        "每一步必须明确复述它要回答的目标对象、比较维度或交付要求，不能写成泛泛的“检索资料”或通用研究流程。"
     )

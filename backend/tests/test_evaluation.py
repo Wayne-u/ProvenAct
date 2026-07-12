@@ -10,4 +10,3 @@ def test_retrieval_metrics():
     assert recall_at_k(retrieved, relevant, 3) == 1.0
     assert reciprocal_rank(retrieved, relevant) == 0.5
     assert ndcg_at_k(retrieved, relevant, 3) == pytest.approx(0.6934, rel=1e-3)
-

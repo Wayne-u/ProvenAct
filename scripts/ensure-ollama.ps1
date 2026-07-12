@@ -7,6 +7,8 @@ $env:OLLAMA_MODELS = Join-Path $Root "ollama_models"
 $LogDir = Join-Path $Root "logs"
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 $RequiredModels = @("qwen3.5:4b", "qwen3-embedding:0.6b")
+$RagChatModel = "qwen3.5:4b-rag"
+$RagModelfile = Join-Path $PSScriptRoot "qwen3.5-rag.Modelfile"
 $InstalledModels = @()
 try {
     $InstalledModels = (Invoke-RestMethod "http://127.0.0.1:11434/api/tags" -TimeoutSec 3).models.name
@@ -14,6 +16,10 @@ try {
 catch {}
 
 if (@($RequiredModels | Where-Object { $_ -notin $InstalledModels }).Count -eq 0) {
+    if ($RagChatModel -notin $InstalledModels) {
+        & $Ollama.Source create $RagChatModel -f $RagModelfile
+        if ($LASTEXITCODE -ne 0) { throw "创建 RAG 对话模型失败。" }
+    }
     return
 }
 
@@ -28,4 +34,8 @@ $InstalledModels = (Invoke-RestMethod "http://127.0.0.1:11434/api/tags" -Timeout
 $Missing = @($RequiredModels | Where-Object { $_ -notin $InstalledModels })
 if ($Missing.Count) {
     throw "Ollama 缺少模型：$($Missing -join ', ')"
+}
+if ($RagChatModel -notin $InstalledModels) {
+    & $Ollama.Source create $RagChatModel -f $RagModelfile
+    if ($LASTEXITCODE -ne 0) { throw "创建 RAG 对话模型失败。" }
 }

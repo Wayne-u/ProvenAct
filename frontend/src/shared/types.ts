@@ -59,6 +59,7 @@ export interface Message {
   role: 'user' | 'assistant'
   content: string
   citations: Citation[]
+  model_label?: string
   status?: 'queued' | 'running' | 'succeeded' | 'failed'
   error?: string | null
   created_at?: string
@@ -75,7 +76,7 @@ export interface Conversation {
   updated_at: string
 }
 
-export interface RetrievalHit {
+interface RetrievalHit {
   chunk_id: string
   document_id: string
   document_name: string

@@ -41,18 +41,24 @@ async def judge_answer(
     prompt = f"""请评估 RAG 答案，返回严格 JSON：
 {{"faithfulness":0到1,"relevance":0到1,"correctness":0到1}}
 问题：{question}
-参考答案：{reference or '无'}
+参考答案：{reference or "无"}
 证据：{evidence}
 待评答案：{answer}
 只返回 JSON。"""
     raw = await ModelClient(profile).complete(
-        [{"role": "system", "content": "你是严格的 RAG 评测器。"}, {"role": "user", "content": prompt}],
+        [
+            {"role": "system", "content": "你是严格的 RAG 评测器。"},
+            {"role": "user", "content": prompt},
+        ],
         temperature=0,
         max_tokens=120,
     )
     match = raw[raw.find("{") : raw.rfind("}") + 1]
     values = json.loads(match)
-    return {key: max(0.0, min(1.0, float(values[key]))) for key in ("faithfulness", "relevance", "correctness")}
+    return {
+        key: max(0.0, min(1.0, float(values[key])))
+        for key in ("faithfulness", "relevance", "correctness")
+    }
 
 
 async def process_evaluation_run(run_id: str) -> None:
@@ -64,7 +70,9 @@ async def process_evaluation_run(run_id: str) -> None:
         if not dataset:
             raise ValueError("评测集不存在")
         profile = session.scalar(
-            select(ModelProfile).where(ModelProfile.kind == "chat", ModelProfile.is_default.is_(True))
+            select(ModelProfile).where(
+                ModelProfile.kind == "chat", ModelProfile.is_default.is_(True)
+            )
         )
         if not profile:
             raise ValueError("尚未配置默认对话模型")

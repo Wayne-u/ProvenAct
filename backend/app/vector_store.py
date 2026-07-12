@@ -151,7 +151,9 @@ class VectorStore:
         return (
             table.search()
             .where(f"document_id = '{safe_id}'", prefilter=True)
-            .select(["chunk_id", "document_id", "document_name", "text", "section", "page", "locator"])
+            .select(
+                ["chunk_id", "document_id", "document_name", "text", "section", "page", "locator"]
+            )
             .limit(10000)
             .to_list()
         )

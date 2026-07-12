@@ -6,6 +6,8 @@ from .base import ProviderAdapter
 
 
 class DeepSeekAdapter(ProviderAdapter):
+    rejects_tool_choice_with_thinking = True
+
     def normalize_base_url(self, _base_url: str) -> str:
         return "https://api.deepseek.com"
 

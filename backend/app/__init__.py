@@ -1,2 +1,1 @@
 """Local RAG backend."""
-

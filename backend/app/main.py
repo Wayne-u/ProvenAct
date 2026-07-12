@@ -55,7 +55,9 @@ async def security_middleware(request, call_next):
             csrf_cookie = request.cookies.get(CSRF_COOKIE, "")
             csrf_header = request.headers.get("X-CSRF-Token", "")
             valid_csrf = csrf_cookie and hmac.compare_digest(csrf_cookie, csrf_header)
-            if not valid_csrf or not hmac.compare_digest(digest(csrf_cookie), auth_session.csrf_hash):
+            if not valid_csrf or not hmac.compare_digest(
+                digest(csrf_cookie), auth_session.csrf_hash
+            ):
                 return JSONResponse({"detail": "CSRF 校验失败"}, status_code=403)
     content_length = request.headers.get("content-length")
     if content_length and int(content_length) > (settings.max_upload_mb + 2) * 1024 * 1024:

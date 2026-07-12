@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     api_prefix: str = "/api"
     data_dir: Path = PROJECT_ROOT / "data"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
-    chat_model: str = "qwen3.5:4b"
+    chat_model: str = "qwen3.5:4b-rag"
     embedding_model: str = "qwen3-embedding:0.6b"
     embedding_dimensions: int = 1024
     reranker_model: str = "Qwen/Qwen3-Reranker-0.6B"

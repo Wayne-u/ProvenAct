@@ -13,6 +13,8 @@ import {
   FolderUp,
   Gauge,
   HardDrive,
+  Eye,
+  EyeOff,
   Link as LinkIcon,
   LogOut,
   LoaderCircle,
@@ -39,6 +41,7 @@ import {
   useState,
 } from 'react'
 import { ConfirmDialog, TextInputDialog } from '../shared/Dialog'
+import { MarkdownContent } from '../shared/MarkdownContent'
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { LoginPage, ChangePasswordPage, type AuthUser } from '../features/auth/AuthScreens'
 import { AgentPage } from '../features/agent/AgentPage'
@@ -390,6 +393,7 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
   const [profileId, setProfileId] = useState('')
   const [thinking, setThinking] = useState(false)
   const [effort, setEffort] = useState<'low' | 'medium' | 'high' | 'xhigh'>('medium')
+  const [renderMarkdown, setRenderMarkdown] = useState(true)
   const bottom = useRef<HTMLDivElement>(null)
   const modelSelect = useRef<HTMLSelectElement>(null)
   const [commandIndex, setCommandIndex] = useState(0)
@@ -518,7 +522,8 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
       setMessages((items) => [...items, { role: 'assistant', content: `未知命令：${command}。输入 /help 查看可用命令。`, citations: [] }]); return
     }
     setInput(''); setSending(true); setTrace(null)
-    setMessages((current) => [...current, { role: 'user', content: question, citations: [], status: 'succeeded' }, { role: 'assistant', content: '', citations: [], status: 'queued' }])
+    const selectedProfile = profiles.find((profile) => profile.id === profileId)
+    setMessages((current) => [...current, { role: 'user', content: question, citations: [], status: 'succeeded' }, { role: 'assistant', content: '', citations: [], model_label: selectedProfile ? `${selectedProfile.name} · ${selectedProfile.model}` : '', status: 'queued' }])
     try {
       const currentConversation = await ensureConversation()
       await streamChat(currentConversation.id, question, {
@@ -541,12 +546,13 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
         <div className="session-help"><code>/new [名称]</code><span>新建会话</span><code>/clear</code><span>清空当前会话</span></div>
       </aside>
       <section className="chat-main">
+        <div className="chat-view-toolbar"><button onClick={() => setRenderMarkdown((value) => !value)}>{renderMarkdown ? 'Markdown' : '纯文本'}</button></div>
         <div className="chat-scroll">
           {!messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>从知识库开始提问</h2><p>回答会严格依据检索到的资料，并附上可追溯引用。</p><div className="prompt-suggestions">{['总结这批资料的核心内容', '有哪些值得注意的关键结论？', '比较不同文档中的相关观点'].map((text) => <button key={text} onClick={() => setInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
           {messages.map((message, index) => (
             <article key={index} className={`message ${message.role}`}>
               <div className="message-avatar">{message.role === 'user' ? '你' : <Bot size={17} />}</div>
-              <div className="message-body"><div className="message-label">{message.role === 'user' ? '你' : 'Local RAG'}</div><AnswerText text={message.content || (message.status === 'failed' ? `生成失败：${message.error || '未知错误'}` : ['queued', 'running'].includes(message.status || '') ? '正在后台检索与组织答案…' : sending ? '正在提交后台任务…' : '')} /></div>
+              <div className="message-body"><div className="message-label">{message.role === 'user' ? '你' : 'Local RAG'}</div><MarkdownContent enabled={message.role === 'assistant' && renderMarkdown} text={message.content || (message.status === 'failed' ? `生成失败：${message.error || '未知错误'}` : ['queued', 'running'].includes(message.status || '') ? '正在后台检索与组织答案…' : sending ? '正在提交后台任务…' : '')} />{message.citations.length > 0 && <div className="citation-chips">{message.citations.map((citation) => <a key={`${citation.chunk_id}-${citation.index}`} href={`/api/documents/${citation.document_id}/source${citation.page ? `#page=${citation.page}` : ''}`} target="_blank" rel="noreferrer"><span>{citation.index}</span>{citation.document_name}{citation.page ? ` · 第 ${citation.page} 页` : ''}</a>)}</div>}{message.role === 'assistant' && message.model_label && <small className="message-model">{message.model_label}</small>}</div>
             </article>
           ))}
           <div ref={bottom} />
@@ -562,8 +568,6 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     </div>
   )
 }
-
-function AnswerText({ text }: { text: string }) { return <div className="answer-text">{text}</div> }
 
 function RetrievalPage() {
   const { knowledgeBases } = useApp()
@@ -596,6 +600,17 @@ function EvaluationPage() {
   return <div className="page"><PageHeader eyebrow="EVALUATION" title="评测实验" description="用固定问题集比较检索召回与答案忠实度，保存每次配置快照。" actions={<button className="primary" disabled={!datasetId} onClick={() => void startRun()}><FlaskConical size={17} />运行评测</button>} /><div className="evaluation-grid"><section className="eval-builder"><h3>评测集</h3><label>知识库<select value={kbId} onChange={(e) => { setKbId(e.target.value); setDatasetId('') }}><option value="">选择知识库</option>{knowledgeBases.map((kb) => <option value={kb.id} key={kb.id}>{kb.name}</option>)}</select></label><form className="inline-form" onSubmit={createDataset}><input value={datasetName} onChange={(e) => setDatasetName(e.target.value)} placeholder="新评测集名称" required /><button><Plus size={16} />创建</button></form><label>当前评测集<select value={datasetId} onChange={(e) => setDatasetId(e.target.value)}><option value="">请选择</option>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><hr /><h3>添加问题</h3><form className="form-stack" onSubmit={addCase}><label>问题<textarea value={question} onChange={(e) => setQuestion(e.target.value)} required /></label><label>参考答案<textarea value={reference} onChange={(e) => setReference(e.target.value)} /></label><label>相关文档 ID<input value={relevantDocs} onChange={(e) => setRelevantDocs(e.target.value)} placeholder="多个 ID 用逗号分隔" /></label><button disabled={!datasetId}>添加用例</button></form></section><section className="eval-results"><div className="panel-heading"><div><span className="eyebrow">RUNS</span><h2>评测结果</h2></div></div>{runs.map((run) => { const metrics = JSON.parse(run.metrics_json || '{}'); return <article className="run-card" key={run.id}><div className="run-card-head"><div><StatusBadge status={run.status} /><time>{new Date(run.created_at).toLocaleString()}</time></div><code>{run.id.slice(0, 8)}</code></div>{run.status === 'succeeded' && <div className="metric-grid">{Object.entries(metrics).map(([name, value]) => <div key={name}><small>{name.replace('_', '@')}</small><strong>{Number(value).toFixed(3)}</strong></div>)}</div>}{run.error && <ErrorNote>{run.error}</ErrorNote>}</article>})}{!runs.length && <div className="blank-canvas compact"><FlaskConical size={30} /><h3>暂无评测运行</h3><p>添加用例后开始第一次评测。</p></div>}</section></div></div>
 }
 
+const openCodeGoModels = [
+  'glm-5.2',
+  'glm-5.1',
+  'kimi-k2.7-code',
+  'kimi-k2.6',
+  'deepseek-v4-pro',
+  'deepseek-v4-flash',
+  'mimo-v2.5',
+  'mimo-v2.5-pro',
+]
+
 function SettingsPage() {
   const [profiles, setProfiles] = useState<ModelProfile[]>([])
   const [localModels, setLocalModels] = useState<string[]>([])
@@ -604,7 +619,9 @@ function SettingsPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [message, setMessage] = useState('')
   const [deleteProfile, setDeleteProfile] = useState<ModelProfile | null>(null)
-  const providerUrls: Record<string, string> = { ollama: 'http://localhost:11434/v1', openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com', siliconflow: 'https://api.siliconflow.cn/v1', openai_compatible: '' }
+  const [showApiKey, setShowApiKey] = useState(false)
+  const editRequest = useRef(0)
+  const providerUrls: Record<string, string> = { ollama: 'http://localhost:11434/v1', openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com', siliconflow: 'https://api.siliconflow.cn/v1', opencode_go: 'https://opencode.ai/zen/go/v1', openai_compatible: '' }
   const refresh = async () => setProfiles(await api<ModelProfile[]>('/model-profiles'))
   useEffect(() => { void refresh() }, [])
   useEffect(() => { void api<string[]>('/local-models').then(setLocalModels) }, [])
@@ -613,19 +630,62 @@ function SettingsPage() {
     const payload = { ...form, dimensions: form.kind === 'embedding' ? Number(form.dimensions) : null, api_key: form.api_key || null }
     try {
       await api(editingId ? `/model-profiles/${editingId}` : '/model-profiles', { method: editingId ? 'PATCH' : 'POST', body: JSON.stringify(payload) })
-      setEditingId(null); setForm(emptyForm); await refresh()
+      setEditingId(null); setForm(emptyForm); setShowApiKey(false); await refresh()
     } catch (value) { setMessage((value as Error).message) }
   }
-  const edit = (profile: ModelProfile) => {
+  const edit = async (profile: ModelProfile) => {
+    const request = ++editRequest.current
     setEditingId(profile.id)
     setForm({ name: profile.name, kind: profile.kind, provider: profile.provider, base_url: profile.base_url, model: profile.model, dimensions: profile.dimensions?.toString() || '', api_key: '' })
+    setShowApiKey(false)
     setMessage('')
+    try {
+      const secret = await api<{ api_key: string }>(`/model-profiles/${profile.id}/api-key`)
+      if (editRequest.current === request) setForm((current) => ({ ...current, api_key: secret.api_key }))
+    } catch (value) {
+      if (editRequest.current === request) setMessage(`API Key 加载失败：${(value as Error).message}`)
+    }
   }
-  const cancelEdit = () => { setEditingId(null); setForm(emptyForm) }
+  const cancelEdit = () => { editRequest.current += 1; setEditingId(null); setForm(emptyForm); setShowApiKey(false) }
   const test = async (id: string) => { try { const result = await api<{ ok: boolean; tools_supported?: boolean }>(`/model-profiles/${id}/test`, { method: 'POST' }); setMessage(result.ok ? `连接测试成功${result.tools_supported === false ? '，但该模型不支持 Agent Tool Call' : ''}` : '连接失败') } catch (value) { setMessage((value as Error).message) } }
   const makeDefault = async (id: string) => { await api(`/model-profiles/${id}/default`, { method: 'POST' }); await refresh() }
   const remove = async (profile: ModelProfile) => { try { await api(`/model-profiles/${profile.id}`, { method: 'DELETE' }); setDeleteProfile(null); await refresh() } catch (value) { setMessage((value as Error).message) } }
-  return <div className="page"><PageHeader eyebrow="MODEL PROFILES" title="模型设置" description="统一管理本地 Ollama 与 OpenAI 兼容供应商；API Key 会保存在本机密钥存储中。" /><div className="settings-grid"><section><div className="panel-heading"><div><h2>已配置模型</h2><p>对话模型可在每个会话和 Agent 中独立选择。</p></div></div><div className="profile-list">{profiles.map((profile) => <article key={profile.id} className={`profile-card ${editingId === profile.id ? 'editing' : ''}`}><span className="profile-icon">{profile.kind === 'chat' ? <Bot size={20} /> : <Database size={20} />}</span><div><strong>{profile.name}{profile.is_default && <em>默认</em>}</strong><p>{profile.model}</p><small>{profile.provider} · {profile.base_url}{profile.dimensions ? ` · ${profile.dimensions} 维` : ''}{profile.has_api_key ? ' · 已保存密钥' : ''}</small></div><div className="profile-actions"><button onClick={() => edit(profile)}><Pencil size={12} />编辑</button><button onClick={() => void test(profile.id)}>测试</button>{!profile.is_default && <button onClick={() => void makeDefault(profile.id)}>设为默认</button>}{!profile.is_default && <button className="danger" onClick={() => setDeleteProfile(profile)}><Trash2 size={13} /></button>}</div></article>)}</div>{message && <div className="toast-note">{message}<button onClick={() => setMessage('')}><X size={14} /></button></div>}</section><aside className="settings-form"><h3>{editingId ? '编辑模型配置' : '添加供应商 / 模型'}</h3><form className="form-stack" onSubmit={save}><label>供应商<select value={form.provider} onChange={(e) => { const provider = e.target.value; setForm({ ...form, provider, base_url: providerUrls[provider] }) }}><option value="ollama">Ollama（本地）</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="siliconflow">SiliconFlow</option><option value="openai_compatible">其他 OpenAI 兼容服务</option></select></label><label>显示名称<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label><label>用途<select disabled={!!editingId} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}><option value="chat">对话生成</option><option value="embedding">Embedding</option></select></label><label>Base URL<input value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} disabled={form.provider === 'deepseek'} required /></label><label>模型名称<input list={form.provider === 'ollama' ? 'local-models' : undefined} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder={form.provider === 'deepseek' ? 'deepseek-v4-flash' : 'qwen3.5:4b'} required /><datalist id="local-models">{localModels.map((model) => <option value={model} key={model} />)}</datalist></label>{form.kind === 'embedding' && <label>向量维度<input type="number" value={form.dimensions} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} required /></label>}<label>API Key<input type="password" value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} placeholder={editingId ? '留空则保留原密钥' : form.provider === 'ollama' ? '本地 Ollama 可留空' : '输入供应商 API Key'} /></label><div className="button-row">{editingId && <button type="button" onClick={cancelEdit}>取消</button>}<button className="primary wide">{editingId ? '保存修改' : '保存配置'}</button></div></form></aside></div>{deleteProfile && <ConfirmDialog title="删除模型配置" description={`确定删除“${deleteProfile.name}”？`} onClose={() => setDeleteProfile(null)} onConfirm={() => void remove(deleteProfile)} />}</div>
+  const modelList = form.provider === 'ollama' ? 'local-models' : form.provider === 'opencode_go' ? 'opencode-go-models' : undefined
+  const lockedBaseUrl = ['deepseek', 'opencode_go'].includes(form.provider)
+  return (
+    <div className="page">
+      <PageHeader eyebrow="MODEL PROFILES" title="模型设置" description="统一管理本地 Ollama 与 OpenAI 兼容供应商；API Key 会保存在本机密钥存储中。" />
+      <div className="settings-grid">
+        <section>
+          <div className="panel-heading"><div><h2>已配置模型</h2><p>对话模型可在每个会话和 Agent 中独立选择。</p></div></div>
+          <div className="profile-list">
+            {profiles.map((profile) => (
+              <article key={profile.id} className={`profile-card ${editingId === profile.id ? 'editing' : ''}`}>
+                <span className="profile-icon">{profile.kind === 'chat' ? <Bot size={20} /> : <Database size={20} />}</span>
+                <div><strong>{profile.name}{profile.is_default && <em>默认</em>}</strong><p>{profile.model}</p><small>{profile.provider} · {profile.base_url}{profile.dimensions ? ` · ${profile.dimensions} 维` : ''}{profile.has_api_key ? ' · 已保存密钥' : ''}</small></div>
+                <div className="profile-actions"><button onClick={() => void edit(profile)}><Pencil size={12} />编辑</button><button onClick={() => void test(profile.id)}>测试</button>{!profile.is_default && <button onClick={() => void makeDefault(profile.id)}>设为默认</button>}{!profile.is_default && <button className="danger" onClick={() => setDeleteProfile(profile)}><Trash2 size={13} /></button>}</div>
+              </article>
+            ))}
+          </div>
+          {message && <div className="toast-note">{message}<button onClick={() => setMessage('')}><X size={14} /></button></div>}
+        </section>
+        <aside className="settings-form">
+          <h3>{editingId ? '编辑模型配置' : '添加供应商 / 模型'}</h3>
+          <form className="form-stack" onSubmit={save}>
+            <label>供应商<select value={form.provider} onChange={(e) => { const provider = e.target.value; setForm({ ...form, provider, base_url: providerUrls[provider], model: provider === 'opencode_go' ? 'deepseek-v4-flash' : form.model }) }}><option value="ollama">Ollama（本地）</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="siliconflow">SiliconFlow</option><option value="opencode_go">OpenCode Go</option><option value="openai_compatible">其他 OpenAI 兼容服务</option></select></label>
+            <label>显示名称<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
+            <label>用途<select disabled={!!editingId} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}><option value="chat">对话生成</option><option value="embedding">Embedding</option></select></label>
+            <label>Base URL<input value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} disabled={lockedBaseUrl} required /></label>
+            <label>模型名称<input list={modelList} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder={form.provider === 'opencode_go' || form.provider === 'deepseek' ? 'deepseek-v4-flash' : 'qwen3.5:4b-rag'} required /><datalist id="local-models">{localModels.map((model) => <option value={model} key={model} />)}</datalist><datalist id="opencode-go-models">{openCodeGoModels.map((model) => <option value={model} key={model} />)}</datalist></label>
+            {form.kind === 'embedding' && <label>向量维度<input type="number" value={form.dimensions} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} required /></label>}
+            <label>API Key<div className="secret-input"><input type={showApiKey ? 'text' : 'password'} value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} placeholder={form.provider === 'ollama' ? '本地 Ollama 可留空' : '输入供应商 API Key'} /><button type="button" aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'} onClick={() => setShowApiKey((value) => !value)}>{showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
+            <div className="button-row">{editingId && <button type="button" onClick={cancelEdit}>取消</button>}<button className="primary wide">{editingId ? '保存修改' : '保存配置'}</button></div>
+          </form>
+        </aside>
+      </div>
+      {deleteProfile && <ConfirmDialog title="删除模型配置" description={`确定删除“${deleteProfile.name}”？`} onClose={() => setDeleteProfile(null)} onConfirm={() => void remove(deleteProfile)} />}
+    </div>
+  )
 }
 
 function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) { return <div className="modal-backdrop" onMouseDown={onClose}><div className="modal" onMouseDown={(e) => e.stopPropagation()}><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={19} /></button></div>{children}</div></div> }

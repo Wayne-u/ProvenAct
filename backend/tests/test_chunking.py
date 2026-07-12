@@ -18,4 +18,3 @@ def test_large_text_is_split_with_target_size():
     chunks = chunk_blocks([ParsedBlock("内容 " * 1200, section="长文")], target=128, overlap=16)
     assert len(chunks) > 2
     assert max(token_count(chunk.text) for chunk in chunks) <= 128
-

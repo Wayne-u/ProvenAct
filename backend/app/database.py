@@ -46,6 +46,7 @@ def migrate_database() -> None:
     message_additions = {
         "status": "VARCHAR(24) NOT NULL DEFAULT 'succeeded'",
         "error": "TEXT",
+        "model_label": "VARCHAR(360) NOT NULL DEFAULT ''",
     }
     with engine.begin() as connection:
         for name, definition in conversation_additions.items():
@@ -59,6 +60,14 @@ def migrate_database() -> None:
         connection.exec_driver_sql(
             "UPDATE messages SET status = 'failed', error = '模型未返回正文，请重新发送' "
             "WHERE role = 'assistant' AND trim(content) = '' AND status = 'succeeded'"
+        )
+        connection.exec_driver_sql(
+            "UPDATE messages SET model_label = COALESCE(("
+            "SELECT model_profiles.name || ' · ' || model_profiles.model "
+            "FROM conversations JOIN model_profiles "
+            "ON model_profiles.id = conversations.chat_profile_id "
+            "WHERE conversations.id = messages.conversation_id), '') "
+            "WHERE role = 'assistant' AND model_label = ''"
         )
 
 

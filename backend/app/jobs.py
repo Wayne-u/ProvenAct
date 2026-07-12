@@ -33,9 +33,7 @@ class JobWorker:
                 .values(status="queued", current_step="服务重启后恢复")
             )
             session.execute(
-                update(AgentTask)
-                .where(AgentTask.status == "canceling")
-                .values(status="canceled")
+                update(AgentTask).where(AgentTask.status == "canceling").values(status="canceled")
             )
             session.commit()
         self.task = asyncio.create_task(self.run())

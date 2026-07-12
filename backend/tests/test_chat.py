@@ -71,6 +71,7 @@ async def test_chat_job_finishes_without_stream_client(monkeypatch):
         assistant = session.get(Message, ids[1])
         assert assistant.status == "succeeded"
         assert assistant.content
+        assert assistant.model_label == f"{chat.name} · {chat.model}"
         assert session.get(IngestionJob, ids[0]).status == "succeeded"
         session.execute(delete(IngestionJob).where(IngestionJob.id == ids[0]))
         session.execute(delete(Message).where(Message.conversation_id == ids[2]))

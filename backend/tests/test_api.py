@@ -3,9 +3,12 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 
 from app.main import app
 from app.config import get_settings
+from app.database import SessionLocal
+from app.features.agent.models import AgentTask, AgentToolExecution
 from app.features.rag.router import _assert_public_web_url
 
 
@@ -25,9 +28,7 @@ def test_web_url_allows_proxy_fake_dns_but_not_literal_fake_ip(monkeypatch):
 
 
 def authenticate(client: TestClient) -> None:
-    response = client.post(
-        "/api/auth/login", json={"username": "admin", "password": TEST_PASSWORD}
-    )
+    response = client.post("/api/auth/login", json={"username": "admin", "password": TEST_PASSWORD})
     if response.status_code == 401:
         initial = dict(
             line.split("=", 1)
@@ -97,10 +98,7 @@ def test_conversation_management():
         assert updated["title"] == "手动命名"
         assert updated["thinking_enabled"] is True
         assert updated["thinking_effort"] == "high"
-        assert (
-            client.delete(f"/api/conversations/{conversation['id']}/messages").status_code
-            == 204
-        )
+        assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 204
         assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 204
         assert client.get(f"/api/conversations/{conversation['id']}/messages").status_code == 404
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
@@ -132,6 +130,21 @@ def test_model_profile_can_be_edited_and_keeps_provider_contract():
         assert updated.json()["name"] == "DeepSeek updated"
         assert client.delete(f"/api/model-profiles/{profile['id']}").status_code == 204
 
+        go = client.post(
+            "/api/model-profiles",
+            json={
+                "name": "OpenCode Go",
+                "kind": "chat",
+                "provider": "opencode_go",
+                "base_url": "https://wrong.example/v1",
+                "model": "deepseek-v4-flash",
+                "api_key": "go-test-key",
+            },
+        )
+        assert go.status_code == 201
+        assert go.json()["base_url"] == "https://opencode.ai/zen/go/v1"
+        assert client.delete(f"/api/model-profiles/{go.json()['id']}").status_code == 204
+
 
 def test_agent_task_management():
     with TestClient(app) as client:
@@ -152,5 +165,56 @@ def test_agent_task_management():
         assert resumed.json()["status"] == "queued"
         canceled = client.post(f"/api/agent/tasks/{task['id']}/cancel")
         assert canceled.json()["status"] == "canceled"
+        assert client.delete(f"/api/agent/tasks/{task['id']}").status_code == 204
+        assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
+
+
+def test_regenerate_agent_report_resets_research_state():
+    with TestClient(app) as client:
+        authenticate(client)
+        kb = client.post("/api/knowledge-bases", json={"name": "Agent 重生成测试库"}).json()
+        task = client.post(
+            "/api/agent/tasks",
+            json={"knowledge_base_id": kb["id"], "objective": "重新研究测试资料中的主要结论"},
+        ).json()
+        with SessionLocal() as session:
+            stored = session.get(AgentTask, task["id"])
+            stored.status = "succeeded"
+            stored.tool_calls_used = 10
+            stored.step_count = 8
+            stored.plan_json = '["旧计划一", "旧计划二", "旧计划三"]'
+            stored.messages_json = '[{"role":"user","content":"旧上下文"}]'
+            stored.evidence_json = '[{"document_id":"doc-old"}]'
+            stored.report_markdown = "旧报告"
+            session.add(
+                AgentToolExecution(
+                    task_id=stored.id,
+                    sequence=1,
+                    tool_name="list_documents",
+                    arguments_json="{}",
+                )
+            )
+            session.commit()
+
+        regenerated = client.post(f"/api/agent/tasks/{task['id']}/regenerate-report")
+        assert regenerated.status_code == 200
+        body = regenerated.json()
+        assert body["tool_calls_used"] == 0
+        assert body["step_count"] == 0
+        assert body["plan"] == []
+        assert body["report_markdown"] == ""
+        events = client.get(f"/api/agent/tasks/{task['id']}/events").json()
+        assert len(events) == 1
+        with SessionLocal() as session:
+            assert (
+                session.scalar(
+                    select(func.count())
+                    .select_from(AgentToolExecution)
+                    .where(AgentToolExecution.task_id == task["id"])
+                )
+                == 0
+            )
+
+        client.post(f"/api/agent/tasks/{task['id']}/cancel")
         assert client.delete(f"/api/agent/tasks/{task['id']}").status_code == 204
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204

@@ -87,7 +87,9 @@ def chunk_blocks(blocks: list[ParsedBlock], target: int = 512, overlap: int = 64
         block_size = token_count(block.text)
         if block.kind in {"table", "code"} or block_size >= target:
             flush()
-            for piece in split_tokens(block.text, 1200 if block.kind == "table" else target, overlap):
+            for piece in split_tokens(
+                block.text, 1200 if block.kind == "table" else target, overlap
+            ):
                 chunks.append(
                     Chunk(
                         id=str(uuid.uuid4()),
@@ -160,7 +162,11 @@ def _python_code_blocks(text: str) -> list[ParsedBlock]:
     except SyntaxError:
         return [ParsedBlock(text, kind="code", section="Python source")]
     lines = text.splitlines()
-    nodes = [node for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))]
+    nodes = [
+        node
+        for node in tree.body
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
     if not nodes:
         return [ParsedBlock(text, kind="code", section="Python source")]
     result: list[ParsedBlock] = []
@@ -175,4 +181,3 @@ def _python_code_blocks(text: str) -> list[ParsedBlock]:
             )
         )
     return result
-

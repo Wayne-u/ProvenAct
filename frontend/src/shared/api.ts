@@ -14,6 +14,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(body.detail || '请求失败')
   }
   if (response.status === 204) return undefined as T
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('API 返回了前端页面，请重启后端服务后重试')
+  }
   return response.json()
 }
 

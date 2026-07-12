@@ -101,9 +101,7 @@ reranker = LocalReranker(
 )
 
 
-async def rewrite_query(
-    _session: Session, query: str, history: list[dict[str, str]] | None
-) -> str:
+async def rewrite_query(_session: Session, query: str, history: list[dict[str, str]] | None) -> str:
     if not history:
         return query
     previous_query = next(
@@ -145,16 +143,12 @@ async def retrieve(
     fused = reciprocal_rank_fusion(vector_results, fts_results)[:20]
     await ModelClient(profile).unload()
     chat_profile = session.scalar(
-        select(ModelProfile).where(
-            ModelProfile.kind == "chat", ModelProfile.is_default.is_(True)
-        )
+        select(ModelProfile).where(ModelProfile.kind == "chat", ModelProfile.is_default.is_(True))
     )
     if chat_profile and chat_profile.model != profile.model:
         await ModelClient(chat_profile).unload()
     selected_chat_profile = session.get(ModelProfile, chat_profile_id) if chat_profile_id else None
-    if selected_chat_profile and (
-        not chat_profile or selected_chat_profile.id != chat_profile.id
-    ):
+    if selected_chat_profile and (not chat_profile or selected_chat_profile.id != chat_profile.id):
         await ModelClient(selected_chat_profile).unload()
     scorer = rerank or reranker.score
     scores = await asyncio.to_thread(scorer, rewritten, [item["text"] for item in fused])

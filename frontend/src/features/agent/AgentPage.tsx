@@ -16,6 +16,7 @@ import { useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../shared/api";
 import { ConfirmDialog } from "../../shared/Dialog";
+import { MarkdownContent } from "../../shared/MarkdownContent";
 import type {
   AgentEvent,
   AgentTask,
@@ -32,6 +33,10 @@ const statusNames: Record<string, string> = {
   succeeded: "已完成",
   failed: "失败",
 };
+
+function reportBody(markdown: string): string {
+  return markdown.split(/^#{1,6}\s*(?:\*{1,2})?\s*(?:引用清单|可追溯引用)\s*(?:\*{1,2})?\s*$/m, 1)[0].trim();
+}
 
 function eventDetail(event: AgentEvent): string {
   const { arguments: args, citations, elapsed_ms: elapsed, message, plan } = event.payload;
@@ -82,6 +87,7 @@ export function AgentPage({
   const [error, setError] = useState("");
   const [deleteTask, setDeleteTask] = useState<AgentTask | null>(null);
   const [stepsExpanded, setStepsExpanded] = useState(true);
+  const [renderMarkdown, setRenderMarkdown] = useState(true);
 
   const refreshTasks = async () => {
     const items = await api<AgentTask[]>("/agent/tasks");
@@ -174,11 +180,17 @@ export function AgentPage({
   const retry = async () => {
     if (!task) return;
     setTask(await api(`/agent/tasks/${task.id}/retry`, { method: "POST" }));
+    setEvents([]);
   };
   const regenerateReport = async () => {
     if (!task) return;
     setTask(await api(`/agent/tasks/${task.id}/regenerate-report`, { method: "POST" }));
+    setEvents([]);
   };
+  const citations = task?.citations.filter((citation, index, items) =>
+    items.findIndex((item) => item.document_id === citation.document_id && item.page === citation.page && item.section === citation.section) === index,
+  ) || [];
+  const taskModel = profiles.find((profile) => profile.id === task?.model_profile_id);
 
   return (
     <div className="agent-page">
@@ -188,7 +200,7 @@ export function AgentPage({
             <span className="eyebrow">RESEARCH</span>
             <h3>研究 Agent</h3>
           </div>
-          <button onClick={() => setShowCreate(true)}>
+          <button aria-label="新建研究任务" onClick={() => setShowCreate(true)}>
             <Plus size={15} />
           </button>
         </div>
@@ -217,74 +229,88 @@ export function AgentPage({
       </aside>
       <main className="agent-main">
         {showCreate && (
-          <form className="agent-create" onSubmit={create}>
-            <h3>新建研究任务</h3>
-            <label>
-              知识库
-              <select
-                value={form.knowledge_base_id}
-                onChange={(e) =>
-                  setForm({ ...form, knowledge_base_id: e.target.value })
-                }
-              >
-                {knowledgeBases.map((kb) => (
-                  <option key={kb.id} value={kb.id}>
-                    {kb.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              研究目标
-              <textarea
-                value={form.objective}
-                onChange={(e) =>
-                  setForm({ ...form, objective: e.target.value })
-                }
-                minLength={8}
-                required
-              />
-            </label>
-            <div>
+          <div
+            className="modal-backdrop agent-create-backdrop"
+            role="presentation"
+            onMouseDown={() => setShowCreate(false)}
+          >
+            <form
+              className="agent-create"
+              role="dialog"
+              aria-modal="true"
+              aria-label="新建研究任务"
+              onSubmit={create}
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              <h3>新建研究任务</h3>
               <label>
-                模型
+                知识库
                 <select
-                  value={form.model_profile_id}
+                  value={form.knowledge_base_id}
                   onChange={(e) =>
-                    setForm({ ...form, model_profile_id: e.target.value })
+                    setForm({ ...form, knowledge_base_id: e.target.value })
                   }
                 >
-                  {profiles.map((profile) => (
-                    <option key={profile.id} value={profile.id}>
-                      {profile.name} · {profile.model}
+                  {knowledgeBases.map((kb) => (
+                    <option key={kb.id} value={kb.id}>
+                      {kb.name}
                     </option>
                   ))}
                 </select>
               </label>
               <label>
-                Thinking
-                <select
-                  value={form.thinking_effort}
+                研究目标
+                <textarea
+                  autoFocus
+                  value={form.objective}
                   onChange={(e) =>
-                    setForm({ ...form, thinking_effort: e.target.value })
+                    setForm({ ...form, objective: e.target.value })
                   }
-                >
-                  <option value="off">关</option>
-                  <option value="low">低</option>
-                  <option value="medium">中</option>
-                  <option value="high">高</option>
-                  <option value="xhigh">极高</option>
-                </select>
+                  minLength={8}
+                  required
+                />
               </label>
-            </div>
-            {error && <p className="row-error">{error}</p>}
-            <div className="button-row">
-              <button type="button" onClick={() => setShowCreate(false)}>
-                取消
-              </button>
-              <button className="primary">创建任务</button>
-            </div>
-          </form>
+              <div>
+                <label>
+                  模型
+                  <select
+                    value={form.model_profile_id}
+                    onChange={(e) =>
+                      setForm({ ...form, model_profile_id: e.target.value })
+                    }
+                  >
+                    {profiles.map((profile) => (
+                      <option key={profile.id} value={profile.id}>
+                        {profile.name} · {profile.model}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Thinking
+                  <select
+                    value={form.thinking_effort}
+                    onChange={(e) =>
+                      setForm({ ...form, thinking_effort: e.target.value })
+                    }
+                  >
+                    <option value="off">关</option>
+                    <option value="low">低</option>
+                    <option value="medium">中</option>
+                    <option value="high">高</option>
+                    <option value="xhigh">极高</option>
+                  </select>
+                </label>
+              </div>
+              {error && <p className="row-error">{error}</p>}
+              <div className="button-row">
+                <button type="button" onClick={() => setShowCreate(false)}>
+                  取消
+                </button>
+                <button className="primary">创建任务</button>
+              </div>
+            </form>
+          </div>
         )}
         {!task && !showCreate && (
           <div className="agent-empty">
@@ -306,6 +332,9 @@ export function AgentPage({
                 <p>{task.objective}</p>
               </div>
               <div className="button-row">
+                <button onClick={() => setRenderMarkdown((value) => !value)}>
+                  {renderMarkdown ? "Markdown" : "纯文本"}
+                </button>
                 {task.status === "running" || task.status === "queued" ? (
                   <button onClick={() => void action("pause")}>
                     <Pause size={14} />
@@ -357,9 +386,9 @@ export function AgentPage({
                   }}
                 />
               </span>
-              <small>
-                {task.current_step} · 工具 {task.tool_calls_used}/
-                {task.max_tool_calls}
+              <small className="agent-progress-detail">
+                <span>{task.current_step} · 工具 {task.tool_calls_used}/{task.max_tool_calls}</span>
+                <b>{taskModel ? `${taskModel.name} · ${taskModel.model}` : task.model_profile_id}</b>
               </small>
             </div>
             <section className="agent-content">
@@ -381,14 +410,14 @@ export function AgentPage({
               <div className="agent-report">
                 <h3>研究报告</h3>
                 {task.report_markdown ? (
-                  <div className="answer-text">{task.report_markdown}</div>
+                  <MarkdownContent enabled={renderMarkdown} text={reportBody(task.report_markdown)} />
                 ) : (
                   <p>报告将在研究完成后显示。任务过程不会暴露内部思维链。</p>
                 )}
-                {task.citations.length > 0 && (
+                {citations.length > 0 && (
                   <div className="agent-citations">
                     <h4>可追溯引用</h4>
-                    {task.citations.map((citation, index) => (
+                    {citations.map((citation, index) => (
                       <a
                         key={`${citation.document_id}-${citation.page}-${index}`}
                         target="_blank"

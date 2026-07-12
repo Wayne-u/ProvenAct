@@ -13,8 +13,14 @@ from ...database import SessionLocal
 from ...model_client import ModelClient
 from ...models import ModelProfile, utcnow
 from .models import AgentEvent, AgentTask, AgentToolExecution
-from .prompts import SYSTEM_PROMPT, task_prompt
-from .tools import ToolInputError, compact_tool_result, execute_tool, tool_definitions
+from .prompts import SYSTEM_PROMPT, plan_prompt, task_prompt
+from .tools import (
+    ToolInputError,
+    compact_tool_result,
+    execute_tool,
+    tool_definitions,
+    without_reference_section,
+)
 
 
 logger = logging.getLogger("local_rag.agent")
@@ -25,10 +31,35 @@ if not logger.handlers:
     logger.setLevel(logging.INFO)
 
 
+def _parse_plan(content: str) -> list[str]:
+    candidate = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
+    try:
+        value = json.loads(candidate)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("模型未按要求生成有效的研究计划") from exc
+    if isinstance(value, dict):
+        value = value.get("steps") or value.get("plan")
+    if not isinstance(value, list) or not 3 <= len(value) <= 6:
+        raise RuntimeError("研究计划必须包含 3 至 6 个步骤")
+    plan = []
+    for item in value:
+        if isinstance(item, dict):
+            item = item.get("step") or item.get("title") or item.get("description")
+        if not isinstance(item, str) or len(item.strip()) < 8:
+            raise RuntimeError("研究计划步骤必须是明确的文本")
+        plan.append(item.strip())
+    return plan
+
+
 def add_event(session, task_id: str, event_type: str, summary: str, payload=None) -> None:
-    sequence = session.scalar(
-        select(func.coalesce(func.max(AgentEvent.sequence), 0)).where(AgentEvent.task_id == task_id)
-    ) + 1
+    sequence = (
+        session.scalar(
+            select(func.coalesce(func.max(AgentEvent.sequence), 0)).where(
+                AgentEvent.task_id == task_id
+            )
+        )
+        + 1
+    )
     session.add(
         AgentEvent(
             task_id=task_id,
@@ -85,13 +116,13 @@ async def _force_report(task: AgentTask, profile: ModelProfile) -> tuple[str, li
         {key: item.get(key) for key in ("document_id", "document_name", "page", "section")}
         for item in evidence
     ]
-    if citations and not re.search(r"\[\d+\]", report):
+    if citations:
         references = "\n".join(
             f"[{index}] {item['document_name']}"
             + (f"，第 {item['page']} 页" if item.get("page") else "")
             for index, item in enumerate(citations, start=1)
         )
-        report = report.rstrip() + "\n\n## 引用清单\n\n" + references
+        report = without_reference_section(report) + "\n\n## 引用清单\n\n" + references
     return report.strip(), citations
 
 
@@ -131,11 +162,29 @@ async def process_agent_step(task_id: str) -> None:
 
             messages = json.loads(task.messages_json)
             if not messages:
+                raw_plan = await ModelClient(profile).complete(
+                    [
+                        {
+                            "role": "system",
+                            "content": "你负责制定严格贴合用户目标的文献研究计划，只输出要求的 JSON。",
+                        },
+                        {"role": "user", "content": plan_prompt(task.objective)},
+                    ],
+                    max_tokens=800,
+                    thinking_enabled=False,
+                    thinking_effort="off",
+                    response_format={"type": "json_object"},
+                )
+                plan = _parse_plan(raw_plan)
+                task.plan_json = json.dumps(plan, ensure_ascii=False)
+                add_event(session, task.id, "plan", "研究计划已生成", {"plan": plan})
                 messages = [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {
                         "role": "user",
-                        "content": task_prompt(task.objective, task.max_tool_calls, task.max_steps),
+                        "content": task_prompt(task.objective, task.max_tool_calls, task.max_steps)
+                        + "\n已记录计划：\n"
+                        + "\n".join(f"{index}. {item}" for index, item in enumerate(plan, 1)),
                     },
                 ]
             task.current_step = f"执行研究步骤 {task.step_count + 1}"
@@ -144,7 +193,7 @@ async def process_agent_step(task_id: str) -> None:
                 messages,
                 tool_definitions(),
                 thinking_effort=task.thinking_effort,
-                tool_choice="auto" if not json.loads(task.plan_json) else "required",
+                tool_choice="required",
             )
             session.refresh(task)
             if task.status == "canceling":
@@ -162,27 +211,12 @@ async def process_agent_step(task_id: str) -> None:
             task.step_count += 1
             if not tool_calls:
                 messages.append({"role": "assistant", "content": content})
-                task.messages_json = json.dumps(messages, ensure_ascii=False)
-                if not json.loads(task.plan_json) and content:
-                    plan = [line.strip(" -*0123456789.") for line in content.splitlines() if line.strip()]
-                    task.plan_json = json.dumps(plan[:12], ensure_ascii=False)
-                    add_event(session, task.id, "plan", "研究计划已生成", {"plan": plan[:12]})
-                    messages.append(
-                        {
-                            "role": "user",
-                            "content": "计划已记录。下一步必须立即调用一个白名单工具开始收集证据。",
-                        }
-                    )
-                    task.messages_json = json.dumps(messages, ensure_ascii=False)
-                elif content:
+                if content:
                     add_event(session, task.id, "note", content[:1000])
-                    messages.append(
-                        {
-                            "role": "user",
-                            "content": "不要继续解释计划；下一响应必须调用工具。",
-                        }
-                    )
-                    task.messages_json = json.dumps(messages, ensure_ascii=False)
+                messages.append(
+                    {"role": "user", "content": "下一响应必须调用工具继续执行已记录的计划。"}
+                )
+                task.messages_json = json.dumps(messages, ensure_ascii=False)
                 task.status = "queued"
                 session.commit()
                 return
@@ -192,7 +226,7 @@ async def process_agent_step(task_id: str) -> None:
             arguments = json.loads(call["function"].get("arguments") or "{}")
             assistant_message = {
                 "role": "assistant",
-                "content": content or None,
+                "content": content,
                 "tool_calls": [call],
             }
             if decision.get("reasoning_content"):
@@ -248,23 +282,37 @@ async def process_agent_step(task_id: str) -> None:
             task.tool_calls_used += 1
             existing = json.loads(task.evidence_json)
             keys = {
-                (item.get("document_id"), item.get("page"), item.get("section"), item.get("excerpt"))
+                (
+                    item.get("document_id"),
+                    item.get("page"),
+                    item.get("section"),
+                    item.get("excerpt"),
+                )
                 for item in existing
             }
             new_citations = [
                 item
                 for item in citations
-                if (item.get("document_id"), item.get("page"), item.get("section"), item.get("excerpt"))
+                if (
+                    item.get("document_id"),
+                    item.get("page"),
+                    item.get("section"),
+                    item.get("excerpt"),
+                )
                 not in keys
             ]
             if name in {"search_knowledge_base", "search_document_text", "read_document_section"}:
-                task.no_new_evidence_count = (
-                    0 if new_citations else task.no_new_evidence_count + 1
-                )
+                task.no_new_evidence_count = 0 if new_citations else task.no_new_evidence_count + 1
             existing.extend(new_citations)
             task.evidence_json = json.dumps(existing[:100], ensure_ascii=False)
             messages.append(
                 {"role": "tool", "tool_call_id": call["id"], "content": compact_tool_result(result)}
+            )
+            messages.append(
+                {
+                    "role": "user",
+                    "content": f"继续严格围绕唯一研究目标推进：{task.objective}",
+                }
             )
             task.messages_json = json.dumps(messages, ensure_ascii=False)
             add_event(

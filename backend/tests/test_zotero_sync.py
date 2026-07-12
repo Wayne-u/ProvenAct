@@ -49,9 +49,7 @@ async def test_zotero_sync_imports_and_updates(monkeypatch):
         first = await sync_zotero_library(session, kb)
         assert first["imported"] == 1
         assert len(first["job_ids"]) == 1
-        document = session.scalar(
-            select(Document).where(Document.knowledge_base_id == kb.id)
-        )
+        document = session.scalar(select(Document).where(Document.knowledge_base_id == kb.id))
         document_id = document.id
         assert document.source_type == "zotero"
         assert "第一版摘要" in open(document.stored_path, encoding="utf-8").read()
@@ -62,8 +60,6 @@ async def test_zotero_sync_imports_and_updates(monkeypatch):
         FakeZotero.abstract = "更新后的摘要"
         third = await sync_zotero_library(session, kb)
         assert third["updated"] == 1
-        updated = session.scalar(
-            select(Document).where(Document.knowledge_base_id == kb.id)
-        )
+        updated = session.scalar(select(Document).where(Document.knowledge_base_id == kb.id))
         assert updated.id == document_id
         assert "更新后的摘要" in open(updated.stored_path, encoding="utf-8").read()

@@ -7,7 +7,12 @@ from sqlalchemy import select
 from ...database import SessionLocal
 from ...model_client import ModelClient
 from ...models import Conversation, IngestionJob, KnowledgeBase, Message, ModelProfile, utcnow
-from .chat import build_grounded_messages, citations_from_trace, citations_json, validate_citation_markers
+from .chat import (
+    build_grounded_messages,
+    citations_from_trace,
+    citations_json,
+    validate_citation_markers,
+)
 from .retrieval import retrieve
 
 
@@ -25,6 +30,14 @@ async def process_chat_job(job_id: str) -> None:
             job.finished_at = utcnow()
             session.commit()
             return
+        profile = session.get(ModelProfile, conversation.chat_profile_id)
+        if not profile or profile.kind != "chat":
+            profile = session.scalar(
+                select(ModelProfile).where(
+                    ModelProfile.kind == "chat", ModelProfile.is_default.is_(True)
+                )
+            )
+        model_label = f"{profile.name} · {profile.model}" if profile else assistant.model_label
 
         job.status = "running"
         job.started_at = utcnow()
@@ -40,7 +53,9 @@ async def process_chat_job(job_id: str) -> None:
                     .order_by(Message.created_at)
                 )
             )
-            user_index = next(index for index, item in enumerate(messages) if item.id == user_message.id)
+            user_index = next(
+                index for index, item in enumerate(messages) if item.id == user_message.id
+            )
             history = [
                 {"role": item.role, "content": item.content}
                 for item in messages[max(0, user_index - 6) : user_index]
@@ -59,21 +74,17 @@ async def process_chat_job(job_id: str) -> None:
             session.commit()
 
             knowledge_base = session.get(KnowledgeBase, conversation.knowledge_base_id)
-            if not trace.hits or (trace.hits[0].rerank_score or 0) < knowledge_base.evidence_threshold:
+            if (
+                not trace.hits
+                or (trace.hits[0].rerank_score or 0) < knowledge_base.evidence_threshold
+            ):
                 answer = "知识库中没有找到足够可靠的依据，暂时无法回答这个问题。"
                 citations = []
             else:
                 citations = citations_from_trace(trace)
-                profile = session.get(ModelProfile, conversation.chat_profile_id)
-                if not profile or profile.kind != "chat":
-                    profile = session.scalar(
-                        select(ModelProfile).where(
-                            ModelProfile.kind == "chat", ModelProfile.is_default.is_(True)
-                        )
-                    )
                 if not profile:
                     raise RuntimeError("尚未配置对话模型")
-                max_tokens = 3600 if conversation.thinking_effort in {"high", "xhigh"} else 2600
+                max_tokens = 12000 if conversation.thinking_enabled else 3600
                 answer = await ModelClient(profile).complete(
                     build_grounded_messages(user_message.content, citations),
                     max_tokens=max_tokens,
@@ -82,7 +93,7 @@ async def process_chat_job(job_id: str) -> None:
                 )
                 answer = validate_citation_markers(answer.strip(), len(citations))
                 if len(answer) < 20:
-                    raise RuntimeError("模型未返回有效正文，请降低 Thinking 强度后重试")
+                    raise RuntimeError("模型完成了请求，但没有返回可显示的正文")
 
             session.expire_all()
             job = session.get(IngestionJob, job_id)
@@ -92,6 +103,7 @@ async def process_chat_job(job_id: str) -> None:
                 return
             assistant.content = answer
             assistant.citations_json = citations_json(citations)
+            assistant.model_label = model_label
             assistant.status = "succeeded"
             assistant.error = None
             conversation.updated_at = utcnow()

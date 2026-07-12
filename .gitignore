@@ -3,8 +3,11 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.py[cod]
+*.tsbuildinfo
 node_modules/
 dist/
+frontend/vite.config.js
+frontend/vite.config.d.ts
 ollama_models/
 coverage/
 .env
