@@ -19,6 +19,7 @@ import {
   HardDrive,
   Eye,
   EyeOff,
+  EllipsisVertical,
   Link as LinkIcon,
   LogOut,
   LoaderCircle,
@@ -293,12 +294,6 @@ function folderPath(folder: DocumentFolder, folders: DocumentFolder[]): string {
   return parts.join('/')
 }
 
-function orderedFolders(folders: DocumentFolder[]): Array<{ folder: DocumentFolder; depth: number }> {
-  const result: Array<{ folder: DocumentFolder; depth: number }> = []
-  const visit = (parent: string | null, depth: number) => folders.filter((item) => item.parent_id === parent).sort((a, b) => a.name.localeCompare(b.name)).forEach((folder) => { result.push({ folder, depth }); visit(folder.id, depth + 1) })
-  visit(null, 0); return result
-}
-
 function folderChildren(folders: DocumentFolder[], parentId: string | null): DocumentFolder[] {
   return folders.filter((item) => item.parent_id === parentId).sort((a, b) => a.name.localeCompare(b.name))
 }
@@ -350,6 +345,7 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   const [folderDeleteImpact, setFolderDeleteImpact] = useState<{ total_documents: number; shared_count: number } | null>(null)
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
+  const [folderMenuId, setFolderMenuId] = useState<string | null>(null)
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => loadExpandedFolders(kb.id) || new Set())
   const [url, setUrl] = useState('')
   const [error, setError] = useState('')
@@ -376,9 +372,10 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   }, [kb.id, folders])
 
   useEffect(() => { saveExpandedFolders(kb.id, expandedFolders) }, [kb.id, expandedFolders])
+  useEffect(() => { setSelectedDocs([]) }, [kb.id, selectedFolder])
 
-  const refresh = async () => {
-    const query = selectedFolder ? `?folder_id=${selectedFolder}` : ''
+  const refresh = async (folderId: string | null = selectedFolder) => {
+    const query = folderId ? `?folder_id=${folderId}` : ''
     const [docs, folderData, currentJobs] = await Promise.all([
       api<DocumentList>(`/knowledge-bases/${kb.id}/documents${query}`),
       api<DocumentFolder[]>(`/knowledge-bases/${kb.id}/folders`),
@@ -422,8 +419,10 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   }
   const bulkDelete = async () => {
     if (!selectedDocs.length) return
-    await Promise.all(selectedDocs.map((id) => api(`/documents/${id}`, { method: 'DELETE' }).catch(() => null)))
-    setSelectedDocs([]); setBulkDeleteOpen(false); await refresh()
+    try {
+      await api('/documents/bulk-delete', { method: 'POST', body: JSON.stringify({ document_ids: selectedDocs }) })
+      setSelectedDocs([]); setBulkDeleteOpen(false); await refresh()
+    } catch (value) { setError((value as Error).message) }
   }
   const renameFolder = async () => {
     const name = renameFolderName?.trim(); if (!selectedFolder || !name) return
@@ -437,12 +436,14 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   }
   const deleteFolder = async (mode: 'folder_only' | 'delete_index' | 'delete_data', includeShared: boolean) => {
     if (!selectedFolder) return
-    await api(`/folders/${selectedFolder}?mode=${mode}&include_shared=${includeShared}`, { method: 'DELETE' })
-    setSelectedFolder(null)
-    setDeleteFolderOpen(false)
-    setFolderDeleteMode(null)
-    setFolderDeleteImpact(null)
-    await refresh()
+    try {
+      await api(`/folders/${selectedFolder}?mode=${mode}&include_shared=${includeShared}`, { method: 'DELETE' })
+      setSelectedFolder(null)
+      setDeleteFolderOpen(false)
+      setFolderDeleteMode(null)
+      setFolderDeleteImpact(null)
+      await refresh(null)
+    } catch (value) { setError((value as Error).message) }
   }
   const chooseFolderDeleteMode = async (mode: 'folder_only' | 'delete_index' | 'delete_data') => {
     if (!selectedFolder) return
@@ -528,25 +529,29 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
                   >
                     {hasChildren ? (isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />) : <span className="folder-toggle-spacer" />}
                   </button>
-                  <button type="button" className="folder-select" onClick={() => setSelectedFolder(folder.id)}>
+                  <button type="button" className="folder-select" onClick={() => { setSelectedFolder(folder.id); setFolderMenuId(null) }}>
                     <Folder size={14} /><span>{folder.name}</span><small>{folder.total_document_count}</small>
                   </button>
                   {!folder.is_system && (
                       <button
                       type="button"
-                      className="folder-row-delete"
-                      title="删除文件夹"
+                      className="folder-row-menu-button"
+                      title="文件夹操作"
+                      aria-label={`${folder.name} 文件夹操作`}
                       onClick={(event) => {
                         event.stopPropagation()
                         setSelectedFolder(folder.id)
-                        setDeleteFolderOpen(true)
-                        setFolderDeleteMode(null)
-                        setFolderDeleteImpact(null)
+                        setFolderMenuId((current) => current === folder.id ? null : folder.id)
                       }}
                     >
-                      <Trash2 size={13} />
+                      <EllipsisVertical size={15} />
                     </button>
                   )}
+                  {folderMenuId === folder.id && <div className="folder-menu">
+                    <button onClick={() => { setRenameFolderName(folder.name); setFolderMenuId(null) }}><Pencil size={13} />重命名</button>
+                    <button onClick={() => { setMoveFolderTarget(folder.parent_id || ''); setMoveFolderOpen(true); setFolderMenuId(null) }}><FolderUp size={13} />移动</button>
+                    <button className="danger" onClick={() => { setFolderMenuId(null); setDeleteFolderOpen(true); setFolderDeleteMode(null); setFolderDeleteImpact(null) }}><Trash2 size={13} />删除</button>
+                  </div>}
                 </div>
                 {isExpanded && render(folder.id, depth + 1)}
               </div>
@@ -554,7 +559,6 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
           })
           return render(null, 0)
         })()}
-        {selectedFolderRecord && !selectedFolderRecord.is_system && <div className="folder-actions"><button onClick={() => setRenameFolderName(selectedFolderRecord.name)}>重命名</button><button onClick={() => setMoveFolderOpen(true)}>移动</button><button className="danger" onClick={() => { setDeleteFolderOpen(true); setFolderDeleteMode(null); setFolderDeleteImpact(null) }}>删除</button></div>}
       </aside>
       <section className="document-main">
         <div className="panel-heading"><div><span className="eyebrow">SOURCES</span><h2>{selectedFolder ? folderPath(folders.find((item) => item.id === selectedFolder)!, folders) : '全部资料'}</h2><p>父子索引会保留章节、表格、代码符号与可追溯位置。</p></div><div className="button-row"><button disabled={uploading} onClick={() => directoryInput.current?.click()}><FolderUp size={16} />导入目录</button><button className="primary" disabled={uploading && !uploadJobIds.length} onClick={() => uploading ? void cancelUpload() : fileInput.current?.click()}>{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}{uploading ? '停止上传' : '上传文件'}</button></div></div>
@@ -562,9 +566,9 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
         <input hidden multiple ref={directoryInput} type="file" {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => void upload(e.target.files)} />
         {error && <ErrorNote>{error}</ErrorNote>}{notice && <div className="toast-note">{notice}<button onClick={() => setNotice('')}><X size={14} /></button></div>}
         {!!activeJobs.length && <div className="job-strip"><LoaderCircle className="spin" size={17} /><div><strong>{activeJobs.length} 项资料正在建立 v2 索引</strong><span><i style={{ width: `${Math.max(...activeJobs.map((item) => item.progress || 0))}%` }} /></span></div></div>}
-        {!!selectedDocs.length && <div className="bulk-bar"><span>已选择 {selectedDocs.length} 项</span><select defaultValue="" onChange={(event) => { if (event.target.value) void bulkAdd(event.target.value) }}><option value="">添加到文件夹…</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select>{selectedFolder && <button onClick={() => void bulkRemove()}>从当前文件夹移除</button>}<button className="danger" onClick={() => setBulkDeleteOpen(true)}><Trash2 size={14} />删除选中</button></div>}
+        {!!selectedDocs.length && <div className="bulk-bar"><div className="bulk-summary"><strong>{selectedDocs.length}</strong><span>项已选择</span><button onClick={() => setSelectedDocs([])}>取消选择</button></div><div className="bulk-actions"><label>添加到<select defaultValue="" onChange={(event) => { if (event.target.value) void bulkAdd(event.target.value); event.target.value = '' }}><option value="">选择文件夹</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select></label>{selectedFolder && <button onClick={() => void bulkRemove()}>移出当前文件夹</button>}<button className="danger" onClick={() => setBulkDeleteOpen(true)}><Trash2 size={14} />批量删除</button></div></div>}
         <div className="document-table">
-          <div className="table-row table-head"><span>资料</span><span>状态</span><span>子块</span><span>更新时间</span><span /></div>
+          <div className="table-row table-head"><span className="document-name"><input aria-label="全选资料" type="checkbox" checked={documents.length > 0 && selectedDocs.length === documents.length} onChange={(event) => setSelectedDocs(event.target.checked ? documents.map((doc) => doc.id) : [])} />资料</span><span>状态</span><span>子块</span><span>更新时间</span><span /></div>
           {documents.map((doc) => <div className="table-row" key={doc.id}><span className="document-name"><input type="checkbox" checked={selectedDocs.includes(doc.id)} onChange={(event) => setSelectedDocs((items) => event.target.checked ? [...items, doc.id] : items.filter((id) => id !== doc.id))} /><FileText size={18} /><span><strong>{doc.name}</strong><small>{doc.source_type === 'web' ? doc.source_uri : doc.mime_type || '文件'}</small></span></span><span><StatusBadge status={doc.status} /></span><span>{doc.chunk_count || '—'}</span><span>{new Date(doc.updated_at).toLocaleString()}</span><button className="icon-button danger" title="删除" onClick={() => setDeleteId(doc.id)}><Trash2 size={16} /></button>{doc.error && <small className="row-error" title={doc.error}>{doc.error}</small>}</div>)}
           {!documents.length && <div className="table-empty"><FileText size={28} /><strong>当前文件夹没有资料</strong><span>可上传 PDF、Office、Markdown、代码或网页</span></div>}
         </div>
@@ -572,7 +576,7 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
       <aside className="source-aside"><div className="aside-card"><span className="aside-icon"><BookOpen size={18} /></span><h3>Zotero Collections</h3><p>选择需要同步的 collection，其余资料稍后手动同步。</p><button className="primary wide" disabled={syncingZotero} onClick={() => void openZotero()}><RefreshCw size={16} />选择并同步</button></div><div className="aside-card"><span className="aside-icon"><LinkIcon size={18} /></span><h3>导入网页</h3><form onSubmit={importUrl}><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" required /><button className="primary wide" disabled={importingWeb}>{importingWeb && <LoaderCircle className="spin" size={16} />}导入当前文件夹</button></form></div></aside>
       {newFolderName !== null && <TextInputDialog title="新建文件夹" value={newFolderName} onChange={setNewFolderName} onClose={() => setNewFolderName(null)} onConfirm={() => void createFolder()} />}
       {renameFolderName !== null && <TextInputDialog title="重命名文件夹" value={renameFolderName} onChange={setRenameFolderName} onClose={() => setRenameFolderName(null)} onConfirm={() => void renameFolder()} />}
-      {moveFolderOpen && selectedFolderRecord && <Modal title="移动文件夹" onClose={() => setMoveFolderOpen(false)}><label>新的上级文件夹<select value={moveFolderTarget} onChange={(event) => setMoveFolderTarget(event.target.value)}><option value="">根目录</option>{folders.filter((folder) => folder.id !== selectedFolder && !isFolderDescendant(folder, selectedFolderRecord.id, folders)).map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select></label><button className="primary wide" onClick={() => void moveFolder()}>确认移动</button></Modal>}
+      {moveFolderOpen && selectedFolderRecord && <Modal title="移动文件夹" onClose={() => setMoveFolderOpen(false)}><div className="folder-move-form"><label><span>新的上级文件夹</span><select value={moveFolderTarget} onChange={(event) => setMoveFolderTarget(event.target.value)}><option value="">根目录</option>{folders.filter((folder) => folder.id !== selectedFolder && !isFolderDescendant(folder, selectedFolderRecord.id, folders)).map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select></label><button className="primary wide" onClick={() => void moveFolder()}>确认移动</button></div></Modal>}
       {deleteFolderOpen && selectedFolderRecord && !folderDeleteMode && <FolderDeleteDialog folderName={selectedFolderRecord.name} onClose={() => setDeleteFolderOpen(false)} onChoose={(mode) => void chooseFolderDeleteMode(mode)} />}
       {deleteFolderOpen && selectedFolderRecord && folderDeleteMode && folderDeleteImpact && folderDeleteImpact.shared_count > 0 && (
         <FolderDeleteCascadeDialog
@@ -844,6 +848,10 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
   )
 }
 
+function TraceSection({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  return <details className="trace-section" open><summary><span><strong>{title}</strong><small>{count} 项</small></span><ChevronDown size={16} /></summary><div className="trace-list">{children}</div></details>
+}
+
 function RetrievalPage() {
   const { knowledgeBases } = useApp()
   const [kbId, setKbId] = useState('')
@@ -860,7 +868,7 @@ function RetrievalPage() {
     void api<DocumentFolder[]>(`/knowledge-bases/${kbId}/folders`).then(setFolders)
   }, [kbId])
   const run = async (event: FormEvent) => { event.preventDefault(); setBusy(true); setError(''); try { setTrace(await api('/retrieval/debug', { method: 'POST', body: JSON.stringify({ knowledge_base_id: kbId, query, retrieval_folder_ids: folderIds }) })) } catch (value) { setError((value as Error).message) } finally { setBusy(false) } }
-  return <div className="page"><PageHeader eyebrow="RETRIEVAL LAB" title="检索调试" description="查看查询规划、混合检索、全局重排和实际入模证据。" /><form className="search-console" onSubmit={run}><select value={kbId} onChange={(e) => setKbId(e.target.value)} required><option value="">选择知识库</option>{knowledgeBases.map((kb) => <option key={kb.id} value={kb.id}>{kb.name}</option>)}</select><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="输入需要检索的问题或关键词" required /><button className="primary" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <Search size={17} />}运行检索</button><fieldset className="retrieval-scope"><legend>检索范围 · {folderIds.length ? `${folderIds.length} 个文件夹` : '全部资料'}</legend>{folders.map((folder) => <label key={folder.id}><input type="checkbox" checked={folderIds.includes(folder.id)} onChange={() => setFolderIds((items) => items.includes(folder.id) ? items.filter((id) => id !== folder.id) : [...items, folder.id])} />@{folderPath(folder, folders)}</label>)}</fieldset></form>{error && <ErrorNote>{error}</ErrorNote>}{trace ? <section className="trace-results"><div className="trace-summary"><div><small>原始问题</small><p>{trace.original_query}</p></div><ArrowRight size={18} /><div><small>{trace.route} · {trace.intent}</small><p>{trace.standalone_question}</p></div><span>{trace.elapsed_ms} ms</span></div><div className="trace-table"><div className="trace-row trace-head"><span>#</span><span>候选内容</span><span>向量</span><span>全文</span><span>RRF</span><span>重排</span></div>{trace.candidates.map((hit, index) => <div className="trace-row" key={hit.chunk_id}><span>{index + 1}</span><span><strong>{hit.document_name}</strong><small>{hit.heading_path || hit.locator}</small><p>{hit.text}</p></span><span>{hit.vector_rank ? `#${hit.vector_rank}` : '—'}</span><span>{hit.fts_rank ? `#${hit.fts_rank}` : '—'}</span><span>{hit.rrf_score.toFixed(4)}</span><span className="score-strong">{hit.rerank_score?.toFixed(3)}</span></div>)}</div><h3>实际入模证据 · {trace.selected_evidence.length} 组</h3>{trace.selected_evidence.map((item) => <div className="run-card" key={item.chunk_id}><strong>{item.document_name} · {item.heading_path}</strong><p>{item.support_text}</p><small>{item.token_count} tokens</small></div>)}</section> : <div className="blank-canvas"><FileSearch size={34} /><h3>检索过程会完整显示在这里</h3><p>适合排查查询规划、候选排序和证据选择。</p></div>}</div>
+  return <div className="page"><PageHeader eyebrow="RETRIEVAL LAB" title="检索调试" description="验证问题如何被改写、哪些候选被召回，以及最终哪些证据真正进入模型。" /><form className="search-console" onSubmit={run}><label className="retrieval-control"><span>知识库</span><select value={kbId} onChange={(e) => setKbId(e.target.value)} required><option value="">选择知识库</option>{knowledgeBases.map((kb) => <option key={kb.id} value={kb.id}>{kb.name}</option>)}</select></label><label className="retrieval-control retrieval-query"><span>检索问题</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="例如：动态网络下 TPSN 的局限是什么？" required /></label><button className="primary retrieval-run" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <Search size={17} />}运行检索</button><fieldset className="retrieval-scope retrieval-folder-list"><legend>检索范围 · {folderIds.length ? `已选择 ${folderIds.length} 个文件夹` : '全部资料'}</legend><button type="button" className={!folderIds.length ? 'active' : ''} onClick={() => setFolderIds([])}><Database size={14} /><span>全部资料</span></button>{folders.map((folder) => { const selected = folderIds.includes(folder.id); return <button type="button" aria-pressed={selected} className={selected ? 'active' : ''} key={folder.id} onClick={() => setFolderIds((items) => selected ? items.filter((id) => id !== folder.id) : [...items, folder.id])}>{selected ? <Check size={14} /> : <Folder size={14} />}<span>@{folderPath(folder, folders)}</span><small>{folder.total_document_count}</small></button> })}</fieldset><p className="retrieval-guide">先选择范围再运行。候选内容用于检查召回与排序；实际入模证据才会提供给回答模型。</p></form>{error && <ErrorNote>{error}</ErrorNote>}{trace ? <section className="trace-results"><div className="trace-summary"><div><small>原始问题</small><p>{trace.original_query}</p></div><ArrowRight size={18} /><div><small>{trace.route} · {trace.intent}</small><p>{trace.standalone_question}</p></div><span>{trace.elapsed_ms} ms</span></div><TraceSection title="候选内容" count={trace.candidates.length}>{trace.candidates.map((hit, index) => <article className="trace-item" key={hit.chunk_id}><header><span className="trace-index">{index + 1}</span><div><strong>{hit.document_name}</strong><small>{hit.heading_path || hit.locator || '未标注位置'}</small></div><b>{hit.rerank_score?.toFixed(3) ?? '—'}</b></header><p>{hit.text}</p><footer><span>向量 {hit.vector_rank ? `#${hit.vector_rank}` : '—'}</span><span>全文 {hit.fts_rank ? `#${hit.fts_rank}` : '—'}</span><span>RRF {hit.rrf_score.toFixed(4)}</span></footer></article>)}</TraceSection><TraceSection title="实际入模证据" count={trace.selected_evidence.length}>{trace.selected_evidence.map((item, index) => <article className="trace-item selected" key={item.chunk_id}><header><span className="trace-index">{index + 1}</span><div><strong>{item.document_name}</strong><small>{item.heading_path || item.locator || '未标注位置'}</small></div><b>{item.token_count} tokens</b></header><p>{item.support_text}</p><footer><span>重排 {item.rerank_score?.toFixed(3) ?? '—'}</span><span>文档证据</span></footer></article>)}</TraceSection></section> : <div className="blank-canvas"><FileSearch size={34} /><h3>尚未运行检索</h3><p>运行后可分别展开候选内容和实际入模证据，定位召回、排序或证据预算问题。</p></div>}</div>
 }
 
 function EvaluationPage() {

@@ -147,9 +147,11 @@ async def _plan_query(
     if not profile or profile.kind != "chat":
         raise ValueError("知识库没有有效的查询规划模型")
     prompt = (
-        "把用户问题改写为独立检索问题并按需要拆成最多4个检索查询。"
-        + ("首次单查询证据不足，请从不同术语或角度生成多查询。" if force else "")
-        + "只返回JSON："
+        "把当前问题改写成脱离聊天记录也能理解的独立检索问题。"
+        "只补全历史中已经明确出现的指代，不得扩大研究范围或编造实体、文献和结论。"
+        "简单事实保持单查询；只有问题包含多个对象、比较维度或首次检索不足时才拆分，最多4个查询。"
+        + ("首次单查询证据不足，请改用同义术语或拆分原问题，不得改换主题。" if force else "")
+        + "intent 必须选择最贴近交付形式的一项。只返回JSON："
         '{"mode":"single|multi","intent":"fact|summary|comparison|procedural|code|exploratory",'
         '"standalone_question":"...","queries":["..."],"required_source_count":1}。\n'
         f"历史：{json.dumps(history or [], ensure_ascii=False)}\n问题：{query}"

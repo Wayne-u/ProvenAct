@@ -21,8 +21,9 @@ def test_opencode_go_adapter_uses_go_openai_endpoint():
     adapter = provider_adapter("opencode_go", "https://example.com")
     assert adapter.normalize_base_url("https://example.com") == "https://opencode.ai/zen/go/v1"
     assert adapter.supports_tool_choice is False
-    assert adapter.thinking_options(True, "medium") == {}
-    assert adapter.thinking_options_for_model("mimo-v2.5", True, "high") == {}
+    mimo_thinking = adapter.thinking_options_for_model("mimo-v2.5", True, "medium")
+    assert mimo_thinking["reasoning_effort"] == "medium"
+    assert mimo_thinking["extra_body"]["thinking"]["type"] == "enabled"
     deepseek_thinking = adapter.thinking_options_for_model(
         "deepseek-v4-flash", True, "xhigh"
     )

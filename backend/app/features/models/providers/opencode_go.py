@@ -11,20 +11,20 @@ class OpenCodeGoAdapter(ProviderAdapter):
     def normalize_base_url(self, _base_url: str) -> str:
         return "https://opencode.ai/zen/go/v1"
 
-    def thinking_options(self, enabled: bool, effort: str) -> dict[str, Any]:
-        return {}
-
     def thinking_options_for_model(
         self,
         model: str,
         enabled: bool,
         effort: str,
     ) -> dict[str, Any]:
-        if not model.startswith("deepseek-v4"):
+        if not (model.startswith("deepseek-v4") or model.startswith("mimo-v2.5")):
             return {}
         options: dict[str, Any] = {
             "extra_body": {"thinking": {"type": "enabled" if enabled else "disabled"}}
         }
         if enabled:
-            options["reasoning_effort"] = "max" if effort == "xhigh" else "high"
+            if model.startswith("deepseek-v4"):
+                options["reasoning_effort"] = "max" if effort == "xhigh" else "high"
+            else:
+                options["reasoning_effort"] = "high" if effort == "xhigh" else effort
         return options

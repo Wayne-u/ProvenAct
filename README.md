@@ -49,31 +49,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\dev.ps1
 ```
 
-默认会弹出两个 PowerShell 窗口，分别运行后端（`http://127.0.0.1:8000`）和前端（`http://localhost:5173`），方便单独查看日志和关闭。访问 `http://localhost:5173` 即可使用。Vite 会热更新前端，Uvicorn 会在 Python 文件变化后自动重载后端。
-
-如果 8000 端口已有健康的 Local RAG 后端，`dev.ps1` 会复用它并只启动前端窗口。
-
-若希望在前一个窗口内运行（旧行为），可加上 `-Inline`：
-
-```powershell
-.\scripts\dev.ps1 -Inline
-```
-
-也可以用两个 PowerShell 窗口分别启动：
-
-窗口一——后端：
-
-```powershell
-cd D:\my-rag\backend
-..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-
-窗口二——前端：
-
-```powershell
-cd D:\my-rag\frontend
-npm run dev
-```
+脚本会先停止本项目遗留的前后端进程，再以单实例后台启动。访问 `http://127.0.0.1:5173`；日志和 PID 都保存在 `logs` 目录。
 
 ### 生产模式
 
@@ -81,31 +57,17 @@ npm run dev
 .\scripts\start.ps1
 ```
 
-脚本会先执行前端生产构建，再弹出一个 PowerShell 窗口运行 FastAPI，同时提供 API 和前端页面。访问 `http://127.0.0.1:8000`。
-
-若希望在前一个窗口内运行（旧行为），可加上 `-Inline`：
-
-```powershell
-.\scripts\start.ps1 -Inline
-```
+脚本会先停止开发服务、执行前端生产构建，再以单实例后台运行 FastAPI。访问 `http://127.0.0.1:8000`。
 
 ## 停止和重启
 
-### 开发模式分别重启
-
-- 后端：在后端窗口按 `Ctrl+C`，重新执行后端启动命令。使用 `--reload` 时，普通 Python 代码修改无需手动重启；新增路由或进程异常时建议重启。
-- 前端：在前端窗口按 `Ctrl+C`，重新执行 `npm run dev`。普通 React/CSS 修改通常由 Vite 热更新，无需重启。
-- 同时运行 `dev.ps1` 时：在该窗口按 `Ctrl+C`，再重新运行 `.\scripts\dev.ps1`。
-
-### 生产模式重启
-
-在运行 `start.ps1` 的窗口按 `Ctrl+C`，然后重新执行：
+统一停止前后端及其 reload 子进程：
 
 ```powershell
-.\scripts\start.ps1
+.\scripts\stop.ps1
 ```
 
-生产模式必须重新运行该脚本，前端的新构建和后端的新代码才会一起生效。不要在旧的 8000 端口进程仍运行时重复启动。
+重新运行 `dev.ps1` 或 `start.ps1` 会先清理同端口旧实例，不会复用已经加载旧代码的后端。
 
 检查端口占用：
 

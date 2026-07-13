@@ -154,6 +154,10 @@ class FolderMembershipBulk(BaseModel):
     remove_folder_ids: list[str] = Field(default_factory=list)
 
 
+class DocumentBulk(BaseModel):
+    document_ids: list[str] = Field(min_length=1)
+
+
 class FolderDeleteImpactRead(BaseModel):
     folder_ids: list[str]
     document_ids: list[str]

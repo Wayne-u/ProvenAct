@@ -97,6 +97,9 @@ async def process_chat_job(job_id: str) -> None:
                     planner_profile_id=profile.id if payload.get("local_replan") else None,
                     retrieval_folder_ids=json.loads(user_message.retrieval_folder_ids_json or "[]"),
                 )
+            session.refresh(job)
+            if job.status == "canceled":
+                return
             payload["retrieval"] = trace.model_dump(mode="json")
             job.payload_json = json.dumps(payload, ensure_ascii=False)
             job.progress = 45

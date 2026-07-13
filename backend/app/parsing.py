@@ -21,7 +21,7 @@ HTML_EXTENSIONS = {".html", ".htm"}
 
 # DocumentConverter / Docling 支持的常见 Office 与图片格式
 OFFICE_EXTENSIONS = {
-    ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt",
+    ".docx", ".xlsx", ".pptx",
     ".odt", ".ods", ".odp", ".rtf", ".epub",
 }
 IMAGE_EXTENSIONS = {
@@ -41,6 +41,8 @@ SUPPORTED_EXTENSIONS = (
 
 def is_supported_document(path: Path) -> bool:
     """判断文件是否属于可解析的资料格式。"""
+    if path.name.startswith("~$"):
+        return False
     suffix = path.suffix.lower()
     if not suffix:
         return False
@@ -64,8 +66,10 @@ def parse_document(path: Path, artifact_path: Path) -> list[ParsedBlock]:
         return [ParsedBlock(text, section=path.name, locator=path.name)]
     if suffix in HTML_EXTENSIONS:
         return _html_blocks(path.read_text(encoding="utf-8"))
-    if suffix == ".pdf" and not _needs_ocr(path):
-        return _pdf_text_blocks(path)
+    if suffix in IMAGE_EXTENSIONS:
+        return _image_blocks(path)
+    if suffix == ".pdf":
+        return _pdf_ocr_blocks(path) if _needs_ocr(path) else _pdf_text_blocks(path)
     return _docling_blocks(path, artifact_path)
 
 
@@ -186,6 +190,49 @@ def _needs_ocr(path: Path) -> bool:
         if len("".join(text.split())) < 40:
             sparse_pages += 1
     return sparse_pages > sample_count / 2
+
+
+@lru_cache
+def _ocr_reader():
+    from rapidocr import RapidOCR
+
+    return RapidOCR()
+
+
+def _ocr_text(image) -> str:
+    result = _ocr_reader()(image)
+    return "\n".join(result.txts or ()).strip()
+
+
+def _image_blocks(path: Path) -> list[ParsedBlock]:
+    text = _ocr_text(path)
+    if not text:
+        raise ValueError(f"图片未识别出文字: {path.name}")
+    return [ParsedBlock(text, section=path.name, locator=path.name, metadata={"parser": "ocr"})]
+
+
+def _pdf_ocr_blocks(path: Path) -> list[ParsedBlock]:
+    import pypdfium2
+
+    document = pypdfium2.PdfDocument(path)
+    blocks: list[ParsedBlock] = []
+    for index in range(len(document)):
+        bitmap = document[index].render(scale=2)
+        text = _ocr_text(bitmap.to_numpy())
+        if text:
+            page = index + 1
+            blocks.append(
+                ParsedBlock(
+                    text,
+                    section=path.stem,
+                    page=page,
+                    locator=f"page:{page}",
+                    metadata={"parser": "ocr"},
+                )
+            )
+    if not blocks:
+        raise ValueError(f"PDF 未识别出文字: {path.name}")
+    return blocks
 
 
 def _pdf_text_blocks(path: Path) -> list[ParsedBlock]:

@@ -48,6 +48,7 @@ from ...schemas import (
     ConversationUpdate,
     DocumentRead,
     DocumentListRead,
+    DocumentBulk,
     EvaluationCaseCreate,
     EvaluationCaseUpdate,
     EvaluationDatasetCreate,
@@ -698,11 +699,14 @@ def list_documents(
         raise HTTPException(404, "知识库不存在")
     query = select(Document).where(Document.knowledge_base_id == kb_id)
     if folder_id:
-        folder_ids = (
-            descendant_folder_ids(session, kb_id, [folder_id])
-            if include_descendants
-            else [folder_id]
-        )
+        try:
+            folder_ids = (
+                descendant_folder_ids(session, kb_id, [folder_id])
+                if include_descendants
+                else [folder_id]
+            )
+        except ValueError as exc:
+            raise HTTPException(404, "文件夹不存在") from exc
         query = query.where(
             Document.id.in_(
                 select(DocumentFolderMembership.document_id).where(
@@ -816,7 +820,10 @@ def _upload_target_folder(
         raise HTTPException(422, "目标文件夹不属于当前知识库")
     path = _safe_relative_path(relative_path)
     current = base
-    for part in path.parts[:-1]:
+    parts = path.parts[:-1]
+    if parts and parts[0] == base.name:
+        parts = parts[1:]
+    for part in parts:
         if not part or part in {".", ".."}:
             continue
         child = session.scalar(
@@ -964,6 +971,33 @@ def _delete_document_files(document: Document) -> None:
             Path(document.parsed_path).unlink(missing_ok=True)
         except OSError:
             pass
+
+
+@router.post("/documents/bulk-delete", status_code=204)
+def delete_documents(body: DocumentBulk, session: Session = Depends(get_session)):
+    document_ids = list(dict.fromkeys(body.document_ids))
+    documents = list(session.scalars(select(Document).where(Document.id.in_(document_ids))))
+    if len(documents) != len(document_ids):
+        raise HTTPException(404, "部分文档不存在")
+    if len({document.knowledge_base_id for document in documents}) != 1:
+        raise HTTPException(422, "不能跨知识库批量删除")
+    session.execute(delete(IngestionJob).where(IngestionJob.document_id.in_(document_ids)))
+    session.execute(
+        delete(DocumentFolderMembership).where(
+            DocumentFolderMembership.document_id.in_(document_ids)
+        )
+    )
+    for document in documents:
+        session.delete(document)
+    session.commit()
+    store = VectorStore(settings.lance_dir)
+    for document in documents:
+        try:
+            store.delete_document(document.knowledge_base_id, document.id)
+        except Exception:
+            pass
+        _delete_document_files(document)
+    return Response(status_code=204)
 
 
 @router.delete("/documents/{document_id}", status_code=204)
@@ -1135,8 +1169,9 @@ def clear_conversation(conversation_id: str, session: Session = Depends(get_sess
     conversation = session.get(Conversation, conversation_id)
     if not conversation:
         raise HTTPException(404, "对话不存在")
-    _cancel_conversation_jobs(session, conversation_id)
+    _delete_conversation_jobs(session, conversation_id)
     session.execute(delete(Message).where(Message.conversation_id == conversation_id))
+    conversation.active_retrieval_folder_ids_json = "[]"
     conversation.updated_at = utcnow()
     session.commit()
 
@@ -1146,23 +1181,26 @@ def delete_conversation(conversation_id: str, session: Session = Depends(get_ses
     conversation = session.get(Conversation, conversation_id)
     if not conversation:
         raise HTTPException(404, "对话不存在")
-    _cancel_conversation_jobs(session, conversation_id)
+    _delete_conversation_jobs(session, conversation_id)
     session.execute(delete(Message).where(Message.conversation_id == conversation_id))
     session.delete(conversation)
     session.commit()
 
 
-def _cancel_conversation_jobs(session: Session, conversation_id: str) -> None:
-    jobs = session.scalars(
-        select(IngestionJob).where(
-            IngestionJob.job_type == "chat",
-            IngestionJob.status.in_({"queued", "running"}),
-        )
-    )
-    for job in jobs:
-        if json.loads(job.payload_json).get("conversation_id") == conversation_id:
+def _delete_conversation_jobs(session: Session, conversation_id: str) -> None:
+    for job in session.scalars(
+        select(IngestionJob).where(IngestionJob.job_type == "chat")
+    ):
+        if json.loads(job.payload_json).get("conversation_id") != conversation_id:
+            continue
+        if job.status == "running":
             job.status = "canceled"
+            job.payload_json = json.dumps(
+                {"conversation_id": conversation_id, "cleared": True}
+            )
             job.finished_at = utcnow()
+        else:
+            session.delete(job)
 
 
 @router.get("/conversations/{conversation_id}/messages", response_model=list[MessageRead])

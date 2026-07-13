@@ -10,7 +10,7 @@ from app.main import app
 from app.config import get_settings
 from app.database import SessionLocal
 from app.features.agent.models import AgentTask, AgentToolExecution
-from app.models import Conversation
+from app.models import Conversation, IngestionJob, Message
 from app.features.rag.router import (
     _assert_public_web_url,
     _requests_full_scope,
@@ -119,7 +119,36 @@ def test_folder_crud_cycle_protection_and_path_safety():
         )
         renamed = client.patch(f"/api/folders/{child['id']}", json={"name": "晶振校准"})
         assert renamed.json()["name"] == "晶振校准"
+        uploaded = client.post(
+            f"/api/knowledge-bases/{kb['id']}/documents",
+            data={"folder_id": parent["id"], "relative_paths": "项目文档/子目录/说明.md"},
+            files={"files": ("说明.md", b"# test\ncontent", "text/markdown")},
+        )
+        assert uploaded.status_code == 202
+        folders = client.get(f"/api/knowledge-bases/{kb['id']}/folders").json()
+        assert len([item for item in folders if item["name"] == "项目文档"]) == 1
+        imported_child = next(item for item in folders if item["name"] == "子目录")
+        assert imported_child["parent_id"] == parent["id"]
+
+        second = client.post(
+            f"/api/knowledge-bases/{kb['id']}/documents",
+            files={"files": ("第二份.md", b"# second\ncontent", "text/markdown")},
+        )
+        assert second.status_code == 202
+        documents = client.get(f"/api/knowledge-bases/{kb['id']}/documents").json()["items"]
+        removed = client.post(
+            "/api/documents/bulk-delete",
+            json={"document_ids": [item["id"] for item in documents]},
+        )
+        assert removed.status_code == 204
+        assert client.get(f"/api/knowledge-bases/{kb['id']}/documents").json()["items"] == []
         assert client.delete(f"/api/folders/{parent['id']}").status_code == 204
+        assert (
+            client.get(
+                f"/api/knowledge-bases/{kb['id']}/documents?folder_id={parent['id']}"
+            ).status_code
+            == 404
+        )
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
 
     for value in ("../secret.txt", "C:/secret.txt", "/root/secret.txt", "docs/./bad.txt"):
@@ -153,11 +182,40 @@ def test_conversation_management():
         with SessionLocal() as session:
             saved = session.get(Conversation, conversation["id"])
             saved.active_retrieval_folder_ids_json = '["folder-a"]'
+            session.add(Message(conversation_id=saved.id, role="user", content="敏感上下文"))
+            session.add(
+                IngestionJob(
+                    knowledge_base_id=kb["id"],
+                    job_type="chat",
+                    status="running",
+                    payload_json=json.dumps(
+                        {"conversation_id": saved.id, "content": "敏感上下文"},
+                        ensure_ascii=False,
+                    ),
+                )
+            )
             session.commit()
         reset = client.post(f"/api/conversations/{conversation['id']}/retrieval-scope/reset")
         assert reset.status_code == 200
         assert reset.json()["active_retrieval_folder_ids"] == []
+        with SessionLocal() as session:
+            session.get(Conversation, conversation["id"]).active_retrieval_folder_ids_json = (
+                '["folder-a"]'
+            )
+            session.commit()
         assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 204
+        assert client.get(f"/api/conversations/{conversation['id']}/messages").json() == []
+        with SessionLocal() as session:
+            saved = session.get(Conversation, conversation["id"])
+            assert saved.active_retrieval_folder_ids_json == "[]"
+            cleared_job = session.scalar(
+                select(IngestionJob).where(IngestionJob.knowledge_base_id == kb["id"])
+            )
+            assert cleared_job.status == "canceled"
+            assert json.loads(cleared_job.payload_json) == {
+                "conversation_id": conversation["id"],
+                "cleared": True,
+            }
         assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 204
         assert client.get(f"/api/conversations/{conversation['id']}/messages").status_code == 404
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204

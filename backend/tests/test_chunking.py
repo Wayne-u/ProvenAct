@@ -1,7 +1,14 @@
 from pathlib import Path
 
 from app.chunking import CODE_EXTENSIONS, ParsedBlock, build_chunk_tree, code_blocks, markdown_blocks, token_count
-from app.parsing import _looks_like_pdf_heading, _markdown_table, _pdf_table_cells, parse_document
+from app.parsing import (
+    _image_blocks,
+    _looks_like_pdf_heading,
+    _markdown_table,
+    _pdf_table_cells,
+    is_supported_document,
+    parse_document,
+)
 
 
 def test_markdown_preserves_sections():
@@ -100,3 +107,17 @@ def test_header_file_is_treated_as_code(tmp_path: Path) -> None:
 
 def test_common_code_extensions_are_recognized() -> None:
     assert {".c", ".h", ".cpp", ".hpp", ".cs", ".rb", ".php", ".swift", ".kt", ".sh", ".json", ".yaml"}.issubset(CODE_EXTENSIONS)
+
+
+def test_office_lock_and_legacy_binary_files_are_not_queued() -> None:
+    assert not is_supported_document(Path("~$报告.docx"))
+    assert not is_supported_document(Path("旧版报告.doc"))
+
+
+def test_image_uses_direct_ocr(monkeypatch, tmp_path: Path) -> None:
+    source = tmp_path / "scan.png"
+    source.write_bytes(b"image")
+    monkeypatch.setattr("app.parsing._ocr_text", lambda _image: "识别出的正文")
+    blocks = _image_blocks(source)
+    assert blocks[0].text == "识别出的正文"
+    assert blocks[0].metadata["parser"] == "ocr"
