@@ -11,13 +11,20 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, { ...init, headers, credentials: 'same-origin', signal: init?.signal })
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: response.statusText }))
-    throw new Error(body.detail || '请求失败')
+    const detail = typeof body.detail === 'string' ? body.detail : body.detail?.message || '请求失败'
+    throw new ApiError(detail, response.status, body.detail)
   }
   if (response.status === 204) return undefined as T
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('API 返回了前端页面，请重启后端服务后重试')
   }
   return response.json()
+}
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public detail?: unknown) {
+    super(message)
+  }
 }
 
 export interface StreamHandlers {

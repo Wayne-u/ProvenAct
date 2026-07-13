@@ -21,11 +21,52 @@ export interface Document {
   error: string | null
   chunk_count: number
   folder_ids: string[]
+  primary_folder_id: string | null
+  tag_ids: string[]
+  source_relative_path: string | null
+  version_count: number
+  deleted_at: string | null
   created_at: string
   updated_at: string
 }
 
-export interface DocumentList { items: Document[]; total: number }
+export interface DocumentList { items: Document[]; total: number; offset: number; limit: number }
+
+export interface DocumentTag {
+  id: string
+  knowledge_base_id: string
+  name: string
+  color: string
+  document_count: number
+}
+
+export interface DocumentVersion {
+  id: string
+  document_id: string
+  version_number: number
+  is_active: boolean
+  sha256: string
+  size_bytes: number
+  mime_type: string | null
+  status: string
+  error_message: string | null
+  chunk_count: number
+  created_at: string
+}
+
+export interface DirectoryImportPreview {
+  id: string
+  source_id: string | null
+  root_name: string
+  summary: Record<string, number>
+  entries: Array<{
+    relative_path: string
+    previous_path: string | null
+    change_type: string
+    size_bytes: number
+  }>
+  expires_at: string
+}
 
 export interface DocumentFolder {
   id: string

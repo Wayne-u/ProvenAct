@@ -5,7 +5,6 @@ from app.database import SessionLocal, init_database
 from app.models import (
     Document,
     DocumentFolder,
-    DocumentFolderMembership,
     KnowledgeBase,
     ModelProfile,
 )
@@ -77,7 +76,7 @@ async def test_zotero_sync_imports_and_updates(monkeypatch):
         assert document.source_type == "zotero"
         assert "第一版摘要" in open(document.stored_path, encoding="utf-8").read()
         document.status = "succeeded"
-        document.index_revision = "v2-test"
+        document.index_revision = "revision-test"
         session.commit()
 
         second = await sync_zotero_library(session, kb, [], True)
@@ -108,22 +107,10 @@ async def test_zotero_selected_collection_removes_stale_membership(monkeypatch):
             select(DocumentFolder).where(DocumentFolder.external_key == "COLL1")
         )
         document = session.scalar(select(Document).where(Document.knowledge_base_id == kb.id))
-        assert session.scalar(
-            select(DocumentFolderMembership).where(
-                DocumentFolderMembership.document_id == document.id,
-                DocumentFolderMembership.folder_id == collection.id,
-            )
-        )
+        assert document.primary_folder_id == collection.id
 
         FakeCollectionZotero.include_item = False
         second = await sync_zotero_library(session, kb, ["COLL1"], False)
         assert second["reclassified"] == 1
-        memberships = list(
-            session.scalars(
-                select(DocumentFolderMembership).where(
-                    DocumentFolderMembership.document_id == document.id
-                )
-            )
-        )
-        assert len(memberships) == 1
-        assert memberships[0].folder_id != collection.id
+        session.refresh(document)
+        assert document.primary_folder_id != collection.id

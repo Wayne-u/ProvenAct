@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     evidence_threshold: float = 0.35
     ollama_base_url: str = "http://localhost:11434/v1"
     max_upload_mb: int = 200
+    max_import_mb: int = 2048
     session_hours: int = 24
     secure_cookies: bool = False
     allowed_hosts: str = "localhost,127.0.0.1,10.61.64.60,testserver"

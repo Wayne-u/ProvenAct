@@ -105,6 +105,11 @@ class DocumentRead(ORMModel):
     error: str | None
     chunk_count: int
     folder_ids: list[str] = Field(default_factory=list)
+    primary_folder_id: str | None = None
+    tag_ids: list[str] = Field(default_factory=list)
+    source_relative_path: str | None = None
+    version_count: int = 1
+    deleted_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -124,6 +129,8 @@ class JobRead(ORMModel):
 class DocumentListRead(BaseModel):
     items: list[DocumentRead]
     total: int
+    offset: int = 0
+    limit: int = 50
 
 
 class FolderCreate(BaseModel):
@@ -154,17 +161,51 @@ class FolderMembershipBulk(BaseModel):
     remove_folder_ids: list[str] = Field(default_factory=list)
 
 
+class DocumentMoveBulk(BaseModel):
+    document_ids: list[str] = Field(min_length=1)
+    folder_id: str
+
+
+class TagCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    color: str = Field(default="#2c7569", pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class TagRead(ORMModel):
+    id: str
+    knowledge_base_id: str
+    name: str
+    color: str
+    document_count: int = 0
+
+
+class TagBulk(BaseModel):
+    document_ids: list[str] = Field(min_length=1)
+    add_tag_ids: list[str] = Field(default_factory=list)
+    remove_tag_ids: list[str] = Field(default_factory=list)
+
+
+class DocumentVersionRead(ORMModel):
+    id: str
+    document_id: str
+    version_number: int
+    is_active: bool
+    sha256: str
+    size_bytes: int
+    mime_type: str | None
+    status: str
+    error_message: str | None
+    chunk_count: int
+    created_at: datetime
+
+
+class TrashBulk(BaseModel):
+    document_ids: list[str] = Field(default_factory=list)
+    folder_ids: list[str] = Field(default_factory=list)
+
+
 class DocumentBulk(BaseModel):
     document_ids: list[str] = Field(min_length=1)
-
-
-class FolderDeleteImpactRead(BaseModel):
-    folder_ids: list[str]
-    document_ids: list[str]
-    exclusive_document_ids: list[str]
-    shared_document_ids: list[str]
-    total_documents: int
-    shared_count: int
 
 
 class WebSourceCreate(BaseModel):
@@ -304,6 +345,7 @@ class RetrievalDebugRequest(BaseModel):
     knowledge_base_id: str
     query: str = Field(min_length=1)
     retrieval_folder_ids: list[str] = Field(default_factory=list)
+    retrieval_tag_ids: list[str] = Field(default_factory=list)
     chat_profile_id: str | None = None
 
 

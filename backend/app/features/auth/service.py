@@ -6,24 +6,21 @@ import logging
 import os
 import secrets
 import subprocess
-import time
-from collections import defaultdict, deque
 from datetime import timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pwdlib import PasswordHash
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from ...config import get_settings
 from ...database import SessionLocal
-from ...models import AuthSession, User, utcnow
+from ...models import AuthSession, LoginAttempt, User, utcnow
 from ...schemas import AuthUserRead, ChangePasswordRequest, LoginRequest
 
 
 settings = get_settings()
 router = APIRouter(prefix="/auth", tags=["auth"])
 password_hash = PasswordHash.recommended()
-attempts: dict[str, deque[float]] = defaultdict(deque)
 logger = logging.getLogger("local_rag.auth")
 SESSION_COOKIE = "rag_session"
 CSRF_COOKIE = "rag_csrf"
@@ -130,20 +127,26 @@ def _set_cookies(response: Response, token: str, csrf: str) -> None:
 
 @router.post("/login", response_model=AuthUserRead)
 def login(body: LoginRequest, request: Request, response: Response):
-    key = f"{request.client.host if request.client else 'unknown'}:{body.username.lower()}"
-    now = time.monotonic()
-    window = attempts[key]
-    while window and now - window[0] > 900:
-        window.popleft()
-    if len(window) >= 5:
-        raise HTTPException(429, "登录尝试过多，请 15 分钟后再试")
+    key = digest(
+        f"{request.client.host if request.client else 'unknown'}:{body.username.lower()}"
+    )
+    cutoff = utcnow() - timedelta(minutes=15)
     with SessionLocal() as session:
+        session.execute(delete(LoginAttempt).where(LoginAttempt.attempted_at < cutoff))
+        session.execute(delete(AuthSession).where(AuthSession.expires_at <= utcnow()))
+        failures = session.scalar(
+            select(func.count(LoginAttempt.id)).where(LoginAttempt.key_hash == key)
+        )
+        if failures and failures >= 5:
+            session.commit()
+            raise HTTPException(429, "登录尝试过多，请 15 分钟后再试")
         user = session.scalar(select(User).where(User.username == body.username))
         valid = bool(user and password_hash.verify(body.password, user.password_hash))
         if not valid:
-            window.append(now)
+            session.add(LoginAttempt(key_hash=key))
+            session.commit()
             raise HTTPException(401, "用户名或密码错误")
-        attempts.pop(key, None)
+        session.execute(delete(LoginAttempt).where(LoginAttempt.key_hash == key))
         token = secrets.token_urlsafe(32)
         csrf = secrets.token_urlsafe(24)
         session.add(

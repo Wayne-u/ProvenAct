@@ -2,14 +2,15 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...database import SessionLocal
 from ...models import (
     Document,
     DocumentFolder,
-    DocumentFolderMembership,
+    DocumentTag,
+    DocumentTagAssignment,
     KnowledgeBase,
 )
 
@@ -57,37 +58,61 @@ def system_folders(session: Session, knowledge_base_id: str) -> dict[str, Docume
     return {"unfiled": unfiled, "zotero": zotero, "zotero_unfiled": zotero_unfiled}
 
 
-def add_memberships(session: Session, document_ids: list[str], folder_ids: list[str]) -> None:
-    if not document_ids or not folder_ids:
-        return
-    existing = {
-        (item.document_id, item.folder_id)
-        for item in session.scalars(
-            select(DocumentFolderMembership).where(
-                DocumentFolderMembership.document_id.in_(document_ids),
-                DocumentFolderMembership.folder_id.in_(folder_ids),
+def set_primary_folder(session: Session, documents: list[Document], folder_id: str) -> None:
+    folder = session.get(DocumentFolder, folder_id)
+    if not folder or folder.deleted_at:
+        raise ValueError("目标文件夹不存在")
+    for document in documents:
+        if document.knowledge_base_id != folder.knowledge_base_id:
+            raise ValueError("不能跨知识库移动资料")
+        document.primary_folder_id = folder.id
+
+
+def _add_folder_tags(session: Session, documents: list[Document], folders: list[DocumentFolder]) -> None:
+    for folder in folders:
+        if folder.is_system:
+            continue
+        tag = session.scalar(
+            select(DocumentTag).where(
+                DocumentTag.knowledge_base_id == folder.knowledge_base_id,
+                DocumentTag.name == folder.name,
             )
         )
-    }
-    session.add_all(
-        DocumentFolderMembership(document_id=document_id, folder_id=folder_id)
-        for document_id in document_ids
-        for folder_id in folder_ids
-        if (document_id, folder_id) not in existing
-    )
+        if not tag:
+            tag = DocumentTag(knowledge_base_id=folder.knowledge_base_id, name=folder.name)
+            session.add(tag)
+            session.flush()
+        for document in documents:
+            exists = session.scalar(
+                select(DocumentTagAssignment.id).where(
+                    DocumentTagAssignment.document_id == document.id,
+                    DocumentTagAssignment.tag_id == tag.id,
+                )
+            )
+            if not exists:
+                session.add(DocumentTagAssignment(document_id=document.id, tag_id=tag.id))
+
+
+def add_memberships(session: Session, document_ids: list[str], folder_ids: list[str]) -> None:
+    """Compatibility adapter: first folder becomes primary, additional folders become tags."""
+    if not document_ids or not folder_ids:
+        return
+    documents = list(session.scalars(select(Document).where(Document.id.in_(document_ids))))
+    folders = list(session.scalars(select(DocumentFolder).where(DocumentFolder.id.in_(folder_ids))))
+    by_id = {folder.id: folder for folder in folders}
+    ordered = [by_id[folder_id] for folder_id in folder_ids if folder_id in by_id]
+    if not ordered:
+        raise ValueError("目标文件夹不存在")
+    set_primary_folder(session, documents, ordered[0].id)
+    _add_folder_tags(session, documents, ordered[1:])
 
 
 def ensure_document_membership(session: Session, document: Document) -> None:
-    current = session.scalar(
-        select(DocumentFolderMembership.id).where(
-            DocumentFolderMembership.document_id == document.id
-        )
-    )
-    if current:
+    if document.primary_folder_id:
         return
     folders = system_folders(session, document.knowledge_base_id)
     target = folders["zotero_unfiled"] if document.source_type == "zotero" else folders["unfiled"]
-    add_memberships(session, [document.id], [target.id])
+    document.primary_folder_id = target.id
 
 
 def initialize_folder_structure() -> None:
@@ -104,7 +129,10 @@ def descendant_folder_ids(session: Session, knowledge_base_id: str, roots: list[
         return []
     folders = list(
         session.scalars(
-            select(DocumentFolder).where(DocumentFolder.knowledge_base_id == knowledge_base_id)
+            select(DocumentFolder).where(
+                DocumentFolder.knowledge_base_id == knowledge_base_id,
+                DocumentFolder.deleted_at.is_(None),
+            )
         )
     )
     known = {item.id for item in folders}
@@ -125,82 +153,36 @@ def descendant_folder_ids(session: Session, knowledge_base_id: str, roots: list[
 
 
 def scoped_document_ids(
-    session: Session, knowledge_base_id: str, folder_ids: list[str]
+    session: Session,
+    knowledge_base_id: str,
+    folder_ids: list[str],
+    tag_ids: list[str] | None = None,
 ) -> list[str] | None:
-    if not folder_ids:
-        return None
-    descendants = descendant_folder_ids(session, knowledge_base_id, folder_ids)
-    return list(
-        session.scalars(
-            select(DocumentFolderMembership.document_id)
-            .join(Document, Document.id == DocumentFolderMembership.document_id)
-            .where(
-                Document.knowledge_base_id == knowledge_base_id,
-                DocumentFolderMembership.folder_id.in_(descendants),
-            )
-            .distinct()
-        )
+    query = select(Document.id).where(
+        Document.knowledge_base_id == knowledge_base_id,
+        Document.deleted_at.is_(None),
     )
+    if folder_ids:
+        query = query.where(
+            Document.primary_folder_id.in_(
+                descendant_folder_ids(session, knowledge_base_id, folder_ids)
+            )
+        )
+    if tag_ids:
+        query = query.where(
+            Document.id.in_(
+                select(DocumentTagAssignment.document_id).where(
+                    DocumentTagAssignment.tag_id.in_(tag_ids)
+                )
+            )
+        )
+    return list(session.scalars(query))
 
 
 def remove_folder_memberships(session: Session, folder_ids: list[str]) -> None:
-    document_ids = list(
-        session.scalars(
-            select(DocumentFolderMembership.document_id)
-            .where(DocumentFolderMembership.folder_id.in_(folder_ids))
-            .distinct()
-        )
+    documents = list(
+        session.scalars(select(Document).where(Document.primary_folder_id.in_(folder_ids)))
     )
-    session.execute(
-        delete(DocumentFolderMembership).where(DocumentFolderMembership.folder_id.in_(folder_ids))
-    )
-    for document in session.scalars(select(Document).where(Document.id.in_(document_ids))):
+    for document in documents:
+        document.primary_folder_id = None
         ensure_document_membership(session, document)
-
-
-def folder_delete_impact(session: Session, knowledge_base_id: str, folder_id: str) -> dict:
-    """分析删除文件夹会影响哪些资料，返回独占资料和共享资料的 ID。"""
-    folder_ids = descendant_folder_ids(session, knowledge_base_id, [folder_id])
-    document_ids = list(
-        session.scalars(
-            select(DocumentFolderMembership.document_id)
-            .where(DocumentFolderMembership.folder_id.in_(folder_ids))
-            .distinct()
-        )
-    )
-    exclusive: list[str] = []
-    shared: list[str] = []
-    for doc_id in document_ids:
-        other_count = session.scalar(
-            select(func.count(DocumentFolderMembership.id)).where(
-                DocumentFolderMembership.document_id == doc_id,
-                DocumentFolderMembership.folder_id.notin_(folder_ids),
-            )
-        )
-        if other_count and other_count > 0:
-            shared.append(doc_id)
-        else:
-            exclusive.append(doc_id)
-    return {
-        "folder_ids": folder_ids,
-        "document_ids": document_ids,
-        "exclusive_document_ids": exclusive,
-        "shared_document_ids": shared,
-        "total_documents": len(document_ids),
-        "shared_count": len(shared),
-    }
-
-
-def exclusive_documents(session: Session, folder_ids: list[str], document_ids: list[str]) -> list[str]:
-    """从资料列表中过滤出仅属于这些文件夹的资料。"""
-    result: list[str] = []
-    for doc_id in document_ids:
-        other_count = session.scalar(
-            select(func.count(DocumentFolderMembership.id)).where(
-                DocumentFolderMembership.document_id == doc_id,
-                DocumentFolderMembership.folder_id.notin_(folder_ids),
-            )
-        )
-        if not other_count:
-            result.append(doc_id)
-    return result

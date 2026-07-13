@@ -157,6 +157,101 @@ def test_folder_crud_cycle_protection_and_path_safety():
     assert _safe_relative_path("docs/manual/start.md").as_posix() == "docs/manual/start.md"
 
 
+def test_file_management_tags_versions_trash_and_directory_preview():
+    with TestClient(app) as client:
+        authenticate(client)
+        kb = client.post("/api/knowledge-bases", json={"name": "文件管理综合测试"}).json()
+        first_folder = client.post(
+            f"/api/knowledge-bases/{kb['id']}/folders",
+            json={"name": "研发", "parent_id": None},
+        ).json()
+        second_folder = client.post(
+            f"/api/knowledge-bases/{kb['id']}/folders",
+            json={"name": "归档", "parent_id": None},
+        ).json()
+        uploaded = client.post(
+            f"/api/knowledge-bases/{kb['id']}/documents",
+            data={"folder_id": first_folder["id"]},
+            files={"files": ("说明.md", b"# first", "text/markdown")},
+        )
+        assert uploaded.status_code == 202
+        document = client.get(f"/api/knowledge-bases/{kb['id']}/documents").json()["items"][0]
+        assert document["primary_folder_id"] == first_folder["id"]
+        assert document["version_count"] == 1
+
+        conflict = client.post(
+            f"/api/knowledge-bases/{kb['id']}/documents",
+            data={"folder_id": first_folder["id"]},
+            files={"files": ("说明.md", b"# replacement", "text/markdown")},
+        )
+        assert conflict.status_code == 409
+        copied = client.post(
+            f"/api/knowledge-bases/{kb['id']}/documents",
+            data={"folder_id": first_folder["id"], "conflict_mode": "copy"},
+            files={"files": ("说明.md", b"# copy", "text/markdown")},
+        )
+        assert copied.status_code == 202
+
+        tag = client.post(
+            f"/api/knowledge-bases/{kb['id']}/tags", json={"name": "重点"}
+        ).json()
+        assert (
+            client.post(
+                "/api/documents/tags",
+                json={
+                    "document_ids": [document["id"]],
+                    "add_tag_ids": [tag["id"]],
+                    "remove_tag_ids": [],
+                },
+            ).status_code
+            == 204
+        )
+        assert (
+            client.post(
+                "/api/documents/move",
+                json={"document_ids": [document["id"]], "folder_id": second_folder["id"]},
+            ).status_code
+            == 204
+        )
+        filtered = client.get(
+            f"/api/knowledge-bases/{kb['id']}/documents?tag_id={tag['id']}"
+        ).json()
+        assert [item["id"] for item in filtered["items"]] == [document["id"]]
+
+        assert client.delete(f"/api/documents/{document['id']}").status_code == 204
+        assert not any(
+            item["id"] == document["id"]
+            for item in client.get(f"/api/knowledge-bases/{kb['id']}/documents").json()["items"]
+        )
+        trashed = client.get(
+            f"/api/knowledge-bases/{kb['id']}/documents?trash=true"
+        ).json()["items"]
+        assert any(item["id"] == document["id"] for item in trashed)
+        assert (
+            client.post(
+                "/api/trash/restore",
+                json={"document_ids": [document["id"]], "folder_ids": []},
+            ).status_code
+            == 204
+        )
+
+        preview = client.post(
+            f"/api/knowledge-bases/{kb['id']}/directory-imports/preview",
+            data={
+                "folder_id": first_folder["id"],
+                "relative_paths": "资料集/子目录/目录资料.md",
+            },
+            files={"files": ("目录资料.md", b"# directory", "text/markdown")},
+        )
+        assert preview.status_code == 201
+        assert preview.json()["summary"] == {"new": 1}
+        assert (
+            client.post(f"/api/directory-imports/{preview.json()['id']}/apply").status_code
+            == 202
+        )
+        assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
+
+
 def test_conversation_management():
     with TestClient(app) as client:
         authenticate(client)

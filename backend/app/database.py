@@ -1,6 +1,6 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -13,6 +13,11 @@ class Base(DeclarativeBase):
 settings = get_settings()
 settings.ensure_directories()
 engine = create_engine(settings.database_url, connect_args={"check_same_thread": False})
+
+
+@event.listens_for(engine, "connect")
+def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+    dbapi_connection.execute("PRAGMA foreign_keys = ON")
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
@@ -63,6 +68,17 @@ def migrate_database() -> None:
         "knowledge_bases": {
             "planner_profile_id": "VARCHAR(36)",
             "local_fallback_profile_id": "VARCHAR(36)",
+        },
+        "documents": {
+            "primary_folder_id": "VARCHAR(36)",
+            "import_source_id": "VARCHAR(36)",
+            "source_relative_path": "TEXT",
+            "deleted_at": "DATETIME",
+            "purge_after": "DATETIME",
+        },
+        "document_folders": {
+            "deleted_at": "DATETIME",
+            "purge_after": "DATETIME",
         },
         "agent_tasks": {
             "retrieval_folder_ids_json": "TEXT NOT NULL DEFAULT '[]'",
@@ -157,17 +173,17 @@ def migrate_database() -> None:
             "AND (lower(base_url) LIKE '%localhost%' OR lower(base_url) LIKE '%127.0.0.1%')"
         )
         connection.exec_driver_sql(
-            "UPDATE ingestion_jobs SET status = 'canceled', error = 'RAG v2 升级期间终止' "
+            "UPDATE ingestion_jobs SET status = 'canceled', error = '索引升级期间终止' "
             "WHERE status IN ('queued', 'running', 'canceling')"
         )
         if "agent_tasks" in inspector.get_table_names():
             connection.exec_driver_sql(
-                "UPDATE agent_tasks SET status = 'failed', error = 'RAG v2 升级期间终止' "
+                "UPDATE agent_tasks SET status = 'failed', error = '索引升级期间终止' "
                 "WHERE status IN ('queued', 'running', 'canceling', 'paused')"
             )
         if "evaluation_runs" in inspector.get_table_names():
             connection.exec_driver_sql(
-                "UPDATE evaluation_runs SET status = 'canceled', error = 'RAG v2 升级期间终止' "
+                "UPDATE evaluation_runs SET status = 'canceled', error = '索引升级期间终止' "
                 "WHERE status IN ('queued', 'running')"
             )
 

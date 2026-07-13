@@ -16,7 +16,6 @@ from .features.rag.folders import add_memberships, ensure_document_membership, s
 from .models import (
     Document,
     DocumentFolder,
-    DocumentFolderMembership,
     IngestionJob,
     KnowledgeBase,
 )
@@ -341,20 +340,19 @@ async def sync_zotero_library(
         removed_documents: list[Document] = []
         for key, item_keys in selected_collection_items.items():
             folder = collection_folders[key]
-            memberships = list(
-                session.execute(
-                    select(DocumentFolderMembership, Document)
-                    .join(Document, Document.id == DocumentFolderMembership.document_id)
-                    .where(
-                        DocumentFolderMembership.folder_id == folder.id,
+            documents = list(
+                session.scalars(
+                    select(Document).where(
+                        Document.primary_folder_id == folder.id,
                         Document.source_type == "zotero",
                     )
                 )
             )
-            for membership, document in memberships:
+            for document in documents:
                 document_key = (document.source_uri or "").rsplit("/", 1)[-1]
                 if document_key not in item_keys:
-                    session.delete(membership)
+                    if document.primary_folder_id == folder.id:
+                        document.primary_folder_id = None
                     removed_documents.append(document)
                     counts["reclassified"] += 1
         session.flush()

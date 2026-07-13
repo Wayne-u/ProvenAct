@@ -13,7 +13,6 @@ from app.features.agent.models import AgentTask
 from app.models import (
     Document,
     DocumentFolder,
-    DocumentFolderMembership,
     KnowledgeBase,
     ModelProfile,
     User,
@@ -103,6 +102,7 @@ async def test_agent_rejects_documents_outside_folder_scope():
         session.flush()
         document = Document(
             knowledge_base_id=kb.id,
+            primary_folder_id=blocked.id,
             name="范围外资料.md",
             source_type="file",
             stored_path="scope-test.md",
@@ -112,7 +112,6 @@ async def test_agent_rejects_documents_outside_folder_scope():
         )
         session.add(document)
         session.flush()
-        session.add(DocumentFolderMembership(document_id=document.id, folder_id=blocked.id))
         task = AgentTask(
             user_id=user.id,
             knowledge_base_id=kb.id,

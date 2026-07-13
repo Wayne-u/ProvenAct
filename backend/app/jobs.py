@@ -8,7 +8,13 @@ from sqlalchemy import func, select, update
 from .database import SessionLocal
 from .evaluation import process_evaluation_run
 from .ingestion import process_ingestion_job
-from .models import IngestionJob
+from .models import IngestionJob, StorageOperation
+from .features.files.service import (
+    cleanup_expired_import_sessions,
+    finalize_import_sessions,
+    process_storage_operation,
+    queue_expired_trash,
+)
 from .features.agent.models import AgentTask
 from .features.agent.runner import process_agent_step
 from .features.rag.chat_jobs import process_chat_job
@@ -61,6 +67,26 @@ class JobWorker:
                 job_type = job.job_type if job else None
                 payload = json.loads(job.payload_json) if job else {}
             if not job_id:
+                with SessionLocal() as session:
+                    operation = session.scalar(
+                        select(StorageOperation)
+                        .where(StorageOperation.status == "queued")
+                        .order_by(StorageOperation.created_at)
+                        .limit(1)
+                    )
+                    if operation:
+                        try:
+                            process_storage_operation(session, operation)
+                        except Exception:
+                            pass
+                        continue
+                    changed = (
+                        queue_expired_trash(session)
+                        + cleanup_expired_import_sessions(session)
+                        + finalize_import_sessions(session)
+                    )
+                    if changed:
+                        session.commit()
                 with SessionLocal() as session:
                     agent_task_id = session.scalar(
                         select(AgentTask.id)

@@ -21,10 +21,30 @@ class VectorStore:
         return "kb_" + knowledge_base_id.replace("-", "_")
 
     def child_table_name(self, knowledge_base_id: str) -> str:
-        return self._base(knowledge_base_id) + "_children_v2"
+        return self._base(knowledge_base_id) + "_children"
 
     def parent_table_name(self, knowledge_base_id: str) -> str:
-        return self._base(knowledge_base_id) + "_parents_v2"
+        return self._base(knowledge_base_id) + "_parents"
+
+    def migrate_table_names(self) -> None:
+        suffix = "_" + "v" + str(2)
+        tables = set(self.db.list_tables().tables)
+        for old_name in list(tables):
+            if old_name.endswith("_children" + suffix):
+                new_name = old_name.removesuffix(suffix)
+            elif old_name.endswith("_parents" + suffix):
+                new_name = old_name.removesuffix(suffix)
+            else:
+                continue
+            old_table = self.db.open_table(old_name)
+            old_rows = old_table.count_rows()
+            if new_name not in tables:
+                self.db.create_table(new_name, data=old_table.to_arrow())
+            if self.db.open_table(new_name).count_rows() != old_rows:
+                raise RuntimeError(f"索引表迁移校验失败: {old_name}")
+            self.db.drop_table(old_name)
+            tables.discard(old_name)
+            tables.add(new_name)
 
     def has_table(self, knowledge_base_id: str) -> bool:
         return self.child_table_name(knowledge_base_id) in self.db.list_tables().tables

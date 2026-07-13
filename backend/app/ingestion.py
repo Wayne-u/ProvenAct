@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .chunking import build_chunk_tree
 from .config import get_settings
 from .database import SessionLocal
 from .model_client import ModelClient
-from .models import Document, IngestionJob, KnowledgeBase, ModelProfile, utcnow
+from .models import Document, DocumentVersion, IngestionJob, KnowledgeBase, ModelProfile, utcnow
 from .parsing import parse_document_isolated
 from .vector_store import VectorStore
+from .features.files.service import queue_old_versions
 
 
 settings = get_settings()
@@ -57,14 +60,17 @@ async def process_ingestion_job(
         document.status = "running"
         _update(session, job, 5, "running")
         client: ModelClient | None = None
+        payload = json.loads(job.payload_json or "{}")
+        version = session.get(DocumentVersion, payload.get("version_id")) if payload.get("version_id") else None
+        source_path = Path(version.stored_path) if version else Path(document.stored_path)
         try:
             if _check_canceled(session, job, document):
                 return
             artifact_path = settings.artifact_dir / kb.id / f"{document.id}.json"
             blocks = await asyncio.to_thread(
-                parse_document_isolated, Path(document.stored_path), artifact_path
+                parse_document_isolated, source_path, artifact_path
             )
-            document.parsed_path = str(artifact_path) if artifact_path.exists() else None
+            parsed_path = str(artifact_path) if artifact_path.exists() else None
             _update(session, job, 30)
             if _check_canceled(session, job, document):
                 return
@@ -108,6 +114,26 @@ async def process_ingestion_job(
             document.index_revision = revision
             document.status = "succeeded"
             document.error = None
+            if version:
+                for active in session.scalars(
+                    select(DocumentVersion).where(
+                        DocumentVersion.document_id == document.id,
+                        DocumentVersion.is_active.is_(True),
+                    )
+                ):
+                    active.is_active = False
+                version.is_active = True
+                version.status = "succeeded"
+                version.error_code = None
+                version.error_message = None
+                version.parsed_path = parsed_path
+                version.chunk_count = len(tree.children)
+                version.index_revision = revision
+                document.stored_path = version.stored_path
+                document.sha256 = version.sha256
+                document.mime_type = version.mime_type
+                queue_old_versions(session, document.id)
+            document.parsed_path = parsed_path
             job.status = "succeeded"
             job.progress = 100
             job.finished_at = utcnow()
@@ -118,8 +144,21 @@ async def process_ingestion_job(
                 return
             document.status = "failed"
             document.error = str(exc)
+            if version:
+                version.status = "failed"
+                version.error_code = type(exc).__name__
+                version.error_message = _safe_error(exc)
+                active_version = session.scalar(
+                    select(DocumentVersion.id).where(
+                        DocumentVersion.document_id == document.id,
+                        DocumentVersion.is_active.is_(True),
+                    )
+                )
+                if active_version:
+                    document.status = "succeeded"
+                    document.error = None
             job.status = "failed"
-            job.error = str(exc)
+            job.error = _safe_error(exc)
             job.finished_at = utcnow()
             session.commit()
             raise
@@ -129,3 +168,8 @@ async def process_ingestion_job(
                     await client.unload()
                 except Exception:
                     pass
+
+
+def _safe_error(exc: Exception) -> str:
+    message = str(exc).splitlines()[-1].strip()
+    return message[:500] or type(exc).__name__

@@ -322,6 +322,7 @@ async def retrieve(
     chat_profile_id: str | None = None,
     planner_profile_id: str | None = None,
     retrieval_folder_ids: list[str] | None = None,
+    retrieval_tag_ids: list[str] | None = None,
     budget_policy: str = "adaptive",
 ) -> RetrievalTrace:
     started = time.perf_counter()
@@ -345,7 +346,12 @@ async def retrieve(
         planner_profile_id,
     )
     timings["planner_ms"] = int((time.perf_counter() - mark) * 1000)
-    document_ids = scoped_document_ids(session, knowledge_base_id, retrieval_folder_ids or [])
+    document_ids = scoped_document_ids(
+        session,
+        knowledge_base_id,
+        retrieval_folder_ids or [],
+        retrieval_tag_ids or [],
+    )
     store = VectorStore(settings.lance_dir)
 
     async def candidates_for(current_plan: dict) -> list[dict]:

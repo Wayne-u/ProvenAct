@@ -5,7 +5,7 @@ const csrfToken = process.env.E2E_CSRF_TOKEN
 const baseURL = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173'
 
 test.beforeEach(async ({ context }) => {
-  test.skip(!sessionToken || !csrfToken, 'Authenticated RAG v2 checks require test session tokens')
+  test.skip(!sessionToken || !csrfToken, 'Authenticated RAG checks require test session tokens')
   await context.addCookies([
     { name: 'rag_session', value: sessionToken!, url: baseURL, httpOnly: true, sameSite: 'Strict' },
     { name: 'rag_csrf', value: csrfToken!, url: baseURL, sameSite: 'Strict' },
@@ -21,7 +21,7 @@ test('validates folders, chat scope controls and model routing', async ({ page }
   const [knowledgeBase] = await response.json()
   expect(knowledgeBase).toBeTruthy()
 
-  const folderName = `RAG v2 验收 ${Date.now()}`
+  const folderName = `RAG 验收 ${Date.now()}`
   const created = await page.request.post(`/api/knowledge-bases/${knowledgeBase.id}/folders`, {
     headers: { 'X-CSRF-Token': csrfToken! },
     data: { name: folderName, parent_id: null },
@@ -56,7 +56,7 @@ test('validates folders, chat scope controls and model routing', async ({ page }
   expect(removed.status()).toBe(204)
 })
 
-test('keeps primary v2 pages usable in a portrait viewport', async ({ page }) => {
+test('keeps primary pages usable in a portrait viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const response = await page.request.get('/api/knowledge-bases')
   const [knowledgeBase] = await response.json()
@@ -77,7 +77,7 @@ test('keeps primary v2 pages usable in a portrait viewport', async ({ page }) =>
 test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
   test.setTimeout(240_000)
   const headers = { 'X-CSRF-Token': csrfToken! }
-  const kbName = `RAG v2 浏览器验收 ${Date.now()}`
+  const kbName = `RAG 浏览器验收 ${Date.now()}`
   const kbResponse = await page.request.post('/api/knowledge-bases', {
     headers,
     data: { name: kbName, description: '浏览器端到端临时数据' },

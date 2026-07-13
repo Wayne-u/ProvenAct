@@ -82,10 +82,16 @@ class KnowledgeBase(Base, TimestampMixin):
 
 class Document(Base, TimestampMixin):
     __tablename__ = "documents"
-    __table_args__ = (UniqueConstraint("knowledge_base_id", "sha256", name="uq_kb_sha256"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     knowledge_base_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
+    primary_folder_id: Mapped[str | None] = mapped_column(
+        ForeignKey("document_folders.id"), index=True
+    )
+    import_source_id: Mapped[str | None] = mapped_column(
+        ForeignKey("document_import_sources.id"), index=True
+    )
+    source_relative_path: Mapped[str | None] = mapped_column(Text)
     name: Mapped[str] = mapped_column(String(500))
     source_type: Mapped[str] = mapped_column(String(32))
     source_uri: Mapped[str | None] = mapped_column(Text)
@@ -97,12 +103,18 @@ class Document(Base, TimestampMixin):
     error: Mapped[str | None] = mapped_column(Text)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
     index_revision: Mapped[str | None] = mapped_column(String(36))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    purge_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 
     knowledge_base: Mapped[KnowledgeBase] = relationship(back_populates="documents")
 
     @property
     def folder_ids(self) -> list[str]:
-        return [item.folder_id for item in getattr(self, "folder_memberships", [])]
+        return [self.primary_folder_id] if self.primary_folder_id else []
+
+    @property
+    def tag_ids(self) -> list[str]:
+        return [item.tag_id for item in getattr(self, "tag_assignments", [])]
 
 
 class DocumentFolder(Base, TimestampMixin):
@@ -118,16 +130,126 @@ class DocumentFolder(Base, TimestampMixin):
     source_kind: Mapped[str] = mapped_column(String(24), default="manual")
     external_key: Mapped[str | None] = mapped_column(String(120), index=True)
     is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    purge_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 
 
-class DocumentFolderMembership(Base):
-    __tablename__ = "document_folder_memberships"
-    __table_args__ = (UniqueConstraint("document_id", "folder_id", name="uq_document_folder"),)
+class DocumentVersion(Base, TimestampMixin):
+    __tablename__ = "document_versions"
+    __table_args__ = (
+        UniqueConstraint("document_id", "version_number", name="uq_document_version_number"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    version_number: Mapped[int] = mapped_column(Integer)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    mime_type: Mapped[str | None] = mapped_column(String(150))
+    stored_path: Mapped[str] = mapped_column(Text)
+    parsed_path: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    error_code: Mapped[str | None] = mapped_column(String(80))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    index_revision: Mapped[str | None] = mapped_column(String(36))
+
+
+class DocumentTag(Base, TimestampMixin):
+    __tablename__ = "document_tags"
+    __table_args__ = (
+        UniqueConstraint("knowledge_base_id", "name", name="uq_tag_knowledge_base_name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    knowledge_base_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    color: Mapped[str] = mapped_column(String(16), default="#2c7569")
+
+
+class DocumentTagAssignment(Base):
+    __tablename__ = "document_tag_assignments"
+    __table_args__ = (
+        UniqueConstraint("document_id", "tag_id", name="uq_document_tag_assignment"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    tag_id: Mapped[str] = mapped_column(ForeignKey("document_tags.id"), index=True)
+    document: Mapped[Document] = relationship(backref="tag_assignments")
+
+
+class DocumentImportSource(Base, TimestampMixin):
+    __tablename__ = "document_import_sources"
+    __table_args__ = (
+        UniqueConstraint("knowledge_base_id", "name", name="uq_import_source_name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    knowledge_base_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
     folder_id: Mapped[str] = mapped_column(ForeignKey("document_folders.id"), index=True)
-    document: Mapped[Document] = relationship(backref="folder_memberships")
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(24), default="directory")
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DocumentImportSession(Base, TimestampMixin):
+    __tablename__ = "document_import_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    knowledge_base_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
+    source_id: Mapped[str | None] = mapped_column(
+        ForeignKey("document_import_sources.id"), index=True
+    )
+    folder_id: Mapped[str] = mapped_column(ForeignKey("document_folders.id"), index=True)
+    root_name: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(24), default="preview", index=True)
+    summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DocumentImportEntry(Base):
+    __tablename__ = "document_import_entries"
+    __table_args__ = (
+        UniqueConstraint("session_id", "relative_path", name="uq_import_entry_path"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("document_import_sessions.id"), index=True
+    )
+    document_id: Mapped[str | None] = mapped_column(ForeignKey("documents.id"), index=True)
+    relative_path: Mapped[str] = mapped_column(Text)
+    change_type: Mapped[str] = mapped_column(String(24), index=True)
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    mime_type: Mapped[str | None] = mapped_column(String(150))
+    staged_path: Mapped[str | None] = mapped_column(Text)
+    previous_path: Mapped[str | None] = mapped_column(Text)
+
+
+class StorageOperation(Base, TimestampMixin):
+    __tablename__ = "storage_operations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    knowledge_base_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
+    document_id: Mapped[str | None] = mapped_column(ForeignKey("documents.id"), index=True)
+    operation: Mapped[str] = mapped_column(String(32), index=True)
+    payload_json: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LoginAttempt(Base):
+    __tablename__ = "login_attempts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    key_hash: Mapped[str] = mapped_column(String(64), index=True)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
 class IngestionJob(Base, TimestampMixin):

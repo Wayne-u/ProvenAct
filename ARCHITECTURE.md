@@ -1,34 +1,32 @@
-# RAG v2 architecture
+# Local RAG architecture
 
-The runtime has no v1 retrieval compatibility path. Retrieval is scoped in SQLite first, then executed against the v2 LanceDB child table:
+Retrieval is scoped in SQLite first, then executed against the LanceDB child table:
 
 ```text
-folder ids -> document ids -> query plan -> Vector + FTS -> RRF
-           -> rerank -> deduplicate/source coverage -> parent expansion
-           -> task budget -> grounded answer and citations
+folder/tag filters -> active document ids -> query plan -> Vector + FTS -> RRF
+                   -> rerank -> source coverage -> parent expansion
+                   -> task budget -> grounded answer and citations
 ```
 
-Every knowledge base owns a `children_v2` table for Vector/FTS candidates and a `parents_v2` table for contextual expansion. Folder membership remains normalized in SQLite, so moving or multi-classifying a document never rebuilds vectors.
+Every knowledge base owns a `children` table for Vector/FTS candidates and a `parents` table for contextual expansion. A document has one primary folder, optional tags and immutable versions. Only the active version participates in retrieval. Deleted documents are excluded immediately and cleaned by durable storage operations.
 
 ## Backend
 
-- `backend/app/main.py`: application assembly and global security middleware only.
-- `backend/app/features/auth/`: administrator authentication and server-side sessions.
-- `backend/app/features/rag/`: HTTP routes, retrieval and grounded chat.
-- `backend/app/features/agent/`: persistent research tasks, read-only tools and Agent runner.
-- `backend/app/ingestion.py`, `parsing.py`, `chunking.py`: type-aware parsing and parent/child indexing.
-- `backend/app/features/rag/folders.py`: folder hierarchy, descendants and document scope resolution.
-- `backend/app/migrate_v2.py`: one-way v2 rebuild, capped at 30 initial Zotero documents.
-- `backend/app/models.py`, `schemas.py`: shared persistence and API contracts.
-- `backend/tests/`: API, security, retrieval, ingestion and integration tests.
+- `backend/app/main.py`: application assembly and global security middleware.
+- `backend/app/features/auth/`: administrator authentication and persistent login throttling.
+- `backend/app/features/files/`: folders, tags, versions, directory imports and trash.
+- `backend/app/features/rag/`: retrieval and grounded chat.
+- `backend/app/features/agent/`: persistent research tasks and read-only tools.
+- `backend/app/ingestion.py`, `parsing.py`, `chunking.py`: parsing and parent/child indexing.
+- `backend/app/migrate_file_management.py`: offline, idempotent file-management migration.
 
-Product capabilities belong under `backend/app/features/<feature>/` and are exposed through a small router. Agent tools receive an immutable list of folder IDs and cannot read documents outside it.
+Product capabilities belong under `backend/app/features/<feature>/` and expose a focused router. Agent tools receive immutable scope identifiers and cannot read documents outside the selected scope.
 
 ## Frontend
 
-- `frontend/src/app/`: application shell, routes and global styles.
-- `frontend/src/features/`: feature-owned UI and state. Authentication is isolated here.
+- `frontend/src/app/`: application shell and route assembly.
+- `frontend/src/features/`: feature-owned UI and state.
 - `frontend/src/shared/`: API transport and shared contracts.
 - `frontend/src/test/`: UI tests.
 
-The frontend Agent task center lives in `features/agent/` and consumes shared API contracts. Future Agent types should remain separate features rather than adding feature state to the application shell.
+File-management state should remain in its feature module rather than expanding the application shell.

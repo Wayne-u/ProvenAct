@@ -10,6 +10,7 @@ import mimetypes
 import re
 import shutil
 import socket
+import uuid
 from pathlib import Path, PurePosixPath
 from urllib.parse import urljoin, urlparse
 
@@ -29,7 +30,12 @@ from ...models import (
     Conversation,
     Document,
     DocumentFolder,
-    DocumentFolderMembership,
+    DocumentImportEntry,
+    DocumentImportSession,
+    DocumentImportSource,
+    DocumentTag,
+    DocumentTagAssignment,
+    DocumentVersion,
     EvaluationCase,
     EvaluationDataset,
     EvaluationRun,
@@ -38,8 +44,10 @@ from ...models import (
     KnowledgeBase,
     Message,
     ModelProfile,
+    StorageOperation,
     utcnow,
 )
+from ..agent.models import AgentEvent, AgentTask, AgentToolExecution
 from .retrieval import retrieve
 from ...schemas import (
     ChatRequest,
@@ -57,7 +65,6 @@ from ...schemas import (
     EvaluationRunCreate,
     EvaluationResultReview,
     FolderCreate,
-    FolderDeleteImpactRead,
     FolderMembershipBulk,
     FolderRead,
     FolderUpdate,
@@ -91,11 +98,10 @@ from ...zotero_sync import (
 from .folders import (
     add_memberships,
     descendant_folder_ids,
-    ensure_document_membership,
-    folder_delete_impact as compute_folder_delete_impact,
-    remove_folder_memberships,
+    set_primary_folder,
     system_folders,
 )
+from ..files.service import create_version_job, trash_documents, trash_folders
 
 
 settings = get_settings()
@@ -467,13 +473,51 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
         session.execute(delete(EvaluationRun).where(EvaluationRun.dataset_id.in_(datasets)))
     session.execute(delete(EvaluationDataset).where(EvaluationDataset.knowledge_base_id == kb_id))
     document_ids = [item.id for item in documents]
+    task_ids = list(
+        session.scalars(select(AgentTask.id).where(AgentTask.knowledge_base_id == kb_id))
+    )
+    if task_ids:
+        session.execute(delete(AgentEvent).where(AgentEvent.task_id.in_(task_ids)))
+        session.execute(
+            delete(AgentToolExecution).where(AgentToolExecution.task_id.in_(task_ids))
+        )
+        session.execute(delete(AgentTask).where(AgentTask.id.in_(task_ids)))
+    import_session_ids = list(
+        session.scalars(
+            select(DocumentImportSession.id).where(
+                DocumentImportSession.knowledge_base_id == kb_id
+            )
+        )
+    )
+    if import_session_ids:
+        session.execute(
+            delete(DocumentImportEntry).where(
+                DocumentImportEntry.session_id.in_(import_session_ids)
+            )
+        )
+        session.execute(
+            delete(DocumentImportSession).where(DocumentImportSession.id.in_(import_session_ids))
+        )
     if document_ids:
         session.execute(
-            delete(DocumentFolderMembership).where(
-                DocumentFolderMembership.document_id.in_(document_ids)
+            delete(StorageOperation).where(StorageOperation.document_id.in_(document_ids))
+        )
+        session.execute(
+            delete(DocumentVersion).where(DocumentVersion.document_id.in_(document_ids))
+        )
+        session.execute(
+            delete(DocumentTagAssignment).where(
+                DocumentTagAssignment.document_id.in_(document_ids)
             )
         )
     session.execute(delete(Document).where(Document.knowledge_base_id == kb_id))
+    session.execute(
+        delete(StorageOperation).where(StorageOperation.knowledge_base_id == kb_id)
+    )
+    session.execute(
+        delete(DocumentImportSource).where(DocumentImportSource.knowledge_base_id == kb_id)
+    )
+    session.execute(delete(DocumentTag).where(DocumentTag.knowledge_base_id == kb_id))
     session.execute(delete(DocumentFolder).where(DocumentFolder.knowledge_base_id == kb_id))
     session.delete(kb)
     session.commit()
@@ -492,31 +536,42 @@ def list_folders(kb_id: str, session: Session = Depends(get_session)):
     folders = list(
         session.scalars(
             select(DocumentFolder)
-            .where(DocumentFolder.knowledge_base_id == kb_id)
+            .where(
+                DocumentFolder.knowledge_base_id == kb_id,
+                DocumentFolder.deleted_at.is_(None),
+            )
             .order_by(DocumentFolder.name)
         )
     )
     direct = dict(
         session.execute(
-            select(DocumentFolderMembership.folder_id, func.count())
-            .join(Document, Document.id == DocumentFolderMembership.document_id)
-            .where(Document.knowledge_base_id == kb_id)
-            .group_by(DocumentFolderMembership.folder_id)
+            select(Document.primary_folder_id, func.count())
+            .where(
+                Document.knowledge_base_id == kb_id,
+                Document.deleted_at.is_(None),
+            )
+            .group_by(Document.primary_folder_id)
         ).all()
     )
+    children: dict[str | None, list[str]] = {}
+    for folder in folders:
+        children.setdefault(folder.parent_id, []).append(folder.id)
+    totals: dict[str, int] = {}
+
+    def total_documents(folder_id: str) -> int:
+        if folder_id not in totals:
+            totals[folder_id] = direct.get(folder_id, 0) + sum(
+                total_documents(child_id) for child_id in children.get(folder_id, [])
+            )
+        return totals[folder_id]
+
     result = []
     for folder in folders:
-        descendants = descendant_folder_ids(session, kb_id, [folder.id])
-        total = session.scalar(
-            select(func.count(func.distinct(DocumentFolderMembership.document_id))).where(
-                DocumentFolderMembership.folder_id.in_(descendants)
-            )
-        )
         result.append(
             FolderRead.model_validate(folder).model_copy(
                 update={
                     "direct_document_count": direct.get(folder.id, 0),
-                    "total_document_count": total or 0,
+                    "total_document_count": total_documents(folder.id),
                 }
             )
         )
@@ -565,45 +620,6 @@ def update_folder(folder_id: str, body: FolderUpdate, session: Session = Depends
     return FolderRead.model_validate(folder)
 
 
-def _delete_document_index_only(session: Session, document: Document) -> None:
-    """仅删除资料的向量/全文索引，保留数据库记录和原始文件。"""
-    document.chunk_count = 0
-    document.index_revision = None
-    document.status = "unindexed"
-    session.add(document)
-    try:
-        VectorStore(settings.lance_dir).delete_document(document.knowledge_base_id, document.id)
-    except Exception:
-        pass
-
-
-def _delete_document_fully(session: Session, document: Document) -> None:
-    """彻底删除资料：记录、索引、文件全部删除。"""
-    knowledge_base_id = document.knowledge_base_id
-    document_id = document.id
-    session.execute(delete(IngestionJob).where(IngestionJob.document_id == document_id))
-    session.execute(
-        delete(DocumentFolderMembership).where(DocumentFolderMembership.document_id == document_id)
-    )
-    session.delete(document)
-    session.commit()
-    try:
-        VectorStore(settings.lance_dir).delete_document(knowledge_base_id, document_id)
-    except Exception:
-        pass
-    _delete_document_files(document)
-
-
-@router.get("/folders/{folder_id}/delete-impact", response_model=FolderDeleteImpactRead)
-def folder_delete_impact(folder_id: str, session: Session = Depends(get_session)):
-    folder = session.get(DocumentFolder, folder_id)
-    if not folder:
-        raise HTTPException(404, "文件夹不存在")
-    if folder.is_system:
-        raise HTTPException(409, "系统文件夹不能删除")
-    return compute_folder_delete_impact(session, folder.knowledge_base_id, folder.id)
-
-
 @router.delete("/folders/{folder_id}", status_code=204)
 def delete_folder(
     folder_id: str,
@@ -616,41 +632,11 @@ def delete_folder(
         raise HTTPException(404, "文件夹不存在")
     if folder.is_system:
         raise HTTPException(409, "系统文件夹不能删除")
-    if mode not in {"folder_only", "delete_index", "delete_data"}:
-        raise HTTPException(422, "mode 必须是 folder_only、delete_index 或 delete_data")
-
-    folder_ids = descendant_folder_ids(session, folder.knowledge_base_id, [folder.id])
-
-    if mode == "folder_only":
-        remove_folder_memberships(session, folder_ids)
-    else:
-        impact = compute_folder_delete_impact(session, folder.knowledge_base_id, folder.id)
-        all_doc_ids = set(impact["document_ids"])
-        target_doc_ids = set(impact["document_ids"])
-        if not include_shared:
-            target_doc_ids = set(impact["exclusive_document_ids"])
-        shared_doc_ids = all_doc_ids - target_doc_ids
-
-        # 共享资料仅移除在被删文件夹中的归属，保留其他文件夹归属
-        if shared_doc_ids:
-            session.execute(
-                delete(DocumentFolderMembership).where(
-                    DocumentFolderMembership.folder_id.in_(folder_ids),
-                    DocumentFolderMembership.document_id.in_(shared_doc_ids),
-                )
-            )
-
-        # 目标资料按模式处理
-        for doc_id in target_doc_ids:
-            document = session.get(Document, doc_id)
-            if not document:
-                continue
-            if mode == "delete_index":
-                _delete_document_index_only(session, document)
-            elif mode == "delete_data":
-                _delete_document_fully(session, document)
-
-    session.execute(delete(DocumentFolder).where(DocumentFolder.id.in_(folder_ids)))
+    del mode, include_shared
+    try:
+        trash_folders(session, [folder])
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     session.commit()
 
 
@@ -668,17 +654,16 @@ def update_document_folders(body: FolderMembershipBulk, session: Session = Depen
         descendant_folder_ids(session, kb_id, all_folder_ids)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if body.remove_folder_ids:
-        session.execute(
-            delete(DocumentFolderMembership).where(
-                DocumentFolderMembership.document_id.in_(body.document_ids),
-                DocumentFolderMembership.folder_id.in_(body.remove_folder_ids),
-            )
-        )
-    add_memberships(session, body.document_ids, body.add_folder_ids)
-    session.flush()
-    for document in documents:
-        ensure_document_membership(session, document)
+    if body.add_folder_ids:
+        set_primary_folder(session, documents, body.add_folder_ids[0])
+    elif body.remove_folder_ids:
+        unfiled = system_folders(session, kb_id)["unfiled"]
+        targets = [
+            document
+            for document in documents
+            if document.primary_folder_id in body.remove_folder_ids
+        ]
+        set_primary_folder(session, targets, unfiled.id)
     session.commit()
     return {"updated": len(documents)}
 
@@ -691,13 +676,19 @@ def list_documents(
     source_type: str | None = None,
     status: str | None = None,
     search: str | None = None,
+    tag_id: str | None = None,
+    import_source_id: str | None = None,
+    trash: bool = False,
     offset: int = 0,
-    limit: int = 200,
+    limit: int = 50,
     session: Session = Depends(get_session),
 ):
     if not session.get(KnowledgeBase, kb_id):
         raise HTTPException(404, "知识库不存在")
     query = select(Document).where(Document.knowledge_base_id == kb_id)
+    query = query.where(
+        Document.deleted_at.is_not(None) if trash else Document.deleted_at.is_(None)
+    )
     if folder_id:
         try:
             folder_ids = (
@@ -708,11 +699,7 @@ def list_documents(
         except ValueError as exc:
             raise HTTPException(404, "文件夹不存在") from exc
         query = query.where(
-            Document.id.in_(
-                select(DocumentFolderMembership.document_id).where(
-                    DocumentFolderMembership.folder_id.in_(folder_ids)
-                )
-            )
+            Document.primary_folder_id.in_(folder_ids)
         )
     if source_type:
         query = query.where(Document.source_type == source_type)
@@ -720,6 +707,16 @@ def list_documents(
         query = query.where(Document.status == status)
     if search:
         query = query.where(Document.name.contains(search.strip()))
+    if tag_id:
+        query = query.where(
+            Document.id.in_(
+                select(DocumentTagAssignment.document_id).where(
+                    DocumentTagAssignment.tag_id == tag_id
+                )
+            )
+        )
+    if import_source_id:
+        query = query.where(Document.import_source_id == import_source_id)
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
     documents = list(
         session.scalars(
@@ -727,13 +724,28 @@ def list_documents(
         )
     )
     return DocumentListRead(
-        items=[DocumentRead.model_validate(item) for item in documents], total=total
+        items=[
+            DocumentRead.model_validate(item).model_copy(
+                update={
+                    "version_count": session.scalar(
+                        select(func.count(DocumentVersion.id)).where(
+                            DocumentVersion.document_id == item.id
+                        )
+                    )
+                    or 0
+                }
+            )
+            for item in documents
+        ],
+        total=total,
+        offset=offset,
+        limit=min(limit, 500),
     )
 
 
 async def _persist_upload(kb_id: str, upload: UploadFile) -> tuple[Path, str, int]:
     safe_name = re.sub(r"[^\w.()\-\u4e00-\u9fff]+", "_", Path(upload.filename or "file").name)
-    temporary = settings.upload_dir / kb_id / ("tmp_" + safe_name)
+    temporary = settings.upload_dir / kb_id / f"tmp_{uuid.uuid4().hex}_{safe_name}"
     temporary.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
     size = 0
@@ -760,16 +772,9 @@ def _create_document_job(
     mime_type: str | None,
     folder_ids: list[str],
 ) -> tuple[Document, IngestionJob | None]:
-    existing = session.scalar(
-        select(Document).where(Document.knowledge_base_id == kb.id, Document.sha256 == sha256)
-    )
-    if existing:
-        path.unlink(missing_ok=True)
-        add_memberships(session, [existing.id], folder_ids)
-        session.commit()
-        return existing, None
     document = Document(
         knowledge_base_id=kb.id,
+        primary_folder_id=folder_ids[0] if folder_ids else None,
         name=name,
         source_type=source_type,
         source_uri=source_uri,
@@ -779,14 +784,16 @@ def _create_document_job(
     )
     session.add(document)
     session.flush()
-    final_dir = settings.upload_dir / kb.id / document.id
-    final_dir.mkdir(parents=True, exist_ok=True)
-    final_path = final_dir / path.name.removeprefix("tmp_")
-    shutil.move(path, final_path)
-    document.stored_path = str(final_path)
-    job = IngestionJob(knowledge_base_id=kb.id, document_id=document.id)
-    session.add(job)
     add_memberships(session, [document.id], folder_ids)
+    job = create_version_job(
+        session,
+        document,
+        path,
+        sha256,
+        path.stat().st_size,
+        mime_type,
+        file_name=name,
+    )
     session.commit()
     return document, job
 
@@ -847,6 +854,7 @@ async def upload_documents(
     files: list[UploadFile] = File(...),
     folder_id: str | None = Form(default=None),
     relative_paths: list[str] = Form(default=[]),
+    conflict_mode: str = Form(default="ask"),
     session: Session = Depends(get_session),
 ):
     kb = session.get(KnowledgeBase, kb_id)
@@ -854,8 +862,30 @@ async def upload_documents(
         raise HTTPException(404, "知识库不存在")
     if relative_paths and len(relative_paths) != len(files):
         raise HTTPException(422, "文件与相对路径数量不一致")
+    if conflict_mode not in {"ask", "replace", "copy"}:
+        raise HTTPException(422, "同名处理方式无效")
     for relative_path in relative_paths:
         _safe_relative_path(relative_path)
+    if conflict_mode == "ask":
+        for index, upload in enumerate(files):
+            relative_path = relative_paths[index] if relative_paths else upload.filename
+            file_name = PurePosixPath(
+                (relative_path or upload.filename or "file").replace("\\", "/")
+            ).name
+            if not is_supported_document(Path(file_name)):
+                continue
+            target = _upload_target_folder(session, kb_id, folder_id, relative_path)
+            conflict = session.scalar(
+                select(Document.id).where(
+                    Document.knowledge_base_id == kb_id,
+                    Document.primary_folder_id == target.id,
+                    Document.name == file_name,
+                    Document.deleted_at.is_(None),
+                )
+            )
+            if conflict:
+                session.rollback()
+                raise HTTPException(409, f"当前文件夹已存在同名资料：{file_name}")
     jobs = []
     skipped: list[str] = []
     for index, upload in enumerate(files):
@@ -867,6 +897,40 @@ async def upload_documents(
             continue
         path, sha256, _size = await _persist_upload(kb_id, upload)
         target = _upload_target_folder(session, kb_id, folder_id, relative_path)
+        existing = session.scalar(
+            select(Document).where(
+                Document.knowledge_base_id == kb_id,
+                Document.primary_folder_id == target.id,
+                Document.name == file_name,
+                Document.deleted_at.is_(None),
+            )
+        )
+        if existing and conflict_mode == "replace":
+            job = create_version_job(
+                session,
+                existing,
+                path,
+                sha256,
+                _size,
+                upload.content_type or mimetypes.guess_type(path.name)[0],
+                file_name=file_name,
+            )
+            session.commit()
+            jobs.append(job)
+            continue
+        if existing and conflict_mode == "copy":
+            stem, suffix = Path(file_name).stem, Path(file_name).suffix
+            copy_number = 2
+            while session.scalar(
+                select(Document.id).where(
+                    Document.knowledge_base_id == kb_id,
+                    Document.primary_folder_id == target.id,
+                    Document.name == file_name,
+                    Document.deleted_at.is_(None),
+                )
+            ):
+                file_name = f"{stem} ({copy_number}){suffix}"
+                copy_number += 1
         _document, job = _create_document_job(
             session,
             kb,
@@ -981,22 +1045,8 @@ def delete_documents(body: DocumentBulk, session: Session = Depends(get_session)
         raise HTTPException(404, "部分文档不存在")
     if len({document.knowledge_base_id for document in documents}) != 1:
         raise HTTPException(422, "不能跨知识库批量删除")
-    session.execute(delete(IngestionJob).where(IngestionJob.document_id.in_(document_ids)))
-    session.execute(
-        delete(DocumentFolderMembership).where(
-            DocumentFolderMembership.document_id.in_(document_ids)
-        )
-    )
-    for document in documents:
-        session.delete(document)
+    trash_documents(session, documents)
     session.commit()
-    store = VectorStore(settings.lance_dir)
-    for document in documents:
-        try:
-            store.delete_document(document.knowledge_base_id, document.id)
-        except Exception:
-            pass
-        _delete_document_files(document)
     return Response(status_code=204)
 
 
@@ -1005,18 +1055,8 @@ def delete_document(document_id: str, session: Session = Depends(get_session)):
     document = session.get(Document, document_id)
     if not document:
         raise HTTPException(404, "文档不存在")
-    knowledge_base_id = document.knowledge_base_id
-    session.execute(delete(IngestionJob).where(IngestionJob.document_id == document.id))
-    session.execute(
-        delete(DocumentFolderMembership).where(DocumentFolderMembership.document_id == document.id)
-    )
-    session.delete(document)
+    trash_documents(session, [document])
     session.commit()
-    try:
-        VectorStore(settings.lance_dir).delete_document(knowledge_base_id, document_id)
-    except Exception:
-        pass
-    _delete_document_files(document)
 
 
 @router.get("/documents/{document_id}/source")
@@ -1095,6 +1135,7 @@ async def retrieval_debug(body: RetrievalDebugRequest, session: Session = Depend
             body.query,
             chat_profile_id=body.chat_profile_id,
             retrieval_folder_ids=body.retrieval_folder_ids,
+            retrieval_tag_ids=body.retrieval_tag_ids,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
