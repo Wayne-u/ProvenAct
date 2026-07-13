@@ -25,7 +25,6 @@ from .tools import (
     without_reference_section,
 )
 
-
 logger = logging.getLogger("local_rag.agent")
 if not logger.handlers:
     handler = logging.FileHandler(get_settings().log_dir / "agent.log", encoding="utf-8")
@@ -120,9 +119,7 @@ def _compact_agent_messages(
         ),
     }
     tail = [
-        item
-        for item in messages[2:]
-        if not str(item.get("content", "")).startswith("研究覆盖表：")
+        item for item in messages[2:] if not str(item.get("content", "")).startswith("研究覆盖表：")
     ]
     user_starts = [index for index, item in enumerate(tail) if item.get("role") == "user"]
     segments = [
@@ -215,6 +212,214 @@ async def _force_report(
     return report.strip(), citations, usage
 
 
+def _budget_exhausted(task: AgentTask) -> bool:
+    return (
+        task.tool_calls_used >= task.max_tool_calls
+        or task.step_count >= task.max_steps
+        or _elapsed_minutes(task) >= task.max_minutes
+        or task.no_new_evidence_count >= 2
+    )
+
+
+async def _finish_from_evidence(session, task: AgentTask, profile: ModelProfile) -> None:
+    task.current_step = "根据现有证据生成阶段性报告"
+    session.commit()
+    report, citations, usage = await _force_report(task, profile)
+    task.report_markdown = report
+    task.citations_json = json.dumps(citations, ensure_ascii=False)
+    task.status = "succeeded"
+    task.finished_at = utcnow()
+    add_event(
+        session,
+        task.id,
+        "report",
+        "已根据现有证据生成阶段性报告",
+        {"usage": usage},
+    )
+    session.commit()
+
+
+async def _ensure_research_plan(
+    session,
+    task: AgentTask,
+    profile: ModelProfile,
+    messages: list[dict],
+) -> list[dict]:
+    if messages:
+        return messages
+    raw_plan, usage = await ModelClient(profile).complete_with_usage(
+        [
+            {
+                "role": "system",
+                "content": "你负责制定严格贴合用户目标的文献研究计划，只输出要求的 JSON。",
+            },
+            {"role": "user", "content": plan_prompt(task.objective)},
+        ],
+        max_tokens=800,
+        thinking_enabled=False,
+        thinking_effort="off",
+        response_format={"type": "json_object"},
+    )
+    _record_usage(task, usage)
+    plan = _parse_plan(raw_plan)
+    task.plan_json = json.dumps(plan, ensure_ascii=False)
+    add_event(
+        session,
+        task.id,
+        "plan",
+        "研究计划已生成",
+        {
+            "plan": plan,
+            "usage": usage,
+            "budget_type": "agent_plan",
+            "output_limit": 800,
+        },
+    )
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": task_prompt(task.objective, task.max_tool_calls, task.max_steps)
+            + "\n已记录计划：\n"
+            + "\n".join(f"{index}. {item}" for index, item in enumerate(plan, 1)),
+        },
+    ]
+
+
+def _record_tool_input_error(
+    session,
+    task: AgentTask,
+    execution: AgentToolExecution,
+    messages: list[dict],
+    call: dict,
+    name: str,
+    exc: ToolInputError,
+    started: float,
+) -> None:
+    message = str(exc)
+    session.refresh(task)
+    execution.status = "failed"
+    execution.elapsed_ms = int((time.perf_counter() - started) * 1000)
+    execution.error = message
+    execution.result_summary = message
+    task.tool_calls_used += 1
+    task.current_step = f"修正 {name} 的调用参数"
+    messages.append(
+        {
+            "role": "tool",
+            "tool_call_id": call["id"],
+            "content": message + "。请按工具 Schema 修正参数后重新调用。",
+        }
+    )
+    task.messages_json = json.dumps(messages, ensure_ascii=False)
+    task.status = "queued"
+    add_event(
+        session,
+        task.id,
+        "tool_error",
+        f"{name} 参数无效，已要求模型修正",
+        {"message": message[:500]},
+    )
+    session.commit()
+
+
+def _record_tool_result(
+    session,
+    task: AgentTask,
+    execution: AgentToolExecution,
+    messages: list[dict],
+    call: dict,
+    name: str,
+    result,
+    citations: list[dict],
+    started: float,
+) -> None:
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+    session.refresh(task)
+    requested_status = task.status
+    execution.status = "succeeded"
+    execution.elapsed_ms = elapsed_ms
+    execution.result_summary = compact_tool_result(result, 2000)
+    execution.citations_json = json.dumps(citations, ensure_ascii=False)
+    task.tool_calls_used += 1
+    existing = json.loads(task.evidence_json)
+    keys = {
+        (item.get("document_id"), item.get("page"), item.get("section"), item.get("excerpt"))
+        for item in existing
+    }
+    new_citations = [
+        item
+        for item in citations
+        if (item.get("document_id"), item.get("page"), item.get("section"), item.get("excerpt"))
+        not in keys
+    ]
+    if name in {"search_knowledge_base", "search_document_text", "read_document_section"}:
+        task.no_new_evidence_count = 0 if new_citations else task.no_new_evidence_count + 1
+    existing.extend(new_citations)
+    task.evidence_json = json.dumps(existing[:100], ensure_ascii=False)
+    messages.extend(
+        [
+            {"role": "tool", "tool_call_id": call["id"], "content": compact_tool_result(result)},
+            {"role": "user", "content": f"继续严格围绕唯一研究目标推进：{task.objective}"},
+        ]
+    )
+    task.messages_json = json.dumps(messages, ensure_ascii=False)
+    add_event(
+        session,
+        task.id,
+        "tool_result",
+        f"{name} 完成，获得 {len(new_citations)} 条新证据",
+        {"elapsed_ms": elapsed_ms, "citations": citations[:8]},
+    )
+    if name == "finish_report":
+        task.report_markdown = result["content"]
+        task.citations_json = json.dumps(result["citations"], ensure_ascii=False)
+        task.status = "succeeded"
+        task.finished_at = utcnow()
+        add_event(session, task.id, "report", "研究报告已完成")
+    elif requested_status == "canceling":
+        task.status = "canceled"
+        task.current_step = "已取消"
+        task.finished_at = utcnow()
+        add_event(session, task.id, "status", "任务已取消")
+    elif requested_status == "paused":
+        task.status = "paused"
+        task.current_step = "已暂停"
+    else:
+        task.status = "queued"
+    session.commit()
+
+
+def _stop_after_decision(session, task: AgentTask, usage: dict) -> bool:
+    if task.status == "canceling":
+        task.status = "canceled"
+        task.finished_at = utcnow()
+        add_event(session, task.id, "status", "任务已取消")
+        session.commit()
+        return True
+    if task.status == "paused":
+        session.commit()
+        return True
+    if usage.get("finish_reason") == "length":
+        raise RuntimeError("Agent 决策输出达到预算上限，工具调用未完整生成")
+    return False
+
+
+def _queue_missing_tool_call(
+    session,
+    task: AgentTask,
+    messages: list[dict],
+    content: str,
+) -> None:
+    messages.append({"role": "assistant", "content": content})
+    if content:
+        add_event(session, task.id, "note", content[:1000])
+    messages.append({"role": "user", "content": "下一响应必须调用工具继续执行已记录的计划。"})
+    task.messages_json = json.dumps(messages, ensure_ascii=False)
+    task.status = "queued"
+    session.commit()
+
+
 async def process_agent_step(task_id: str) -> None:
     with SessionLocal() as session:
         task = session.get(AgentTask, task_id)
@@ -231,69 +436,12 @@ async def process_agent_step(task_id: str) -> None:
             session.commit()
             return
         try:
-            budget_exhausted = (
-                task.tool_calls_used >= task.max_tool_calls
-                or task.step_count >= task.max_steps
-                or _elapsed_minutes(task) >= task.max_minutes
-                or task.no_new_evidence_count >= 2
-            )
-            if budget_exhausted:
-                task.current_step = "根据现有证据生成阶段性报告"
-                session.commit()
-                report, citations, usage = await _force_report(task, profile)
-                task.report_markdown = report
-                task.citations_json = json.dumps(citations, ensure_ascii=False)
-                task.status = "succeeded"
-                task.finished_at = utcnow()
-                add_event(
-                    session,
-                    task.id,
-                    "report",
-                    "已根据现有证据生成阶段性报告",
-                    {"usage": usage},
-                )
-                session.commit()
+            if _budget_exhausted(task):
+                await _finish_from_evidence(session, task, profile)
                 return
 
             messages = json.loads(task.messages_json)
-            if not messages:
-                raw_plan, usage = await ModelClient(profile).complete_with_usage(
-                    [
-                        {
-                            "role": "system",
-                            "content": "你负责制定严格贴合用户目标的文献研究计划，只输出要求的 JSON。",
-                        },
-                        {"role": "user", "content": plan_prompt(task.objective)},
-                    ],
-                    max_tokens=800,
-                    thinking_enabled=False,
-                    thinking_effort="off",
-                    response_format={"type": "json_object"},
-                )
-                _record_usage(task, usage)
-                plan = _parse_plan(raw_plan)
-                task.plan_json = json.dumps(plan, ensure_ascii=False)
-                add_event(
-                    session,
-                    task.id,
-                    "plan",
-                    "研究计划已生成",
-                    {
-                        "plan": plan,
-                        "usage": usage,
-                        "budget_type": "agent_plan",
-                        "output_limit": 800,
-                    },
-                )
-                messages = [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {
-                        "role": "user",
-                        "content": task_prompt(task.objective, task.max_tool_calls, task.max_steps)
-                        + "\n已记录计划：\n"
-                        + "\n".join(f"{index}. {item}" for index, item in enumerate(plan, 1)),
-                    },
-                ]
+            messages = await _ensure_research_plan(session, task, profile, messages)
             task.current_step = f"执行研究步骤 {task.step_count + 1}"
             session.commit()
             messages = _compact_agent_messages(messages, task, profile)
@@ -308,31 +456,14 @@ async def process_agent_step(task_id: str) -> None:
             _record_usage(task, usage)
             session.commit()
             session.refresh(task)
-            if task.status == "canceling":
-                task.status = "canceled"
-                task.finished_at = utcnow()
-                add_event(session, task.id, "status", "任务已取消")
-                session.commit()
+            if _stop_after_decision(session, task, usage):
                 return
-            if task.status == "paused":
-                session.commit()
-                return
-            if usage.get("finish_reason") == "length":
-                raise RuntimeError("Agent 决策输出达到预算上限，工具调用未完整生成")
 
             tool_calls = decision.get("tool_calls") or []
             content = (decision.get("content") or "").strip()
             task.step_count += 1
             if not tool_calls:
-                messages.append({"role": "assistant", "content": content})
-                if content:
-                    add_event(session, task.id, "note", content[:1000])
-                messages.append(
-                    {"role": "user", "content": "下一响应必须调用工具继续执行已记录的计划。"}
-                )
-                task.messages_json = json.dumps(messages, ensure_ascii=False)
-                task.status = "queued"
-                session.commit()
+                _queue_missing_tool_call(session, task, messages, content)
                 return
 
             call = tool_calls[0]
@@ -373,100 +504,21 @@ async def process_agent_step(task_id: str) -> None:
             try:
                 result, citations = await execute_tool(session, task, name, arguments)
             except ToolInputError as exc:
-                elapsed_ms = int((time.perf_counter() - started) * 1000)
-                message = str(exc)
-                session.refresh(task)
-                execution.status = "failed"
-                execution.elapsed_ms = elapsed_ms
-                execution.error = message
-                execution.result_summary = message
-                task.tool_calls_used += 1
-                task.current_step = f"修正 {name} 的调用参数"
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": call["id"],
-                        "content": message + "。请按工具 Schema 修正参数后重新调用。",
-                    }
+                _record_tool_input_error(
+                    session, task, execution, messages, call, name, exc, started
                 )
-                task.messages_json = json.dumps(messages, ensure_ascii=False)
-                task.status = "queued"
-                add_event(
-                    session,
-                    task.id,
-                    "tool_error",
-                    f"{name} 参数无效，已要求模型修正",
-                    {"message": message[:500]},
-                )
-                session.commit()
                 return
-            elapsed_ms = int((time.perf_counter() - started) * 1000)
-            session.refresh(task)
-            requested_status = task.status
-            execution.status = "succeeded"
-            execution.elapsed_ms = elapsed_ms
-            execution.result_summary = compact_tool_result(result, 2000)
-            execution.citations_json = json.dumps(citations, ensure_ascii=False)
-            task.tool_calls_used += 1
-            existing = json.loads(task.evidence_json)
-            keys = {
-                (
-                    item.get("document_id"),
-                    item.get("page"),
-                    item.get("section"),
-                    item.get("excerpt"),
-                )
-                for item in existing
-            }
-            new_citations = [
-                item
-                for item in citations
-                if (
-                    item.get("document_id"),
-                    item.get("page"),
-                    item.get("section"),
-                    item.get("excerpt"),
-                )
-                not in keys
-            ]
-            if name in {"search_knowledge_base", "search_document_text", "read_document_section"}:
-                task.no_new_evidence_count = 0 if new_citations else task.no_new_evidence_count + 1
-            existing.extend(new_citations)
-            task.evidence_json = json.dumps(existing[:100], ensure_ascii=False)
-            messages.append(
-                {"role": "tool", "tool_call_id": call["id"], "content": compact_tool_result(result)}
-            )
-            messages.append(
-                {
-                    "role": "user",
-                    "content": f"继续严格围绕唯一研究目标推进：{task.objective}",
-                }
-            )
-            task.messages_json = json.dumps(messages, ensure_ascii=False)
-            add_event(
+            _record_tool_result(
                 session,
-                task.id,
-                "tool_result",
-                f"{name} 完成，获得 {len(new_citations)} 条新证据",
-                {"elapsed_ms": elapsed_ms, "citations": citations[:8]},
+                task,
+                execution,
+                messages,
+                call,
+                name,
+                result,
+                citations,
+                started,
             )
-            if name == "finish_report":
-                task.report_markdown = result["content"]
-                task.citations_json = json.dumps(result["citations"], ensure_ascii=False)
-                task.status = "succeeded"
-                task.finished_at = utcnow()
-                add_event(session, task.id, "report", "研究报告已完成")
-            elif requested_status == "canceling":
-                task.status = "canceled"
-                task.current_step = "已取消"
-                task.finished_at = utcnow()
-                add_event(session, task.id, "status", "任务已取消")
-            elif requested_status == "paused":
-                task.status = "paused"
-                task.current_step = "已暂停"
-            else:
-                task.status = "queued"
-            session.commit()
         except Exception as exc:
             logger.exception("Agent task %s failed at step %s", task_id, task.step_count)
             task = session.get(AgentTask, task_id)
