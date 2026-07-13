@@ -11,12 +11,11 @@ from sqlalchemy.orm import Session
 from .chunking import build_chunk_tree
 from .config import get_settings
 from .database import SessionLocal
+from .features.files.service import queue_old_versions
 from .model_client import ModelClient
 from .models import Document, DocumentVersion, IngestionJob, KnowledgeBase, ModelProfile, utcnow
 from .parsing import parse_document_isolated
 from .vector_store import VectorStore
-from .features.files.service import queue_old_versions
-
 
 settings = get_settings()
 
@@ -28,18 +27,151 @@ def _update(session: Session, job: IngestionJob, progress: int, status: str | No
     session.commit()
 
 
-def _check_canceled(session: Session, job: IngestionJob, document: Document) -> bool:
-    """检查任务是否被用户取消；若取消则提交状态并返回 True。"""
+def _mark_running(
+    document: Document,
+    version: DocumentVersion | None,
+    keep_active_document: bool,
+) -> None:
+    if version:
+        version.status = "running"
+    if not keep_active_document:
+        document.status = "running"
+        document.error = None
+
+
+def _check_canceled(
+    session: Session,
+    job: IngestionJob,
+    document: Document,
+    version: DocumentVersion | None,
+    keep_active_document: bool,
+) -> bool:
     session.refresh(job)
-    if job.status == "canceling":
+    if job.status != "canceling":
+        return False
+    if version:
+        version.status = "canceled"
+        version.error_message = "用户取消"
+    if not keep_active_document:
         document.status = "canceled"
         document.error = "用户取消"
-        job.status = "canceled"
-        job.error = "用户取消"
-        job.finished_at = utcnow()
-        session.commit()
-        return True
-    return False
+    job.status = "canceled"
+    job.error = "用户取消"
+    job.finished_at = utcnow()
+    session.commit()
+    return True
+
+
+async def _embed_chunks(
+    session: Session,
+    job: IngestionJob,
+    document: Document,
+    version: DocumentVersion | None,
+    keep_active_document: bool,
+    profile: ModelProfile,
+    chunks,
+) -> list[list[float]] | None:
+    client = ModelClient(profile)
+    vectors: list[list[float]] = []
+    try:
+        for start in range(0, len(chunks), 32):
+            batch = chunks[start : start + 32]
+            vectors.extend(
+                await client.embeddings(
+                    [chunk.embedding_text for chunk in batch], unload_local=False
+                )
+            )
+            job.progress = 45 + int(40 * min(start + len(batch), len(chunks)) / len(chunks))
+            session.commit()
+            if _check_canceled(session, job, document, version, keep_active_document):
+                return None
+    finally:
+        await client.unload()
+    return vectors
+
+
+def _complete_job(
+    session: Session,
+    job: IngestionJob,
+    document: Document,
+    version: DocumentVersion | None,
+    parsed_path: str | None,
+    chunk_count: int,
+    revision: str,
+) -> None:
+    document.chunk_count = chunk_count
+    document.index_revision = revision
+    document.parsed_path = parsed_path
+    document.status = "succeeded"
+    document.error = None
+    if version:
+        for active in session.scalars(
+            select(DocumentVersion).where(
+                DocumentVersion.document_id == document.id,
+                DocumentVersion.is_active.is_(True),
+            )
+        ):
+            active.is_active = False
+        version.is_active = True
+        version.status = "succeeded"
+        version.error_code = None
+        version.error_message = None
+        version.parsed_path = parsed_path
+        version.chunk_count = chunk_count
+        version.index_revision = revision
+        document.stored_path = version.stored_path
+        document.sha256 = version.sha256
+        document.mime_type = version.mime_type
+        queue_old_versions(session, document.id)
+    job.status = "succeeded"
+    job.progress = 100
+    job.finished_at = utcnow()
+    session.commit()
+
+
+def _fail_job(
+    session: Session,
+    job: IngestionJob,
+    document: Document,
+    version: DocumentVersion | None,
+    keep_active_document: bool,
+    exc: Exception,
+) -> None:
+    error = _safe_error(exc)
+    if version:
+        version.status = "failed"
+        version.error_code = type(exc).__name__
+        version.error_message = error
+    if not keep_active_document:
+        document.status = "failed"
+        document.error = error
+    job.status = "failed"
+    job.error = error
+    job.finished_at = utcnow()
+    session.commit()
+
+
+async def _parse_and_chunk(
+    session: Session,
+    job: IngestionJob,
+    document: Document,
+    version: DocumentVersion | None,
+    keep_active_document: bool,
+    source_path: Path,
+    artifact_path: Path,
+):
+    blocks = await asyncio.to_thread(parse_document_isolated, source_path, artifact_path)
+    parsed_path = str(artifact_path) if artifact_path.exists() else None
+    _update(session, job, 30)
+    if _check_canceled(session, job, document, version, keep_active_document):
+        return None
+    tree = build_chunk_tree(document.id, document.name, blocks)
+    if not tree.children:
+        raise ValueError("文档没有可索引内容")
+    _update(session, job, 45)
+    if _check_canceled(session, job, document, version, keep_active_document):
+        return None
+    return tree, parsed_path
 
 
 async def process_ingestion_job(job_id: str, refresh_fts: bool = True) -> None:
@@ -54,47 +186,51 @@ async def process_ingestion_job(job_id: str, refresh_fts: bool = True) -> None:
         profile = session.get(ModelProfile, kb.embedding_profile_id)
         if not profile or not profile.dimensions:
             raise ValueError("Embedding 配置缺少向量维度")
-        job.started_at = utcnow()
-        document.status = "running"
-        _update(session, job, 5, "running")
         payload = json.loads(job.payload_json or "{}")
-        version = session.get(DocumentVersion, payload.get("version_id")) if payload.get("version_id") else None
+        version = (
+            session.get(DocumentVersion, payload.get("version_id"))
+            if payload.get("version_id")
+            else None
+        )
+        active_version = session.scalar(
+            select(DocumentVersion).where(
+                DocumentVersion.document_id == document.id,
+                DocumentVersion.is_active.is_(True),
+            )
+        )
+        keep_active_document = bool(version and active_version and active_version.id != version.id)
+        job.started_at = utcnow()
+        if _check_canceled(session, job, document, version, keep_active_document):
+            return
+        _mark_running(document, version, keep_active_document)
+        _update(session, job, 5, "running")
         source_path = Path(version.stored_path) if version else Path(document.stored_path)
         try:
-            if _check_canceled(session, job, document):
-                return
-            artifact_path = settings.artifact_dir / kb.id / f"{document.id}.json"
-            blocks = await asyncio.to_thread(
-                parse_document_isolated, source_path, artifact_path
+            artifact_name = version.id if version else document.id
+            artifact_path = settings.artifact_dir / kb.id / document.id / f"{artifact_name}.json"
+            prepared = await _parse_and_chunk(
+                session,
+                job,
+                document,
+                version,
+                keep_active_document,
+                source_path,
+                artifact_path,
             )
-            parsed_path = str(artifact_path) if artifact_path.exists() else None
-            _update(session, job, 30)
-            if _check_canceled(session, job, document):
+            if prepared is None:
                 return
-            tree = build_chunk_tree(document.id, document.name, blocks)
-            if not tree.children:
-                raise ValueError("文档没有可索引内容")
-            _update(session, job, 45)
-            if _check_canceled(session, job, document):
+            tree, parsed_path = prepared
+            vectors = await _embed_chunks(
+                session,
+                job,
+                document,
+                version,
+                keep_active_document,
+                profile,
+                tree.children,
+            )
+            if vectors is None:
                 return
-            client = ModelClient(profile)
-            vectors: list[list[float]] = []
-            try:
-                for start in range(0, len(tree.children), 32):
-                    batch = tree.children[start : start + 32]
-                    vectors.extend(
-                        await client.embeddings(
-                            [chunk.embedding_text for chunk in batch], unload_local=False
-                        )
-                    )
-                    job.progress = 45 + int(
-                        40 * min(start + len(batch), len(tree.children)) / len(tree.children)
-                    )
-                    session.commit()
-                    if _check_canceled(session, job, document):
-                        return
-            finally:
-                await client.unload()
             store = VectorStore(settings.lance_dir)
             revision = str(uuid.uuid4())
             await asyncio.to_thread(
@@ -109,60 +245,19 @@ async def process_ingestion_job(job_id: str, refresh_fts: bool = True) -> None:
                 revision,
                 refresh_fts,
             )
-            # 写入向量库后、标记成功前再检查一次，避免取消窗口期被漏掉
-            if _check_canceled(session, job, document):
-                return
-            document.chunk_count = len(tree.children)
-            document.index_revision = revision
-            document.status = "succeeded"
-            document.error = None
-            if version:
-                for active in session.scalars(
-                    select(DocumentVersion).where(
-                        DocumentVersion.document_id == document.id,
-                        DocumentVersion.is_active.is_(True),
-                    )
-                ):
-                    active.is_active = False
-                version.is_active = True
-                version.status = "succeeded"
-                version.error_code = None
-                version.error_message = None
-                version.parsed_path = parsed_path
-                version.chunk_count = len(tree.children)
-                version.index_revision = revision
-                document.stored_path = version.stored_path
-                document.sha256 = version.sha256
-                document.mime_type = version.mime_type
-                queue_old_versions(session, document.id)
-            document.parsed_path = parsed_path
-            job.status = "succeeded"
-            job.progress = 100
-            job.finished_at = utcnow()
-            session.commit()
+            _complete_job(
+                session,
+                job,
+                document,
+                version,
+                parsed_path,
+                len(tree.children),
+                revision,
+            )
         except Exception as exc:
-            # 取消状态由 _check_canceled 自己处理，这里不再覆盖
             if job.status == "canceled":
                 return
-            document.status = "failed"
-            document.error = str(exc)
-            if version:
-                version.status = "failed"
-                version.error_code = type(exc).__name__
-                version.error_message = _safe_error(exc)
-                active_version = session.scalar(
-                    select(DocumentVersion.id).where(
-                        DocumentVersion.document_id == document.id,
-                        DocumentVersion.is_active.is_(True),
-                    )
-                )
-                if active_version:
-                    document.status = "succeeded"
-                    document.error = None
-            job.status = "failed"
-            job.error = _safe_error(exc)
-            job.finished_at = utcnow()
-            session.commit()
+            _fail_job(session, job, document, version, keep_active_document, exc)
             raise
 
 
