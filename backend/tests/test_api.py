@@ -12,7 +12,8 @@ from app.database import SessionLocal
 from app.features.agent.models import AgentTask, AgentToolExecution
 from app.models import Conversation, IngestionJob, Message
 from app.features.files.service import safe_relative_path
-from app.features.rag.router import _assert_public_web_url, _requests_full_scope
+from app.features.rag.conversation_routes import _requests_full_scope
+from app.features.rag.router import _assert_public_web_url
 
 
 TEST_PASSWORD = "TestAdminPassword!2026"
