@@ -13,4 +13,11 @@ describe("MarkdownContent", () => {
     expect(screen.queryByRole("heading", { name: "标题" })).not.toBeInTheDocument();
     expect(screen.getByText("# 标题")).toBeInTheDocument();
   });
+
+  it("renders GFM tables through the shared Markdown component", () => {
+    render(<MarkdownContent enabled text={"| 项目 | 说明 |\n| --- | --- |\n| RBS | 很长的说明文本 |"} />);
+
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "很长的说明文本" })).toBeInTheDocument();
+  });
 });

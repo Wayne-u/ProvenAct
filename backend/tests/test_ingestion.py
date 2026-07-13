@@ -143,7 +143,14 @@ async def test_persistent_ingestion_pipeline(monkeypatch):
         del unload_local
         return [[1.0, 0.0, 0.0] for _text in texts]
 
+    unloads = 0
+
+    async def fake_unload(self):
+        nonlocal unloads
+        unloads += 1
+
     monkeypatch.setattr(ModelClient, "embeddings", fake_embeddings)
+    monkeypatch.setattr(ModelClient, "unload", fake_unload)
     with SessionLocal() as session:
         profile = ModelProfile(
             name="test embedding",
@@ -174,6 +181,7 @@ async def test_persistent_ingestion_pipeline(monkeypatch):
         job_id, kb_id, document_id = job.id, kb.id, document.id
 
     await process_ingestion_job(job_id)
+    assert unloads == 1
 
     with SessionLocal() as session:
         completed = session.get(IngestionJob, job_id)

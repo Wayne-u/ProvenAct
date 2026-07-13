@@ -116,9 +116,9 @@ def test_common_code_extensions_are_recognized() -> None:
     assert {".c", ".h", ".cpp", ".hpp", ".cs", ".rb", ".php", ".swift", ".kt", ".sh", ".json", ".yaml"}.issubset(CODE_EXTENSIONS)
 
 
-def test_office_lock_and_legacy_binary_files_are_not_queued() -> None:
+def test_office_lock_files_are_rejected_and_legacy_word_is_accepted() -> None:
     assert not is_supported_document(Path("~$报告.docx"))
-    assert not is_supported_document(Path("旧版报告.doc"))
+    assert is_supported_document(Path("旧版报告.doc"))
 
 
 def test_image_uses_direct_ocr(monkeypatch, tmp_path: Path) -> None:

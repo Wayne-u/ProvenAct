@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -21,7 +22,7 @@ HTML_EXTENSIONS = {".html", ".htm"}
 
 # DocumentConverter / Docling 支持的常见 Office 与图片格式
 OFFICE_EXTENSIONS = {
-    ".docx",".doc", ".xlsx", ".pptx",
+    ".docx", ".doc", ".xlsx", ".pptx",
     ".odt", ".ods", ".odp", ".rtf", ".epub",
 }
 IMAGE_EXTENSIONS = {
@@ -391,6 +392,10 @@ def _document_converter(ocr: bool):
         "do_ocr": ocr,
         "do_table_structure": True,
         "ocr_options": RapidOcrOptions(lang=["chinese"]),
+        "layout_batch_size": settings.docling_layout_batch_size,
+        "ocr_batch_size": settings.docling_ocr_batch_size,
+        "table_batch_size": settings.docling_table_batch_size,
+        "queue_max_size": 4,
     }
     if settings.docling_device == "cpu":
         pdf_options = PdfPipelineOptions(**common_options)
@@ -398,9 +403,6 @@ def _document_converter(ocr: bool):
     else:
         pdf_options = ThreadedPdfPipelineOptions(
             **common_options,
-            layout_batch_size=settings.docling_layout_batch_size,
-            ocr_batch_size=settings.docling_ocr_batch_size,
-            table_batch_size=settings.docling_table_batch_size,
         )
         pdf_format = PdfFormatOption(
             pipeline_cls=ThreadedStandardPdfPipeline,
@@ -410,10 +412,55 @@ def _document_converter(ocr: bool):
     return DocumentConverter(format_options={InputFormat.PDF: pdf_format})
 
 
+def _convert_legacy_doc(path: Path, output_dir: Path) -> Path:
+    if os.name != "nt":
+        raise RuntimeError("旧版 .doc 导入需要 Windows Microsoft Word")
+    try:
+        import pythoncom
+        import win32com.client
+    except ImportError as exc:
+        raise RuntimeError("旧版 .doc 导入缺少 pywin32") from exc
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output = (output_dir / f"converted-{uuid.uuid4().hex}.docx").resolve()
+    document = None
+    word = None
+    pythoncom.CoInitialize()
+    try:
+        word = win32com.client.DispatchEx("Word.Application")
+        word.Visible = False
+        word.DisplayAlerts = 0
+        word.AutomationSecurity = 3
+        document = word.Documents.Open(
+            FileName=str(path.resolve()),
+            ConfirmConversions=False,
+            ReadOnly=True,
+            AddToRecentFiles=False,
+        )
+        document.SaveAs2(str(output), FileFormat=16)
+    except Exception as exc:
+        output.unlink(missing_ok=True)
+        raise RuntimeError(f"旧版 .doc 转换失败: {path.name}") from exc
+    finally:
+        try:
+            if document is not None:
+                document.Close(False)
+        finally:
+            try:
+                if word is not None:
+                    word.Quit()
+            finally:
+                pythoncom.CoUninitialize()
+    return output
+
+
 def _docling_blocks(path: Path, artifact_path: Path) -> list[ParsedBlock]:
     input_path = path
     temporary: Path | None = None
-    if not path.name.isascii():
+    if path.suffix.lower() == ".doc":
+        temporary = _convert_legacy_doc(path, artifact_path.parent)
+        input_path = temporary
+    elif not path.name.isascii():
         temporary = artifact_path.parent / f"input-{uuid.uuid4().hex}{path.suffix}"
         temporary.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, temporary)

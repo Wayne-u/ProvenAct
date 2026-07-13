@@ -1,20 +1,23 @@
 from __future__ import annotations
 
 import asyncio
-import gc
 import json
+import multiprocessing
 import os
 import re
+import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
+from typing import Annotated, Literal
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 os.environ.setdefault("OMP_NUM_THREADS", "4")
 os.environ.setdefault("MKL_NUM_THREADS", "4")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
-import numpy as np
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -26,53 +29,130 @@ from ...models import KnowledgeBase, ModelProfile
 from ...schemas import RetrievalHit, RetrievalTrace, SelectedEvidence
 from ...vector_store import VectorStore
 from .folders import scoped_document_ids
+from .reranker_worker import score as score_in_worker
 
 
 settings = get_settings()
+CONTEXTUAL_MARKERS = (
+    "它",
+    "这些",
+    "那些",
+    "上述",
+    "前者",
+    "后者",
+    "这个",
+    "那个",
+    "继续",
+    "刚才",
+)
+
+
+class QueryPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    mode: Literal["single", "multi"]
+    intent: Literal["fact", "summary", "comparison", "procedural", "code", "exploratory"]
+    standalone_question: str = Field(min_length=1)
+    queries: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=4)
+    required_source_count: int = Field(ge=1, le=4)
+
+    @model_validator(mode="after")
+    def validate_query_count(self) -> QueryPlan:
+        count = len(self.queries)
+        if (self.mode == "single" and count != 1) or (self.mode == "multi" and count < 2):
+            raise ValueError("single 必须包含 1 条查询，multi 必须包含 2 到 4 条查询")
+        if len({query.casefold() for query in self.queries}) != len(self.queries):
+            raise ValueError("queries 不能包含重复查询")
+        if self.mode == "multi" and self.standalone_question.casefold() not in {
+            query.casefold() for query in self.queries
+        }:
+            raise ValueError("multi 的 queries 必须包含 standalone_question")
+        return self
 
 
 class LocalReranker:
     def __init__(
-        self, model_name: str, device: str, batch_size: int, cuda_memory_fraction: float
+        self,
+        model_name: str,
+        device: str,
+        batch_size: int,
+        cuda_memory_fraction: float,
+        idle_timeout_seconds: int,
     ):
         self.model_name = model_name
         self.device = device
         self.batch_size = batch_size
         self.cuda_memory_fraction = cuda_memory_fraction
-        self._model = None
+        self.idle_timeout_seconds = idle_timeout_seconds
+        self._executor: ProcessPoolExecutor | None = None
+        self._lock = threading.Lock()
+        self._unload_timer: threading.Timer | None = None
+        self._timer_generation = 0
 
     def score(self, query: str, texts: list[str]) -> list[float]:
         if not texts:
             return []
-        use_cuda = self.device.startswith("cuda")
-        if use_cuda:
-            import torch
+        with self._lock:
+            try:
+                if self._executor is None:
+                    self._executor = ProcessPoolExecutor(
+                        max_workers=1,
+                        mp_context=multiprocessing.get_context("spawn"),
+                    )
+                values = self._executor.submit(
+                    score_in_worker,
+                    self.model_name,
+                    self.device,
+                    self.batch_size,
+                    self.cuda_memory_fraction,
+                    query,
+                    texts,
+                ).result()
+            except Exception:
+                self._cancel_timer_locked()
+                self._shutdown_worker_locked()
+                raise
+            self._schedule_unload_locked()
+            return values
 
-            torch.cuda.set_per_process_memory_fraction(self.cuda_memory_fraction)
-        try:
-            if self._model is None:
-                from sentence_transformers import CrossEncoder
+    def unload(self) -> None:
+        with self._lock:
+            self._cancel_timer_locked()
+            self._shutdown_worker_locked()
 
-                options = {"max_length": 512}
-                if use_cuda:
-                    options["model_kwargs"] = {
-                        "torch_dtype": torch.float16,
-                        "low_cpu_mem_usage": True,
-                    }
-                self._model = CrossEncoder(self.model_name, device=self.device, **options)
-            elif use_cuda:
-                self._model.model.to(self.device)
-            values = self._model.predict(
-                [(query, text) for text in texts],
-                batch_size=self.batch_size,
-                show_progress_bar=False,
-            )
-            return [float(value) for value in np.asarray(values).reshape(-1)]
-        finally:
-            if use_cuda and self._model is not None:
-                self._model.model.to("cpu")
-                gc.collect()
-                torch.cuda.empty_cache()
+    def _cancel_timer_locked(self) -> None:
+        self._timer_generation += 1
+        if self._unload_timer is not None:
+            self._unload_timer.cancel()
+            self._unload_timer = None
+
+    def _schedule_unload_locked(self) -> None:
+        self._cancel_timer_locked()
+        if self.idle_timeout_seconds <= 0:
+            return
+        generation = self._timer_generation
+        timer = threading.Timer(
+            self.idle_timeout_seconds,
+            self._unload_if_idle,
+            args=(generation,),
+        )
+        timer.daemon = True
+        self._unload_timer = timer
+        timer.start()
+
+    def _unload_if_idle(self, generation: int) -> None:
+        with self._lock:
+            if generation != self._timer_generation:
+                return
+            self._unload_timer = None
+            self._shutdown_worker_locked()
+
+    def _shutdown_worker_locked(self) -> None:
+        if self._executor is None:
+            return
+        executor = self._executor
+        self._executor = None
+        executor.shutdown(wait=True, cancel_futures=True)
 
 
 reranker = LocalReranker(
@@ -80,6 +160,7 @@ reranker = LocalReranker(
     settings.reranker_device,
     settings.reranker_batch_size,
     settings.reranker_cuda_memory_fraction,
+    settings.reranker_idle_timeout_seconds,
 )
 
 
@@ -89,13 +170,20 @@ def _default_chat(session: Session) -> ModelProfile | None:
     )
 
 
+def _is_contextual(query: str) -> bool:
+    return any(marker in query for marker in CONTEXTUAL_MARKERS) or bool(
+        re.search(
+            r"其(?:中|优势|缺点|特点|作用|实现|结果)|"
+            r"该(?:方法|方案|组件|文档|问题|结论|系统)",
+            query,
+        )
+    )
+
+
 def _standalone(query: str, history: list[dict[str, str]] | None) -> str:
     if not history:
         return query
-    contextual = len(query) < 30 or any(
-        marker in query for marker in ("它", "这些", "上述", "前者", "后者", "这个", "继续")
-    )
-    if not contextual:
+    if not _is_contextual(query):
         return query
     previous = next((item["content"] for item in reversed(history) if item["role"] == "user"), "")
     return f"{previous}\n追问：{query}" if previous else query
@@ -110,31 +198,33 @@ def _needs_plan(query: str, history: list[dict[str, str]] | None) -> bool:
         "改进空间",
         "分别",
         "异同",
+        "差异",
         "调用链",
+        "调用关系",
+        "依赖关系",
         "跨文件",
         "多个",
+        "多种",
+        "多方案",
+        "多组件",
+        "多资料",
+        "多来源",
     )
-    return any(marker in query for marker in markers) or (
-        bool(history) and any(marker in query for marker in ("它", "这些", "上述", "继续"))
+    compound = query.count("？") + query.count("?") > 1 or bool(
+        re.search(r"以及|并且|同时|分别|各自", query)
     )
+    source_request = bool(
+        re.search(
+            r"(?:多(?:个|份)?|(?:至少)?[两二三四2-4](?:个|份)?).{0,3}(?:来源|资料|文档)",
+            query,
+        )
+    )
+    contextual = bool(history) and _is_contextual(query)
+    return any(marker in query for marker in markers) or compound or source_request or contextual
 
 
-def _validate_plan(raw: str, query: str) -> dict:
-    match = re.search(r"\{.*\}", raw, flags=re.DOTALL)
-    if not match:
-        raise ValueError("规划模型未返回 JSON")
-    value = json.loads(match.group(0))
-    mode = value.get("mode")
-    queries = [str(item).strip() for item in value.get("queries", []) if str(item).strip()][:4]
-    if mode not in {"single", "multi"} or not queries:
-        raise ValueError("查询计划缺少 mode 或 queries")
-    return {
-        "mode": mode,
-        "intent": str(value.get("intent") or "exploratory"),
-        "standalone_question": str(value.get("standalone_question") or query).strip(),
-        "queries": queries,
-        "required_source_count": max(1, min(5, int(value.get("required_source_count", 1)))),
-    }
+def _validate_plan(raw: str) -> dict:
+    return QueryPlan.model_validate_json(raw).model_dump()
 
 
 async def _plan_query(
@@ -167,7 +257,9 @@ async def _plan_query(
         "只补全历史中已经明确出现的指代，不得扩大研究范围或编造实体、文献和结论。"
         "简单事实保持单查询；只有问题包含多个对象、比较维度或首次检索不足时才拆分，最多4个查询。"
         + ("首次单查询证据不足，请改用同义术语或拆分原问题，不得改换主题。" if force else "")
-        + "intent 必须选择最贴近交付形式的一项。只返回JSON："
+        + "比较问题在资料可用时 required_source_count 设为3；用户明确要求来源数量时按要求设置，最大4。"
+        + "multi 的 queries 必须把 standalone_question 原样作为第一条，其余位置放子查询。"
+        + "intent 必须选择最贴近交付形式的一项。字段不得缺失或增加，只返回JSON："
         '{"mode":"single|multi","intent":"fact|summary|comparison|procedural|code|exploratory",'
         '"standalone_question":"...","queries":["..."],"required_source_count":1}。\n'
         f"历史：{json.dumps(history or [], ensure_ascii=False)}\n问题：{query}"
@@ -192,12 +284,19 @@ async def _plan_query(
         }
     ]
     try:
-        return _validate_plan(raw, standalone), model_calls
-    except (ValueError, json.JSONDecodeError):
+        return _validate_plan(raw), model_calls
+    except ValidationError as exc:
         repaired, repair_usage = await client.complete_with_usage(
             [
-                {"role": "system", "content": "修正为严格合法JSON，不要解释。"},
-                {"role": "user", "content": raw},
+                {
+                    "role": "system",
+                    "content": (
+                        "修正为严格合法JSON，不要解释。只能包含 mode、intent、"
+                        "standalone_question、queries、required_source_count；"
+                        "multi 的 queries 必须包含 standalone_question。"
+                    ),
+                },
+                {"role": "user", "content": f"校验错误：{exc}\n原输出：{raw}"},
             ],
             temperature=0,
             max_tokens=600,
@@ -212,7 +311,10 @@ async def _plan_query(
                 **repair_usage,
             }
         )
-        return _validate_plan(repaired, standalone), model_calls
+        try:
+            return _validate_plan(repaired), model_calls
+        except ValidationError as exc:
+            raise ValueError(f"查询规划修正后仍不符合严格结构：{exc}") from exc
 
 
 def fuse_results(result_sets: list[tuple[list[dict], list[dict]]], k: int = 60) -> list[dict]:
@@ -242,6 +344,22 @@ def _shingles(text: str, size: int = 5) -> set[str]:
 def near_duplicate(left: str, right: str) -> bool:
     a, b = _shingles(left), _shingles(right)
     return bool(a and b) and len(a & b) / len(a | b) >= 0.85
+
+
+def _highly_repetitive(candidates: list[dict]) -> bool:
+    items = candidates[:10]
+    if len(items) < 6:
+        return False
+    unique: list[dict] = []
+    for item in items:
+        if any(
+            item["parent_id"] == existing["parent_id"]
+            or near_duplicate(item["text"], existing["text"])
+            for existing in unique
+        ):
+            continue
+        unique.append(item)
+    return len(unique) * 2 <= len(items)
 
 
 def _evidence_budget(
@@ -298,13 +416,18 @@ def _select_evidence(
             or document_counts[item["document_id"]] >= per_document
         ):
             continue
-        parent = parent_rows.get(item["parent_id"])
-        support = parent["text"] if parent else item["text"]
-        if any(near_duplicate(support, existing.support_text) for existing in selected):
-            continue
         remaining = budget - used_tokens
         if remaining < 150:
             break
+        parent = parent_rows.get(item["parent_id"])
+        parent_text = parent["text"] if parent else ""
+        support = (
+            parent_text
+            if parent_text and token_count(parent_text) <= min(1800, remaining)
+            else item["text"]
+        )
+        if any(near_duplicate(support, existing.support_text) for existing in selected):
+            continue
         support = truncate_tokens(support, remaining)
         size = token_count(support)
         selected.append(
@@ -414,8 +537,16 @@ async def retrieve(
     mark = time.perf_counter()
     rerank_items = await rerank_candidates(fused, plan["standalone_question"])
     timings["rerank_ms"] = int((time.perf_counter() - mark) * 1000)
+    qualified = [
+        item for item in rerank_items if item["rerank_score"] >= kb.evidence_threshold
+    ]
+    required_sources = max(
+        plan["required_source_count"], 3 if plan["intent"] == "comparison" else 1
+    )
     weak_single = plan["mode"] == "single" and (
-        not rerank_items or rerank_items[0]["rerank_score"] < kb.evidence_threshold
+        not qualified
+        or _highly_repetitive(rerank_items)
+        or len({item["document_id"] for item in qualified}) < required_sources
     )
     if weak_single:
         mark = time.perf_counter()
@@ -438,6 +569,7 @@ async def retrieve(
             mark = time.perf_counter()
             rerank_items = await rerank_candidates(fused, plan["standalone_question"])
             timings["rerank_ms"] += int((time.perf_counter() - mark) * 1000)
+    mark = time.perf_counter()
     selected = _select_evidence(
         store,
         knowledge_base_id,
@@ -445,6 +577,7 @@ async def retrieve(
         plan["intent"],
         _evidence_budget(chat_profile, plan["intent"], budget_policy),
     )
+    timings["selection_ms"] = int((time.perf_counter() - mark) * 1000)
     return RetrievalTrace(
         original_query=query,
         standalone_question=plan["standalone_question"],

@@ -36,6 +36,36 @@ def test_length_limited_answer_keeps_generated_content():
     assert "可能不完整" in answer
 
 
+def test_generation_attempt_usage_is_aggregated():
+    usage = chat_jobs._combined_usage(
+        [
+            {
+                "input_tokens": 100,
+                "output_tokens": 50,
+                "total_tokens": 150,
+                "latency_ms": 2000,
+                "finish_reason": "stop",
+            },
+            {
+                "input_tokens": 100,
+                "output_tokens": 30,
+                "total_tokens": 130,
+                "latency_ms": 1000,
+                "finish_reason": "stop",
+            },
+        ]
+    )
+
+    assert usage == {
+        "input_tokens": 200,
+        "output_tokens": 80,
+        "total_tokens": 280,
+        "latency_ms": 3000,
+        "finish_reason": "stop",
+        "attempt_count": 2,
+    }
+
+
 @pytest.mark.asyncio
 async def test_chat_job_finishes_without_stream_client(monkeypatch):
     init_database()

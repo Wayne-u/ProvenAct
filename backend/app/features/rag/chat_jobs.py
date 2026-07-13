@@ -48,6 +48,18 @@ def _displayable_answer(answer: str, citation_count: int, finish_reason: str) ->
     return answer
 
 
+def _combined_usage(attempts: list[dict]) -> dict:
+    latest = attempts[-1]
+    return {
+        "input_tokens": sum(item.get("input_tokens", 0) for item in attempts),
+        "output_tokens": sum(item.get("output_tokens", 0) for item in attempts),
+        "total_tokens": sum(item.get("total_tokens", 0) for item in attempts),
+        "latency_ms": sum(item.get("latency_ms", 0) for item in attempts),
+        "finish_reason": latest.get("finish_reason", ""),
+        "attempt_count": len(attempts),
+    }
+
+
 async def process_chat_job(job_id: str) -> None:
     with SessionLocal() as session:
         job = session.get(IngestionJob, job_id)
@@ -81,6 +93,7 @@ async def process_chat_job(job_id: str) -> None:
 
         stage = "retrieval"
         generation_output_limit = 0
+        generation_attempts: list[dict] = []
         try:
             messages = list(
                 session.scalars(
@@ -137,16 +150,36 @@ async def process_chat_job(job_id: str) -> None:
                     budget.output_tokens,
                     6000 if conversation.thinking_enabled else 0,
                 )
-                answer, provider_usage = await ModelClient(profile).complete_with_usage(
-                    build_grounded_messages(
-                        trace.standalone_question,
-                        citations,
-                        generation_history,
-                    ),
+                generation_messages = build_grounded_messages(
+                    user_message.content,
+                    citations,
+                    generation_history,
+                )
+                client = ModelClient(profile)
+                answer, attempt_usage = await client.complete_with_usage(
+                    generation_messages,
                     max_tokens=generation_output_limit,
                     thinking_enabled=conversation.thinking_enabled,
                     thinking_effort=conversation.thinking_effort,
                 )
+                generation_attempts.append(attempt_usage)
+                if len(answer.strip()) < 20:
+                    repaired_messages = [item.copy() for item in generation_messages]
+                    repaired_messages[0]["content"] += (
+                        "必须直接返回可显示的最终答案正文，不得只返回思考过程或空内容。"
+                    )
+                    answer, repair_usage = await client.complete_with_usage(
+                        repaired_messages,
+                        max_tokens=generation_output_limit,
+                        thinking_enabled=False,
+                        thinking_effort="off",
+                    )
+                    repair_usage["repair_reason"] = "empty_or_too_short_content"
+                    generation_attempts.append(repair_usage)
+                payload["generation_attempts"] = generation_attempts
+                job.payload_json = json.dumps(payload, ensure_ascii=False)
+                session.commit()
+                provider_usage = _combined_usage(generation_attempts)
                 answer = _displayable_answer(
                     answer,
                     len(citations),
@@ -177,8 +210,9 @@ async def process_chat_job(job_id: str) -> None:
                             "history_limit": budget.history_tokens,
                             "output_limit": generation_output_limit,
                             "model": profile.model,
-                            **provider_usage,
+                            **item,
                         }
+                        for item in generation_attempts
                     ]
                     if citations
                     else []
@@ -213,9 +247,14 @@ async def process_chat_job(job_id: str) -> None:
                 assistant.failure_stage = stage
                 assistant.locally_retryable = isinstance(
                     exc, (APIConnectionError, APITimeoutError, RateLimitError)
-                ) or (isinstance(exc, APIStatusError) and exc.status_code >= 500)
+                ) or (isinstance(exc, APIStatusError) and exc.status_code >= 500) or (
+                    "没有返回可显示的正文" in str(exc)
+                )
             if job:
                 job.status = "failed"
                 job.error = str(exc)[:1000]
                 job.finished_at = utcnow()
+                if generation_attempts:
+                    payload["generation_attempts"] = generation_attempts
+                    job.payload_json = json.dumps(payload, ensure_ascii=False)
             session.commit()

@@ -98,7 +98,7 @@ button,.button-link { display: inline-flex; align-items: center; justify-content
 .markdown-content code { padding: .12em .35em; border-radius: 4px; background: #eef1ec; font: .9em ui-monospace,SFMono-Regular,Consolas,monospace; }
 .markdown-content pre { overflow-x: auto; padding: 12px; border-radius: 8px; background: #f1f3ee; }.markdown-content pre code { padding: 0; background: transparent; }
 .markdown-content blockquote { padding-left: 12px; border-left: 3px solid #b8ccc5; color: var(--muted); }
-.markdown-content table { width: 100%; display: block; overflow-x: auto; border-collapse: collapse; }.markdown-content th,.markdown-content td { padding: 7px 9px; border: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.markdown-content table { width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; }.markdown-content th,.markdown-content td { min-width: 0; padding: 7px 9px; border: 1px solid var(--line); text-align: left; vertical-align: top; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
 .markdown-content a { color: var(--green-2); text-decoration: underline; }
 .message-model { display: block; margin-top: 8px; color: #7c8883; font-size: 9px; text-align: right; }
 .documents-layout { grid-template-columns: 210px minmax(420px,1fr) 260px; gap: 16px; padding: 24px; }.folder-panel { min-width: 0; align-self: start; padding: 14px 9px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }.folder-heading { display: flex; align-items: center; justify-content: space-between; padding: 4px 5px 12px; }.folder-heading h3 { margin: 3px 0 0; font-size: 14px; }.folder-heading button { width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; }

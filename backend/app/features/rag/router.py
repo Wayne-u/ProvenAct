@@ -374,13 +374,28 @@ def create_knowledge_base(body: KnowledgeBaseCreate, session: Session = Depends(
     )
     if not profile or profile.kind != "embedding":
         raise HTTPException(422, "Embedding 配置无效")
+    planner = (
+        session.get(ModelProfile, body.planner_profile_id)
+        if body.planner_profile_id
+        else session.scalar(
+            select(ModelProfile)
+            .where(
+                ModelProfile.kind == "chat",
+                ~func.lower(ModelProfile.base_url).contains("localhost"),
+                ~func.lower(ModelProfile.base_url).contains("127.0.0.1"),
+            )
+            .order_by(ModelProfile.is_default.desc())
+            .limit(1)
+        )
+    )
     for profile_id, label in (
-        (body.planner_profile_id, "规划模型"),
         (body.local_fallback_profile_id, "本地兜底模型"),
     ):
         selected = session.get(ModelProfile, profile_id) if profile_id else None
         if profile_id and (not selected or selected.kind != "chat"):
             raise HTTPException(422, f"{label}无效")
+    if body.planner_profile_id and (not planner or planner.kind != "chat"):
+        raise HTTPException(422, "规划模型无效")
     if body.local_fallback_profile_id:
         fallback = session.get(ModelProfile, body.local_fallback_profile_id)
         if (fallback.context_window or 0) > 16000:
@@ -390,7 +405,7 @@ def create_knowledge_base(body: KnowledgeBaseCreate, session: Session = Depends(
         description=body.description,
         embedding_profile_id=profile.id,
         evidence_threshold=body.evidence_threshold,
-        planner_profile_id=body.planner_profile_id,
+        planner_profile_id=planner.id if planner else None,
         local_fallback_profile_id=body.local_fallback_profile_id,
     )
     session.add(kb)

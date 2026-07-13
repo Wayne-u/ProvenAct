@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import time
 from typing import Any
 
 import httpx
@@ -23,6 +25,13 @@ class ModelClient:
         return AsyncOpenAI(
             **self._client_options,
         )
+
+    async def _prepare_local_generation(self) -> None:
+        if not self.provider.is_local:
+            return
+        from .features.rag.retrieval import reranker
+
+        await asyncio.to_thread(reranker.unload)
 
     async def embeddings(
         self, texts: list[str], *, unload_local: bool = True
@@ -81,6 +90,7 @@ class ModelClient:
         thinking_effort: str = "medium",
         response_format: dict[str, Any] | None = None,
     ) -> tuple[str, dict[str, Any]]:
+        await self._prepare_local_generation()
         kwargs = {
             "model": self.profile.model,
             "messages": messages,
@@ -96,17 +106,28 @@ class ModelClient:
                 thinking_effort,
             )
         )
+        started = time.perf_counter()
         try:
             async with self._client() as client:
                 response = await client.chat.completions.create(**kwargs)
         finally:
             await self.unload()
         usage = response.usage
-        return response.choices[0].message.content or "", {
+        message = response.choices[0].message
+        reasoning_content = getattr(message, "reasoning_content", None)
+        if not reasoning_content and message.model_extra:
+            reasoning_content = message.model_extra.get("reasoning_content")
+        content = message.content or ""
+        details = getattr(usage, "completion_tokens_details", None) if usage else None
+        return content, {
             "input_tokens": int(usage.prompt_tokens or 0) if usage else 0,
             "output_tokens": int(usage.completion_tokens or 0) if usage else 0,
             "total_tokens": int(usage.total_tokens or 0) if usage else 0,
             "finish_reason": response.choices[0].finish_reason or "",
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+            "reasoning_tokens": int(getattr(details, "reasoning_tokens", 0) or 0),
+            "content_chars": len(content),
+            "reasoning_chars": len(reasoning_content or ""),
         }
 
     async def tool_decision(
@@ -133,6 +154,7 @@ class ModelClient:
         thinking_effort: str = "medium",
         tool_choice: str = "auto",
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        await self._prepare_local_generation()
         kwargs: dict[str, Any] = {
             "model": self.profile.model,
             "messages": messages,

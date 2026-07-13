@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .features.rag.router import router
+from .features.rag.retrieval import reranker
 from .features.agent.router import router as agent_router
 from .features.files import router as files_router
 from .features.auth import CSRF_COOKIE, authenticate_request, digest, router as auth_router
@@ -36,9 +37,12 @@ async def lifespan(_app: FastAPI):
     init_database()
     if settings.run_background_worker:
         await worker.start()
-    yield
-    if settings.run_background_worker:
-        await worker.stop()
+    try:
+        yield
+    finally:
+        if settings.run_background_worker:
+            await worker.stop()
+        reranker.unload()
 
 
 app = FastAPI(
