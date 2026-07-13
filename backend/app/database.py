@@ -172,20 +172,6 @@ def migrate_database() -> None:
             "WHERE kind = 'embedding' AND model = 'qwen3-embedding:0.6b' "
             "AND (lower(base_url) LIKE '%localhost%' OR lower(base_url) LIKE '%127.0.0.1%')"
         )
-        connection.exec_driver_sql(
-            "UPDATE ingestion_jobs SET status = 'canceled', error = '索引升级期间终止' "
-            "WHERE status IN ('queued', 'running', 'canceling')"
-        )
-        if "agent_tasks" in inspector.get_table_names():
-            connection.exec_driver_sql(
-                "UPDATE agent_tasks SET status = 'failed', error = '索引升级期间终止' "
-                "WHERE status IN ('queued', 'running', 'canceling', 'paused')"
-            )
-        if "evaluation_runs" in inspector.get_table_names():
-            connection.exec_driver_sql(
-                "UPDATE evaluation_runs SET status = 'canceled', error = '索引升级期间终止' "
-                "WHERE status IN ('queued', 'running')"
-            )
 
 
 def seed_model_profiles() -> None:

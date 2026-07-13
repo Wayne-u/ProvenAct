@@ -34,9 +34,11 @@ def _error(message: str, status: int, code: str, request_id: str | None = None) 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_database()
-    await worker.start()
+    if settings.run_background_worker:
+        await worker.start()
     yield
-    await worker.stop()
+    if settings.run_background_worker:
+        await worker.stop()
 
 
 app = FastAPI(

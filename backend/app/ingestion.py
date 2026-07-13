@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import uuid
 from pathlib import Path
 
@@ -20,7 +19,6 @@ from .features.files.service import queue_old_versions
 
 
 settings = get_settings()
-logger = logging.getLogger(__name__)
 
 
 def _update(session: Session, job: IngestionJob, progress: int, status: str | None = None) -> None:
@@ -44,9 +42,7 @@ def _check_canceled(session: Session, job: IngestionJob, document: Document) -> 
     return False
 
 
-async def process_ingestion_job(
-    job_id: str, refresh_fts: bool = True, unload_model: bool = True
-) -> None:
+async def process_ingestion_job(job_id: str, refresh_fts: bool = True) -> None:
     with SessionLocal() as session:
         job = session.get(IngestionJob, job_id)
         if not job or not job.document_id:
@@ -61,7 +57,6 @@ async def process_ingestion_job(
         job.started_at = utcnow()
         document.status = "running"
         _update(session, job, 5, "running")
-        client: ModelClient | None = None
         payload = json.loads(job.payload_json or "{}")
         version = session.get(DocumentVersion, payload.get("version_id")) if payload.get("version_id") else None
         source_path = Path(version.stored_path) if version else Path(document.stored_path)
@@ -84,16 +79,21 @@ async def process_ingestion_job(
                 return
             client = ModelClient(profile)
             vectors: list[list[float]] = []
-            for start in range(0, len(tree.children), 32):
-                batch = tree.children[start : start + 32]
-                vectors.extend(await client.embeddings([chunk.embedding_text for chunk in batch]))
-                job.progress = 45 + int(
-                    40 * min(start + len(batch), len(tree.children)) / len(tree.children)
-                )
-                session.commit()
-                if _check_canceled(session, job, document):
-                    return
-            if unload_model:
+            try:
+                for start in range(0, len(tree.children), 32):
+                    batch = tree.children[start : start + 32]
+                    vectors.extend(
+                        await client.embeddings(
+                            [chunk.embedding_text for chunk in batch], unload_local=False
+                        )
+                    )
+                    job.progress = 45 + int(
+                        40 * min(start + len(batch), len(tree.children)) / len(tree.children)
+                    )
+                    session.commit()
+                    if _check_canceled(session, job, document):
+                        return
+            finally:
                 await client.unload()
             store = VectorStore(settings.lance_dir)
             revision = str(uuid.uuid4())
@@ -164,12 +164,6 @@ async def process_ingestion_job(
             job.finished_at = utcnow()
             session.commit()
             raise
-        finally:
-            if client and unload_model:
-                try:
-                    await client.unload()
-                except Exception:
-                    logger.exception("Failed to unload model after ingestion")
 
 
 def _safe_error(exc: Exception) -> str:

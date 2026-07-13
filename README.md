@@ -98,7 +98,7 @@ ollama ps
 .\scripts\check-models.ps1
 ```
 
-8GB 显存默认让 Reranker 在 CPU 运行，避免与 Ollama 争抢显存。可在 `.env` 中通过 `RAG_RERANKER_DEVICE` 调整。
+8GB 显存默认按阶段使用 GPU：Embedding 完成后先卸载 Ollama 模型，再以 batch 1 运行 Reranker；Reranker 完成后立即释放，并限制其最多使用 60% 显存。
 
 ## Zotero
 

@@ -18,7 +18,8 @@ async def test_persistent_ingestion_pipeline(monkeypatch):
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text("本地知识库通过持久任务建立索引。", encoding="utf-8")
 
-    async def fake_embeddings(self, texts):
+    async def fake_embeddings(self, texts, *, unload_local=True):
+        del unload_local
         return [[1.0, 0.0, 0.0] for _text in texts]
 
     monkeypatch.setattr(ModelClient, "embeddings", fake_embeddings)

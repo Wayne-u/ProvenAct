@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import re
@@ -8,9 +9,9 @@ import time
 from collections import defaultdict
 from collections.abc import Callable
 
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-os.environ.setdefault("OMP_NUM_THREADS", "1")
-os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
+os.environ.setdefault("OMP_NUM_THREADS", "4")
+os.environ.setdefault("MKL_NUM_THREADS", "4")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 import numpy as np
@@ -27,43 +28,56 @@ from ...vector_store import VectorStore
 from .folders import scoped_document_ids
 
 
+settings = get_settings()
+
+
 class LocalReranker:
-    def __init__(self, model_name: str, device: str, batch_size: int):
+    def __init__(
+        self, model_name: str, device: str, batch_size: int, cuda_memory_fraction: float
+    ):
         self.model_name = model_name
         self.device = device
         self.batch_size = batch_size
+        self.cuda_memory_fraction = cuda_memory_fraction
         self._model = None
 
     def score(self, query: str, texts: list[str]) -> list[float]:
         if not texts:
             return []
-        if self._model is None:
-            from sentence_transformers import CrossEncoder
-
-            options = {"max_length": 512}
-            if self.device.startswith("cuda"):
-                import torch
-
-                options["model_kwargs"] = {
-                    "torch_dtype": torch.float16,
-                    "low_cpu_mem_usage": True,
-                }
-            self._model = CrossEncoder(self.model_name, device=self.device, **options)
-        values = self._model.predict(
-            [(query, text) for text in texts],
-            batch_size=self.batch_size,
-            show_progress_bar=False,
-        )
-        if self.device.startswith("cuda"):
+        use_cuda = self.device.startswith("cuda")
+        if use_cuda:
             import torch
 
-            torch.cuda.empty_cache()
-        return [float(value) for value in np.asarray(values).reshape(-1)]
+            torch.cuda.set_per_process_memory_fraction(self.cuda_memory_fraction)
+        try:
+            if self._model is None:
+                from sentence_transformers import CrossEncoder
+
+                options = {"max_length": 512}
+                if use_cuda:
+                    options["model_kwargs"] = {
+                        "torch_dtype": torch.float16,
+                        "low_cpu_mem_usage": True,
+                    }
+                self._model = CrossEncoder(self.model_name, device=self.device, **options)
+            values = self._model.predict(
+                [(query, text) for text in texts],
+                batch_size=self.batch_size,
+                show_progress_bar=False,
+            )
+            return [float(value) for value in np.asarray(values).reshape(-1)]
+        finally:
+            if use_cuda:
+                self._model = None
+                gc.collect()
+                torch.cuda.empty_cache()
 
 
-settings = get_settings()
 reranker = LocalReranker(
-    settings.reranker_model, settings.reranker_device, settings.reranker_batch_size
+    settings.reranker_model,
+    settings.reranker_device,
+    settings.reranker_batch_size,
+    settings.reranker_cuda_memory_fraction,
 )
 
 

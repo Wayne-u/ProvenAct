@@ -14,17 +14,31 @@ class ModelClient:
     def __init__(self, profile: ModelProfile):
         self.profile = profile
         self.provider = provider_adapter(profile.provider, profile.base_url)
-        self.client = AsyncOpenAI(
-            base_url=self.provider.normalize_base_url(profile.base_url) + "/",
-            api_key=read_api_key(profile.api_key_ref),
+        self._client_options = {
+            "base_url": self.provider.normalize_base_url(profile.base_url) + "/",
+            "api_key": read_api_key(profile.api_key_ref),
+        }
+
+    def _client(self) -> AsyncOpenAI:
+        return AsyncOpenAI(
+            **self._client_options,
         )
 
-    async def embeddings(self, texts: list[str]) -> list[list[float]]:
+    async def embeddings(
+        self, texts: list[str], *, unload_local: bool = True
+    ) -> list[list[float]]:
         kwargs = {"model": self.profile.model, "input": texts}
         if self.profile.dimensions:
             kwargs["dimensions"] = self.profile.dimensions
-        response = await self.client.embeddings.create(**kwargs)
-        return [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
+        try:
+            async with self._client() as client:
+                response = await client.embeddings.create(**kwargs)
+            return [
+                item.embedding for item in sorted(response.data, key=lambda item: item.index)
+            ]
+        finally:
+            if unload_local:
+                await self.unload()
 
     async def unload(self) -> None:
         base_url = self.profile.base_url.rstrip("/")
@@ -82,9 +96,11 @@ class ModelClient:
                 thinking_effort,
             )
         )
-        response = await self.client.chat.completions.create(
-            **kwargs,
-        )
+        try:
+            async with self._client() as client:
+                response = await client.chat.completions.create(**kwargs)
+        finally:
+            await self.unload()
         usage = response.usage
         return response.choices[0].message.content or "", {
             "input_tokens": int(usage.prompt_tokens or 0) if usage else 0,
@@ -136,7 +152,11 @@ class ModelClient:
                 thinking_effort,
             )
         )
-        response = await self.client.chat.completions.create(**kwargs)
+        try:
+            async with self._client() as client:
+                response = await client.chat.completions.create(**kwargs)
+        finally:
+            await self.unload()
         usage = response.usage
         return response.choices[0].message.model_dump(exclude_none=True), {
             "input_tokens": int(usage.prompt_tokens or 0) if usage else 0,

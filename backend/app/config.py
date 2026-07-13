@@ -18,8 +18,9 @@ class Settings(BaseSettings):
     embedding_model: str = "qwen3-embedding:0.6b-rag"
     embedding_dimensions: int = 1024
     reranker_model: str = "Qwen/Qwen3-Reranker-0.6B"
-    reranker_device: str = "cpu"
-    reranker_batch_size: int = 2
+    reranker_device: str = "cuda"
+    reranker_batch_size: int = 1
+    reranker_cuda_memory_fraction: float = 0.6
     docling_device: str = "cpu"
     docling_num_threads: int = 2
     docling_layout_batch_size: int = 2
@@ -33,6 +34,7 @@ class Settings(BaseSettings):
     secure_cookies: bool = False
     allowed_hosts: str = "localhost,127.0.0.1,10.61.64.60,testserver"
     public_https: bool = False
+    run_background_worker: bool = True
 
     @property
     def database_url(self) -> str:
