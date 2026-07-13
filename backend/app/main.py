@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .features.rag.router import router
+from .features.chat.router import router as chat_router
 from .features.rag.retrieval import reranker
 from .features.agent.router import router as agent_router
 from .features.files import router as files_router
@@ -126,6 +127,7 @@ async def security_middleware(request, call_next):
 
 app.include_router(auth_router, prefix=settings.api_prefix)
 app.include_router(router, prefix=settings.api_prefix)
+app.include_router(chat_router, prefix=settings.api_prefix)
 app.include_router(agent_router, prefix=settings.api_prefix)
 app.include_router(files_router, prefix=settings.api_prefix)
 

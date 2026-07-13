@@ -505,6 +505,9 @@ async def retrieve(
     retrieval_folder_ids: list[str] | None = None,
     retrieval_tag_ids: list[str] | None = None,
     budget_policy: str = "adaptive",
+    deterministic: bool = False,
+    document_ids: list[str] | None = None,
+    evidence_budget: int | None = None,
 ) -> RetrievalTrace:
     started = time.perf_counter()
     timings: dict[str, int] = {}
@@ -518,21 +521,36 @@ async def retrieve(
         session.get(ModelProfile, chat_profile_id) if chat_profile_id else _default_chat(session)
     )
     mark = time.perf_counter()
-    plan, model_calls = await _plan_query(
-        session,
-        kb,
-        query,
-        history,
-        chat_profile,
-        planner_profile_id,
-    )
+    if deterministic:
+        plan = {
+            "mode": "single",
+            "intent": "fact",
+            "standalone_question": query,
+            "queries": [query],
+            "required_source_count": 1,
+        }
+        model_calls = []
+    else:
+        plan, model_calls = await _plan_query(
+            session,
+            kb,
+            query,
+            history,
+            chat_profile,
+            planner_profile_id,
+        )
     timings["planner_ms"] = int((time.perf_counter() - mark) * 1000)
-    document_ids = scoped_document_ids(
+    scoped_ids = scoped_document_ids(
         session,
         knowledge_base_id,
         retrieval_folder_ids or [],
         retrieval_tag_ids or [],
     )
+    if document_ids is None:
+        document_ids = scoped_ids
+    else:
+        allowed = set(scoped_ids or [])
+        document_ids = [document_id for document_id in document_ids if document_id in allowed]
     store = VectorStore(settings.lance_dir)
 
     async def candidates_for(current_plan: dict) -> list[dict]:
@@ -598,7 +616,7 @@ async def retrieve(
         or _highly_repetitive(rerank_items)
         or len({item["document_id"] for item in qualified}) < required_sources
     )
-    if weak_single:
+    if weak_single and not deterministic:
         mark = time.perf_counter()
         retry_plan, retry_calls = await _plan_query(
             session,
@@ -620,12 +638,17 @@ async def retrieve(
             rerank_items = await rerank_candidates(fused, plan["standalone_question"])
             timings["rerank_ms"] += int((time.perf_counter() - mark) * 1000)
     mark = time.perf_counter()
+    eligible = (
+        rerank_items
+        if deterministic
+        else [item for item in rerank_items if item["rerank_score"] >= kb.evidence_threshold]
+    )
     selected = _select_evidence(
         store,
         knowledge_base_id,
-        [item for item in rerank_items if item["rerank_score"] >= kb.evidence_threshold],
+        eligible,
         plan["intent"],
-        _evidence_budget(chat_profile, plan["intent"], budget_policy),
+        evidence_budget or _evidence_budget(chat_profile, plan["intent"], budget_policy),
     )
     timings["selection_ms"] = int((time.perf_counter() - mark) * 1000)
     return RetrievalTrace(

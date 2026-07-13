@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, delete, func, select, update
 
 from .database import SessionLocal
 from .evaluation import process_evaluation_run
@@ -19,7 +19,8 @@ from .features.files.service import (
 )
 from .features.agent.models import AgentTask
 from .features.agent.runner import process_agent_step
-from .features.rag.chat_jobs import process_chat_job
+from .features.chat.models import ConversationRun, RunEvent, ToolExecution
+from .features.chat.service import process_conversation_run
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,27 @@ class JobWorker:
             )
             session.execute(
                 update(AgentTask).where(AgentTask.status == "canceling").values(status="canceled")
+            )
+            interrupted_chat_runs = list(
+                session.scalars(
+                    select(ConversationRun).where(
+                        ConversationRun.mode == "chat",
+                        ConversationRun.status == "running",
+                    )
+                )
+            )
+            for run in interrupted_chat_runs:
+                session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
+                session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
+                run.status = "queued"
+                run.stage = "queued"
+                run.tool_calls_used = 0
+                run.current_activity = "服务重启后重新执行"
+                run.started_at = None
+            session.execute(
+                update(ConversationRun)
+                .where(ConversationRun.status == "canceling")
+                .values(status="canceled", stage="canceled", finished_at=func.now())
             )
             session.execute(
                 update(StorageOperation)
@@ -82,6 +104,16 @@ class JobWorker:
 
     async def run(self) -> None:
         while not self.stopping:
+            with SessionLocal() as session:
+                run_id = session.scalar(
+                    select(ConversationRun.id)
+                    .where(ConversationRun.status == "queued")
+                    .order_by(ConversationRun.created_at)
+                    .limit(1)
+                )
+            if run_id:
+                await process_conversation_run(run_id)
+                continue
             with SessionLocal() as session:
                 operation = session.scalar(
                     select(StorageOperation)
@@ -141,8 +173,6 @@ class JobWorker:
                             job.status = "succeeded"
                             job.progress = 100
                             session.commit()
-                elif job_type == "chat":
-                    await process_chat_job(job_id)
                 else:
                     await process_ingestion_job(job_id)
             except Exception:

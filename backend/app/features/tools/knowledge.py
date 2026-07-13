@@ -1,0 +1,316 @@
+from __future__ import annotations
+
+import asyncio
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ...config import get_settings
+from ...models import Document
+from ...vector_store import VectorStore
+from ..rag.folders import scoped_document_ids
+from ..rag.retrieval import retrieve
+from .base import DisplayField, ToolContext, ToolInputError, ToolRegistry, ToolResult, ToolSpec
+
+
+class ListDocumentsInput(BaseModel):
+    name_contains: str = Field(default="", max_length=200)
+    source_type: str | None = Field(default=None, max_length=32)
+    max_results: int = Field(default=30, ge=1, le=50)
+
+
+class SearchKnowledgeInput(BaseModel):
+    query: str = Field(min_length=2, max_length=500)
+    document_ids: list[str] = Field(default_factory=list, max_length=20)
+    max_results: int = Field(default=8, ge=1, le=12)
+
+
+class DocumentInput(BaseModel):
+    document_id: str
+
+
+class SearchDocumentInput(BaseModel):
+    document_ids: list[str] = Field(min_length=1, max_length=20)
+    query: str = Field(min_length=2, max_length=300)
+    mode: Literal["exact", "semantic"] = "semantic"
+    max_results: int = Field(default=12, ge=1, le=20)
+
+
+class ReadSectionInput(BaseModel):
+    document_id: str
+    page: int | None = Field(default=None, ge=1)
+    section: str | None = Field(default=None, max_length=300)
+
+    @model_validator(mode="after")
+    def require_locator(self) -> "ReadSectionInput":
+        if self.page is None and not self.section:
+            raise ValueError("page 和 section 至少提供一个")
+        return self
+
+
+def _allowed_document_ids(session: Session, context: ToolContext) -> set[str]:
+    return set(
+        scoped_document_ids(
+            session,
+            context.knowledge_base_id,
+            context.retrieval_folder_ids,
+        )
+        or []
+    )
+
+
+def _document(session: Session, context: ToolContext, document_id: str) -> Document:
+    document = session.get(Document, document_id)
+    if not document or document.knowledge_base_id != context.knowledge_base_id:
+        raise ToolInputError("文档不属于当前知识库")
+    if document_id not in _allowed_document_ids(session, context):
+        raise ToolInputError("文档不属于当前检索范围")
+    return document
+
+
+def _citation(row: dict) -> dict:
+    return {
+        "chunk_id": row.get("chunk_id") or "",
+        "document_id": row["document_id"],
+        "document_name": row["document_name"],
+        "page": row.get("page") or row.get("page_start"),
+        "section": row.get("section") or row.get("heading_path") or None,
+        "locator": row.get("locator") or None,
+        "excerpt": (row.get("support_text") or row.get("text") or "")[:900],
+        "score": float(row.get("rerank_score") or row.get("score") or 0),
+    }
+
+
+async def list_documents(
+    session: Session, context: ToolContext, value: BaseModel
+) -> ToolResult:
+    params = ListDocumentsInput.model_validate(value)
+    query = select(Document).where(
+        Document.knowledge_base_id == context.knowledge_base_id,
+        Document.status == "succeeded",
+        Document.deleted_at.is_(None),
+        Document.id.in_(_allowed_document_ids(session, context)),
+    )
+    if params.name_contains:
+        query = query.where(Document.name.contains(params.name_contains))
+    if params.source_type:
+        query = query.where(Document.source_type == params.source_type)
+    documents = list(session.scalars(query.order_by(Document.name).limit(params.max_results)))
+    rows = [
+        {
+            "document_id": item.id,
+            "name": item.name,
+            "source_type": item.source_type,
+            "chunk_count": item.chunk_count,
+        }
+        for item in documents
+    ]
+    return ToolResult(
+        {"documents": rows},
+        f"找到 {len(rows)} 篇文档",
+        [DisplayField("文档数量", str(len(rows)))],
+    )
+
+
+async def search_knowledge(
+    session: Session, context: ToolContext, value: BaseModel
+) -> ToolResult:
+    params = SearchKnowledgeInput.model_validate(value)
+    for document_id in params.document_ids:
+        _document(session, context, document_id)
+    trace = await retrieve(
+        session,
+        context.knowledge_base_id,
+        params.query,
+        chat_profile_id=context.model_profile_id,
+        retrieval_folder_ids=context.retrieval_folder_ids,
+        deterministic=True,
+        document_ids=params.document_ids or None,
+        evidence_budget=get_settings().chat_tool_result_max_tokens,
+    )
+    citations = [_citation(item.model_dump()) for item in trace.selected_evidence[: params.max_results]]
+    return ToolResult(
+        {"query": params.query, "results": citations},
+        f"检索到 {len(citations)} 条候选证据",
+        [
+            DisplayField("候选证据", str(len(citations))),
+            DisplayField(
+                "主要文档",
+                list(dict.fromkeys(item["document_name"] for item in citations))[:6],
+            ),
+        ],
+        citations,
+    )
+
+
+async def list_sections(
+    session: Session, context: ToolContext, value: BaseModel
+) -> ToolResult:
+    params = DocumentInput.model_validate(value)
+    document = _document(session, context, params.document_id)
+    store = VectorStore(get_settings().lance_dir)
+    chunks = await asyncio.to_thread(
+        store.document_chunks, context.knowledge_base_id, document.id
+    )
+    sections = []
+    seen = set()
+    for row in chunks:
+        key = (row.get("page_start"), row.get("heading_path") or row.get("locator"))
+        if key in seen:
+            continue
+        seen.add(key)
+        sections.append({"page": key[0], "section": key[1]})
+    return ToolResult(
+        {"document_id": document.id, "document_name": document.name, "sections": sections[:500]},
+        f"读取到 {len(sections)} 个章节定位",
+        [DisplayField("文档", document.name), DisplayField("章节数量", str(len(sections)))],
+    )
+
+
+async def search_document(
+    session: Session, context: ToolContext, value: BaseModel
+) -> ToolResult:
+    params = SearchDocumentInput.model_validate(value)
+    documents = [_document(session, context, document_id) for document_id in params.document_ids]
+    if params.mode == "semantic":
+        trace = await retrieve(
+            session,
+            context.knowledge_base_id,
+            params.query,
+            chat_profile_id=context.model_profile_id,
+            retrieval_folder_ids=context.retrieval_folder_ids,
+            deterministic=True,
+            document_ids=params.document_ids,
+            evidence_budget=get_settings().chat_tool_result_max_tokens,
+        )
+        citations = [
+            _citation(item.model_dump()) for item in trace.selected_evidence[: params.max_results]
+        ]
+    else:
+        store = VectorStore(get_settings().lance_dir)
+        needle = params.query.casefold()
+        citations = []
+        for document in documents:
+            chunks = await asyncio.to_thread(
+                store.document_chunks, context.knowledge_base_id, document.id
+            )
+            for row in chunks:
+                if needle in row["text"].casefold():
+                    citations.append(_citation(row))
+                    if len(citations) >= params.max_results:
+                        break
+            if len(citations) >= params.max_results:
+                break
+    return ToolResult(
+        {"query": params.query, "mode": params.mode, "results": citations},
+        f"在指定文档中找到 {len(citations)} 条证据",
+        [
+            DisplayField("检索方式", "精确匹配" if params.mode == "exact" else "语义检索"),
+            DisplayField("候选证据", str(len(citations))),
+        ],
+        citations,
+    )
+
+
+async def read_section(
+    session: Session, context: ToolContext, value: BaseModel
+) -> ToolResult:
+    params = ReadSectionInput.model_validate(value)
+    document = _document(session, context, params.document_id)
+    store = VectorStore(get_settings().lance_dir)
+    chunks = await asyncio.to_thread(
+        store.document_chunks, context.knowledge_base_id, document.id
+    )
+    selected = [
+        row
+        for row in chunks
+        if (params.page is None or row.get("page_start") == params.page)
+        and (
+            not params.section
+            or params.section.casefold() in (row.get("heading_path") or "").casefold()
+        )
+    ]
+    citations = [_citation(row) for row in selected[:20]]
+    text = "\n\n".join(row["text"] for row in selected)
+    return ToolResult(
+        {"document_id": document.id, "document_name": document.name, "text": text},
+        f"读取 {document.name} 的 {len(selected)} 个正文片段",
+        [
+            DisplayField("文档", document.name),
+            DisplayField("位置", params.section or f"第 {params.page} 页"),
+            DisplayField("正文片段", str(len(selected))),
+        ],
+        citations,
+    )
+
+
+def _fields(*names: tuple[str, str]):
+    def formatter(value: BaseModel) -> list[DisplayField]:
+        result = []
+        for attribute, label in names:
+            current = getattr(value, attribute, None)
+            if current not in (None, "", []):
+                result.append(DisplayField(label, current if isinstance(current, list) else str(current)))
+        return result
+
+    return formatter
+
+
+def knowledge_registry() -> ToolRegistry:
+    return ToolRegistry(
+        [
+            ToolSpec(
+                "list_documents",
+                "列出文档",
+                "列出并筛选当前知识库范围内的文档。",
+                ListDocumentsInput,
+                list_documents,
+                _fields(("name_contains", "名称包含"), ("source_type", "资料类型")),
+                True,
+            ),
+            ToolSpec(
+                "search_knowledge_base",
+                "搜索知识库",
+                "对当前知识库进行一次混合语义与全文检索。",
+                SearchKnowledgeInput,
+                search_knowledge,
+                _fields(("query", "检索词"), ("document_ids", "限定文档")),
+            ),
+            ToolSpec(
+                "list_document_sections",
+                "查看文档章节",
+                "列出一篇文档可读取的章节和页码。",
+                DocumentInput,
+                list_sections,
+                _fields(("document_id", "文档 ID")),
+                True,
+            ),
+            ToolSpec(
+                "search_document",
+                "搜索指定文档",
+                "在指定文档中进行精确匹配或语义检索。",
+                SearchDocumentInput,
+                search_document,
+                _fields(
+                    ("query", "检索词"),
+                    ("mode", "检索方式"),
+                    ("document_ids", "文档 ID"),
+                ),
+            ),
+            ToolSpec(
+                "read_document_section",
+                "读取文档章节",
+                "按页码或章节读取一篇文档的连续正文。",
+                ReadSectionInput,
+                read_section,
+                _fields(
+                    ("document_id", "文档 ID"),
+                    ("page", "页码"),
+                    ("section", "章节"),
+                ),
+                True,
+            ),
+        ]
+    )

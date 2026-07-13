@@ -42,12 +42,27 @@ def test_history_packing_keeps_complete_turns():
         {"role": "assistant", "content": "answer two", "status": "succeeded"},
     ]
     packed = pack_history(messages, 100)
+
     assert [item["role"] for item in packed.messages] == [
         "user",
         "assistant",
         "user",
         "assistant",
     ]
+
+
+def test_history_packing_prioritizes_the_most_recent_turn():
+    messages = [
+        {"role": "user", "content": "旧问题", "status": "succeeded"},
+        {"role": "assistant", "content": "旧回答", "status": "succeeded"},
+        {"role": "user", "content": "新问题" * 500, "status": "succeeded"},
+        {"role": "assistant", "content": "新回答" * 500, "status": "succeeded"},
+    ]
+
+    packed = pack_history(messages, 300)
+
+    assert "新问题" in packed.messages[0]["content"]
+    assert all("旧" not in item["content"] for item in packed.messages)
 
 
 def test_tool_history_never_splits_call_and_result():

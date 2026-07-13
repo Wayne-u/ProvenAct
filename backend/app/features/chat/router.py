@@ -1,0 +1,330 @@
+from __future__ import annotations
+
+import asyncio
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ...config import get_settings
+from ...database import SessionLocal, get_session
+from ...models import Conversation, Message, ModelProfile, utcnow
+from ..rag.folders import descendant_folder_ids
+from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
+from .schemas import (
+    ConversationRunRead,
+    DisplayFieldRead,
+    ResearchStepRead,
+    RunAccepted,
+    RunCreate,
+    RunEventRead,
+    ToolExecutionRead,
+)
+
+
+router = APIRouter(tags=["conversation-runs"])
+TERMINAL_STATUSES = {"canceled", "succeeded", "failed"}
+
+
+def _json(value: str, fallback):
+    try:
+        return json.loads(value or "")
+    except (TypeError, json.JSONDecodeError):
+        return fallback
+
+
+def _scope(
+    session: Session, conversation: Conversation, body: RunCreate
+) -> tuple[list[str], str]:
+    if body.scope_action == "reset":
+        conversation.active_retrieval_folder_ids_json = "[]"
+        return [], "reset"
+    if body.scope_action == "set" or body.retrieval_folder_ids:
+        folder_ids = list(dict.fromkeys(body.retrieval_folder_ids))
+        try:
+            descendant_folder_ids(session, conversation.knowledge_base_id, folder_ids)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        conversation.active_retrieval_folder_ids_json = json.dumps(folder_ids)
+        return folder_ids, "mention"
+    folder_ids = _json(conversation.active_retrieval_folder_ids_json, [])
+    return folder_ids, "inherited" if folder_ids else "default"
+
+
+def _tool_read(execution: ToolExecution) -> ToolExecutionRead:
+    result = _json(execution.result_json, {})
+    return ToolExecutionRead(
+        id=execution.id,
+        call_id=execution.call_id,
+        tool_name=execution.tool_name,
+        display_name=result.get("display_name") or execution.tool_name,
+        status=execution.status,
+        summary=result.get("summary") or execution.error or "",
+        elapsed_ms=execution.elapsed_ms,
+        parameters=[DisplayFieldRead.model_validate(item) for item in _json(execution.arguments_json, [])],
+        results=[DisplayFieldRead.model_validate(item) for item in result.get("fields", [])],
+        citations=_json(execution.citations_json, []),
+        error=execution.error,
+    )
+
+
+def _event_read(session: Session, event: RunEvent) -> RunEventRead:
+    execution = (
+        session.get(ToolExecution, event.tool_execution_id)
+        if event.tool_execution_id
+        else None
+    )
+    return RunEventRead(
+        id=event.id,
+        event_type=event.event_type,
+        status=event.status,
+        title=event.title,
+        detail=event.detail,
+        step_id=event.step_id,
+        fields=[DisplayFieldRead.model_validate(item) for item in _json(event.fields_json, [])],
+        citations=_json(event.citations_json, []),
+        tool=_tool_read(execution) if execution else None,
+        created_at=event.created_at,
+    )
+
+
+def _run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
+    steps = list(
+        session.scalars(
+            select(ResearchStep)
+            .where(ResearchStep.run_id == run.id)
+            .order_by(ResearchStep.position)
+        )
+    )
+    active_agents = session.scalar(
+        select(func.count()).select_from(ResearchStep).where(
+            ResearchStep.run_id == run.id, ResearchStep.status == "running"
+        )
+    )
+    return ConversationRunRead(
+        id=run.id,
+        conversation_id=run.conversation_id,
+        user_message_id=run.user_message_id,
+        assistant_message_id=run.assistant_message_id,
+        mode=run.mode,
+        status=run.status,
+        stage=run.stage,
+        model_profile_id=run.model_profile_id,
+        thinking_effort=run.thinking_effort,
+        retrieval_folder_ids=_json(run.retrieval_folder_ids_json, []),
+        max_parallel_agents=run.max_parallel_agents,
+        max_tool_calls=run.max_tool_calls,
+        tool_calls_used=run.tool_calls_used,
+        current_activity=run.current_activity,
+        report_summary=run.report_summary,
+        has_evidence_gaps=run.has_evidence_gaps,
+        input_tokens=run.input_tokens,
+        output_tokens=run.output_tokens,
+        reasoning_tokens=run.reasoning_tokens,
+        error=run.error,
+        active_agent_count=active_agents or 0,
+        steps=[
+            ResearchStepRead(
+                id=step.id,
+                key=step.step_key,
+                title=step.title,
+                position=step.position,
+                depends_on=_json(step.depends_on_json, []),
+                acceptance_criteria=step.acceptance_criteria,
+                status=step.status,
+                supplemental=step.supplemental,
+                evidence_count=len(_json(step.evidence_json, [])),
+                current_activity=step.current_activity,
+                review_summary=_json(step.review_json, {}).get("summary", ""),
+                missing_evidence=_json(step.review_json, {}).get("missing_evidence", []),
+            )
+            for step in steps
+        ],
+        created_at=run.created_at,
+        updated_at=run.updated_at,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/runs", response_model=RunAccepted, status_code=202
+)
+def create_run(
+    conversation_id: str, body: RunCreate, session: Session = Depends(get_session)
+):
+    conversation = session.get(Conversation, conversation_id)
+    if not conversation:
+        raise HTTPException(404, "对话不存在")
+    profile = (
+        session.get(ModelProfile, body.chat_profile_id)
+        if body.chat_profile_id
+        else session.get(ModelProfile, conversation.chat_profile_id)
+    )
+    if not profile or profile.kind != "chat":
+        raise HTTPException(422, "对话模型配置无效")
+    folder_ids, scope_source = _scope(session, conversation, body)
+    user_message = Message(
+        conversation_id=conversation.id,
+        role="user",
+        content=body.content,
+        retrieval_folder_ids_json=json.dumps(folder_ids),
+        scope_source=scope_source,
+    )
+    assistant = Message(
+        conversation_id=conversation.id,
+        role="assistant",
+        content="",
+        model_label=f"{profile.name} · {profile.model}",
+        status="queued",
+    )
+    session.add_all([user_message, assistant])
+    session.flush()
+    settings = get_settings()
+    run = ConversationRun(
+        conversation_id=conversation.id,
+        user_message_id=user_message.id,
+        assistant_message_id=assistant.id,
+        mode=body.mode,
+        model_profile_id=profile.id,
+        thinking_effort=body.thinking_effort,
+        retrieval_folder_ids_json=json.dumps(folder_ids),
+        max_parallel_agents=1 if profile.is_local else body.max_parallel_agents,
+        max_tool_calls=(settings.chat_tool_max_calls if body.mode == "chat" else body.max_tool_calls),
+    )
+    session.add(run)
+    conversation.chat_profile_id = profile.id
+    conversation.thinking_enabled = body.thinking_effort != "off"
+    conversation.thinking_effort = (
+        body.thinking_effort if body.thinking_effort != "off" else conversation.thinking_effort
+    )
+    if conversation.title in {"新对话", "知识库问答"}:
+        conversation.title = " ".join(body.content.split())[:32]
+    conversation.updated_at = utcnow()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(409, "当前会话已有运行中的任务") from exc
+    session.refresh(run)
+    return RunAccepted(
+        run=_run_read(session, run),
+        user_message_id=user_message.id,
+        assistant_message_id=assistant.id,
+    )
+
+
+@router.get("/runs/{run_id}", response_model=ConversationRunRead)
+def get_run(run_id: str, session: Session = Depends(get_session)):
+    run = session.get(ConversationRun, run_id)
+    if not run:
+        raise HTTPException(404, "运行不存在")
+    return _run_read(session, run)
+
+
+@router.get("/runs/{run_id}/events", response_model=list[RunEventRead])
+def get_events(
+    run_id: str,
+    after_id: int = Query(default=0, ge=0),
+    session: Session = Depends(get_session),
+):
+    if not session.get(ConversationRun, run_id):
+        raise HTTPException(404, "运行不存在")
+    events = list(
+        session.scalars(
+            select(RunEvent)
+            .where(RunEvent.run_id == run_id, RunEvent.id > after_id)
+            .order_by(RunEvent.id)
+        )
+    )
+    return [_event_read(session, event) for event in events]
+
+
+def _sse(event: str, payload: object) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
+
+
+async def _stream(run_id: str, after_id: int):
+    last_id = after_id
+    while True:
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, run_id)
+            if not run:
+                yield _sse("error", {"message": "运行不存在"})
+                return
+            events = list(
+                session.scalars(
+                    select(RunEvent)
+                    .where(RunEvent.run_id == run_id, RunEvent.id > last_id)
+                    .order_by(RunEvent.id)
+                )
+            )
+            for item in events:
+                event = _event_read(session, item)
+                last_id = item.id
+                yield _sse(item.event_type, event.model_dump(mode="json"))
+            if run.status in TERMINAL_STATUSES and not events:
+                return
+        await asyncio.sleep(0.35)
+
+
+@router.get("/runs/{run_id}/stream")
+def stream_run(run_id: str, after_id: int = Query(default=0, ge=0)):
+    with SessionLocal() as session:
+        if not session.get(ConversationRun, run_id):
+            raise HTTPException(404, "运行不存在")
+    return StreamingResponse(_stream(run_id, after_id), media_type="text/event-stream")
+
+
+@router.post("/runs/{run_id}/cancel", response_model=ConversationRunRead)
+def cancel_run(run_id: str, session: Session = Depends(get_session)):
+    run = session.get(ConversationRun, run_id)
+    if not run:
+        raise HTTPException(404, "运行不存在")
+    if run.status in TERMINAL_STATUSES:
+        return _run_read(session, run)
+    run.status = "canceling" if run.status == "running" else "canceled"
+    run.current_activity = "正在取消" if run.status == "canceling" else "已取消"
+    if run.status == "canceled":
+        run.finished_at = utcnow()
+        assistant = session.get(Message, run.assistant_message_id)
+        if assistant:
+            assistant.status = "canceled"
+    session.commit()
+    return _run_read(session, run)
+
+
+@router.post("/runs/{run_id}/restart", response_model=ConversationRunRead)
+def restart_run(run_id: str, session: Session = Depends(get_session)):
+    run = session.get(ConversationRun, run_id)
+    if not run:
+        raise HTTPException(404, "运行不存在")
+    if run.status not in TERMINAL_STATUSES:
+        raise HTTPException(409, "运行中的任务不能重新开始")
+    session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
+    session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
+    session.execute(delete(ResearchStep).where(ResearchStep.run_id == run.id))
+    assistant = session.get(Message, run.assistant_message_id)
+    if assistant:
+        assistant.content = ""
+        assistant.citations_json = "[]"
+        assistant.report_summary = ""
+        assistant.status = "queued"
+        assistant.error = None
+    run.status = "queued"
+    run.stage = "queued"
+    run.tool_calls_used = 0
+    run.current_activity = "等待执行"
+    run.report_summary = ""
+    run.has_evidence_gaps = False
+    run.input_tokens = 0
+    run.output_tokens = 0
+    run.reasoning_tokens = 0
+    run.error = None
+    run.started_at = None
+    run.finished_at = None
+    session.commit()
+    return _run_read(session, run)

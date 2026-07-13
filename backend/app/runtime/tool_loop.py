@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from ..chunking import truncate_tokens
+from ..chunking import token_count, truncate_tokens
 from ..config import get_settings
 from ..database import SessionLocal
 from ..features.tools.base import InvokedTool, ToolContext, ToolInputError, ToolInvoker
@@ -73,6 +73,7 @@ async def run_tool_loop(
     max_rounds: int,
     max_tool_calls: int,
     max_output_tokens: int,
+    max_tool_result_tokens: int,
     thinking_effort: str,
     observer: ToolObserver,
     tool_choice: str = "auto",
@@ -81,6 +82,8 @@ async def run_tool_loop(
     working = [dict(message) for message in messages]
     result = ToolLoopResult(content="", messages=working)
     all_citations: list[dict[str, Any]] = []
+    evidence_ids: dict[tuple[str, str, str], str] = {}
+    tool_result_tokens = 0
 
     for _round in range(max_rounds):
         decision, usage = await client.tool_decision_with_usage(
@@ -140,14 +143,33 @@ async def run_tool_loop(
                 await observer(ToolActivity("failed", call_id, name, arguments, error=error))
                 working.append({"role": "tool", "tool_call_id": call_id, "content": error})
                 continue
+            for citation in invoked.result.citations:
+                key = (
+                    str(citation.get("document_id") or ""),
+                    str(citation.get("chunk_id") or ""),
+                    str(
+                        citation.get("locator")
+                        or citation.get("page")
+                        or citation.get("section")
+                        or ""
+                    ),
+                )
+                if key not in evidence_ids:
+                    evidence_ids[key] = f"E{len(evidence_ids) + 1}"
+                citation["evidence_id"] = evidence_ids[key]
             await observer(
                 ToolActivity("finished", call_id, name, arguments, invoked=invoked)
             )
             all_citations.extend(invoked.result.citations)
+            payload = dict(invoked.result.data)
+            if invoked.result.citations:
+                payload["evidence"] = invoked.result.citations
+            remaining_tokens = max(0, max_tool_result_tokens - tool_result_tokens)
             tool_content = truncate_tokens(
-                json.dumps(invoked.result.data, ensure_ascii=False, default=str),
-                settings.chat_tool_result_max_tokens,
+                json.dumps(payload, ensure_ascii=False, default=str),
+                min(settings.chat_tool_result_max_tokens, remaining_tokens),
             )
+            tool_result_tokens += token_count(tool_content)
             working.append(
                 {"role": "tool", "tool_call_id": call_id, "content": tool_content}
             )
@@ -160,6 +182,7 @@ async def run_tool_loop(
             "content": (
                 "工具轮次已经结束。现在必须基于已经获得的证据直接给出最终答案；"
                 "不得继续请求工具，不得声称执行了未发生的检索。"
+                "引用证据时使用工具结果中的 [E编号]，不要创建不存在的编号。"
             ),
         }
     ]

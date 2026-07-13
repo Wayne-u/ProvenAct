@@ -10,9 +10,9 @@ from app.main import app
 from app.config import get_settings
 from app.database import SessionLocal
 from app.features.agent.models import AgentResearchSubtask, AgentTask, AgentToolExecution
-from app.models import Conversation, IngestionJob, Message
+from app.features.chat.models import ConversationRun
+from app.models import Conversation
 from app.features.files.service import safe_relative_path
-from app.features.rag.conversation_routes import _requests_full_scope
 from app.features.rag.router import _assert_public_web_url
 
 
@@ -29,13 +29,6 @@ def test_web_url_allows_proxy_fake_dns_but_not_literal_fake_ip(monkeypatch):
     asyncio.run(_assert_public_web_url("https://example.com"))
     with pytest.raises(HTTPException):
         asyncio.run(_assert_public_web_url("https://198.18.0.93"))
-
-
-def test_full_scope_reset_requires_an_explicit_retrieval_instruction():
-    assert _requests_full_scope("@全部资料 比较这些方案")
-    assert _requests_full_scope("请从全部资料中重新检索")
-    assert _requests_full_scope("不要限制文件夹，重新回答")
-    assert not _requests_full_scope("这份文档解释了‘全部资料’这个字段")
 
 
 def authenticate(client: TestClient) -> None:
@@ -321,20 +314,16 @@ def test_conversation_management():
         assert updated["thinking_effort"] == "high"
         with SessionLocal() as session:
             saved = session.get(Conversation, conversation["id"])
-            saved.active_retrieval_folder_ids_json = '["folder-a"]'
-            session.add(Message(conversation_id=saved.id, role="user", content="敏感上下文"))
-            session.add(
-                IngestionJob(
-                    knowledge_base_id=kb["id"],
-                    job_type="chat",
-                    status="running",
-                    payload_json=json.dumps(
-                        {"conversation_id": saved.id, "content": "敏感上下文"},
-                        ensure_ascii=False,
-                    ),
-                )
-            )
+            saved.active_retrieval_folder_ids_json = "[]"
             session.commit()
+        accepted = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "敏感上下文", "mode": "chat"},
+        )
+        assert accepted.status_code == 202
+        run_id = accepted.json()["run"]["id"]
+        assert accepted.json()["run"]["max_tool_calls"] == 8
+        assert client.post(f"/api/runs/{run_id}/cancel").json()["status"] == "canceled"
         reset = client.post(f"/api/conversations/{conversation['id']}/retrieval-scope/reset")
         assert reset.status_code == 200
         assert reset.json()["active_retrieval_folder_ids"] == []
@@ -348,14 +337,7 @@ def test_conversation_management():
         with SessionLocal() as session:
             saved = session.get(Conversation, conversation["id"])
             assert saved.active_retrieval_folder_ids_json == "[]"
-            cleared_job = session.scalar(
-                select(IngestionJob).where(IngestionJob.knowledge_base_id == kb["id"])
-            )
-            assert cleared_job.status == "canceled"
-            assert json.loads(cleared_job.payload_json) == {
-                "conversation_id": conversation["id"],
-                "cleared": True,
-            }
+            assert session.get(ConversationRun, run_id) is None
         assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 204
         assert client.get(f"/api/conversations/{conversation['id']}/messages").status_code == 404
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204

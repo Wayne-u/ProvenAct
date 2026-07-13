@@ -45,6 +45,7 @@ from ...models import (
     StorageOperation,
 )
 from ..agent.models import AgentEvent, AgentResearchSubtask, AgentTask, AgentToolExecution
+from ..chat.service import delete_conversation_runs
 from .retrieval import retrieve
 from ...schemas import (
     DocumentRead,
@@ -463,6 +464,7 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
         session.scalars(select(Conversation.id).where(Conversation.knowledge_base_id == kb_id))
     )
     if conversations:
+        delete_conversation_runs(session, conversations)
         session.execute(delete(Message).where(Message.conversation_id.in_(conversations)))
     session.execute(delete(Conversation).where(Conversation.knowledge_base_id == kb_id))
     datasets = list(

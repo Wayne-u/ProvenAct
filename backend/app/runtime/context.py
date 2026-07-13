@@ -101,7 +101,7 @@ def pack_history(messages: list[Any], limit: int) -> PackedContext:
     for group in reversed(groups):
         size = serialized_tokens(group)
         if used + size > limit:
-            continue
+            break
         selected.append(group)
         used += size
     selected.reverse()
@@ -147,7 +147,7 @@ def pack_tool_history(messages: list[dict[str, Any]], limit: int) -> PackedConte
     for group in reversed(groups):
         size = serialized_tokens(group)
         if used + size > limit:
-            continue
+            break
         selected.append(group)
         used += size
     selected.reverse()

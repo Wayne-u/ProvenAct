@@ -5,98 +5,134 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.database import SessionLocal, init_database
-from app.features.rag import chat_jobs
-from app.features.rag.chat import build_grounded_messages, validate_citation_markers
-from app.models import Conversation, IngestionJob, KnowledgeBase, Message, ModelProfile
-from app.schemas import RetrievalTrace
+from app.features.chat.models import ConversationRun, RunEvent
+from app.features.chat.service import _used_citations, process_chat_run
+from app.features.tools.base import DisplayField, InvokedTool, ToolResult
+from app.models import Conversation, KnowledgeBase, Message, ModelProfile
+from app.runtime.tool_loop import run_tool_loop
 
 
-def test_invalid_citation_markers_are_removed():
-    answer = validate_citation_markers("事实一 [1]，未知来源 [9]。", 2)
-    assert "[1]" in answer
-    assert "[9]" not in answer
-
-
-def test_grounded_messages_keep_session_history_before_current_question():
-    history = [
-        {"role": "user", "content": "第一轮问题"},
-        {"role": "assistant", "content": "第一轮回答"},
-    ]
-
-    messages = build_grounded_messages("继续比较", [], history)
-
-    assert messages[1:3] == history
-    assert messages[-1]["content"].startswith("问题：继续比较")
-
-
-def test_length_limited_answer_keeps_generated_content():
-    answer = chat_jobs._displayable_answer("已有的完整可读正文 [1]，但尚未生成结束。", 1, "length")
-
-    assert answer.startswith("已有的完整可读正文 [1]")
-    assert "可能不完整" in answer
-
-
-def test_generation_attempt_usage_is_aggregated():
-    usage = chat_jobs._combined_usage(
+def test_only_citations_used_in_answer_are_persisted():
+    answer, citations = _used_citations(
+        "结论一 [E2]。重复引用 [E2]，不存在的引用 [E9]。",
         [
-            {
-                "input_tokens": 100,
-                "output_tokens": 50,
-                "total_tokens": 150,
-                "latency_ms": 2000,
-                "finish_reason": "stop",
-            },
-            {
-                "input_tokens": 100,
-                "output_tokens": 30,
-                "total_tokens": 130,
-                "latency_ms": 1000,
-                "finish_reason": "stop",
-            },
-        ]
+            {"evidence_id": "E1", "document_id": "doc-1", "chunk_id": "chunk-1"},
+            {"evidence_id": "E2", "document_id": "doc-2", "chunk_id": "chunk-2"},
+        ],
     )
 
-    assert usage == {
-        "input_tokens": 200,
-        "output_tokens": 80,
-        "total_tokens": 280,
-        "latency_ms": 3000,
-        "finish_reason": "stop",
-        "attempt_count": 2,
-    }
+    assert answer == "结论一 [1]。重复引用 [1]，不存在的引用 。"
+    assert [item["document_id"] for item in citations] == ["doc-2"]
+    assert citations[0]["index"] == 1
 
 
 @pytest.mark.asyncio
-async def test_chat_job_finishes_without_stream_client(monkeypatch):
+async def test_tool_limit_forces_final_answer_with_existing_evidence():
+    class Registry:
+        @staticmethod
+        def definitions():
+            return [{"type": "function", "function": {"name": "search"}}]
+
+    class Invoker:
+        registry = Registry()
+
+        @staticmethod
+        async def invoke_many(_session_factory, _context, _calls):
+            citation = {
+                "document_id": "doc-1",
+                "document_name": "资料.pdf",
+                "chunk_id": "chunk-1",
+                "page": 3,
+            }
+            return [
+                InvokedTool(
+                    "search",
+                    "搜索知识库",
+                    [DisplayField("检索词", "测试")],
+                    ToolResult({"results": [citation]}, "找到 1 条证据", citations=[citation]),
+                )
+            ]
+
+    class Client:
+        final_messages = []
+
+        @staticmethod
+        async def tool_decision_with_usage(*_args, **_kwargs):
+            return (
+                {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "function": {
+                                "name": "search",
+                                "arguments": json.dumps({"query": "测试"}),
+                            },
+                        }
+                    ],
+                },
+                {"input_tokens": 10, "output_tokens": 5},
+            )
+
+        async def complete_with_usage(self, messages, **_kwargs):
+            self.final_messages = messages
+            return "基于已有证据作答 [E1]。", {"input_tokens": 8, "output_tokens": 4}
+
+    activities = []
+
+    async def observe(activity):
+        activities.append(activity.phase)
+
+    client = Client()
+    result = await run_tool_loop(
+        client,
+        [{"role": "user", "content": "测试"}],
+        Invoker(),
+        object(),
+        max_rounds=4,
+        max_tool_calls=1,
+        max_output_tokens=1000,
+        max_tool_result_tokens=1000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert result.tool_calls_used == 1
+    assert result.content == "基于已有证据作答 [E1]。"
+    assert activities == ["started", "finished"]
+    assert "E1" in client.final_messages[-2]["content"]
+
+
+@pytest.mark.asyncio
+async def test_chat_run_can_answer_without_tools(monkeypatch):
     init_database()
 
-    async def no_hits(*_args, **_kwargs):
-        return RetrievalTrace(
-            original_query="后台问题",
-            standalone_question="后台问题",
-            route="single",
-            intent="fact",
-            subqueries=["后台问题"],
-            candidates=[],
-            selected_evidence=[],
-            elapsed_ms=5,
-        )
+    class DirectClient:
+        def __init__(self, _profile):
+            pass
 
-    monkeypatch.setattr(chat_jobs, "retrieve", no_hits)
+        @staticmethod
+        async def tool_decision_with_usage(*_args, **_kwargs):
+            return {"content": "你好！", "tool_calls": []}, {
+                "input_tokens": 12,
+                "output_tokens": 3,
+                "reasoning_tokens": 0,
+            }
+
+    monkeypatch.setattr("app.features.chat.service.ModelClient", DirectClient)
     with SessionLocal() as session:
         embedding = session.scalar(select(ModelProfile).where(ModelProfile.kind == "embedding"))
-        chat = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
-        kb = KnowledgeBase(name=f"后台问答测试库-{uuid4()}", embedding_profile_id=embedding.id)
+        profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        kb = KnowledgeBase(name=f"智能聊天测试-{uuid4()}", embedding_profile_id=embedding.id)
         session.add(kb)
         session.flush()
         conversation = Conversation(
             knowledge_base_id=kb.id,
-            title="后台测试",
-            chat_profile_id=chat.id,
+            chat_profile_id=profile.id,
         )
         session.add(conversation)
         session.flush()
-        user = Message(conversation_id=conversation.id, role="user", content="后台问题")
+        user = Message(conversation_id=conversation.id, role="user", content="你好")
         assistant = Message(
             conversation_id=conversation.id,
             role="assistant",
@@ -105,30 +141,30 @@ async def test_chat_job_finishes_without_stream_client(monkeypatch):
         )
         session.add_all([user, assistant])
         session.flush()
-        job = IngestionJob(
-            knowledge_base_id=kb.id,
-            job_type="chat",
-            payload_json=json.dumps(
-                {
-                    "conversation_id": conversation.id,
-                    "user_message_id": user.id,
-                    "assistant_message_id": assistant.id,
-                }
-            ),
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            model_profile_id=profile.id,
+            max_tool_calls=8,
         )
-        session.add(job)
+        session.add(run)
         session.commit()
-        ids = job.id, assistant.id, conversation.id, kb.id
+        ids = run.id, assistant.id, conversation.id, kb.id
 
-    await chat_jobs.process_chat_job(ids[0])
+    await process_chat_run(ids[0])
 
     with SessionLocal() as session:
+        run = session.get(ConversationRun, ids[0])
         assistant = session.get(Message, ids[1])
-        assert assistant.status == "succeeded"
-        assert assistant.content
-        assert assistant.model_label == f"{chat.name} · {chat.model}"
-        assert session.get(IngestionJob, ids[0]).status == "succeeded"
-        session.execute(delete(IngestionJob).where(IngestionJob.id == ids[0]))
+        assert run.status == "succeeded"
+        assert run.tool_calls_used == 0
+        assert assistant.content == "你好！"
+        assert session.scalar(
+            select(RunEvent).where(RunEvent.run_id == run.id, RunEvent.event_type == "done")
+        )
+        session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
+        session.delete(run)
         session.execute(delete(Message).where(Message.conversation_id == ids[2]))
         session.execute(delete(Conversation).where(Conversation.id == ids[2]))
         session.execute(delete(KnowledgeBase).where(KnowledgeBase.id == ids[3]))
