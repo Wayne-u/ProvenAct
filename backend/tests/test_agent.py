@@ -136,13 +136,13 @@ def test_report_keeps_only_used_sources_and_renumbers_markers():
     ]
 
     report, citations = _finalize_report_citations(
-        "结论一[2]，结论二[3]，再次引用[2]，无效引用[9]。\n\n## 引用清单\n\n旧清单",
+        "结论一[2, 3]，再次引用[2，3]，部分无效[2, 9]。\n\n## 引用清单\n\n旧清单",
         evidence,
     )
 
-    assert "结论一[1]" in report
-    assert "结论二[2]" in report
-    assert "再次引用[1]" in report
+    assert "结论一[1, 2]" in report
+    assert "再次引用[1, 2]" in report
+    assert "部分无效[1]" in report
     assert "[9]" not in report
     assert [item["document_id"] for item in citations] == ["doc-a", "doc-b"]
     assert report.count("## 引用清单") == 1

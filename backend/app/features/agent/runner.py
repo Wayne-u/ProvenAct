@@ -833,8 +833,12 @@ async def _run_global_review(task_id: str) -> None:
         if can_supplement:
             position = max((item.position for item in subtasks), default=0)
             plan = json.loads(task.plan_json or "[]")
+            primary_steps = {
+                item.step_key: item for item in subtasks if not item.supplemental
+            }
             for offset, gap in enumerate(review["gaps"], 1):
-                title = gap["step"]
+                source_step = primary_steps.get(gap["step"])
+                title = source_step.title if source_step else gap["step"]
                 session.add(
                     AgentResearchSubtask(
                         task_id=task.id,
@@ -877,28 +881,32 @@ def _finalize_report_citations(
     source_numbers: dict[tuple[Any, ...], int] = {}
 
     def replace_marker(match: re.Match[str]) -> str:
-        evidence_index = int(match.group(1)) - 1
-        if not 0 <= evidence_index < len(evidence):
-            return ""
-        item = evidence[evidence_index]
-        source_key = (
-            item.get("document_id"),
-            item.get("page"),
-            item.get("section"),
-        )
-        number = source_numbers.get(source_key)
-        if number is None:
-            citations.append(
-                {
-                    key: item.get(key)
-                    for key in ("document_id", "document_name", "page", "section")
-                }
+        numbers: list[int] = []
+        for value in re.findall(r"\d+", match.group(1)):
+            evidence_index = int(value) - 1
+            if not 0 <= evidence_index < len(evidence):
+                continue
+            item = evidence[evidence_index]
+            source_key = (
+                item.get("document_id"),
+                item.get("page"),
+                item.get("section"),
             )
-            number = len(citations)
-            source_numbers[source_key] = number
-        return f"[{number}]"
+            number = source_numbers.get(source_key)
+            if number is None:
+                citations.append(
+                    {
+                        key: item.get(key)
+                        for key in ("document_id", "document_name", "page", "section")
+                    }
+                )
+                number = len(citations)
+                source_numbers[source_key] = number
+            if number not in numbers:
+                numbers.append(number)
+        return f"[{', '.join(map(str, numbers))}]" if numbers else ""
 
-    body = re.sub(r"\[(\d+)\]", replace_marker, body).strip()
+    body = re.sub(r"\[([\d\s,，、;；]+)\]", replace_marker, body).strip()
     if citations:
         references = "\n".join(
             f"[{index}] {item['document_name']}"

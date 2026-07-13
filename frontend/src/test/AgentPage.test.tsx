@@ -154,7 +154,7 @@ describe("AgentPage", () => {
       status: "succeeded",
       stage: "done",
       current_step: "研究报告已完成",
-      report_markdown: "# 报告\n\n正文只引用第三项[3]。\n\n## 引用清单\n\n旧清单",
+      report_markdown: "# 报告\n\n正文引用第一和第三项[1, 3]。\n\n## 引用清单\n\n旧清单",
       citations: [
         { document_id: "doc-1", document_name: "未使用一", page: 1 },
         { document_id: "doc-2", document_name: "未使用二", page: 2 },
@@ -195,8 +195,9 @@ describe("AgentPage", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("link", { name: /\[3\] 正文来源/ })).toBeInTheDocument();
-    expect(screen.queryByText(/未使用一/)).not.toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: /\[1\] 未使用一/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /\[3\] 正文来源/ })).toBeInTheDocument();
+    expect(screen.queryByText(/未使用二/)).not.toBeInTheDocument();
     expect(await screen.findByText("旧研究记录")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "重新研究" }));
 

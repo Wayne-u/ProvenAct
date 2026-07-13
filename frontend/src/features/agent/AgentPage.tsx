@@ -65,9 +65,9 @@ function reportBody(markdown: string): string {
 function reportCitations(task: AgentTask | null) {
   if (!task?.report_markdown) return [];
   const indexes = Array.from(
-    reportBody(task.report_markdown).matchAll(/\[(\d+)\]/g),
-    (match) => Number(match[1]),
-  ).filter((index, position, items) => index > 0 && items.indexOf(index) === position);
+    reportBody(task.report_markdown).matchAll(/\[([\d\s,，、;；]+)\]/g),
+    (match) => Array.from(match[1].matchAll(/\d+/g), (value) => Number(value[0])),
+  ).flat().filter((index, position, items) => index > 0 && items.indexOf(index) === position);
   return indexes
     .filter((index) => index <= task.citations.length)
     .map((index) => ({ index, source: task.citations[index - 1] }));
