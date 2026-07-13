@@ -463,6 +463,7 @@ async def retrieve(
     retrieval_folder_ids: list[str] | None = None,
     retrieval_tag_ids: list[str] | None = None,
     budget_policy: str = "adaptive",
+    local_embedding_num_gpu: int | None = None,
 ) -> RetrievalTrace:
     started = time.perf_counter()
     timings: dict[str, int] = {}
@@ -494,7 +495,9 @@ async def retrieve(
     store = VectorStore(settings.lance_dir)
 
     async def candidates_for(current_plan: dict) -> list[dict]:
-        vectors = await ModelClient(embedding_profile).embeddings(current_plan["queries"])
+        vectors = await ModelClient(embedding_profile).embeddings(
+            current_plan["queries"], local_num_gpu=local_embedding_num_gpu
+        )
 
         async def search_one(text: str, vector: list[float]):
             return await asyncio.gather(

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     chat_model: str = "qwen3.5:4b-rag"
     embedding_model: str = "qwen3-embedding:0.6b-rag"
     embedding_dimensions: int = 1024
+    agent_embedding_num_gpu: int = 0
     reranker_model: str = "Qwen/Qwen3-Reranker-0.6B"
     reranker_device: str = "cuda"
     reranker_batch_size: int = 2

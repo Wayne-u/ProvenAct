@@ -34,8 +34,30 @@ class ModelClient:
         await asyncio.to_thread(reranker.unload)
 
     async def embeddings(
-        self, texts: list[str], *, unload_local: bool = True
+        self,
+        texts: list[str],
+        *,
+        unload_local: bool = True,
+        local_num_gpu: int | None = None,
     ) -> list[list[float]]:
+        if self.provider.is_local and local_num_gpu is not None:
+            payload: dict[str, Any] = {
+                "model": self.profile.model,
+                "input": texts,
+                "options": {"num_gpu": local_num_gpu},
+            }
+            if self.profile.dimensions:
+                payload["dimensions"] = self.profile.dimensions
+            if unload_local:
+                payload["keep_alive"] = 0
+            async with httpx.AsyncClient(timeout=600) as client:
+                response = await client.post(
+                    self.profile.base_url.rstrip("/").removesuffix("/v1") + "/api/embed",
+                    json=payload,
+                )
+                response.raise_for_status()
+            return response.json()["embeddings"]
+
         kwargs = {"model": self.profile.model, "input": texts}
         if self.profile.dimensions:
             kwargs["dimensions"] = self.profile.dimensions

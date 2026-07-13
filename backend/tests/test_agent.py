@@ -1,5 +1,6 @@
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -485,6 +486,33 @@ async def test_complete_step_validates_schema():
             "complete_research_step",
             {"outcome": "unknown", "summary": "当前知识库缺少能够支撑该结论的材料，因此不能形成可靠结论"},
         )
+
+
+@pytest.mark.asyncio
+async def test_agent_search_uses_cpu_embedding_without_changing_chat(monkeypatch):
+    received = {}
+
+    async def retrieve(*_args, **kwargs):
+        received.update(kwargs)
+        return SimpleNamespace(standalone_question="TPSN", selected_evidence=[])
+
+    monkeypatch.setattr("app.features.agent.tools.retrieve", retrieve)
+    task = SimpleNamespace(
+        knowledge_base_id="kb",
+        model_profile_id="chat",
+        retrieval_folder_ids_json="[]",
+    )
+
+    result, citations = await execute_tool(
+        None,
+        task,
+        "search_knowledge_base",
+        {"query": "TPSN"},
+    )
+
+    assert received["local_embedding_num_gpu"] == 0
+    assert result == {"query": "TPSN", "results": []}
+    assert citations == []
 
 
 @pytest.mark.asyncio
