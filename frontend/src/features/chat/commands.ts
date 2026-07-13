@@ -4,6 +4,11 @@ export interface SlashCommand {
   description: string
 }
 
+export interface ParsedSlashCommand {
+  name: string
+  argument: string
+}
+
 export const slashCommands: SlashCommand[] = [
   { name: '/new', usage: '/new [名称]', description: '新建会话' },
   { name: '/clear', usage: '/clear', description: '清空当前会话' },
@@ -17,4 +22,11 @@ export const slashCommands: SlashCommand[] = [
 export function matchingCommands(input: string): SlashCommand[] {
   if (!input.startsWith('/') || input.includes(' ')) return []
   return slashCommands.filter((command) => command.name.startsWith(input.toLowerCase()))
+}
+
+export function parseSlashCommand(input: string): ParsedSlashCommand | null {
+  const value = input.trim()
+  if (!value.startsWith('/')) return null
+  const [name, ...rest] = value.split(/\s+/)
+  return { name: name.toLowerCase(), argument: rest.join(' ').trim() }
 }

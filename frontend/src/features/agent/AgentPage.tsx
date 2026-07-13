@@ -13,11 +13,12 @@ import {
   Trash2,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../shared/api";
 import { ConfirmDialog } from "../../shared/Dialog";
 import { MarkdownContent } from "../../shared/MarkdownContent";
+import { folderPath, mentionedFolderIds, mentionSearchTerm, replaceActiveMention, stripFolderMentions } from "../chat/mentions";
 import type {
   AgentEvent,
   AgentTask,
@@ -25,18 +26,6 @@ import type {
   KnowledgeBase,
   ModelProfile,
 } from "../../shared/types";
-
-function agentFolderPath(folder: DocumentFolder, folders: DocumentFolder[]): string {
-  const parts = [folder.name];
-  let parent = folder.parent_id;
-  while (parent) {
-    const item = folders.find((value) => value.id === parent);
-    if (!item) break;
-    parts.unshift(item.name);
-    parent = item.parent_id;
-  }
-  return parts.join("/");
-}
 
 const statusNames: Record<string, string> = {
   queued: "等待",
@@ -87,6 +76,7 @@ export function AgentPage({
 }) {
   const { taskId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [task, setTask] = useState<AgentTask | null>(null);
   const [events, setEvents] = useState<AgentEvent[]>([]);
@@ -95,6 +85,7 @@ export function AgentPage({
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({
     knowledge_base_id: "",
+    conversation_id: null as string | null,
     objective: "",
     model_profile_id: "",
     thinking_effort: "medium",
@@ -113,13 +104,13 @@ export function AgentPage({
       return;
     }
     setTask(null);
-    if (!window.location.search.includes("create=1")) {
+    if (!location.search.includes("create=1")) {
       const active =
         items.find((item) => ["running", "canceling"].includes(item.status)) ||
         items.find((item) => item.status === "queued");
       if (active) navigate(`/agents/${active.id}`, { replace: true });
     }
-  }, [navigate, taskId]);
+  }, [location.search, navigate, taskId]);
   useEffect(() => {
     void Promise.all([
       refreshTasks(),
@@ -142,12 +133,35 @@ export function AgentPage({
         ...current,
         knowledge_base_id: knowledgeBases[0].id,
       }));
-    if (window.location.search.includes("create=1")) setShowCreate(true);
   }, [form.knowledge_base_id, knowledgeBases]);
   useEffect(() => {
+    if (location.search.includes("create=1")) {
+      setShowCreate(true);
+      const state = location.state as { knowledgeBaseId?: string; conversationId?: string | null; folderIds?: string[] } | null;
+      if (state?.knowledgeBaseId) {
+        setForm((current) => ({
+          ...current,
+          knowledge_base_id: state.knowledgeBaseId!,
+          conversation_id: state.conversationId || null,
+          retrieval_folder_ids: state.folderIds || [],
+        }));
+      }
+    }
+  }, [location.search, location.state]);
+  useEffect(() => {
     if (!form.knowledge_base_id) return;
+    setFolders([]);
     void api<DocumentFolder[]>(`/knowledge-bases/${form.knowledge_base_id}/folders`).then(setFolders);
   }, [form.knowledge_base_id]);
+  useEffect(() => {
+    if (form.objective || !form.retrieval_folder_ids.length || !folders.length) return;
+    const prefix = form.retrieval_folder_ids
+      .map((id) => folders.find((folder) => folder.id === id))
+      .filter((folder): folder is DocumentFolder => Boolean(folder))
+      .map((folder) => `@${folderPath(folder, folders)}`)
+      .join(" ");
+    if (prefix) setForm((current) => ({ ...current, objective: `${prefix} ` }));
+  }, [folders, form.objective, form.retrieval_folder_ids]);
   useEffect(() => {
     if (!taskId) {
       setEvents([]);
@@ -176,15 +190,25 @@ export function AgentPage({
     event.preventDefault();
     setError("");
     try {
+      const objective = stripFolderMentions(form.objective, folders);
+      if (objective.length < 8) throw new Error("研究目标去除文件夹范围后至少需要 8 个字符");
       const created = await api<AgentTask>("/agent/tasks", {
         method: "POST",
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, objective }),
       });
       setShowCreate(false);
-      setForm({ ...form, objective: "", retrieval_folder_ids: [] });
+      setForm({ ...form, conversation_id: null, objective: "", retrieval_folder_ids: [] });
       navigate(`/agents/${created.id}`);
     } catch (value) {
       setError((value as Error).message);
+    }
+  };
+  const closeCreate = () => {
+    setShowCreate(false);
+    setError("");
+    setForm((current) => ({ ...current, conversation_id: null, objective: "", retrieval_folder_ids: [] }));
+    if (location.search.includes("create=1")) {
+      navigate(location.pathname, { replace: true, state: null });
     }
   };
   const action = async (name: "pause" | "resume" | "cancel") => {
@@ -211,9 +235,9 @@ export function AgentPage({
     if (!task) return;
     setTask(await api(`/agent/tasks/${task.id}/retry-local`, { method: "POST" }));
   };
-  const mention = form.objective.match(/@([^@]*)$/);
-  const folderSuggestions = mention
-    ? folders.filter((folder) => agentFolderPath(folder, folders).toLowerCase().includes(mention[1].trim().toLowerCase())).slice(0, 8)
+  const mentionTerm = mentionSearchTerm(form.objective, folders);
+  const folderSuggestions = mentionTerm !== null
+    ? folders.filter((folder) => folderPath(folder, folders).toLowerCase().includes(mentionTerm.toLowerCase())).slice(0, 8)
     : [];
   const citations = task?.citations.filter((citation, index, items) =>
     items.findIndex((item) => item.document_id === citation.document_id && item.page === citation.page && item.section === citation.section) === index,
@@ -260,7 +284,7 @@ export function AgentPage({
           <div
             className="modal-backdrop agent-create-backdrop"
             role="presentation"
-            onMouseDown={() => setShowCreate(false)}
+            onMouseDown={closeCreate}
           >
             <form
               className="agent-create"
@@ -275,9 +299,7 @@ export function AgentPage({
                 知识库
                 <select
                   value={form.knowledge_base_id}
-                  onChange={(e) =>
-                    setForm({ ...form, knowledge_base_id: e.target.value })
-                  }
+                  onChange={(e) => setForm({ ...form, knowledge_base_id: e.target.value, conversation_id: null, objective: stripFolderMentions(form.objective, folders), retrieval_folder_ids: [] })}
                 >
                   {knowledgeBases.map((kb) => (
                     <option key={kb.id} value={kb.id}>
@@ -288,13 +310,13 @@ export function AgentPage({
               </label>
               <label>
                 研究目标
-                {folderSuggestions.length > 0 && <div className="suggestion-menu mention-menu agent-mentions">{folderSuggestions.map((folder) => <button type="button" key={folder.id} onClick={() => setForm({ ...form, objective: form.objective.replace(/@([^@]*)$/, `@${agentFolderPath(folder, folders)} `), retrieval_folder_ids: form.retrieval_folder_ids.includes(folder.id) ? form.retrieval_folder_ids : [...form.retrieval_folder_ids, folder.id] })}><span className="mention-path"><Folder size={13} />@{agentFolderPath(folder, folders)}</span><span className="mention-count">{folder.total_document_count}</span></button>)}</div>}
+                {folderSuggestions.length > 0 && <div className="suggestion-menu mention-menu agent-mentions">{folderSuggestions.map((folder) => <button type="button" key={folder.id} onClick={() => { const objective = replaceActiveMention(form.objective, folderPath(folder, folders)); setForm({ ...form, objective, retrieval_folder_ids: mentionedFolderIds(objective, folders) }) }}><span className="mention-path"><Folder size={13} />@{folderPath(folder, folders)}</span><span className="mention-count">{folder.total_document_count}</span></button>)}</div>}
                 <textarea
                   autoFocus
                   value={form.objective}
                   onChange={(e) => {
                     const value = e.target.value;
-                    setForm({ ...form, objective: value, retrieval_folder_ids: form.retrieval_folder_ids.filter((id) => { const folder = folders.find((item) => item.id === id); return folder ? value.includes(`@${agentFolderPath(folder, folders)}`) : false; }) });
+                    setForm({ ...form, objective: value, retrieval_folder_ids: mentionedFolderIds(value, folders) });
                   }}
                   minLength={8}
                   required
@@ -334,7 +356,7 @@ export function AgentPage({
               </div>
               {error && <p className="row-error">{error}</p>}
               <div className="button-row">
-                <button type="button" onClick={() => setShowCreate(false)}>
+                <button type="button" onClick={closeCreate}>
                   取消
                 </button>
                 <button className="primary">创建任务</button>

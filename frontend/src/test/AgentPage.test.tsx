@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentPage } from "../features/agent/AgentPage";
 import { api } from "../shared/api";
-import type { AgentTask } from "../shared/types";
+import type { AgentTask, KnowledgeBase } from "../shared/types";
 
 vi.mock("../shared/api", () => ({ api: vi.fn() }));
 
@@ -35,6 +35,18 @@ const task: AgentTask = {
   failure_stage: null,
   created_at: "2026-07-12T00:00:00Z",
   updated_at: "2026-07-12T00:00:00Z",
+};
+
+const knowledgeBase: KnowledgeBase = {
+  id: "kb-1",
+  name: "测试知识库",
+  description: "",
+  embedding_profile_id: "embedding-1",
+  planner_profile_id: null,
+  local_fallback_profile_id: null,
+  evidence_threshold: 0.35,
+  created_at: task.created_at,
+  updated_at: task.updated_at,
 };
 
 describe("AgentPage", () => {
@@ -71,5 +83,51 @@ describe("AgentPage", () => {
     expect(screen.getByRole("heading", { name: task.title })).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(screen.queryByRole("dialog", { name: "新建研究任务" })).not.toBeInTheDocument();
+  });
+
+  it("inherits chat folder scope and submits a clean agent objective", async () => {
+    let submitted: Record<string, unknown> | null = null;
+    const created = {
+      ...task,
+      id: "created-task",
+      conversation_id: "conversation-1",
+      objective: "比较不同同步协议",
+      status: "queued",
+      retrieval_folder_ids: ["folder-1"],
+    };
+    vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/agent/tasks" && init?.method === "POST") {
+        submitted = JSON.parse(String(init.body));
+        return created;
+      }
+      if (path === "/agent/tasks") return submitted ? [created] : [];
+      if (path === "/model-profiles") return [{ id: "model-1", name: "研究模型", kind: "chat", provider: "ollama", base_url: "http://localhost:11434/v1", model: "qwen3.5:4b-rag", dimensions: null, is_default: true, has_api_key: false, created_at: task.created_at }];
+      if (path === "/knowledge-bases/kb-1/folders") return [{ id: "folder-1", knowledge_base_id: "kb-1", parent_id: null, name: "资料", source_kind: "manual", external_key: null, is_system: false, direct_document_count: 1, total_document_count: 1 }];
+      if (path === "/agent/tasks/created-task") return created;
+      if (path === "/agent/tasks/created-task/events") return [];
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+
+    render(
+      <MemoryRouter initialEntries={[{ pathname: "/agents", search: "?create=1", state: { knowledgeBaseId: "kb-1", conversationId: "conversation-1", folderIds: ["folder-1"] } }]}>
+        <Routes>
+          <Route path="/agents/:taskId?" element={<AgentPage knowledgeBases={[knowledgeBase]} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "新建研究任务" });
+    const objective = within(dialog).getByRole("textbox", { name: "研究目标" });
+    await waitFor(() => expect(objective).toHaveValue("@资料 "));
+    fireEvent.change(objective, { target: { value: "@资料 比较不同同步协议" } });
+    fireEvent.click(screen.getByRole("button", { name: "创建任务" }));
+
+    await waitFor(() => expect(submitted).not.toBeNull());
+    expect(submitted).toMatchObject({
+      knowledge_base_id: "kb-1",
+      conversation_id: "conversation-1",
+      objective: "比较不同同步协议",
+      retrieval_folder_ids: ["folder-1"],
+    });
   });
 });

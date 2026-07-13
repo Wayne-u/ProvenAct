@@ -413,12 +413,27 @@ def test_agent_task_management():
     with TestClient(app) as client:
         authenticate(client)
         kb = client.post("/api/knowledge-bases", json={"name": "Agent 测试库"}).json()
+        folder = client.post(
+            f"/api/knowledge-bases/{kb['id']}/folders",
+            json={"name": "研究资料", "parent_id": None},
+        ).json()
+        conversation = client.post(
+            "/api/conversations",
+            json={"knowledge_base_id": kb["id"], "title": "Agent 来源会话"},
+        ).json()
         created = client.post(
             "/api/agent/tasks",
-            json={"knowledge_base_id": kb["id"], "objective": "整理测试知识库中的主要观点"},
+            json={
+                "knowledge_base_id": kb["id"],
+                "conversation_id": conversation["id"],
+                "objective": "整理测试知识库中的主要观点",
+                "retrieval_folder_ids": [folder["id"]],
+            },
         )
         assert created.status_code == 201
         task = created.json()
+        assert task["conversation_id"] == conversation["id"]
+        assert task["retrieval_folder_ids"] == [folder["id"]]
         paused = client.post(f"/api/agent/tasks/{task['id']}/pause")
         assert paused.status_code == 200
         assert paused.json()["status"] == "paused"

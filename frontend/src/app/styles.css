@@ -89,6 +89,7 @@ button,.button-link { display: inline-flex; align-items: center; justify-content
 .agent-create-backdrop { z-index: 120; }
 .agent-create-backdrop .agent-create { width: min(700px,100%); max-height: calc(100vh - 40px); margin: 0; overflow-y: auto; box-shadow: 0 24px 90px rgba(6,28,22,.25); }
 .chat-view-toolbar { flex: none; display: flex; justify-content: flex-end; padding: 12px 18px 0; background: #faf9f5; }.chat-view-toolbar button { min-height: 34px; padding: 0 11px; font-size: 10px; }
+.command-feedback { flex: none; display: grid; grid-template-columns: minmax(0,1fr) 28px; gap: 10px; align-items: start; margin: 8px max(30px, calc((100% - 820px)/2)) 0; padding: 10px 12px; border: 1px solid #c9e1d7; border-radius: 9px; color: var(--ink); background: var(--mint); font-size: 11px; }.command-feedback p,.command-feedback ul { margin: 0; }.command-feedback button { width: 28px; min-width: 28px; height: 28px; padding: 0; border: 0; background: transparent; }
 .answer-text.markdown-content { white-space: normal; }
 .markdown-content > :first-child { margin-top: 0; }.markdown-content > :last-child { margin-bottom: 0; }
 .markdown-content h1,.markdown-content h2,.markdown-content h3,.markdown-content h4 { margin: 1.25em 0 .5em; color: var(--ink); line-height: 1.35; }

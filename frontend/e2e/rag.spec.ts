@@ -43,7 +43,20 @@ test('validates folders, chat scope controls and model routing', async ({ page }
   const composer = page.getByPlaceholder(/输入 @ 限定文件夹/)
   await composer.fill('@')
   await expect(page.locator('.mention-menu')).toBeVisible()
-  await expect(page.locator('.mention-menu button').first()).toBeVisible()
+  await page.locator('.mention-menu button', { hasText: `@${folderName}` }).click()
+  await expect(composer).toHaveValue(`@${folderName} `)
+  await expect(page.locator('.mention-menu')).toBeHidden()
+
+  await composer.fill('/help')
+  await composer.press('Enter')
+  await expect(page.locator('.command-feedback')).toContainText('/agent')
+
+  await composer.fill(`/agent @${folderName} `)
+  await composer.press('Enter')
+  await expect(page).toHaveURL(/\/agents\?create=1$/)
+  const createDialog = page.getByRole('dialog', { name: '新建研究任务' })
+  await expect(createDialog).toBeVisible()
+  await expect(createDialog.getByRole('textbox', { name: '研究目标' })).toHaveValue(`@${folderName} `)
 
   await page.goto('/settings')
   await expect(page.getByRole('heading', { name: '知识库规划与兜底模型' })).toBeVisible()
