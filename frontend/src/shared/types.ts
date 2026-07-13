@@ -3,8 +3,6 @@ export interface KnowledgeBase {
   name: string
   description: string
   embedding_profile_id: string
-  planner_profile_id: string | null
-  local_fallback_profile_id: string | null
   evidence_threshold: number
   created_at: string
   updated_at: string
@@ -102,7 +100,7 @@ export interface ZoteroSyncResult {
   job_ids: string[]
 }
 
-export interface Citation {
+interface Citation {
   index: number
   chunk_id: string
   document_id: string
@@ -116,18 +114,30 @@ export interface Citation {
   support_text?: string
 }
 
+interface EvidenceReference {
+  evidence_id?: string
+  chunk_id?: string
+  document_id: string
+  document_name: string
+  section?: string | null
+  page?: number | null
+  locator?: string | null
+}
+
 export interface Message {
   id?: string
   role: 'user' | 'assistant'
   content: string
   citations: Citation[]
   model_label?: string
-  status?: 'queued' | 'running' | 'succeeded' | 'failed'
+  status?: 'queued' | 'running' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
   error?: string | null
   retrieval_folder_ids?: string[]
   scope_source?: 'default' | 'mention' | 'inherited' | 'reset'
-  failure_stage?: string | null
-  locally_retryable?: boolean
+  report_summary?: string
+  run_id?: string | null
+  run_mode?: RunMode | null
+  run_status?: RunStatus | null
   created_at?: string
 }
 
@@ -190,6 +200,7 @@ export interface ModelProfile {
   model: string
   dimensions: number | null
   context_window: number | null
+  max_output_tokens: number | null
   is_default: boolean
   has_api_key: boolean
   is_local: boolean
@@ -226,56 +237,98 @@ export interface EvaluationCase {
   status: 'draft' | 'approved'
 }
 
-export interface AgentTask {
-  id: string
-  knowledge_base_id: string
-  conversation_id: string | null
-  model_profile_id: string
-  title: string
-  objective: string
-  status: 'queued' | 'running' | 'paused' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
-  stage: 'planning' | 'researching' | 'global_review' | 'supplementing' | 'writing' | 'done'
-  thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
-  max_parallel_agents: number
-  active_agent_count: number
-  max_tool_calls: number
-  max_minutes: number
-  tool_calls_used: number
-  review_round: number
-  input_tokens: number
-  output_tokens: number
-  current_step: string
-  plan: string[]
-  plan_steps: AgentPlanStep[]
-  report_markdown: string
-  citations: Array<{ document_id: string; document_name: string; page?: number; section?: string }>
-  error: string | null
-  retrieval_folder_ids: string[]
-  created_at: string
-  updated_at: string
+export type RunMode = 'chat' | 'deep_research'
+type RunStatus = 'queued' | 'running' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
+
+export interface DisplayField {
+  label: string
+  value: string | string[]
 }
 
-interface AgentPlanStep {
+export interface ToolExecution {
+  id: string
+  call_id: string
+  tool_name: string
+  display_name: string
+  status: string
+  summary: string
+  elapsed_ms: number
+  parameters: DisplayField[]
+  results: DisplayField[]
+  citations: EvidenceReference[]
+  error: string | null
+}
+
+export interface ResearchStep {
   id: string
   key: string
   title: string
+  position: number
   depends_on: string[]
   acceptance_criteria: string
-  status: 'pending' | 'researching' | 'reviewing' | 'retrying' | 'completed' | 'insufficient' | 'failed'
+  status: string
   supplemental: boolean
-  review_round: number
   evidence_count: number
   current_activity: string
-  review_summary: string | null
+  review_summary: string
   missing_evidence: string[]
-  error: string | null
 }
 
-export interface AgentEvent {
+export interface ConversationRun {
   id: string
-  sequence: number
-  event_type: string
-  summary: string
-  payload: Record<string, unknown>
+  conversation_id: string
+  user_message_id: string
+  assistant_message_id: string
+  mode: RunMode
+  status: RunStatus
+  stage: string
+  model_profile_id: string
+  thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
+  retrieval_folder_ids: string[]
+  max_parallel_agents: number
+  max_tool_calls: number
+  tool_calls_used: number
+  current_activity: string
+  report_summary: string
+  has_evidence_gaps: boolean
+  input_tokens: number
+  output_tokens: number
+  reasoning_tokens: number
+  error: string | null
+  active_agent_count: number
+  steps: ResearchStep[]
   created_at: string
+  updated_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface RunEvent {
+  id: number
+  event_type: string
+  status: string
+  title: string
+  detail: string
+  step_id: string | null
+  fields: DisplayField[]
+  citations: EvidenceReference[]
+  tool: ToolExecution | null
+  created_at: string
+}
+
+export interface RunAccepted {
+  run: ConversationRun
+  user_message_id: string
+  assistant_message_id: string
+}
+
+export interface RunCreateInput {
+  mode: RunMode
+  content: string
+  chat_profile_id?: string
+  thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
+  retrieval_folder_ids: string[]
+  scope_action: 'set' | 'inherit' | 'reset'
+  max_parallel_agents: number
+  max_tool_calls: number
 }

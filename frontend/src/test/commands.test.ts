@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { matchingCommands, parseSlashCommand, slashCommands } from '../features/chat/commands'
+import { matchingCommands, parseAgentCommand, parseSlashCommand, slashCommands } from '../features/chat/commands'
 
 describe('slash command registry', () => {
   it('filters commands while typing a slash prefix', () => {
@@ -21,5 +21,12 @@ describe('slash command registry', () => {
       argument: '比较同步协议',
     })
     expect(parseSlashCommand('普通问题')).toBeNull()
+  })
+
+  it('parses per-run deep research overrides', () => {
+    expect(parseAgentCommand('--parallel 3 --tools 16 比较同步协议')).toEqual({
+      objective: '比较同步协议', parallel: 3, tools: 16,
+    })
+    expect(() => parseAgentCommand('--tools 8 研究')).toThrow('--tools 必须是 16～64')
   })
 })

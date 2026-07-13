@@ -259,6 +259,10 @@ class MessageRead(ORMModel):
     error: str | None = None
     retrieval_folder_ids: list[str] = Field(default_factory=list)
     scope_source: str = "default"
+    report_summary: str = ""
+    run_id: str | None = None
+    run_mode: str | None = None
+    run_status: str | None = None
     created_at: datetime
 
 

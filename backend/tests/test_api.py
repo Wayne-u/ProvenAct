@@ -322,6 +322,13 @@ def test_conversation_management():
         assert accepted.status_code == 202
         run_id = accepted.json()["run"]["id"]
         assert accepted.json()["run"]["max_tool_calls"] == 8
+        messages = client.get(f"/api/conversations/{conversation['id']}/messages").json()
+        assistant = next(item for item in messages if item["role"] == "assistant")
+        assert assistant["run_id"] == run_id
+        assert assistant["run_mode"] == "chat"
+        assert assistant["run_status"] == "queued"
+        assert assistant["report_summary"] == ""
+        assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 409
         assert client.post(f"/api/runs/{run_id}/cancel").json()["status"] == "canceled"
         reset = client.post(f"/api/conversations/{conversation['id']}/retrieval-scope/reset")
         assert reset.status_code == 200

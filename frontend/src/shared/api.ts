@@ -1,4 +1,4 @@
-import type { Citation, RetrievalTrace } from './types'
+import type { ConversationRun, RunAccepted, RunCreateInput, RunEvent } from './types'
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
@@ -27,58 +27,56 @@ export class ApiError extends Error {
   }
 }
 
-export interface StreamHandlers {
-  retrieval?: (trace: RetrievalTrace) => void
-  token?: (content: string, replace: boolean) => void
-  citations?: (items: Citation[]) => void
-  done?: (payload: { message_id: string }) => void
-}
-
-export class ChatStreamError extends Error {
-  messageId?: string
-  locallyRetryable: boolean
-  constructor(message: string, messageId?: string, locallyRetryable = false) {
-    super(message)
-    this.messageId = messageId
-    this.locallyRetryable = locallyRetryable
-  }
-}
-
-export async function streamChat(
-  conversationId: string,
-  content: string,
-  handlers: StreamHandlers,
-  settings?: { chat_profile_id?: string; thinking_enabled?: boolean; thinking_effort?: 'low' | 'medium' | 'high' | 'xhigh'; retrieval_folder_ids?: string[]; scope_action?: 'set' | 'inherit' | 'reset' },
-): Promise<void> {
-  const response = await fetch(`/api/conversations/${conversationId}/messages/stream`, {
+export function createRun(conversationId: string, input: RunCreateInput): Promise<RunAccepted> {
+  return api(`/conversations/${conversationId}/runs`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-CSRF-Token': decodeURIComponent(document.cookie.split('; ').find((item) => item.startsWith('rag_csrf='))?.split('=')[1] || ''),
-    },
-    credentials: 'same-origin',
-    body: JSON.stringify({ content, ...settings }),
+    body: JSON.stringify(input),
   })
-  if (!response.ok || !response.body) throw new Error('无法建立流式连接')
+}
+
+export function getRun(runId: string): Promise<ConversationRun> {
+  return api(`/runs/${runId}`)
+}
+
+export function getRunEvents(runId: string, afterId = 0): Promise<RunEvent[]> {
+  return api(`/runs/${runId}/events?after_id=${afterId}`)
+}
+
+export async function streamRun(
+  runId: string,
+  afterId: number,
+  onEvent: (event: RunEvent) => void,
+  signal: AbortSignal,
+): Promise<number> {
+  const response = await fetch(`/api/runs/${runId}/stream?after_id=${afterId}`, {
+    credentials: 'same-origin',
+    headers: { Accept: 'text/event-stream' },
+    signal,
+  })
+  if (!response.ok || !response.body) throw new Error('无法建立运行事件流')
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
+  let lastId = afterId
+  const consume = (block: string) => {
+    const raw = block.split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart())
+      .join('\n')
+    if (!raw) return
+    const event = JSON.parse(raw) as RunEvent
+    lastId = Math.max(lastId, event.id)
+    onEvent(event)
+  }
   while (true) {
     const { done, value } = await reader.read()
     buffer += decoder.decode(value, { stream: !done })
-    const blocks = buffer.split('\n\n')
+    const blocks = buffer.split(/\r?\n\r?\n/)
     buffer = blocks.pop() || ''
-    for (const block of blocks) {
-      const event = block.match(/^event: (.+)$/m)?.[1]
-      const raw = block.match(/^data: (.+)$/m)?.[1]
-      if (!event || !raw) continue
-      const payload = JSON.parse(raw)
-      if (event === 'error') throw new ChatStreamError(payload.message, payload.message_id, payload.locally_retryable === true)
-      if (event === 'retrieval') handlers.retrieval?.(payload)
-      if (event === 'token') handlers.token?.(payload.content, payload.replace === true)
-      if (event === 'citations') handlers.citations?.(payload)
-      if (event === 'done') handlers.done?.(payload)
+    blocks.forEach(consume)
+    if (done) {
+      if (buffer.trim()) consume(buffer)
+      return lastId
     }
-    if (done) break
   }
 }

@@ -5,6 +5,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ...database import get_session
+from ...features.chat.models import ConversationRun
 from ...features.chat.service import delete_conversation_runs
 from ...models import Conversation, KnowledgeBase, Message, ModelProfile, utcnow
 from ...schemas import (
@@ -14,12 +15,24 @@ from ...schemas import (
     MessageRead,
 )
 router = APIRouter(tags=["conversations"])
+ACTIVE_RUN_STATUSES = {"queued", "running", "canceling"}
 
 
 def _default_chat_profile(session: Session) -> ModelProfile:
     return session.scalar(
         select(ModelProfile).where(ModelProfile.kind == "chat", ModelProfile.is_default.is_(True))
     )
+
+
+def _ensure_no_active_run(session: Session, conversation_id: str) -> None:
+    active = session.scalar(
+        select(ConversationRun.id).where(
+            ConversationRun.conversation_id == conversation_id,
+            ConversationRun.status.in_(ACTIVE_RUN_STATUSES),
+        )
+    )
+    if active:
+        raise HTTPException(409, "请先取消当前会话中的运行")
 
 
 @router.post("/conversations", response_model=ConversationRead, status_code=201)
@@ -91,6 +104,7 @@ def clear_conversation(conversation_id: str, session: Session = Depends(get_sess
     conversation = session.get(Conversation, conversation_id)
     if not conversation:
         raise HTTPException(404, "对话不存在")
+    _ensure_no_active_run(session, conversation_id)
     delete_conversation_runs(session, [conversation_id])
     session.execute(delete(Message).where(Message.conversation_id == conversation_id))
     conversation.active_retrieval_folder_ids_json = "[]"
@@ -103,6 +117,7 @@ def delete_conversation(conversation_id: str, session: Session = Depends(get_ses
     conversation = session.get(Conversation, conversation_id)
     if not conversation:
         raise HTTPException(404, "对话不存在")
+    _ensure_no_active_run(session, conversation_id)
     delete_conversation_runs(session, [conversation_id])
     session.execute(delete(Message).where(Message.conversation_id == conversation_id))
     session.delete(conversation)
@@ -120,18 +135,34 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
             .order_by(Message.created_at)
         )
     )
-    return [
-        MessageRead(
-            id=item.id,
-            role=item.role,
-            content=item.content,
-            citations=json.loads(item.citations_json),
-            model_label=item.model_label,
-            status=item.status,
-            error=item.error,
-            retrieval_folder_ids=json.loads(item.retrieval_folder_ids_json or "[]"),
-            scope_source=item.scope_source,
-            created_at=item.created_at,
+    assistant_ids = [item.id for item in messages if item.role == "assistant"]
+    runs_by_message = {
+        run.assistant_message_id: run
+        for run in session.scalars(
+            select(ConversationRun).where(
+                ConversationRun.assistant_message_id.in_(assistant_ids)
+            )
         )
-        for item in messages
-    ]
+    } if assistant_ids else {}
+    response = []
+    for item in messages:
+        run = runs_by_message.get(item.id)
+        response.append(
+            MessageRead(
+                id=item.id,
+                role=item.role,
+                content=item.content,
+                citations=json.loads(item.citations_json),
+                model_label=item.model_label,
+                status=item.status,
+                error=item.error,
+                retrieval_folder_ids=json.loads(item.retrieval_folder_ids_json or "[]"),
+                scope_source=item.scope_source,
+                report_summary=item.report_summary,
+                run_id=run.id if run else None,
+                run_mode=run.mode if run else None,
+                run_status=run.status if run else None,
+                created_at=item.created_at,
+            )
+        )
+    return response

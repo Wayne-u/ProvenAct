@@ -40,7 +40,6 @@ import {
 import { ConfirmDialog } from '../shared/Dialog'
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { LoginPage, ChangePasswordPage, type AuthUser } from '../features/auth/AuthScreens'
-import { AgentPage } from '../features/agent/AgentPage'
 import { ChatPanel } from '../features/chat/ChatPanel'
 import { folderPath } from '../features/chat/mentions'
 import { DocumentsPanel } from '../features/documents/DocumentsPanel'
@@ -115,7 +114,6 @@ function App() {
             <Route path="/retrieval" element={<RetrievalPage />} />
             <Route path="/evaluations" element={<EvaluationPage />} />
             <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/agents/:taskId?" element={<AgentPage knowledgeBases={knowledgeBases} />} />
           </Routes>
         </main>
       </div>
@@ -130,7 +128,6 @@ function Sidebar() {
     { to: '/retrieval', label: '检索调试', icon: FileSearch },
     { to: '/evaluations', label: '评测实验', icon: FlaskConical },
     { to: '/settings', label: '模型设置', icon: Settings },
-    { to: '/agents', label: '研究 Agent', icon: Activity },
   ]
   return (
     <aside className="sidebar">
@@ -353,10 +350,9 @@ const openCodeGoModels = [
 ]
 
 function SettingsPage() {
-  const { knowledgeBases, refreshKnowledgeBases } = useApp()
   const [profiles, setProfiles] = useState<ModelProfile[]>([])
   const [localModels, setLocalModels] = useState<string[]>([])
-  const emptyForm = { name: '', kind: 'chat', provider: 'ollama', base_url: 'http://localhost:11434/v1', model: '', dimensions: '', context_window: '12000', api_key: '' }
+  const emptyForm = { name: '', kind: 'chat', provider: 'ollama', base_url: 'http://localhost:11434/v1', model: '', dimensions: '', context_window: '12000', max_output_tokens: '4096', api_key: '' }
   const [form, setForm] = useState(emptyForm)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [message, setMessage] = useState('')
@@ -369,7 +365,7 @@ function SettingsPage() {
   useEffect(() => { void api<string[]>('/local-models').then(setLocalModels) }, [])
   const save = async (e: FormEvent) => {
     e.preventDefault(); setMessage('')
-    const payload = { ...form, dimensions: form.kind === 'embedding' ? Number(form.dimensions) : null, context_window: form.kind === 'chat' ? Number(form.context_window) : null, api_key: form.api_key || null }
+    const payload = { ...form, dimensions: form.kind === 'embedding' ? Number(form.dimensions) : null, context_window: form.kind === 'chat' ? Number(form.context_window) : null, max_output_tokens: form.kind === 'chat' ? Number(form.max_output_tokens) : null, api_key: form.api_key || null }
     try {
       await api(editingId ? `/model-profiles/${editingId}` : '/model-profiles', { method: editingId ? 'PATCH' : 'POST', body: JSON.stringify(payload) })
       setEditingId(null); setForm(emptyForm); setShowApiKey(false); await refresh()
@@ -378,7 +374,7 @@ function SettingsPage() {
   const edit = async (profile: ModelProfile) => {
     const request = ++editRequest.current
     setEditingId(profile.id)
-    setForm({ name: profile.name, kind: profile.kind, provider: profile.provider, base_url: profile.base_url, model: profile.model, dimensions: profile.dimensions?.toString() || '', context_window: profile.context_window?.toString() || (profile.provider === 'ollama' ? '12000' : '200000'), api_key: '' })
+    setForm({ name: profile.name, kind: profile.kind, provider: profile.provider, base_url: profile.base_url, model: profile.model, dimensions: profile.dimensions?.toString() || '', context_window: profile.context_window?.toString() || (profile.provider === 'ollama' ? '12000' : '200000'), max_output_tokens: profile.max_output_tokens?.toString() || (profile.provider === 'ollama' ? '4096' : '16000'), api_key: '' })
     setShowApiKey(false)
     setMessage('')
     try {
@@ -399,7 +395,7 @@ function SettingsPage() {
       <PageHeader eyebrow="MODEL PROFILES" title="模型设置" description="统一管理本地 Ollama 与 OpenAI 兼容供应商；API Key 会保存在本机密钥存储中。" />
       <div className="settings-grid">
         <section>
-          <div className="panel-heading"><div><h2>已配置模型</h2><p>对话模型可在每个会话和 Agent 中独立选择。</p></div></div>
+          <div className="panel-heading"><div><h2>已配置模型</h2><p>对话模型可在每个会话和深度研究中独立选择。</p></div></div>
           <div className="profile-list">
             {profiles.map((profile) => (
               <article key={profile.id} className={`profile-card ${editingId === profile.id ? 'editing' : ''}`}>
@@ -414,19 +410,19 @@ function SettingsPage() {
         <aside className="settings-form">
           <h3>{editingId ? '编辑模型配置' : '添加供应商 / 模型'}</h3>
           <form className="form-stack" onSubmit={save}>
-            <label>供应商<select value={form.provider} onChange={(e) => { const provider = e.target.value; setForm({ ...form, provider, base_url: providerUrls[provider], model: provider === 'opencode_go' ? 'deepseek-v4-flash' : form.model, context_window: provider === 'ollama' ? '12000' : '200000' }) }}><option value="ollama">Ollama（本地）</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="siliconflow">SiliconFlow</option><option value="opencode_go">OpenCode Go</option><option value="openai_compatible">其他 OpenAI 兼容服务</option></select></label>
+            <label>供应商<select value={form.provider} onChange={(e) => { const provider = e.target.value; setForm({ ...form, provider, base_url: providerUrls[provider], model: provider === 'opencode_go' ? 'deepseek-v4-flash' : form.model, context_window: provider === 'ollama' ? '12000' : '200000', max_output_tokens: provider === 'ollama' ? '4096' : '16000' }) }}><option value="ollama">Ollama（本地）</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="siliconflow">SiliconFlow</option><option value="opencode_go">OpenCode Go</option><option value="openai_compatible">其他 OpenAI 兼容服务</option></select></label>
             <label>显示名称<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
             <label>用途<select disabled={!!editingId} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}><option value="chat">对话生成</option><option value="embedding">Embedding</option></select></label>
             <label>Base URL<input value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} disabled={lockedBaseUrl} required /></label>
             <label>模型名称<input list={modelList} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder={form.provider === 'opencode_go' || form.provider === 'deepseek' ? 'deepseek-v4-flash' : 'qwen3.5:4b-rag'} required /><datalist id="local-models">{localModels.map((model) => <option value={model} key={model} />)}</datalist><datalist id="opencode-go-models">{openCodeGoModels.map((model) => <option value={model} key={model} />)}</datalist></label>
             {form.kind === 'embedding' && <label>向量维度<input type="number" value={form.dimensions} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} required /></label>}
             {form.kind === 'chat' && <label>上下文窗口<input type="number" min="4096" max="2000000" value={form.context_window} onChange={(e) => setForm({ ...form, context_window: e.target.value })} required /><small>Ollama 默认 12000；DeepSeek、OpenCode 与远程 API 默认 200000，可按模型实际能力修改。</small></label>}
+            {form.kind === 'chat' && <label>最大输出 Token<input type="number" min="512" max="200000" value={form.max_output_tokens} onChange={(e) => setForm({ ...form, max_output_tokens: e.target.value })} required /><small>作为回答与思考预算的模型能力上限，实际运行可提前结束。</small></label>}
             <label>API Key<div className="secret-input"><input type={showApiKey ? 'text' : 'password'} value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} placeholder={form.provider === 'ollama' ? '本地 Ollama 可留空' : '输入供应商 API Key'} /><button type="button" aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'} onClick={() => setShowApiKey((value) => !value)}>{showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
             <div className="button-row">{editingId && <button type="button" onClick={cancelEdit}>取消</button>}<button className="primary wide">{editingId ? '保存修改' : '保存配置'}</button></div>
           </form>
         </aside>
       </div>
-      <section className="section-block"><div className="section-title"><div><span className="eyebrow">RAG ROUTING</span><h2>知识库规划与兜底模型</h2></div></div><div className="profile-list">{knowledgeBases.map((kb) => <article className="run-card kb-routing" key={kb.id}><strong>{kb.name}</strong><label>查询规划模型<select value={kb.planner_profile_id || ''} onChange={async (event) => { await api(`/knowledge-bases/${kb.id}`, { method: 'PATCH', body: JSON.stringify({ planner_profile_id: event.target.value || null }) }); await refreshKnowledgeBases() }}><option value="">默认对话模型</option>{profiles.filter((item) => item.kind === 'chat').map((item) => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}</select></label><label>12K 本地兜底<select value={kb.local_fallback_profile_id || ''} onChange={async (event) => { await api(`/knowledge-bases/${kb.id}`, { method: 'PATCH', body: JSON.stringify({ local_fallback_profile_id: event.target.value || null }) }); await refreshKnowledgeBases() }}><option value="">未配置</option>{profiles.filter((item) => item.kind === 'chat' && (item.context_window || 0) <= 16000).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}</select></label></article>)}</div></section>
       {deleteProfile && <ConfirmDialog title="删除模型配置" description={`确定删除“${deleteProfile.name}”？`} onClose={() => setDeleteProfile(null)} onConfirm={() => void remove(deleteProfile)} />}
     </div>
   )

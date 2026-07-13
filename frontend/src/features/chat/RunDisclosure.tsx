@@ -1,0 +1,102 @@
+import { ChevronRight, CircleAlert, LoaderCircle } from 'lucide-react'
+import { useState } from 'react'
+import type { ConversationRun, ResearchStep, RunEvent } from '../../shared/types'
+import { ToolExecutionDetails } from './ToolExecutionDetails'
+
+const terminal = new Set(['canceled', 'succeeded', 'failed'])
+
+function elapsed(run: ConversationRun) {
+  if (!run.started_at) return ''
+  const end = run.finished_at ? Date.parse(run.finished_at) : Date.now()
+  return `${Math.max(0, (end - Date.parse(run.started_at)) / 1000).toFixed(1)} 秒`
+}
+
+function evidenceCount(events: RunEvent[]) {
+  return new Set(events.flatMap((event) => event.citations.map((citation) => citation.evidence_id || citation.chunk_id || `${citation.document_id}:${citation.page || ''}`))).size
+}
+
+function compactStatus(run: ConversationRun, events: RunEvent[], citationCount: number) {
+  if (run.mode === 'chat') {
+    if (!terminal.has(run.status)) return `${run.current_activity || '正在回答'} · 工具 ${run.tool_calls_used}/${run.max_tool_calls}`
+    if (run.status === 'failed') return `回答失败 · ${run.error || '运行异常'}`
+    if (run.status === 'canceled') return '回答已取消'
+    return `调用 ${run.tool_calls_used} 个工具 · ${Math.max(citationCount, evidenceCount(events))} 条证据${elapsed(run) ? ` · ${elapsed(run)}` : ''}`
+  }
+  if (!terminal.has(run.status)) {
+    return `深度研究 · 并行 ${run.active_agent_count}/${run.max_parallel_agents} · 工具 ${run.tool_calls_used}/${run.max_tool_calls} · ${run.current_activity || '准备中'}`
+  }
+  if (run.status === 'failed') return `深度研究失败 · ${run.error || '运行异常'}`
+  if (run.status === 'canceled') return '深度研究已取消'
+  return `研究完成 · ${run.steps.length} 个步骤 · ${run.tool_calls_used} 次工具调用${run.has_evidence_gaps ? ' · 存在证据缺口' : ''}`
+}
+
+function visibleEvents(events: RunEvent[]) {
+  const lastToolEvent = new Map<string, number>()
+  events.forEach((event) => { if (event.tool) lastToolEvent.set(event.tool.id, event.id) })
+  return events.filter((event) => !event.tool || lastToolEvent.get(event.tool.id) === event.id)
+}
+
+function EventRow({ event }: { event: RunEvent }) {
+  if (event.tool) return <ToolExecutionDetails tool={event.tool} />
+  return (
+    <div className={`run-event ${event.status}`}>
+      <span>{event.status === 'running' ? <LoaderCircle className="spin" size={13} /> : event.status === 'failed' ? <CircleAlert size={13} /> : '·'}</span>
+      <div><strong>{event.title}</strong>{event.detail && <small>{event.detail}</small>}</div>
+      <time>{new Date(event.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+    </div>
+  )
+}
+
+function StepDisclosure({ step, events }: { step: ResearchStep; events: RunEvent[] }) {
+  const [open, setOpen] = useState(['running', 'reviewing_active'].includes(step.status))
+  return (
+    <details className={`research-step ${step.status}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>
+        <ChevronRight size={14} />
+        <span><strong>{step.title}{step.supplemental ? ' · 补证' : ''}</strong><small>{step.current_activity || step.status} · 证据 {step.evidence_count}</small></span>
+      </summary>
+      <div className="research-step-body">
+        <p><b>验收条件：</b>{step.acceptance_criteria}</p>
+        {step.review_summary && <p><b>评审：</b>{step.review_summary}</p>}
+        {step.missing_evidence.length > 0 && <p className="evidence-gap"><b>证据缺口：</b>{step.missing_evidence.join('；')}</p>}
+        {visibleEvents(events).map((event) => <EventRow key={event.id} event={event} />)}
+      </div>
+    </details>
+  )
+}
+
+export function RunDisclosure({
+  run,
+  events,
+  onCancel,
+  onRestart,
+  onLoadEvents,
+  citationCount,
+}: {
+  run: ConversationRun
+  events: RunEvent[]
+  onCancel: () => void
+  onRestart: () => void
+  onLoadEvents: () => void
+  citationCount: number
+}) {
+  const active = !terminal.has(run.status)
+  const globalEvents = events.filter((event) => !event.step_id)
+  return (
+    <details className={`run-disclosure ${run.mode} ${run.status}`} onToggle={(event) => { if (event.currentTarget.open) onLoadEvents() }}>
+      <summary><ChevronRight size={14} /><span>{compactStatus(run, events, citationCount)}</span></summary>
+      <div className="run-disclosure-body">
+        {run.mode === 'deep_research' && run.steps.length > 0
+          ? <div className="research-steps">{run.steps.map((step) => (
+            <StepDisclosure key={step.id} step={step} events={events.filter((event) => event.step_id === step.id)} />
+          ))}</div>
+          : null}
+        {visibleEvents(globalEvents).map((event) => <EventRow key={event.id} event={event} />)}
+        <div className="run-actions">
+          {active && <button type="button" onClick={onCancel}>取消{run.mode === 'deep_research' ? '研究' : '回答'}</button>}
+          {!active && <button type="button" onClick={onRestart}>重新{run.mode === 'deep_research' ? '研究' : '回答'}</button>}
+        </div>
+      </div>
+    </details>
+  )
+}
