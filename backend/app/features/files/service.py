@@ -241,28 +241,15 @@ def restore_documents(session: Session, documents: list[Document]) -> None:
 def restore_folders(session: Session, folders: list[DocumentFolder]) -> None:
     if not folders:
         return
-    ids: set[str] = set()
-    queue = [folder.id for folder in folders]
-    all_folders = list(
-        session.scalars(
-            select(DocumentFolder).where(
-                DocumentFolder.knowledge_base_id == folders[0].knowledge_base_id
-            )
-        )
+    ids = descendant_folder_ids(
+        session,
+        folders[0].knowledge_base_id,
+        [folder.id for folder in folders],
+        include_deleted=True,
     )
-    children: dict[str, list[str]] = {}
-    for folder in all_folders:
-        children.setdefault(folder.parent_id or "", []).append(folder.id)
-    while queue:
-        current = queue.pop()
-        if current in ids:
-            continue
-        ids.add(current)
-        queue.extend(children.get(current, []))
-    for folder in all_folders:
-        if folder.id in ids:
-            folder.deleted_at = None
-            folder.purge_after = None
+    for folder in session.scalars(select(DocumentFolder).where(DocumentFolder.id.in_(ids))):
+        folder.deleted_at = None
+        folder.purge_after = None
     restore_documents(
         session,
         list(session.scalars(select(Document).where(Document.primary_folder_id.in_(ids)))),

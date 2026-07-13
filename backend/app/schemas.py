@@ -104,7 +104,6 @@ class DocumentRead(ORMModel):
     status: str
     error: str | None
     chunk_count: int
-    folder_ids: list[str] = Field(default_factory=list)
     primary_folder_id: str | None = None
     tag_ids: list[str] = Field(default_factory=list)
     source_relative_path: str | None = None
@@ -155,12 +154,6 @@ class FolderRead(ORMModel):
     total_document_count: int = 0
 
 
-class FolderMembershipBulk(BaseModel):
-    document_ids: list[str] = Field(min_length=1)
-    add_folder_ids: list[str] = Field(default_factory=list)
-    remove_folder_ids: list[str] = Field(default_factory=list)
-
-
 class DocumentMoveBulk(BaseModel):
     document_ids: list[str] = Field(min_length=1)
     folder_id: str
@@ -202,10 +195,6 @@ class DocumentVersionRead(ORMModel):
 class TrashBulk(BaseModel):
     document_ids: list[str] = Field(default_factory=list)
     folder_ids: list[str] = Field(default_factory=list)
-
-
-class DocumentBulk(BaseModel):
-    document_ids: list[str] = Field(min_length=1)
 
 
 class WebSourceCreate(BaseModel):

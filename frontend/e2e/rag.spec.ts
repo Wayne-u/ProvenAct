@@ -63,8 +63,9 @@ test('validates folders, chat scope controls and model routing', async ({ page }
   await expect(page.getByText('查询规划模型').first()).toBeVisible()
   await expect(page.getByText('12K 本地兜底').first()).toBeVisible()
 
-  const removed = await page.request.delete(`/api/folders/${folder.id}`, {
+  const removed = await page.request.post('/api/trash', {
     headers: { 'X-CSRF-Token': csrfToken! },
+    data: { document_ids: [], folder_ids: [folder.id] },
   })
   expect(removed.status()).toBe(204)
 })

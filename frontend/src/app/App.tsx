@@ -478,11 +478,11 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
     try { setSelectedDocs(await api<string[]>(`/knowledge-bases/${kb.id}/document-ids?${query}`)) }
     catch (value) { setError((value as Error).message) }
   }
-  const bulkDelete = async () => {
-    if (!selectedDocs.length) return
+  const trashDocuments = async (ids: string[]) => {
+    if (!ids.length) return
     try {
-      await api('/documents/bulk-delete', { method: 'POST', body: JSON.stringify({ document_ids: selectedDocs }) })
-      setSelectedDocs([]); setBulkDeleteOpen(false); await refresh()
+      await api('/trash', { method: 'POST', body: JSON.stringify({ document_ids: ids, folder_ids: [] }) })
+      setSelectedDocs([]); setDeleteId(null); setBulkDeleteOpen(false); await refresh()
     } catch (value) { setError((value as Error).message) }
   }
   const restoreSelected = async (ids = selectedDocs) => {
@@ -533,7 +533,7 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   const deleteFolder = async () => {
     if (!selectedFolder) return
     try {
-      await api(`/folders/${selectedFolder}`, { method: 'DELETE' })
+      await api('/trash', { method: 'POST', body: JSON.stringify({ document_ids: [], folder_ids: [selectedFolder] }) })
       setSelectedFolder(null)
       setDeleteFolderOpen(false)
       await refresh(null)
@@ -571,7 +571,6 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
     await api(`/knowledge-bases/${kb.id}/sources/zotero/cancel`, { method: 'POST' }).catch(() => null)
     setSyncingZotero(false)
   }
-  const remove = async (id: string) => { try { await api(`/documents/${id}`, { method: 'DELETE' }); setDeleteId(null); await refresh() } catch (value) { setError((value as Error).message) } }
   const activeJobs = jobs.filter((job) => job.job_type === 'ingest' && ['queued', 'running'].includes(job.status))
   const selectedFolderRecord = folders.find((item) => item.id === selectedFolder)
 
@@ -659,8 +658,8 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
       {renameFolderName !== null && <TextInputDialog title="重命名文件夹" value={renameFolderName} onChange={setRenameFolderName} onClose={() => setRenameFolderName(null)} onConfirm={() => void renameFolder()} />}
       {moveFolderOpen && selectedFolderRecord && <Modal title="移动文件夹" onClose={() => setMoveFolderOpen(false)}><div className="folder-move-form"><label><span>新的上级文件夹</span><select value={moveFolderTarget} onChange={(event) => setMoveFolderTarget(event.target.value)}><option value="">根目录</option>{folders.filter((folder) => folder.id !== selectedFolder && !isFolderDescendant(folder, selectedFolderRecord.id, folders)).map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select></label><button className="primary wide" onClick={() => void moveFolder()}>确认移动</button></div></Modal>}
       {deleteFolderOpen && selectedFolderRecord && <ConfirmDialog title="移入回收站" description={`“${selectedFolderRecord.name}”及其子文件夹和资料将保留 30 天。`} onClose={() => setDeleteFolderOpen(false)} onConfirm={() => void deleteFolder()} />}
-      {deleteId && <ConfirmDialog title="移入回收站" description="资料将保留 30 天，可在回收站恢复。" onClose={() => setDeleteId(null)} onConfirm={() => void remove(deleteId)} />}
-      {bulkDeleteOpen && <ConfirmDialog title="移入回收站" description={`将 ${selectedDocs.length} 项资料移入回收站并保留 30 天。`} onClose={() => setBulkDeleteOpen(false)} onConfirm={() => void bulkDelete()} />}
+      {deleteId && <ConfirmDialog title="移入回收站" description="资料将保留 30 天，可在回收站恢复。" onClose={() => setDeleteId(null)} onConfirm={() => void trashDocuments([deleteId])} />}
+      {bulkDeleteOpen && <ConfirmDialog title="移入回收站" description={`将 ${selectedDocs.length} 项资料移入回收站并保留 30 天。`} onClose={() => setBulkDeleteOpen(false)} onConfirm={() => void trashDocuments(selectedDocs)} />}
       {purgeOpen && <ConfirmDialog title="永久删除资料" description={`将永久删除 ${selectedDocs.length} 项资料的文件、版本和索引，无法恢复。`} onClose={() => setPurgeOpen(false)} onConfirm={() => void purgeSelected()} />}
       {purgeFolderId && <ConfirmDialog title="永久删除文件夹" description="将永久删除该文件夹、子文件夹及其中全部资料，无法恢复。" onClose={() => setPurgeFolderId(null)} onConfirm={() => void purgeFolder()} />}
       {pendingUpload && <Modal title="发现同名资料" onClose={() => setPendingUpload(null)}><p className="dialog-description">当前文件夹已有同名资料，请选择处理方式。</p><div className="dialog-actions"><button onClick={() => setPendingUpload(null)}>取消</button><button onClick={() => void upload(pendingUpload, 'copy')}>保留副本</button><button className="primary" onClick={() => void upload(pendingUpload, 'replace')}>更新现有资料</button></div></Modal>}

@@ -57,7 +57,6 @@ from ...schemas import (
     ConversationUpdate,
     DocumentRead,
     DocumentListRead,
-    DocumentBulk,
     EvaluationCaseCreate,
     EvaluationCaseUpdate,
     EvaluationDatasetCreate,
@@ -66,7 +65,6 @@ from ...schemas import (
     EvaluationRunCreate,
     EvaluationResultReview,
     FolderCreate,
-    FolderMembershipBulk,
     FolderRead,
     FolderUpdate,
     HealthRead,
@@ -97,13 +95,13 @@ from ...zotero_sync import (
     request_zotero_cancel,
     sync_zotero_library,
 )
-from .folders import (
-    add_memberships,
-    descendant_folder_ids,
-    set_primary_folder,
-    system_folders,
+from .folders import descendant_folder_ids, system_folders
+from ..files.service import (
+    create_version_job,
+    default_folder,
+    ensure_relative_folder,
+    safe_relative_path,
 )
-from ..files.service import create_version_job, trash_documents, trash_folders
 
 logger = logging.getLogger(__name__)
 
@@ -624,54 +622,6 @@ def update_folder(folder_id: str, body: FolderUpdate, session: Session = Depends
     return FolderRead.model_validate(folder)
 
 
-@router.delete("/folders/{folder_id}", status_code=204)
-def delete_folder(
-    folder_id: str,
-    mode: str = "folder_only",
-    include_shared: bool = False,
-    session: Session = Depends(get_session),
-):
-    folder = session.get(DocumentFolder, folder_id)
-    if not folder:
-        raise HTTPException(404, "文件夹不存在")
-    if folder.is_system:
-        raise HTTPException(409, "系统文件夹不能删除")
-    del mode, include_shared
-    try:
-        trash_folders(session, [folder])
-    except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
-    session.commit()
-
-
-@router.post("/documents/folders/bulk")
-def update_document_folders(body: FolderMembershipBulk, session: Session = Depends(get_session)):
-    documents = list(session.scalars(select(Document).where(Document.id.in_(body.document_ids))))
-    if len(documents) != len(set(body.document_ids)):
-        raise HTTPException(404, "部分资料不存在")
-    kb_ids = {item.knowledge_base_id for item in documents}
-    if len(kb_ids) != 1:
-        raise HTTPException(422, "不能跨知识库批量归类")
-    kb_id = next(iter(kb_ids))
-    all_folder_ids = list(dict.fromkeys(body.add_folder_ids + body.remove_folder_ids))
-    try:
-        descendant_folder_ids(session, kb_id, all_folder_ids)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    if body.add_folder_ids:
-        set_primary_folder(session, documents, body.add_folder_ids[0])
-    elif body.remove_folder_ids:
-        unfiled = system_folders(session, kb_id)["unfiled"]
-        targets = [
-            document
-            for document in documents
-            if document.primary_folder_id in body.remove_folder_ids
-        ]
-        set_primary_folder(session, targets, unfiled.id)
-    session.commit()
-    return {"updated": len(documents)}
-
-
 @router.get("/knowledge-bases/{kb_id}/documents", response_model=DocumentListRead)
 def list_documents(
     kb_id: str,
@@ -788,7 +738,6 @@ def _create_document_job(
     )
     session.add(document)
     session.flush()
-    add_memberships(session, [document.id], folder_ids)
     job = create_version_job(
         session,
         document,
@@ -802,54 +751,62 @@ def _create_document_job(
     return document, job
 
 
-def _safe_relative_path(value: str | None) -> PurePosixPath:
-    raw = (value or "").replace("\\", "/")
-    if not raw:
-        return PurePosixPath()
-    path = PurePosixPath(raw)
-    if (
-        path.is_absolute()
-        or re.match(r"^[A-Za-z]:/", raw)
-        or any(part in {"", ".", ".."} for part in raw.split("/"))
-    ):
-        raise HTTPException(422, "目录路径无效")
-    return path
-
-
 def _upload_target_folder(
     session: Session,
     kb_id: str,
     folder_id: str | None,
     relative_path: str | None,
 ) -> DocumentFolder:
-    base = (
-        session.get(DocumentFolder, folder_id)
-        if folder_id
-        else system_folders(session, kb_id)["unfiled"]
-    )
+    base = session.get(DocumentFolder, folder_id) if folder_id else default_folder(session, kb_id)
     if not base or base.knowledge_base_id != kb_id:
         raise HTTPException(422, "目标文件夹不属于当前知识库")
-    path = _safe_relative_path(relative_path)
-    current = base
-    parts = path.parts[:-1]
-    if parts and parts[0] == base.name:
-        parts = parts[1:]
-    for part in parts:
-        if not part or part in {".", ".."}:
-            continue
-        child = session.scalar(
-            select(DocumentFolder).where(
-                DocumentFolder.knowledge_base_id == kb_id,
-                DocumentFolder.parent_id == current.id,
-                DocumentFolder.name == part,
-            )
+    if not relative_path:
+        return base
+    return ensure_relative_folder(session, kb_id, base.id, _upload_relative_path(relative_path))
+
+
+def _upload_relative_path(value: str) -> PurePosixPath:
+    try:
+        return safe_relative_path(value)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def _upload_name(upload: UploadFile, relative_path: str | None) -> str:
+    return PurePosixPath(
+        (relative_path or upload.filename or "file").replace("\\", "/")
+    ).name
+
+
+def _active_document(
+    session: Session, kb_id: str, folder_id: str, name: str
+) -> Document | None:
+    return session.scalar(
+        select(Document).where(
+            Document.knowledge_base_id == kb_id,
+            Document.primary_folder_id == folder_id,
+            Document.name == name,
+            Document.deleted_at.is_(None),
         )
-        if not child:
-            child = DocumentFolder(knowledge_base_id=kb_id, parent_id=current.id, name=part)
-            session.add(child)
-            session.flush()
-        current = child
-    return current
+    )
+
+
+def _assert_no_upload_conflicts(
+    session: Session,
+    kb_id: str,
+    files: list[UploadFile],
+    relative_paths: list[str],
+    folder_id: str | None,
+) -> None:
+    for index, upload in enumerate(files):
+        relative_path = relative_paths[index] if relative_paths else upload.filename
+        file_name = _upload_name(upload, relative_path)
+        if not is_supported_document(Path(file_name)):
+            continue
+        target = _upload_target_folder(session, kb_id, folder_id, relative_path)
+        if _active_document(session, kb_id, target.id, file_name):
+            session.rollback()
+            raise HTTPException(409, f"当前文件夹已存在同名资料：{file_name}")
 
 
 @router.post("/knowledge-bases/{kb_id}/documents", response_model=list[JobRead], status_code=202)
@@ -869,46 +826,21 @@ async def upload_documents(
     if conflict_mode not in {"ask", "replace", "copy"}:
         raise HTTPException(422, "同名处理方式无效")
     for relative_path in relative_paths:
-        _safe_relative_path(relative_path)
+        _upload_relative_path(relative_path)
     if conflict_mode == "ask":
-        for index, upload in enumerate(files):
-            relative_path = relative_paths[index] if relative_paths else upload.filename
-            file_name = PurePosixPath(
-                (relative_path or upload.filename or "file").replace("\\", "/")
-            ).name
-            if not is_supported_document(Path(file_name)):
-                continue
-            target = _upload_target_folder(session, kb_id, folder_id, relative_path)
-            conflict = session.scalar(
-                select(Document.id).where(
-                    Document.knowledge_base_id == kb_id,
-                    Document.primary_folder_id == target.id,
-                    Document.name == file_name,
-                    Document.deleted_at.is_(None),
-                )
-            )
-            if conflict:
-                session.rollback()
-                raise HTTPException(409, f"当前文件夹已存在同名资料：{file_name}")
+        _assert_no_upload_conflicts(session, kb_id, files, relative_paths, folder_id)
     jobs = []
     skipped: list[str] = []
     for index, upload in enumerate(files):
         relative_path = relative_paths[index] if relative_paths else upload.filename
-        file_name = PurePosixPath((relative_path or upload.filename or "file").replace("\\", "/")).name
+        file_name = _upload_name(upload, relative_path)
         if not is_supported_document(Path(file_name)):
             skipped.append(file_name)
             await upload.close()
             continue
         path, sha256, _size = await _persist_upload(kb_id, upload)
         target = _upload_target_folder(session, kb_id, folder_id, relative_path)
-        existing = session.scalar(
-            select(Document).where(
-                Document.knowledge_base_id == kb_id,
-                Document.primary_folder_id == target.id,
-                Document.name == file_name,
-                Document.deleted_at.is_(None),
-            )
-        )
+        existing = _active_document(session, kb_id, target.id, file_name)
         if existing and conflict_mode == "replace":
             job = create_version_job(
                 session,
@@ -925,14 +857,7 @@ async def upload_documents(
         if existing and conflict_mode == "copy":
             stem, suffix = Path(file_name).stem, Path(file_name).suffix
             copy_number = 2
-            while session.scalar(
-                select(Document.id).where(
-                    Document.knowledge_base_id == kb_id,
-                    Document.primary_folder_id == target.id,
-                    Document.name == file_name,
-                    Document.deleted_at.is_(None),
-                )
-            ):
+            while _active_document(session, kb_id, target.id, file_name):
                 file_name = f"{stem} ({copy_number}){suffix}"
                 copy_number += 1
         _document, job = _create_document_job(
@@ -1042,28 +967,6 @@ def _delete_document_files(document: Document) -> None:
                 "Failed to remove parsed document artifact",
                 extra={"document_id": document.id},
             )
-
-
-@router.post("/documents/bulk-delete", status_code=204)
-def delete_documents(body: DocumentBulk, session: Session = Depends(get_session)):
-    document_ids = list(dict.fromkeys(body.document_ids))
-    documents = list(session.scalars(select(Document).where(Document.id.in_(document_ids))))
-    if len(documents) != len(document_ids):
-        raise HTTPException(404, "部分文档不存在")
-    if len({document.knowledge_base_id for document in documents}) != 1:
-        raise HTTPException(422, "不能跨知识库批量删除")
-    trash_documents(session, documents)
-    session.commit()
-    return Response(status_code=204)
-
-
-@router.delete("/documents/{document_id}", status_code=204)
-def delete_document(document_id: str, session: Session = Depends(get_session)):
-    document = session.get(Document, document_id)
-    if not document:
-        raise HTTPException(404, "文档不存在")
-    trash_documents(session, [document])
-    session.commit()
 
 
 @router.get("/documents/{document_id}/source")
@@ -1299,8 +1202,27 @@ def _requests_full_scope(content: str) -> bool:
     )
 
 
-@router.post("/conversations/{conversation_id}/messages/stream")
-def stream_message(conversation_id: str, body: ChatRequest):
+def _chat_scope(
+    session: Session, conversation: Conversation, body: ChatRequest
+) -> tuple[list[str], str]:
+    if body.scope_action == "reset" or _requests_full_scope(body.content):
+        conversation.active_retrieval_folder_ids_json = "[]"
+        return [], "reset"
+    if body.scope_action == "set" or body.retrieval_folder_ids:
+        try:
+            descendant_folder_ids(
+                session, conversation.knowledge_base_id, body.retrieval_folder_ids
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        folder_ids = list(dict.fromkeys(body.retrieval_folder_ids))
+        conversation.active_retrieval_folder_ids_json = json.dumps(folder_ids)
+        return folder_ids, "mention"
+    folder_ids = json.loads(conversation.active_retrieval_folder_ids_json or "[]")
+    return folder_ids, "inherited" if folder_ids else "default"
+
+
+def _prepare_chat_job(conversation_id: str, body: ChatRequest) -> tuple[str, str]:
     with SessionLocal() as session:
         conversation = session.get(Conversation, conversation_id)
         if not conversation:
@@ -1325,23 +1247,7 @@ def stream_message(conversation_id: str, body: ChatRequest):
             conversation.thinking_enabled = body.thinking_enabled
         if body.thinking_effort is not None:
             conversation.thinking_effort = body.thinking_effort
-        if body.scope_action == "reset" or _requests_full_scope(body.content):
-            effective_folder_ids: list[str] = []
-            scope_source = "reset"
-            conversation.active_retrieval_folder_ids_json = "[]"
-        elif body.scope_action == "set" or body.retrieval_folder_ids:
-            try:
-                descendant_folder_ids(
-                    session, conversation.knowledge_base_id, body.retrieval_folder_ids
-                )
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
-            effective_folder_ids = list(dict.fromkeys(body.retrieval_folder_ids))
-            scope_source = "mention"
-            conversation.active_retrieval_folder_ids_json = json.dumps(effective_folder_ids)
-        else:
-            effective_folder_ids = json.loads(conversation.active_retrieval_folder_ids_json or "[]")
-            scope_source = "inherited" if effective_folder_ids else "default"
+        effective_folder_ids, scope_source = _chat_scope(session, conversation, body)
         message_profile = session.get(ModelProfile, conversation.chat_profile_id)
         user_message = Message(
             conversation_id=conversation_id,
@@ -1379,45 +1285,49 @@ def stream_message(conversation_id: str, body: ChatRequest):
             conversation.title = re.sub(r"\s+", " ", body.content).strip()[:32]
         conversation.updated_at = utcnow()
         session.commit()
-        job_id = job.id
-        assistant_id = assistant.id
+        return job.id, assistant.id
 
-    async def generate():
-        retrieval_sent = False
-        yield _sse("accepted", {"message_id": assistant_id, "job_id": job_id})
-        while True:
-            with SessionLocal() as session:
-                job = session.get(IngestionJob, job_id)
-                assistant = session.get(Message, assistant_id)
-                if not job or not assistant:
-                    yield _sse("error", {"message": "后台回答任务已取消"})
-                    return
-                payload = json.loads(job.payload_json)
-                retrieval = payload.get("retrieval")
-                if retrieval and not retrieval_sent:
-                    retrieval_sent = True
-                    yield _sse("retrieval", retrieval)
-                if assistant.status == "succeeded":
-                    yield _sse("token", {"content": assistant.content, "replace": True})
-                    yield _sse("citations", json.loads(assistant.citations_json))
-                    yield _sse("done", {"message_id": assistant.id})
-                    return
-                if assistant.status == "failed" or job.status == "failed":
-                    yield _sse(
-                        "error",
-                        {
-                            "message": assistant.error or job.error or "回答生成失败",
-                            "message_id": assistant.id,
-                            "locally_retryable": assistant.locally_retryable,
-                        },
-                    )
-                    return
-                if job.status == "canceled":
-                    yield _sse("error", {"message": "后台回答任务已取消"})
-                    return
-            await asyncio.sleep(0.5)
 
-    return StreamingResponse(generate(), media_type="text/event-stream")
+async def _chat_events(job_id: str, assistant_id: str):
+    retrieval_sent = False
+    yield _sse("accepted", {"message_id": assistant_id, "job_id": job_id})
+    while True:
+        with SessionLocal() as session:
+            job = session.get(IngestionJob, job_id)
+            assistant = session.get(Message, assistant_id)
+            if not job or not assistant:
+                yield _sse("error", {"message": "后台回答任务已取消"})
+                return
+            payload = json.loads(job.payload_json)
+            retrieval = payload.get("retrieval")
+            if retrieval and not retrieval_sent:
+                retrieval_sent = True
+                yield _sse("retrieval", retrieval)
+            if assistant.status == "succeeded":
+                yield _sse("token", {"content": assistant.content, "replace": True})
+                yield _sse("citations", json.loads(assistant.citations_json))
+                yield _sse("done", {"message_id": assistant.id})
+                return
+            if assistant.status == "failed" or job.status == "failed":
+                yield _sse(
+                    "error",
+                    {
+                        "message": assistant.error or job.error or "回答生成失败",
+                        "message_id": assistant.id,
+                        "locally_retryable": assistant.locally_retryable,
+                    },
+                )
+                return
+            if job.status == "canceled":
+                yield _sse("error", {"message": "后台回答任务已取消"})
+                return
+        await asyncio.sleep(0.5)
+
+
+@router.post("/conversations/{conversation_id}/messages/stream")
+def stream_message(conversation_id: str, body: ChatRequest):
+    job_id, assistant_id = _prepare_chat_job(conversation_id, body)
+    return StreamingResponse(_chat_events(job_id, assistant_id), media_type="text/event-stream")
 
 
 @router.post("/messages/{message_id}/retry-local", status_code=202)

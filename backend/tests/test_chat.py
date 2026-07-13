@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, select
 
-from app.database import SessionLocal
+from app.database import SessionLocal, init_database
 from app.features.rag import chat_jobs
 from app.features.rag.chat import build_grounded_messages, validate_citation_markers
 from app.models import Conversation, IngestionJob, KnowledgeBase, Message, ModelProfile
@@ -38,6 +38,8 @@ def test_length_limited_answer_keeps_generated_content():
 
 @pytest.mark.asyncio
 async def test_chat_job_finishes_without_stream_client(monkeypatch):
+    init_database()
+
     async def no_hits(*_args, **_kwargs):
         return RetrievalTrace(
             original_query="后台问题",

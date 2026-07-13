@@ -11,11 +11,8 @@ from app.config import get_settings
 from app.database import SessionLocal
 from app.features.agent.models import AgentTask, AgentToolExecution
 from app.models import Conversation, IngestionJob, Message
-from app.features.rag.router import (
-    _assert_public_web_url,
-    _requests_full_scope,
-    _safe_relative_path,
-)
+from app.features.files.service import safe_relative_path
+from app.features.rag.router import _assert_public_web_url, _requests_full_scope
 
 
 TEST_PASSWORD = "TestAdminPassword!2026"
@@ -96,7 +93,10 @@ def test_folder_crud_cycle_protection_and_path_safety():
         folders = client.get(f"/api/knowledge-bases/{kb['id']}/folders").json()
         assert {item["name"] for item in folders} >= {"未分类", "Zotero"}
         system_folder = next(item for item in folders if item["name"] == "未分类")
-        assert client.delete(f"/api/folders/{system_folder['id']}").status_code == 409
+        assert client.post(
+            "/api/trash",
+            json={"document_ids": [], "folder_ids": [system_folder["id"]]},
+        ).status_code == 409
 
         parent = client.post(
             f"/api/knowledge-bases/{kb['id']}/folders",
@@ -137,12 +137,18 @@ def test_folder_crud_cycle_protection_and_path_safety():
         assert second.status_code == 202
         documents = client.get(f"/api/knowledge-bases/{kb['id']}/documents").json()["items"]
         removed = client.post(
-            "/api/documents/bulk-delete",
-            json={"document_ids": [item["id"] for item in documents]},
+            "/api/trash",
+            json={
+                "document_ids": [item["id"] for item in documents],
+                "folder_ids": [],
+            },
         )
         assert removed.status_code == 204
         assert client.get(f"/api/knowledge-bases/{kb['id']}/documents").json()["items"] == []
-        assert client.delete(f"/api/folders/{parent['id']}").status_code == 204
+        assert client.post(
+            "/api/trash",
+            json={"document_ids": [], "folder_ids": [parent["id"]]},
+        ).status_code == 204
         assert (
             client.get(
                 f"/api/knowledge-bases/{kb['id']}/documents?folder_id={parent['id']}"
@@ -152,9 +158,9 @@ def test_folder_crud_cycle_protection_and_path_safety():
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
 
     for value in ("../secret.txt", "C:/secret.txt", "/root/secret.txt", "docs/./bad.txt"):
-        with pytest.raises(HTTPException):
-            _safe_relative_path(value)
-    assert _safe_relative_path("docs/manual/start.md").as_posix() == "docs/manual/start.md"
+        with pytest.raises(ValueError):
+            safe_relative_path(value)
+    assert safe_relative_path("docs/manual/start.md").as_posix() == "docs/manual/start.md"
 
 
 def test_file_management_tags_versions_trash_and_directory_preview():
@@ -221,7 +227,10 @@ def test_file_management_tags_versions_trash_and_directory_preview():
         assert listed_tags.status_code == 200
         assert listed_tags.json()[0]["document_count"] == 1
 
-        assert client.delete(f"/api/documents/{document['id']}").status_code == 204
+        assert client.post(
+            "/api/trash",
+            json={"document_ids": [document["id"]], "folder_ids": []},
+        ).status_code == 204
         assert not any(
             item["id"] == document["id"]
             for item in client.get(f"/api/knowledge-bases/{kb['id']}/documents").json()["items"]

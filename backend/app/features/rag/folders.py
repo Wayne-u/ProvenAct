@@ -93,8 +93,7 @@ def _add_folder_tags(session: Session, documents: list[Document], folders: list[
                 session.add(DocumentTagAssignment(document_id=document.id, tag_id=tag.id))
 
 
-def add_memberships(session: Session, document_ids: list[str], folder_ids: list[str]) -> None:
-    """Compatibility adapter: first folder becomes primary, additional folders become tags."""
+def classify_documents(session: Session, document_ids: list[str], folder_ids: list[str]) -> None:
     if not document_ids or not folder_ids:
         return
     documents = list(session.scalars(select(Document).where(Document.id.in_(document_ids))))
@@ -124,17 +123,19 @@ def initialize_folder_structure() -> None:
         session.commit()
 
 
-def descendant_folder_ids(session: Session, knowledge_base_id: str, roots: list[str]) -> list[str]:
+def descendant_folder_ids(
+    session: Session,
+    knowledge_base_id: str,
+    roots: list[str],
+    *,
+    include_deleted: bool = False,
+) -> list[str]:
     if not roots:
         return []
-    folders = list(
-        session.scalars(
-            select(DocumentFolder).where(
-                DocumentFolder.knowledge_base_id == knowledge_base_id,
-                DocumentFolder.deleted_at.is_(None),
-            )
-        )
-    )
+    query = select(DocumentFolder).where(DocumentFolder.knowledge_base_id == knowledge_base_id)
+    if not include_deleted:
+        query = query.where(DocumentFolder.deleted_at.is_(None))
+    folders = list(session.scalars(query))
     known = {item.id for item in folders}
     if invalid := set(roots) - known:
         raise ValueError(f"文件夹不属于当前知识库：{', '.join(sorted(invalid))}")
@@ -177,12 +178,3 @@ def scoped_document_ids(
             )
         )
     return list(session.scalars(query))
-
-
-def remove_folder_memberships(session: Session, folder_ids: list[str]) -> None:
-    documents = list(
-        session.scalars(select(Document).where(Document.primary_folder_id.in_(folder_ids)))
-    )
-    for document in documents:
-        document.primary_folder_id = None
-        ensure_document_membership(session, document)

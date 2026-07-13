@@ -20,7 +20,6 @@ export interface Document {
   status: 'queued' | 'running' | 'succeeded' | 'failed'
   error: string | null
   chunk_count: number
-  folder_ids: string[]
   primary_folder_id: string | null
   tag_ids: string[]
   source_relative_path: string | null

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .features.rag.folders import add_memberships, ensure_document_membership, system_folders
+from .features.rag.folders import classify_documents, ensure_document_membership, system_folders
 from .models import (
     Document,
     DocumentFolder,
@@ -177,12 +177,12 @@ def _create_or_update(
     )
     if duplicate:
         temporary.unlink(missing_ok=True)
-        add_memberships(session, [duplicate.id], folder_ids)
+        classify_documents(session, [duplicate.id], folder_ids)
         session.commit()
         return "reclassified", None
     if existing and existing.sha256 == digest:
         existing.name = name
-        add_memberships(session, [existing.id], folder_ids)
+        classify_documents(session, [existing.id], folder_ids)
         missing_file = not Path(existing.stored_path).is_file()
         if missing_file:
             final_dir = settings.upload_dir / kb.id / existing.id
@@ -238,7 +238,7 @@ def _create_or_update(
     document.error = None
     job = IngestionJob(knowledge_base_id=kb.id, document_id=document.id)
     session.add(job)
-    add_memberships(session, [document.id], folder_ids)
+    classify_documents(session, [document.id], folder_ids)
     session.commit()
     return ("updated" if existing else "imported"), job
 

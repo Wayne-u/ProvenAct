@@ -109,10 +109,6 @@ class Document(Base, TimestampMixin):
     knowledge_base: Mapped[KnowledgeBase] = relationship(back_populates="documents")
 
     @property
-    def folder_ids(self) -> list[str]:
-        return [self.primary_folder_id] if self.primary_folder_id else []
-
-    @property
     def tag_ids(self) -> list[str]:
         return [item.tag_id for item in getattr(self, "tag_assignments", [])]
 
