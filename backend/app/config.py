@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     embedding_model: str = "qwen3-embedding:0.6b-rag"
     embedding_dimensions: int = 1024
     reranker_model: str = "Qwen/Qwen3-Reranker-0.6B"
-    reranker_device: str = "cuda"
+    reranker_device: str = "cpu"
     reranker_batch_size: int = 2
     docling_device: str = "cpu"
     docling_num_threads: int = 2

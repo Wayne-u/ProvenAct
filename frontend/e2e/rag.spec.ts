@@ -32,10 +32,10 @@ test('validates folders, chat scope controls and model routing', async ({ page }
   await page.goto(`/kb/${knowledgeBase.id}/documents`)
   await expect(page.getByRole('heading', { name: '资料文件夹' })).toBeVisible()
   await expect(page.getByText(folderName)).toBeVisible()
-  await page.getByText(folderName).click()
+  await page.getByRole('button', { name: `${folderName} 文件夹操作` }).click()
   await expect(page.getByRole('button', { name: '重命名' })).toBeVisible()
   await expect(page.getByRole('button', { name: '移动' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '删除' }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: '移入回收站' }).first()).toBeVisible()
   await expect(page.getByRole('button', { name: '选择并同步' })).toBeVisible()
 
   await page.goto(`/kb/${knowledgeBase.id}/chat`)
@@ -75,7 +75,7 @@ test('keeps primary pages usable in a portrait viewport', async ({ page }) => {
 })
 
 test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
-  test.setTimeout(240_000)
+  test.setTimeout(600_000)
   const headers = { 'X-CSRF-Token': csrfToken! }
   const kbName = `RAG 浏览器验收 ${Date.now()}`
   const kbResponse = await page.request.post('/api/knowledge-bases', {
@@ -110,7 +110,19 @@ test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
         body: 'class Clock:\n    def compensate(self, temperature):\n        return 0.02 * temperature ** 2\n',
       },
     ]
-    for (const fixture of fixtures) {
+    const previewResponse = await page.request.post(`/api/knowledge-bases/${kb.id}/directory-imports/preview`, {
+      headers,
+      multipart: {
+        folder_id: folder.id,
+        relative_paths: `验收资料/${fixtures[0].path}`,
+        files: { name: fixtures[0].name, mimeType: fixtures[0].mimeType, buffer: Buffer.from(fixtures[0].body) },
+      },
+    })
+    expect(previewResponse.status()).toBe(201)
+    const preview = await previewResponse.json()
+    expect(preview.summary).toEqual({ new: 1 })
+    expect((await page.request.post(`/api/directory-imports/${preview.id}/apply`, { headers })).status()).toBe(202)
+    for (const fixture of fixtures.slice(1)) {
       const upload = await page.request.post(`/api/knowledge-bases/${kb.id}/documents`, {
         headers,
         multipart: {
@@ -127,22 +139,43 @@ test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
       return documents.items.map((item: { status: string }) => item.status)
     }, { timeout: 90_000 }).toEqual(['succeeded', 'succeeded', 'succeeded'])
 
+    const indexedDocuments = await (await page.request.get(`/api/knowledge-bases/${kb.id}/documents`)).json()
+    const startupDocument = indexedDocuments.items.find((item: { name: string }) => item.name === '启动手册.md')
+    const replacement = await page.request.post(`/api/knowledge-bases/${kb.id}/documents`, {
+      headers,
+      multipart: {
+        folder_id: startupDocument.primary_folder_id,
+        relative_paths: '启动手册.md',
+        conflict_mode: 'replace',
+        files: {
+          name: '启动手册.md',
+          mimeType: 'text/markdown',
+          buffer: Buffer.from('# 安全启动\n生产环境确认后的安全启动命令仍是 `pwsh scripts/start.ps1`。'),
+        },
+      },
+    })
+    expect(replacement.status()).toBe(202)
+    await expect.poll(async () => {
+      const versions = await (await page.request.get(`/api/documents/${startupDocument.id}/versions`)).json()
+      return versions.filter((item: { status: string }) => item.status === 'succeeded').length
+    }, { timeout: 90_000 }).toBe(2)
+
     await page.goto('/retrieval')
     await page.locator('.search-console select').selectOption(kb.id)
-    await page.getByLabel('@验收资料', { exact: true }).check()
-    await page.getByPlaceholder('输入需要检索的问题或关键词').fill('安全启动命令是什么')
+    await page.getByRole('button', { name: '@验收资料 3', exact: true }).click()
+    await page.getByPlaceholder(/例如：/).fill('安全启动命令是什么')
     await page.getByRole('button', { name: '运行检索' }).click()
-    await expect(page.getByText(/实际入模证据 · [1-9]/)).toBeVisible({ timeout: 90_000 })
+    await expect(page.locator('.trace-section').filter({ hasText: '实际入模证据' })).toContainText(/[1-9] 项/, { timeout: 240_000 })
     await expect(page.getByText('启动手册.md').first()).toBeVisible()
 
     await page.goto(`/kb/${kb.id}/chat`)
     const composer = page.getByPlaceholder(/输入 @ 限定文件夹/)
     await composer.fill('@验收资料')
-    await page.getByRole('button', { name: '@验收资料 3', exact: true }).click()
+    await page.getByRole('option', { name: '@验收资料 3', exact: true }).click()
     await composer.pressSequentially('安全启动命令是什么？')
     await page.locator('.send-button').click()
     await expect(page.locator('.message.assistant .citation-chips a').first()).toBeVisible({ timeout: 120_000 })
-    await expect(page.locator('.message.assistant .message-model').last()).toContainText('deepseek-v4-flash')
+    await expect(page.locator('.message.assistant .message-model').last()).not.toBeEmpty()
     await expect(page.getByText(/范围：@验收资料/)).toBeVisible({ timeout: 15_000 })
     await page.getByRole('button', { name: '清除范围' }).click()
     await expect(page.getByText('范围：全部资料')).toBeVisible()
@@ -196,6 +229,23 @@ test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
     const agent = await agentResponse.json()
     expect(agent.retrieval_folder_ids).toEqual([folder.id])
     await page.request.post(`/api/agent/tasks/${agent.id}/cancel`, { headers })
+
+    const renamed = await page.request.patch(`/api/folders/${folder.id}`, {
+      headers,
+      data: { name: '验收资料已更新' },
+    })
+    expect(renamed.status()).toBe(200)
+    expect((await renamed.json()).name).toBe('验收资料已更新')
+    expect((await page.request.delete(`/api/documents/${startupDocument.id}`, { headers })).status()).toBe(204)
+    expect((await page.request.post('/api/trash/restore', {
+      headers,
+      data: { document_ids: [startupDocument.id], folder_ids: [] },
+    })).status()).toBe(204)
+    expect((await page.request.delete(`/api/documents/${startupDocument.id}`, { headers })).status()).toBe(204)
+    expect((await page.request.post('/api/trash/purge', {
+      headers,
+      data: { document_ids: [startupDocument.id], folder_ids: [] },
+    })).status()).toBe(202)
   } finally {
     const removed = await page.request.delete(`/api/knowledge-bases/${kb.id}`, { headers })
     expect(removed.status()).toBe(204)

@@ -157,7 +157,7 @@ def list_tags(kb_id: str, session: Session = Depends(get_session)):
             .join(Document, Document.id == DocumentTagAssignment.document_id)
             .where(Document.deleted_at.is_(None))
             .group_by(DocumentTagAssignment.tag_id)
-        )
+        ).all()
     )
     return [
         TagRead.model_validate(tag).model_copy(

@@ -217,6 +217,9 @@ def test_file_management_tags_versions_trash_and_directory_preview():
             f"/api/knowledge-bases/{kb['id']}/documents?tag_id={tag['id']}"
         ).json()
         assert [item["id"] for item in filtered["items"]] == [document["id"]]
+        listed_tags = client.get(f"/api/knowledge-bases/{kb['id']}/tags")
+        assert listed_tags.status_code == 200
+        assert listed_tags.json()[0]["document_count"] == 1
 
         assert client.delete(f"/api/documents/{document['id']}").status_code == 204
         assert not any(
