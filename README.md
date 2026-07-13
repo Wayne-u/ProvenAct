@@ -98,7 +98,7 @@ ollama ps
 .\scripts\check-models.ps1
 ```
 
-8GB 显存默认按阶段使用 GPU：Embedding 完成后先卸载 Ollama 模型，再以 batch 1 运行 Reranker；Reranker 完成后立即释放，并限制其最多使用 60% 显存。
+8GB 显存默认按阶段使用 GPU：Embedding 完成后先卸载 Ollama 模型，再以 batch 2 运行 Reranker；Reranker 完成后立即释放，并限制其最多使用 60% 显存。
 
 ## Zotero
 

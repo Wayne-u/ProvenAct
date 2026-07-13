@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     embedding_dimensions: int = 1024
     reranker_model: str = "Qwen/Qwen3-Reranker-0.6B"
     reranker_device: str = "cuda"
-    reranker_batch_size: int = 1
+    reranker_batch_size: int = 2
     reranker_cuda_memory_fraction: float = 0.6
     docling_device: str = "cpu"
     docling_num_threads: int = 2
