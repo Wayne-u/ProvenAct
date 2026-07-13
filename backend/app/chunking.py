@@ -187,7 +187,7 @@ def build_chunk_tree(document_id: str, document_name: str, blocks: list[ParsedBl
         ]
         kind = first.kind
         locator = first.locator or heading
-        digest = hashlib.sha1(text.encode("utf-8")).hexdigest()
+        digest = hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()
         parent_id = _stable_id(document_id, str(parent_index), locator, digest)
         parent = ParentChunk(
             id=parent_id,
@@ -212,7 +212,9 @@ def build_chunk_tree(document_id: str, document_name: str, blocks: list[ParsedBl
             sources = [(window, first) for window in windows]
         for child_index, (child_text, source) in enumerate(sources):
             child_id = _stable_id(
-                parent_id, str(child_index), hashlib.sha1(child_text.encode()).hexdigest()
+                parent_id,
+                str(child_index),
+                hashlib.sha1(child_text.encode(), usedforsecurity=False).hexdigest(),
             )
             children.append(
                 ChildChunk(

@@ -12,7 +12,7 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../shared/api";
@@ -105,7 +105,7 @@ export function AgentPage({
   const [stepsExpanded, setStepsExpanded] = useState(true);
   const [renderMarkdown, setRenderMarkdown] = useState(true);
 
-  const refreshTasks = async () => {
+  const refreshTasks = useCallback(async () => {
     const items = await api<AgentTask[]>("/agent/tasks");
     setTasks(items);
     if (taskId) {
@@ -119,7 +119,7 @@ export function AgentPage({
         items.find((item) => item.status === "queued");
       if (active) navigate(`/agents/${active.id}`, { replace: true });
     }
-  };
+  }, [navigate, taskId]);
   useEffect(() => {
     void Promise.all([
       refreshTasks(),
@@ -135,7 +135,7 @@ export function AgentPage({
         }));
       }),
     ]);
-  }, [taskId]);
+  }, [refreshTasks]);
   useEffect(() => {
     if (!form.knowledge_base_id && knowledgeBases[0])
       setForm((current) => ({
@@ -143,7 +143,7 @@ export function AgentPage({
         knowledge_base_id: knowledgeBases[0].id,
       }));
     if (window.location.search.includes("create=1")) setShowCreate(true);
-  }, [knowledgeBases]);
+  }, [form.knowledge_base_id, knowledgeBases]);
   useEffect(() => {
     if (!form.knowledge_base_id) return;
     void api<DocumentFolder[]>(`/knowledge-bases/${form.knowledge_base_id}/folders`).then(setFolders);

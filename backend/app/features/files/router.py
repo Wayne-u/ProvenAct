@@ -202,13 +202,14 @@ def delete_tag(tag_id: str, session: Session = Depends(get_session)):
 def update_document_tags(body: TagBulk, session: Session = Depends(get_session)):
     documents = _documents(session, body.document_ids)
     kb_ids = {document.knowledge_base_id for document in documents}
+    requested_tag_ids = set(body.add_tag_ids + body.remove_tag_ids)
     tags = list(
         session.scalars(
-            select(DocumentTag).where(
-                DocumentTag.id.in_(set(body.add_tag_ids + body.remove_tag_ids))
-            )
+            select(DocumentTag).where(DocumentTag.id.in_(requested_tag_ids))
         )
     )
+    if len(tags) != len(requested_tag_ids):
+        raise HTTPException(404, "部分标签不存在")
     if tags and ({tag.knowledge_base_id for tag in tags} != kb_ids):
         raise HTTPException(422, "标签不属于当前知识库")
     if body.remove_tag_ids:

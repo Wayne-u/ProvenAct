@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from .features.files.service import queue_old_versions
 
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 def _update(session: Session, job: IngestionJob, progress: int, status: str | None = None) -> None:
@@ -167,7 +169,7 @@ async def process_ingestion_job(
                 try:
                     await client.unload()
                 except Exception:
-                    pass
+                    logger.exception("Failed to unload model after ingestion")
 
 
 def _safe_error(exc: Exception) -> str:

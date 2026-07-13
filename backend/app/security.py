@@ -1,7 +1,10 @@
+import logging
+
 import keyring
 
 
 SERVICE_NAME = "local-rag"
+logger = logging.getLogger(__name__)
 
 
 def save_api_key(reference: str, api_key: str) -> None:
@@ -20,4 +23,4 @@ def delete_api_key(reference: str | None) -> None:
     try:
         keyring.delete_password(SERVICE_NAME, reference)
     except keyring.errors.PasswordDeleteError:
-        pass
+        logger.info("API key reference was already absent", extra={"reference": reference})

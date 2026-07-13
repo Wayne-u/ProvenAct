@@ -6,6 +6,7 @@ import hashlib
 import io
 import ipaddress
 import json
+import logging
 import mimetypes
 import re
 import shutil
@@ -84,6 +85,7 @@ from ...schemas import (
     ZoteroSyncRequest,
     ZoteroSyncRead,
 )
+
 from ...security import delete_api_key, read_api_key, save_api_key
 from ...vector_store import VectorStore
 from ...parsing import is_supported_document
@@ -102,6 +104,8 @@ from .folders import (
     system_folders,
 )
 from ..files.service import create_version_job, trash_documents, trash_folders
+
+logger = logging.getLogger(__name__)
 
 
 settings = get_settings()
@@ -524,7 +528,7 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
     try:
         VectorStore(settings.lance_dir).drop_knowledge_base(kb_id)
     except Exception:
-        pass
+        logger.exception("Failed to remove knowledge base vector tables", extra={"kb_id": kb_id})
     for document in documents:
         _delete_document_files(document)
 
@@ -1034,7 +1038,10 @@ def _delete_document_files(document: Document) -> None:
         try:
             Path(document.parsed_path).unlink(missing_ok=True)
         except OSError:
-            pass
+            logger.exception(
+                "Failed to remove parsed document artifact",
+                extra={"document_id": document.id},
+            )
 
 
 @router.post("/documents/bulk-delete", status_code=204)

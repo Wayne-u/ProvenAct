@@ -39,9 +39,9 @@ import {
   createContext,
   FormEvent,
   ReactNode,
+  useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -102,9 +102,9 @@ function App() {
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([])
   const [health, setHealth] = useState<Health | null>(null)
 
-  const refreshKnowledgeBases = async () => {
+  const refreshKnowledgeBases = useCallback(async () => {
     setKnowledgeBases(await api<KnowledgeBase[]>('/knowledge-bases'))
-  }
+  }, [])
 
   useEffect(() => { void api<AuthUser>('/auth/me').then(setUser).catch(() => setUser(null)) }, [])
   useEffect(() => {
@@ -113,7 +113,7 @@ function App() {
       refreshKnowledgeBases(),
       api<Health>('/health').then(setHealth).catch(() => setHealth(null)),
     ])
-  }, [user?.must_change_password])
+  }, [refreshKnowledgeBases, user])
 
   if (user === undefined) return <Loading label="正在检查登录状态…" />
   if (!user) return <LoginPage onLogin={setUser} />
@@ -387,7 +387,7 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   useEffect(() => { saveExpandedFolders(kb.id, expandedFolders) }, [kb.id, expandedFolders])
   useEffect(() => { setSelectedDocs([]); setPage(0) }, [kb.id, selectedFolder, trashView, search])
 
-  const refresh = async (folderId: string | null = selectedFolder) => {
+  const refresh = useCallback(async (folderId: string | null = selectedFolder) => {
     const query = new URLSearchParams({ offset: String(page * 50), limit: '50' })
     if (folderId && !trashView) query.set('folder_id', folderId)
     if (search.trim()) query.set('search', search.trim())
@@ -400,8 +400,8 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
       trashView ? api<Array<{ id: string; name: string; deleted_at: string; purge_after: string }>>(`/knowledge-bases/${kb.id}/trash/folders`) : Promise.resolve([]),
     ])
     setDocuments(docs.items); setDocumentTotal(docs.total); setFolders(folderData); setJobs(currentJobs); setTags(tagData); setTrashedFolders(trashFolderData)
-  }
-  useEffect(() => { void refresh() }, [kb.id, selectedFolder, page, search, trashView])
+  }, [kb.id, page, search, selectedFolder, trashView])
+  useEffect(() => { void refresh() }, [refresh])
   useEffect(() => {
     const events = new EventSource(`/api/jobs/events?knowledge_base_id=${encodeURIComponent(kb.id)}`)
     const update = (event: MessageEvent) => {
@@ -410,7 +410,7 @@ function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
     }
     events.addEventListener('jobs', update as EventListener)
     return () => events.close()
-  }, [kb.id, selectedFolder, page, search, trashView])
+  }, [kb.id, refresh])
 
   const upload = async (input: FileList | File[] | null, conflictMode = 'ask') => {
     const files = input ? Array.from(input) : []
@@ -753,7 +753,7 @@ function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     void poll()
     const timer = setInterval(() => void poll(), 1500)
     return () => { active = false; clearInterval(timer) }
-  }, [conversation?.id])
+  }, [conversation])
 
   const refreshConversations = async (conversationId?: string) => {
     const items = await api<Conversation[]>(`/conversations?knowledge_base_id=${kb.id}`)
@@ -944,7 +944,7 @@ function RetrievalPage() {
   const [trace, setTrace] = useState<RetrievalTrace | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => { if (!kbId && knowledgeBases[0]) setKbId(knowledgeBases[0].id) }, [knowledgeBases])
+  useEffect(() => { if (!kbId && knowledgeBases[0]) setKbId(knowledgeBases[0].id) }, [kbId, knowledgeBases])
   useEffect(() => {
     setFolderIds([])
     setTagIds([])
@@ -979,10 +979,10 @@ function EvaluationPage() {
   const [answerable, setAnswerable] = useState(true)
   const [caseStatus, setCaseStatus] = useState<'draft' | 'approved'>('draft')
   const importInput = useRef<HTMLInputElement>(null)
-  useEffect(() => { if (!kbId && knowledgeBases[0]) setKbId(knowledgeBases[0].id) }, [knowledgeBases])
+  useEffect(() => { if (!kbId && knowledgeBases[0]) setKbId(knowledgeBases[0].id) }, [kbId, knowledgeBases])
   useEffect(() => { void api<ModelProfile[]>('/model-profiles').then((items) => { const chat = items.filter((item) => item.kind === 'chat'); setProfiles(chat); const preferred = chat.find((item) => item.is_default)?.id || chat[0]?.id || ''; setAnswerProfileId(preferred); setJudgeProfileId(preferred); setPlannerProfileId(preferred) }) }, [])
   useEffect(() => { setFolderIds([]); if (!kbId) { setFolders([]); return }; void api<DocumentFolder[]>(`/knowledge-bases/${kbId}/folders`).then(setFolders) }, [kbId])
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     const [data, runData, caseData] = await Promise.all([
       api<EvaluationDataset[]>(`/evaluations/datasets${kbId ? `?knowledge_base_id=${kbId}` : ''}`),
       api<EvaluationRun[]>(`/evaluations/runs${datasetId ? `?dataset_id=${datasetId}` : ''}`),
@@ -990,8 +990,8 @@ function EvaluationPage() {
     ])
     setDatasets(data); setRuns(runData); setCases(caseData)
     if (!datasetId && data[0]) setDatasetId(data[0].id)
-  }
-  useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 3000); return () => clearInterval(timer) }, [kbId, datasetId])
+  }, [datasetId, kbId])
+  useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 3000); return () => clearInterval(timer) }, [refresh])
   const createDataset = async (e: FormEvent) => { e.preventDefault(); const created = await api<EvaluationDataset>('/evaluations/datasets', { method: 'POST', body: JSON.stringify({ knowledge_base_id: kbId, name: datasetName }) }); setDatasetName(''); setDatasetId(created.id); await refresh() }
   const addCase = async (e: FormEvent) => {
     e.preventDefault()
@@ -1027,8 +1027,8 @@ function SettingsPage() {
   const [showApiKey, setShowApiKey] = useState(false)
   const editRequest = useRef(0)
   const providerUrls: Record<string, string> = { ollama: 'http://localhost:11434/v1', openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com', siliconflow: 'https://api.siliconflow.cn/v1', opencode_go: 'https://opencode.ai/zen/go/v1', openai_compatible: '' }
-  const refresh = async () => setProfiles(await api<ModelProfile[]>('/model-profiles'))
-  useEffect(() => { void refresh() }, [])
+  const refresh = useCallback(async () => setProfiles(await api<ModelProfile[]>('/model-profiles')), [])
+  useEffect(() => { void refresh() }, [refresh])
   useEffect(() => { void api<string[]>('/local-models').then(setLocalModels) }, [])
   const save = async (e: FormEvent) => {
     e.preventDefault(); setMessage('')

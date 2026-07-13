@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 
 from sqlalchemy import func, select, update
 
@@ -18,6 +19,8 @@ from .features.files.service import (
 from .features.agent.models import AgentTask
 from .features.agent.runner import process_agent_step
 from .features.rag.chat_jobs import process_chat_job
+
+logger = logging.getLogger(__name__)
 
 
 class JobWorker:
@@ -78,7 +81,10 @@ class JobWorker:
                         try:
                             process_storage_operation(session, operation)
                         except Exception:
-                            pass
+                            logger.exception(
+                                "Storage cleanup operation failed",
+                                extra={"operation_id": operation.id},
+                            )
                         continue
                     changed = (
                         queue_expired_trash(session)
@@ -113,6 +119,7 @@ class JobWorker:
                 else:
                     await process_ingestion_job(job_id)
             except Exception:
+                logger.exception("Background job failed", extra={"job_id": job_id})
                 with SessionLocal() as session:
                     job = session.get(IngestionJob, job_id)
                     if job and job.status not in {"failed", "canceled"}:
