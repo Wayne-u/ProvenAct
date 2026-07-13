@@ -1,6 +1,6 @@
 from sqlalchemy import inspect
 
-from app.database import engine, init_database
+from app.database import engine, init_database, migrate_database
 from app.models import ModelProfile
 from app.runtime.context import context_limits, pack_history, pack_tool_history
 
@@ -25,6 +25,25 @@ def test_conversation_run_schema_is_created():
     knowledge_columns = {item["name"] for item in inspect(engine).get_columns("knowledge_bases")}
     assert "planner_profile_id" not in knowledge_columns
     assert "local_fallback_profile_id" not in knowledge_columns
+
+
+def test_migration_drops_multiple_obsolete_columns_in_one_transaction():
+    init_database()
+    with engine.begin() as connection:
+        message_columns = {
+            item["name"] for item in inspect(connection).get_columns("messages")
+        }
+        for column in ("failure_stage", "locally_retryable"):
+            if column not in message_columns:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE messages ADD COLUMN {column} VARCHAR(24)"
+                )
+
+    migrate_database()
+
+    message_columns = {item["name"] for item in inspect(engine).get_columns("messages")}
+    assert "failure_stage" not in message_columns
+    assert "locally_retryable" not in message_columns
 
 
 def test_context_limits_scale_for_local_and_remote_models():

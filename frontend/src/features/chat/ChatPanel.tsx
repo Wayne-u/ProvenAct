@@ -64,6 +64,7 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
   const requestSequence = useRef(0)
   const eventCursor = useRef<Record<string, number>>({})
   const loadedRunEvents = useRef(new Set<string>())
+  const refreshedTerminalRuns = useRef(new Set<string>())
   const bottom = useRef<HTMLDivElement>(null)
   const chatScroll = useRef<HTMLDivElement>(null)
   const followLatest = useRef(true)
@@ -89,6 +90,7 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     requestSequence.current += 1
     eventCursor.current = {}
     loadedRunEvents.current.clear()
+    refreshedTerminalRuns.current.clear()
     setConversation(null); setMessages([]); setRuns({}); setEvents({})
     void Promise.all([
       api<Conversation[]>(`/conversations?knowledge_base_id=${kb.id}`),
@@ -126,14 +128,43 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     if (!activeRunId) return
     const controller = new AbortController()
     let lastId = eventCursor.current[activeRunId] || 0
+    let snapshotTimer: number | undefined
+    const applyRunSnapshot = async (run: ConversationRun) => {
+      if (controller.signal.aborted) return
+      setRuns((current) => ({ ...current, [run.id]: run }))
+      if (!activeStatuses.has(run.status) && !refreshedTerminalRuns.current.has(run.id)) {
+        refreshedTerminalRuns.current.add(run.id)
+        await loadMessages(run.conversation_id)
+      }
+    }
     const updateEvent = (event: RunEvent) => {
+      if (event.id <= lastId) return
       lastId = Math.max(lastId, event.id)
       eventCursor.current[activeRunId] = lastId
       setEvents((current) => {
         const prior = current[activeRunId] || []
         return prior.some((item) => item.id === event.id) ? current : { ...current, [activeRunId]: [...prior, event] }
       })
-      void getRun(activeRunId).then((run) => { if (!controller.signal.aborted) setRuns((current) => ({ ...current, [run.id]: run })) })
+      if (event.event_type === 'tool_started' || event.event_type === 'tool_finished') {
+        setRuns((current) => {
+          const run = current[activeRunId]
+          if (!run) return current
+          const counted = event.event_type === 'tool_finished' && event.tool?.tool_name !== 'submit_research_step'
+          return {
+            ...current,
+            [activeRunId]: {
+              ...run,
+              current_activity: event.detail || event.title,
+              tool_calls_used: Math.min(run.max_tool_calls, run.tool_calls_used + Number(counted)),
+            },
+          }
+        })
+        return
+      }
+      window.clearTimeout(snapshotTimer)
+      snapshotTimer = window.setTimeout(() => {
+        void getRun(activeRunId).then(applyRunSnapshot)
+      }, 75)
     }
     const consume = async () => {
       while (!controller.signal.aborted) {
@@ -141,8 +172,8 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
           lastId = await streamRun(activeRunId, lastId, updateEvent, controller.signal)
           const run = await getRun(activeRunId)
           if (controller.signal.aborted) return
-          setRuns((current) => ({ ...current, [run.id]: run }))
-          if (!activeStatuses.has(run.status)) { await loadMessages(run.conversation_id); return }
+          await applyRunSnapshot(run)
+          if (!activeStatuses.has(run.status)) return
         } catch (error) {
           if ((error as Error).name === 'AbortError' || controller.signal.aborted) return
           setCommandFeedback(`事件流正在重连：${(error as Error).message}`)
@@ -151,7 +182,7 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
       }
     }
     void consume()
-    return () => controller.abort()
+    return () => { controller.abort(); window.clearTimeout(snapshotTimer) }
   }, [activeRunId, loadMessages])
 
   const refreshConversations = async (selectedId?: string) => {
@@ -185,6 +216,7 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
   const dropConversationRuns = (conversationId: string) => {
     const ids = Object.values(runs).filter((run) => run.conversation_id === conversationId).map((run) => run.id)
     ids.forEach((id) => { delete eventCursor.current[id]; loadedRunEvents.current.delete(id) })
+    ids.forEach((id) => refreshedTerminalRuns.current.delete(id))
     setRuns((current) => Object.fromEntries(Object.entries(current).filter(([, run]) => run.conversation_id !== conversationId)))
     setEvents((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))))
   }
@@ -213,6 +245,7 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
       })
       setRuns((current) => ({ ...current, [accepted.run.id]: accepted.run }))
       setEvents((current) => ({ ...current, [accepted.run.id]: [] }))
+      refreshedTerminalRuns.current.delete(accepted.run.id)
       setInput('')
       if (mode === 'deep_research') { setDeepResearch(false); setSettingsOpen(false) }
       await Promise.all([loadMessages(target.id), refreshConversations(target.id)])
@@ -295,6 +328,7 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     setEvents((current) => ({ ...current, [updated.id]: [] }))
     eventCursor.current[updated.id] = 0
     loadedRunEvents.current.delete(updated.id)
+    refreshedTerminalRuns.current.delete(updated.id)
     await loadMessages(run.conversation_id)
   }
   const loadRunEvents = async (runId: string) => {

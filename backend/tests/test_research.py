@@ -29,6 +29,7 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
     init_database()
     active = 0
     maximum_active = 0
+    research_calls = 0
 
     class FakeClient:
         def __init__(self, _profile):
@@ -91,11 +92,13 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
             return report, usage
 
     async def fake_tool_loop(_client, _messages, _invoker, context, **_kwargs):
-        nonlocal active, maximum_active
+        nonlocal active, maximum_active, research_calls
         active += 1
         maximum_active = max(maximum_active, active)
         await asyncio.sleep(0.02)
         active -= 1
+        research_calls += 1
+        terminated_by_tool = "submit_research_step" if research_calls % 2 else ""
         suffix = context.step_id[-4:]
         citation = {
             "document_id": f"doc-{suffix}",
@@ -105,13 +108,17 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
             "excerpt": "直接证据内容",
         }
         return ToolLoopResult(
-            content="步骤研究完成",
+            content=(
+                "步骤研究完成"
+                if terminated_by_tool
+                else "<|DSML|function_calls>不应进入事件摘要"
+            ),
             messages=[],
             citations=[citation],
             input_tokens=15,
             output_tokens=5,
             tool_calls_used=1,
-            terminated_by_tool="submit_research_step",
+            terminated_by_tool=terminated_by_tool,
         )
 
     for module in (
@@ -169,12 +176,42 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
         assert maximum_active == 2
         assert run.status == "succeeded"
         assert run.stage == "done"
-        assert len(session.scalars(select(ResearchStep).where(ResearchStep.run_id == run.id)).all()) == 2
+        steps = session.scalars(
+            select(ResearchStep).where(ResearchStep.run_id == run.id)
+        ).all()
+        assert len(steps) == 2
+        summaries = [json.loads(step.result_json)["summary"] for step in steps]
+        assert any("工具或轮次边界" in summary for summary in summaries)
+        assert all("DSML" not in summary for summary in summaries)
         assert "# 综合报告" in assistant.content
         citations = json.loads(assistant.citations_json)
         assert len(citations) == 1
         assert citations[0]["index"] == 1
 
+    async def cancel_during_planning(run_id: str):
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, run_id)
+            run.status = "canceling"
+            session.commit()
+
+    monkeypatch.setattr(
+        "app.features.research.scheduler.create_plan", cancel_during_planning
+    )
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, ids[0])
+        assistant = session.get(Message, ids[1])
+        run.status = "queued"
+        run.stage = "planning"
+        assistant.status = "queued"
+        session.commit()
+    await process_research_run(ids[0])
+
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, ids[0])
+        assistant = session.get(Message, ids[1])
+        assert run.status == "canceled"
+        assert run.stage == "canceled"
+        assert assistant.status == "canceled"
         session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
         session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
         session.execute(delete(ResearchStep).where(ResearchStep.run_id == run.id))

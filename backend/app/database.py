@@ -185,10 +185,12 @@ def migrate_database() -> None:
             "evaluation_runs": ("results_json",),
         }
         for table, names in obsolete_columns.items():
-            if table not in inspector.get_table_names():
+            if table not in inspect(connection).get_table_names():
                 continue
-            columns = {column["name"] for column in inspect(engine).get_columns(table)}
             for name in names:
+                columns = {
+                    column["name"] for column in inspect(connection).get_columns(table)
+                }
                 if name in columns:
                     connection.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {name}")
         connection.exec_driver_sql(

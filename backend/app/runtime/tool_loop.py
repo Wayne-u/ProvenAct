@@ -78,6 +78,7 @@ async def run_tool_loop(
     thinking_effort: str,
     observer: ToolObserver,
     tool_choice: str = "auto",
+    finalize_instruction: str = "",
 ) -> ToolLoopResult:
     settings = get_settings()
     working = [dict(message) for message in messages]
@@ -211,7 +212,7 @@ async def run_tool_loop(
     final_messages = working + [
         {
             "role": "system",
-            "content": (
+            "content": finalize_instruction or (
                 "工具轮次已经结束。现在必须基于已经获得的证据直接给出最终答案；"
                 "不得继续请求工具，不得声称执行了未发生的检索。"
                 "引用证据时使用工具结果中的 [E编号]，不要创建不存在的编号。"

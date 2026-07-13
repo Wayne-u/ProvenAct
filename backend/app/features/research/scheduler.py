@@ -174,3 +174,9 @@ async def process_research_run(run_id: str) -> None:
         await write_report(run_id)
     else:
         raise RuntimeError(f"未知深度研究阶段：{stage}")
+
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, run_id)
+        if run and run.status == "canceling":
+            _mark_canceled(session, run)
+            session.commit()

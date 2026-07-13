@@ -253,12 +253,18 @@ test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
     })
     expect(renamed.status()).toBe(200)
     expect((await renamed.json()).name).toBe('验收资料已更新')
-    expect((await page.request.delete(`/api/documents/${startupDocument.id}`, { headers })).status()).toBe(204)
+    expect((await page.request.post('/api/trash', {
+      headers,
+      data: { document_ids: [startupDocument.id], folder_ids: [] },
+    })).status()).toBe(204)
     expect((await page.request.post('/api/trash/restore', {
       headers,
       data: { document_ids: [startupDocument.id], folder_ids: [] },
     })).status()).toBe(204)
-    expect((await page.request.delete(`/api/documents/${startupDocument.id}`, { headers })).status()).toBe(204)
+    expect((await page.request.post('/api/trash', {
+      headers,
+      data: { document_ids: [startupDocument.id], folder_ids: [] },
+    })).status()).toBe(204)
     expect((await page.request.post('/api/trash/purge', {
       headers,
       data: { document_ids: [startupDocument.id], folder_ids: [] },

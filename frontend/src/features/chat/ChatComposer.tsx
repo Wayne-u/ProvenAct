@@ -59,7 +59,9 @@ export function ChatComposer({
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (commands.length && ['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
       event.preventDefault()
-      if (event.key === 'Enter') onInput(`${commands[commandIndex].name} `)
+      if (event.key === 'Enter' && input.trim().toLowerCase() === commands[commandIndex].name) {
+        event.currentTarget.form?.requestSubmit()
+      } else if (event.key === 'Enter') onInput(`${commands[commandIndex].name} `)
       else setCommandIndex((value) => (value + (event.key === 'ArrowDown' ? 1 : commands.length - 1)) % commands.length)
       return
     }

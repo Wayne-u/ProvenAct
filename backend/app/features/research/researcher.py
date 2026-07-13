@@ -152,9 +152,11 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
         thinking_effort=thinking_effort,
         observer=tool_observer(run.id, registry, step_id),
         tool_choice="required",
+        finalize_instruction=(
+            "工具轮次已经结束。现在只输出当前研究步骤的证据摘要，明确直接证据、"
+            "综合判断和证据缺口；不得继续请求工具，不得撰写最终报告。"
+        ),
     )
-    if result.terminated_by_tool != "submit_research_step":
-        raise RuntimeError("Researcher 未提交研究步骤")
 
     with SessionLocal() as session:
         step = session.get(ResearchStep, step_id)
@@ -162,9 +164,15 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
         if not step or not run or run.status == "canceling":
             return
         evidence = _merge_evidence(json.loads(step.evidence_json or "[]") + result.citations)
+        summary = result.content
+        if result.terminated_by_tool != "submit_research_step":
+            summary = (
+                f"Researcher 已到达工具或轮次边界，共收集 {len(evidence)} 条候选证据；"
+                "现交由 Step Reviewer 按验收条件判断，未覆盖部分作为证据缺口处理。"
+            )
         step.evidence_json = json.dumps(evidence, ensure_ascii=False)
         step.result_json = json.dumps(
-            {"summary": result.content, "evidence_count": len(evidence)},
+            {"summary": summary, "evidence_count": len(evidence)},
             ensure_ascii=False,
         )
         step.input_tokens += result.input_tokens
@@ -181,7 +189,7 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
             "research_step",
             f"{step.title} 已提交评审",
             step_id=step.id,
-            detail=result.content,
+            detail=summary,
             fields=[{"label": "证据数量", "value": str(len(evidence))}],
             citations=evidence,
         )
