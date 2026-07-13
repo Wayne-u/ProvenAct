@@ -261,6 +261,10 @@ def _remove_orphan_records() -> None:
                 tuple(orphan_ids),
             )
             session.connection().exec_driver_sql(
+                f"DELETE FROM agent_research_subtasks WHERE task_id IN ({placeholders})",
+                tuple(orphan_ids),
+            )
+            session.connection().exec_driver_sql(
                 f"DELETE FROM agent_tasks WHERE id IN ({placeholders})", tuple(orphan_ids)
             )
         session.commit()

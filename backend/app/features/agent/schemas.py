@@ -13,10 +13,24 @@ class AgentTaskCreate(BaseModel):
     conversation_id: str | None = None
     model_profile_id: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "medium"
-    max_tool_calls: int = Field(default=16, ge=1, le=32)
-    max_steps: int = Field(default=12, ge=1, le=24)
+    max_parallel_agents: int = Field(default=2, ge=1, le=3)
+    max_tool_calls: int = Field(default=16, ge=6, le=48)
     max_minutes: int = Field(default=20, ge=1, le=60)
     retrieval_folder_ids: list[str] = Field(default_factory=list)
+
+
+class AgentPlanStepRead(BaseModel):
+    id: str
+    key: str
+    title: str
+    depends_on: list[str]
+    acceptance_criteria: str
+    status: str
+    supplemental: bool
+    review_round: int
+    evidence_count: int
+    current_activity: str
+    error: str | None
 
 
 class AgentTaskRead(BaseModel):
@@ -27,23 +41,23 @@ class AgentTaskRead(BaseModel):
     title: str
     objective: str
     status: str
+    stage: str
     thinking_effort: str
+    max_parallel_agents: int
+    active_agent_count: int
     max_tool_calls: int
-    max_steps: int
     max_minutes: int
     tool_calls_used: int
-    step_count: int
+    review_round: int
     input_tokens: int
     output_tokens: int
     current_step: str
     plan: list[str]
+    plan_steps: list[AgentPlanStepRead]
     report_markdown: str
     citations: list[dict[str, Any]]
     error: str | None
     retrieval_folder_ids: list[str]
-    model_chain: list[str]
-    locally_retryable: bool
-    failure_stage: str | None
     created_at: datetime
     updated_at: datetime
 

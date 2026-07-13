@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 import time
 from datetime import timezone
+from typing import Any
 
-from openai import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
 from sqlalchemy import func, select
 
 from ...chunking import token_count, truncate_tokens
@@ -15,15 +16,16 @@ from ...database import SessionLocal
 from ...model_budget import agent_decision_budget, agent_final_budget
 from ...model_client import ModelClient
 from ...models import ModelProfile, utcnow
-from .models import AgentEvent, AgentTask, AgentToolExecution
-from .prompts import SYSTEM_PROMPT, plan_prompt, task_prompt
-from .tools import (
-    ToolInputError,
-    compact_tool_result,
-    execute_tool,
-    tool_definitions,
-    without_reference_section,
+from .models import AgentEvent, AgentResearchSubtask, AgentTask, AgentToolExecution
+from .prompts import (
+    GLOBAL_REVIEWER_PROMPT,
+    RESEARCHER_PROMPT,
+    REVIEWER_PROMPT,
+    WRITER_PROMPT,
+    plan_prompt,
+    researcher_task_prompt,
 )
+from .tools import ToolInputError, compact_tool_result, execute_tool, tool_definitions, without_reference_section
 
 logger = logging.getLogger("local_rag.agent")
 if not logger.handlers:
@@ -32,36 +34,105 @@ if not logger.handlers:
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
 
+TERMINAL_SUBTASK_STATUSES = {"completed", "insufficient"}
+RESEARCH_SUBTASK_STATUSES = {"researching", "retrying"}
+LOCAL_RETRIEVAL_LOCK = asyncio.Lock()
 
-def _parse_plan(content: str) -> list[str]:
+
+def _json_object(content: str, error: str) -> dict[str, Any]:
     candidate = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
     try:
         value = json.loads(candidate)
     except json.JSONDecodeError as exc:
-        raise RuntimeError("模型未按要求生成有效的研究计划") from exc
-    if isinstance(value, dict):
-        value = value.get("steps") or value.get("plan")
+        raise RuntimeError(error) from exc
+    if not isinstance(value, dict):
+        raise RuntimeError(error)
+    return value
+
+
+def _parse_plan(content: str) -> list[dict[str, Any]]:
+    value = _json_object(content, "模型未按要求生成有效的研究计划").get("steps")
     if not isinstance(value, list) or not 3 <= len(value) <= 6:
         raise RuntimeError("研究计划必须包含 3 至 6 个步骤")
-    plan = []
-    for item in value:
-        if isinstance(item, dict):
-            item = item.get("step") or item.get("title") or item.get("description")
-        if not isinstance(item, str) or len(item.strip()) < 8:
-            raise RuntimeError("研究计划步骤必须是明确的文本")
-        plan.append(item.strip())
-    return plan
+    steps: list[dict[str, Any]] = []
+    known: set[str] = set()
+    for index, item in enumerate(value, 1):
+        if not isinstance(item, dict):
+            raise RuntimeError("研究计划步骤必须是结构化对象")
+        key = item.get("key")
+        title = item.get("title")
+        criteria = item.get("acceptance_criteria")
+        dependencies = item.get("depends_on", [])
+        if key != f"step_{index}":
+            raise RuntimeError("研究计划 key 必须按 step_1、step_2 顺序编号")
+        if not isinstance(title, str) or len(title.strip()) < 4:
+            raise RuntimeError("研究计划步骤标题必须明确")
+        if not isinstance(criteria, str) or len(criteria.strip()) < 4:
+            raise RuntimeError("研究计划步骤必须包含明确验收条件")
+        if not isinstance(dependencies, list) or any(dep not in known for dep in dependencies):
+            raise RuntimeError("研究计划依赖只能引用当前步骤之前的 key")
+        if len(set(dependencies)) != len(dependencies):
+            raise RuntimeError("研究计划依赖不能重复")
+        steps.append(
+            {
+                "key": key,
+                "title": title.strip(),
+                "depends_on": dependencies,
+                "acceptance_criteria": criteria.strip(),
+            }
+        )
+        known.add(key)
+    return steps
+
+
+def _parse_step_review(content: str) -> dict[str, Any]:
+    value = _json_object(content, "Reviewer 未返回有效 JSON")
+    verdict = value.get("verdict")
+    if verdict not in {"pass", "needs_more_evidence"}:
+        raise RuntimeError("Reviewer verdict 无效")
+    missing = value.get("missing_evidence", [])
+    if not isinstance(missing, list) or any(not isinstance(item, str) for item in missing):
+        raise RuntimeError("Reviewer missing_evidence 无效")
+    return {
+        "verdict": verdict,
+        "summary": str(value.get("summary") or "").strip()[:2000],
+        "missing_evidence": [item.strip() for item in missing[:5] if item.strip()],
+        "research_feedback": str(value.get("research_feedback") or "").strip()[:2000],
+    }
+
+
+def _parse_global_review(content: str) -> dict[str, Any]:
+    value = _json_object(content, "Global Reviewer 未返回有效 JSON")
+    verdict = value.get("verdict")
+    if verdict not in {"pass", "needs_more_evidence"}:
+        raise RuntimeError("Global Reviewer verdict 无效")
+    raw_gaps = value.get("gaps", [])
+    if not isinstance(raw_gaps, list):
+        raise RuntimeError("Global Reviewer gaps 无效")
+    gaps = []
+    for item in raw_gaps[:3]:
+        if not isinstance(item, dict):
+            raise RuntimeError("Global Reviewer gap 必须是对象")
+        step = str(item.get("step") or "").strip()
+        reason = str(item.get("reason") or "").strip()
+        if not step or not reason:
+            raise RuntimeError("Global Reviewer gap 缺少明确步骤或原因")
+        gaps.append({"step": step, "reason": reason})
+    constraints = value.get("report_constraints", [])
+    if not isinstance(constraints, list) or any(not isinstance(item, str) for item in constraints):
+        raise RuntimeError("Global Reviewer report_constraints 无效")
+    return {
+        "verdict": verdict,
+        "summary": str(value.get("summary") or "").strip()[:3000],
+        "gaps": gaps,
+        "report_constraints": [item.strip() for item in constraints[:8] if item.strip()],
+    }
 
 
 def add_event(session, task_id: str, event_type: str, summary: str, payload=None) -> None:
-    sequence = (
-        session.scalar(
-            select(func.coalesce(func.max(AgentEvent.sequence), 0)).where(
-                AgentEvent.task_id == task_id
-            )
-        )
-        + 1
-    )
+    sequence = session.scalar(
+        select(func.coalesce(func.max(AgentEvent.sequence), 0)).where(AgentEvent.task_id == task_id)
+    ) + 1
     session.add(
         AgentEvent(
             task_id=task_id,
@@ -82,452 +153,749 @@ def _elapsed_minutes(task: AgentTask) -> float:
     return (utcnow() - started).total_seconds() / 60
 
 
-def _record_usage(task: AgentTask, usage: dict) -> None:
-    task.input_tokens += usage.get("input_tokens", 0)
-    task.output_tokens += usage.get("output_tokens", 0)
+def _budget_exhausted(task: AgentTask) -> bool:
+    return (
+        task.tool_calls_used >= task.max_tool_calls
+        or _elapsed_minutes(task) >= task.max_minutes
+    )
 
 
-def _compact_agent_messages(
-    messages: list[dict],
-    task: AgentTask,
-    profile: ModelProfile,
+def _evidence_key(item: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        item.get("document_id"),
+        item.get("page"),
+        item.get("section"),
+        item.get("excerpt"),
+    )
+
+
+def _merge_evidence(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    indexes: dict[tuple[Any, ...], int] = {}
+    for item in items:
+        key = _evidence_key(item)
+        if key in indexes:
+            current = merged[indexes[key]]
+            step_keys = list(dict.fromkeys(current.get("step_keys", []) + item.get("step_keys", [])))
+            current["step_keys"] = step_keys
+            continue
+        indexes[key] = len(merged)
+        merged.append(item)
+    return merged[:150]
+
+
+def _dependency_context(session, subtask: AgentResearchSubtask) -> str:
+    dependencies = set(json.loads(subtask.depends_on_json))
+    if not dependencies:
+        return ""
+    rows = session.scalars(
+        select(AgentResearchSubtask).where(
+            AgentResearchSubtask.task_id == subtask.task_id,
+            AgentResearchSubtask.step_key.in_(dependencies),
+        )
+    )
+    return "\n".join(
+        f"- {item.title}: {json.loads(item.result_json or '{}').get('summary', '未提供摘要')}"
+        for item in rows
+    )
+
+
+def _research_messages(session, task: AgentTask, subtask: AgentResearchSubtask) -> list[dict]:
+    messages = json.loads(subtask.messages_json or "[]")
+    if messages:
+        return messages
+    return [
+        {"role": "system", "content": RESEARCHER_PROMPT},
+        {
+            "role": "user",
+            "content": researcher_task_prompt(
+                task.objective,
+                subtask.title,
+                subtask.acceptance_criteria,
+                _dependency_context(session, subtask),
+            ),
+        },
+    ]
+
+
+def _compact_research_messages(
+    messages: list[dict], evidence: list[dict], profile: ModelProfile
 ) -> list[dict]:
     budget = agent_decision_budget(profile.context_window)
     fixed = messages[:2]
-    fixed_tokens = sum(token_count(json.dumps(item, ensure_ascii=False)) for item in fixed)
-    evidence = json.loads(task.evidence_json or "[]")
-    coverage: dict[str, list[str]] = {}
-    for item in evidence:
-        location = str(item.get("page") or item.get("section") or "未标注位置")
-        coverage.setdefault(item.get("document_name") or "未知文档", []).append(location)
-    coverage_table = "\n".join(
-        f"- {name}: {len(locations)} 条证据；位置 {', '.join(dict.fromkeys(locations))}"
-        for name, locations in coverage.items()
-    )
-    relevant = "\n".join(
+    fixed_tokens = token_count(json.dumps(fixed, ensure_ascii=False))
+    evidence_text = "\n".join(
         f"- {item.get('document_name')} | {item.get('page') or item.get('section')} | "
         f"{item.get('excerpt', '')}"
         for item in evidence[-12:]
     )
-    input_limit = budget.evidence_tokens + budget.history_tokens
-    summary_limit = max(0, min(budget.evidence_tokens, input_limit - fixed_tokens - 1_000))
+    summary_limit = max(0, budget.evidence_tokens - fixed_tokens)
     summary = {
         "role": "user",
-        "content": truncate_tokens(
-            "研究覆盖表：\n" + coverage_table + "\n\n当前相关证据：\n" + relevant,
-            summary_limit,
-        ),
+        "content": truncate_tokens("当前步骤证据：\n" + evidence_text, summary_limit),
     }
-    tail = [
-        item for item in messages[2:] if not str(item.get("content", "")).startswith("研究覆盖表：")
-    ]
-    user_starts = [index for index, item in enumerate(tail) if item.get("role") == "user"]
-    segments = [
-        tail[start : user_starts[index + 1] if index + 1 < len(user_starts) else len(tail)]
-        for index, start in enumerate(user_starts)
-    ][-3:]
-    remaining = max(
-        0,
-        input_limit - fixed_tokens - token_count(summary["content"]),
-    )
-    recent_segments: list[list[dict]] = []
-    for segment in reversed(segments):
-        size = token_count(json.dumps(segment, ensure_ascii=False))
-        if size > remaining:
-            break
-        recent_segments.append(segment)
-        remaining -= size
-    recent = [item for segment in reversed(recent_segments) for item in segment]
-    return fixed + ([summary] if summary["content"] else []) + recent
+    tail = messages[2:][-6:]
+    return fixed + ([summary] if evidence_text else []) + tail
 
 
-async def _force_report(
-    task: AgentTask, profile: ModelProfile
-) -> tuple[str, list[dict], dict[str, int]]:
-    raw_evidence = json.loads(task.evidence_json)
-    evidence = []
-    seen = set()
-    for item in raw_evidence:
-        key = (item.get("document_id"), item.get("page"), item.get("section"))
-        if key not in seen:
-            seen.add(key)
-            evidence.append(item)
-    evidence_text = "\n\n".join(
-        f"[{index}] {item.get('document_name')} | page={item.get('page')} | "
-        f"section={item.get('section')}\n{item.get('excerpt', '')}"
-        for index, item in enumerate(evidence, start=1)
-    )
-    budget = agent_final_budget(profile.context_window)
-    evidence_text = truncate_tokens(evidence_text, budget.evidence_tokens)
-    plan = json.loads(task.plan_json or "[]")
-    recent_tool_results = [
-        item.get("content", "")
-        for item in json.loads(task.messages_json or "[]")
-        if item.get("role") == "tool"
-    ][-3:]
-    research_context = truncate_tokens(
-        "计划：\n"
-        + "\n".join(f"{index}. {step}" for index, step in enumerate(plan, 1))
-        + "\n\n最近工具结果：\n"
-        + "\n\n".join(recent_tool_results),
-        budget.history_tokens,
-    )
-    prompt = (
-        f"研究目标：{task.objective}\n\n"
-        "根据以下已验证证据生成一份严格回答上述研究目标、有实质研究内容的最终 Markdown 报告。"
-        "不得把目标替换成通用综述，不得添加证据之外的事实。"
-        "结构包含综合结论、主题发现、比较、争议、研究空白、引用清单、未解决问题。"
-        "先综合归纳再引用，不得只输出文献或引用清单；正文不少于 600 个中文字符。"
-        "每个关键事实后必须使用与证据编号一致的 [1] 格式引用。\n\n"
-        + research_context
-        + "\n\n证据：\n"
-        + evidence_text
-    )
-    report, usage = await ModelClient(profile).complete_with_usage(
-        [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
-        max_tokens=budget.output_tokens,
-        thinking_enabled=False,
-        thinking_effort="off",
-    )
-    _record_usage(task, usage)
-    if usage.get("finish_reason") == "length":
-        raise RuntimeError("模型输出达到 Agent 最终综合预算上限，报告未完整生成")
-    if len(report.strip()) < 300:
-        raise RuntimeError("模型未生成有效研究报告正文")
-    citations = [
-        {key: item.get(key) for key in ("document_id", "document_name", "page", "section")}
-        for item in evidence
-    ]
-    if citations:
-        references = "\n".join(
-            f"[{index}] {item['document_name']}"
-            + (f"，第 {item['page']} 页" if item.get("page") else "")
-            for index, item in enumerate(citations, start=1)
-        )
-        report = without_reference_section(report) + "\n\n## 引用清单\n\n" + references
-    usage["budget_type"] = budget.budget_type
-    usage["evidence_limit"] = budget.evidence_tokens
-    usage["history_limit"] = budget.history_tokens
-    usage["output_limit"] = budget.output_tokens
-    return report.strip(), citations, usage
+def _assistant_tool_message(decision: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
+    message: dict[str, Any] = {
+        "role": "assistant",
+        "content": decision.get("content") or "",
+        "tool_calls": [call],
+    }
+    if decision.get("reasoning_content"):
+        message["reasoning_content"] = decision["reasoning_content"]
+    return message
 
 
-def _budget_exhausted(task: AgentTask) -> bool:
-    return (
-        task.tool_calls_used >= task.max_tool_calls
-        or task.step_count >= task.max_steps
-        or _elapsed_minutes(task) >= task.max_minutes
-        or task.no_new_evidence_count >= 2
-    )
-
-
-async def _finish_from_evidence(session, task: AgentTask, profile: ModelProfile) -> None:
-    task.current_step = "根据现有证据生成阶段性报告"
-    session.commit()
-    report, citations, usage = await _force_report(task, profile)
-    task.report_markdown = report
-    task.citations_json = json.dumps(citations, ensure_ascii=False)
-    task.status = "succeeded"
+def _cancel_after_inflight(session, task: AgentTask) -> bool:
+    if task.status != "canceling":
+        return False
+    task.status = "canceled"
+    task.current_step = "已取消"
     task.finished_at = utcnow()
-    add_event(
-        session,
-        task.id,
-        "report",
-        "已根据现有证据生成阶段性报告",
-        {"usage": usage},
-    )
-    session.commit()
+    add_event(session, task.id, "status", "在途 Agent 完成后任务已取消")
+    return True
 
 
-async def _ensure_research_plan(
-    session,
-    task: AgentTask,
-    profile: ModelProfile,
-    messages: list[dict],
-) -> list[dict]:
-    if messages:
-        return messages
-    raw_plan, usage = await ModelClient(profile).complete_with_usage(
+async def _execute_research_tool(session, task, name: str, arguments: dict[str, Any]):
+    if name == "search_knowledge_base":
+        async with LOCAL_RETRIEVAL_LOCK:
+            return await execute_tool(session, task, name, arguments)
+    return await execute_tool(session, task, name, arguments)
+
+
+async def _create_plan(task_id: str) -> None:
+    with SessionLocal() as session:
+        task = session.get(AgentTask, task_id)
+        profile = session.get(ModelProfile, task.model_profile_id)
+        objective = task.objective
+        max_tool_calls = task.max_tool_calls
+        task.current_step = "Planner 正在拆分研究任务"
+        session.commit()
+
+    raw, usage = await ModelClient(profile).complete_with_usage(
         [
-            {
-                "role": "system",
-                "content": "你负责制定严格贴合用户目标的文献研究计划，只输出要求的 JSON。",
-            },
-            {"role": "user", "content": plan_prompt(task.objective)},
+            {"role": "system", "content": "你是研究 Planner，只输出指定 JSON。"},
+            {"role": "user", "content": plan_prompt(objective, max_tool_calls)},
         ],
-        max_tokens=800,
+        max_tokens=1200,
         thinking_enabled=False,
         thinking_effort="off",
         response_format={"type": "json_object"},
     )
-    _record_usage(task, usage)
-    plan = _parse_plan(raw_plan)
-    task.plan_json = json.dumps(plan, ensure_ascii=False)
-    add_event(
-        session,
-        task.id,
-        "plan",
-        "研究计划已生成",
-        {
-            "plan": plan,
-            "usage": usage,
-            "budget_type": "agent_plan",
-            "output_limit": 800,
-        },
-    )
-    return [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {
-            "role": "user",
-            "content": task_prompt(task.objective, task.max_tool_calls, task.max_steps)
-            + "\n已记录计划：\n"
-            + "\n".join(f"{index}. {item}" for index, item in enumerate(plan, 1)),
-        },
-    ]
-
-
-def _record_tool_input_error(
-    session,
-    task: AgentTask,
-    execution: AgentToolExecution,
-    messages: list[dict],
-    call: dict,
-    name: str,
-    exc: ToolInputError,
-    started: float,
-) -> None:
-    message = str(exc)
-    session.refresh(task)
-    execution.status = "failed"
-    execution.elapsed_ms = int((time.perf_counter() - started) * 1000)
-    execution.error = message
-    execution.result_summary = message
-    task.tool_calls_used += 1
-    task.current_step = f"修正 {name} 的调用参数"
-    messages.append(
-        {
-            "role": "tool",
-            "tool_call_id": call["id"],
-            "content": message + "。请按工具 Schema 修正参数后重新调用。",
-        }
-    )
-    task.messages_json = json.dumps(messages, ensure_ascii=False)
-    task.status = "queued"
-    add_event(
-        session,
-        task.id,
-        "tool_error",
-        f"{name} 参数无效，已要求模型修正",
-        {"message": message[:500]},
-    )
-    session.commit()
-
-
-def _record_tool_result(
-    session,
-    task: AgentTask,
-    execution: AgentToolExecution,
-    messages: list[dict],
-    call: dict,
-    name: str,
-    result,
-    citations: list[dict],
-    started: float,
-) -> None:
-    elapsed_ms = int((time.perf_counter() - started) * 1000)
-    session.refresh(task)
-    requested_status = task.status
-    execution.status = "succeeded"
-    execution.elapsed_ms = elapsed_ms
-    execution.result_summary = compact_tool_result(result, 2000)
-    execution.citations_json = json.dumps(citations, ensure_ascii=False)
-    task.tool_calls_used += 1
-    existing = json.loads(task.evidence_json)
-    keys = {
-        (item.get("document_id"), item.get("page"), item.get("section"), item.get("excerpt"))
-        for item in existing
-    }
-    new_citations = [
-        item
-        for item in citations
-        if (item.get("document_id"), item.get("page"), item.get("section"), item.get("excerpt"))
-        not in keys
-    ]
-    if name in {"search_knowledge_base", "search_document_text", "read_document_section"}:
-        task.no_new_evidence_count = 0 if new_citations else task.no_new_evidence_count + 1
-    existing.extend(new_citations)
-    task.evidence_json = json.dumps(existing[:100], ensure_ascii=False)
-    messages.extend(
-        [
-            {"role": "tool", "tool_call_id": call["id"], "content": compact_tool_result(result)},
-            {"role": "user", "content": f"继续严格围绕唯一研究目标推进：{task.objective}"},
-        ]
-    )
-    task.messages_json = json.dumps(messages, ensure_ascii=False)
-    add_event(
-        session,
-        task.id,
-        "tool_result",
-        f"{name} 完成，获得 {len(new_citations)} 条新证据",
-        {"elapsed_ms": elapsed_ms, "citations": citations[:8]},
-    )
-    if name == "finish_report":
-        task.report_markdown = result["content"]
-        task.citations_json = json.dumps(result["citations"], ensure_ascii=False)
-        task.status = "succeeded"
-        task.finished_at = utcnow()
-        add_event(session, task.id, "report", "研究报告已完成")
-    elif requested_status == "canceling":
-        task.status = "canceled"
-        task.current_step = "已取消"
-        task.finished_at = utcnow()
-        add_event(session, task.id, "status", "任务已取消")
-    elif requested_status == "paused":
-        task.status = "paused"
-        task.current_step = "已暂停"
-    else:
-        task.status = "queued"
-    session.commit()
-
-
-def _stop_after_decision(session, task: AgentTask, usage: dict) -> bool:
-    if task.status == "canceling":
-        task.status = "canceled"
-        task.finished_at = utcnow()
-        add_event(session, task.id, "status", "任务已取消")
-        session.commit()
-        return True
-    if task.status == "paused":
-        session.commit()
-        return True
-    if usage.get("finish_reason") == "length":
-        raise RuntimeError("Agent 决策输出达到预算上限，工具调用未完整生成")
-    return False
-
-
-def _queue_missing_tool_call(
-    session,
-    task: AgentTask,
-    messages: list[dict],
-    content: str,
-) -> None:
-    messages.append({"role": "assistant", "content": content})
-    if content:
-        add_event(session, task.id, "note", content[:1000])
-    messages.append({"role": "user", "content": "下一响应必须调用工具继续执行已记录的计划。"})
-    task.messages_json = json.dumps(messages, ensure_ascii=False)
-    task.status = "queued"
-    session.commit()
-
-
-async def process_agent_step(task_id: str) -> None:
+    steps = _parse_plan(raw)
     with SessionLocal() as session:
         task = session.get(AgentTask, task_id)
-        if not task or task.status not in {"queued", "running"}:
-            return
-        if not task.started_at:
-            task.started_at = utcnow()
-        task.status = "running"
-        profile = session.get(ModelProfile, task.model_profile_id)
-        if not profile or profile.kind != "chat":
-            task.status = "failed"
-            task.error = "Agent 对话模型配置无效"
-            task.finished_at = utcnow()
+        task.input_tokens += usage.get("input_tokens", 0)
+        task.output_tokens += usage.get("output_tokens", 0)
+        if _cancel_after_inflight(session, task):
             session.commit()
             return
-        try:
-            if _budget_exhausted(task):
-                await _finish_from_evidence(session, task, profile)
-                return
-
-            messages = json.loads(task.messages_json)
-            messages = await _ensure_research_plan(session, task, profile, messages)
-            task.current_step = f"执行研究步骤 {task.step_count + 1}"
-            session.commit()
-            messages = _compact_agent_messages(messages, task, profile)
-            task.messages_json = json.dumps(messages, ensure_ascii=False)
-            decision_budget = agent_decision_budget(profile.context_window)
-            decision, usage = await ModelClient(profile).tool_decision_with_usage(
-                messages,
-                tool_definitions(),
-                thinking_effort=task.thinking_effort,
-                tool_choice="required",
+        task.plan_json = json.dumps([item["title"] for item in steps], ensure_ascii=False)
+        for position, item in enumerate(steps, 1):
+            session.add(
+                AgentResearchSubtask(
+                    task_id=task.id,
+                    step_key=item["key"],
+                    position=position,
+                    title=item["title"],
+                    depends_on_json=json.dumps(item["depends_on"], ensure_ascii=False),
+                    acceptance_criteria=item["acceptance_criteria"],
+                )
             )
-            _record_usage(task, usage)
-            session.commit()
-            session.refresh(task)
-            if _stop_after_decision(session, task, usage):
-                return
+        task.stage = "researching"
+        task.current_step = "等待并行研究"
+        if task.status == "running":
+            task.status = "queued"
+        add_event(session, task.id, "plan", "研究计划已生成", {"steps": steps, "usage": usage})
+        session.commit()
 
-            tool_calls = decision.get("tool_calls") or []
-            content = (decision.get("content") or "").strip()
-            task.step_count += 1
-            if not tool_calls:
-                _queue_missing_tool_call(session, task, messages, content)
-                return
 
-            call = tool_calls[0]
-            name = call["function"]["name"]
-            arguments = json.loads(call["function"].get("arguments") or "{}")
-            assistant_message = {
-                "role": "assistant",
-                "content": content,
-                "tool_calls": [call],
-            }
-            if decision.get("reasoning_content"):
-                assistant_message["reasoning_content"] = decision["reasoning_content"]
-            messages.append(assistant_message)
-            execution = AgentToolExecution(
-                task_id=task.id,
-                sequence=task.tool_calls_used + 1,
-                tool_name=name,
-                arguments_json=json.dumps(arguments, ensure_ascii=False),
+def _reserve_actions(task_id: str) -> list[tuple[str, str, int | None]]:
+    with SessionLocal() as session:
+        task = session.get(AgentTask, task_id)
+        subtasks = list(
+            session.scalars(
+                select(AgentResearchSubtask)
+                .where(AgentResearchSubtask.task_id == task.id)
+                .order_by(AgentResearchSubtask.position)
             )
-            session.add(execution)
+        )
+        status_by_key = {item.step_key: item.status for item in subtasks}
+        for item in subtasks:
+            dependencies = json.loads(item.depends_on_json)
+            if item.status == "pending" and all(
+                status_by_key.get(key) in TERMINAL_SUBTASK_STATUSES for key in dependencies
+            ):
+                item.status = "researching"
+                item.current_activity = "等待 Researcher"
+
+        active = [
+            item
+            for item in subtasks
+            if item.status in RESEARCH_SUBTASK_STATUSES or item.status == "reviewing"
+        ]
+        if not active:
+            return []
+        active.sort(key=lambda item: (item.status != "reviewing", item.position))
+        selected = active[: task.max_parallel_agents]
+        remaining_tools = max(0, task.max_tool_calls - task.tool_calls_used)
+        research_slots = remaining_tools
+        actions: list[tuple[str, str, int | None]] = []
+        for item in selected:
+            if item.status == "reviewing":
+                item.current_activity = "Step Reviewer 正在评审"
+                actions.append(("review", item.id, None))
+            elif research_slots > 0:
+                task.tool_calls_used += 1
+                item.tool_calls_used += 1
+                item.current_activity = "Researcher 正在调用工具"
+                actions.append(("research", item.id, task.tool_calls_used))
+                research_slots -= 1
+        task.current_step = f"并行执行 {len(actions)} 个 Agent 动作"
+        if actions:
             add_event(
                 session,
                 task.id,
-                "tool_call",
-                f"调用 {name}",
+                "parallel_dispatch",
+                f"已派发 {len(actions)} 个 Agent 动作",
                 {
-                    "arguments": arguments,
-                    "usage": usage,
-                    "budget_type": decision_budget.budget_type,
-                    "input_limit": (
-                        decision_budget.evidence_tokens + decision_budget.history_tokens
-                    ),
-                    "output_limit": decision_budget.output_tokens,
+                    "actions": [
+                        {"kind": kind, "subtask_id": subtask_id}
+                        for kind, subtask_id, _sequence in actions
+                    ],
+                    "parallel_limit": task.max_parallel_agents,
                 },
             )
-            session.commit()
-            started = time.perf_counter()
-            try:
-                result, citations = await execute_tool(session, task, name, arguments)
-            except ToolInputError as exc:
-                _record_tool_input_error(
-                    session, task, execution, messages, call, name, exc, started
-                )
-                return
-            _record_tool_result(
-                session,
-                task,
-                execution,
-                messages,
-                call,
-                name,
-                result,
-                citations,
-                started,
-            )
-        except Exception as exc:
-            logger.exception("Agent task %s failed at step %s", task_id, task.step_count)
+        session.commit()
+        return actions
+
+
+async def _research_once(subtask_id: str, sequence: int) -> dict[str, Any]:
+    with SessionLocal() as session:
+        subtask = session.get(AgentResearchSubtask, subtask_id)
+        task = session.get(AgentTask, subtask.task_id)
+        profile = session.get(ModelProfile, task.model_profile_id)
+        task_id = task.id
+        thinking_effort = task.thinking_effort
+        evidence = json.loads(subtask.evidence_json or "[]")
+        messages = _compact_research_messages(
+            _research_messages(session, task, subtask), evidence, profile
+        )
+
+    decision, usage = await ModelClient(profile).tool_decision_with_usage(
+        messages,
+        tool_definitions(),
+        thinking_effort=thinking_effort,
+        tool_choice="required",
+    )
+    calls = decision.get("tool_calls") or []
+    if not calls:
+        raise RuntimeError("Researcher 未按要求调用工具")
+    call = calls[0]
+    name = call["function"]["name"]
+    try:
+        arguments = json.loads(call["function"].get("arguments") or "{}")
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("Researcher 工具参数不是有效 JSON") from exc
+
+    with SessionLocal() as session:
+        execution = AgentToolExecution(
+            task_id=task_id,
+            subtask_id=subtask_id,
+            sequence=sequence,
+            tool_name=name,
+            arguments_json=json.dumps(arguments, ensure_ascii=False),
+        )
+        session.add(execution)
+        session.commit()
+        execution_id = execution.id
+
+    started = time.perf_counter()
+    try:
+        with SessionLocal() as session:
             task = session.get(AgentTask, task_id)
-            task.status = "failed"
-            task.error = str(exc)[:2000]
-            task.failure_stage = "agent_step"
-            task.locally_retryable = isinstance(
-                exc, (APIConnectionError, APITimeoutError, RateLimitError)
-            ) or (isinstance(exc, APIStatusError) and exc.status_code >= 500)
-            task.finished_at = utcnow()
-            add_event(session, task.id, "error", "Agent 步骤执行失败", {"message": str(exc)[:500]})
+            result, citations = await _execute_research_tool(session, task, name, arguments)
+        if name == "complete_research_step" and result["outcome"] == "completed" and not evidence:
+            raise ToolInputError("当前步骤尚无证据，不能标记为 completed")
+    except ToolInputError as exc:
+        with SessionLocal() as session:
+            subtask = session.get(AgentResearchSubtask, subtask_id)
+            execution = session.get(AgentToolExecution, execution_id)
+            execution.status = "failed"
+            execution.error = str(exc)
+            execution.result_summary = str(exc)
+            execution.elapsed_ms = int((time.perf_counter() - started) * 1000)
+            messages.extend(
+                [
+                    _assistant_tool_message(decision, call),
+                    {"role": "tool", "tool_call_id": call["id"], "content": str(exc)},
+                    {"role": "user", "content": "修正工具参数后继续当前研究步骤。"},
+                ]
+            )
+            subtask.messages_json = json.dumps(messages, ensure_ascii=False)
+            subtask.input_tokens += usage.get("input_tokens", 0)
+            subtask.output_tokens += usage.get("output_tokens", 0)
+            subtask.current_activity = "等待 Researcher 修正工具调用"
+            title = subtask.title
             session.commit()
+        return {
+            "event_type": "tool_error",
+            "summary": f"{title}：{name} 参数无效",
+            "payload": {"subtask_id": subtask_id, "message": str(exc)[:500]},
+            "usage": usage,
+        }
+    except Exception as exc:
+        with SessionLocal() as session:
+            execution = session.get(AgentToolExecution, execution_id)
+            execution.status = "failed"
+            execution.error = str(exc)[:2000]
+            execution.result_summary = str(exc)[:2000]
+            execution.elapsed_ms = int((time.perf_counter() - started) * 1000)
+            session.commit()
+        raise
+
+    with SessionLocal() as session:
+        subtask = session.get(AgentResearchSubtask, subtask_id)
+        execution = session.get(AgentToolExecution, execution_id)
+        evidence = json.loads(subtask.evidence_json or "[]")
+        subtask.input_tokens += usage.get("input_tokens", 0)
+        subtask.output_tokens += usage.get("output_tokens", 0)
+        execution.status = "succeeded"
+        execution.elapsed_ms = int((time.perf_counter() - started) * 1000)
+        execution.result_summary = compact_tool_result(result, 2000)
+        execution.citations_json = json.dumps(citations, ensure_ascii=False)
+        tagged = [{**item, "step_keys": [subtask.step_key]} for item in citations]
+        before = len(evidence)
+        evidence = _merge_evidence(evidence + tagged)
+        added = len(evidence) - before
+        if name in {"search_knowledge_base", "search_document_text", "read_document_section"}:
+            subtask.no_new_evidence_count = 0 if added else subtask.no_new_evidence_count + 1
+        messages.extend(
+            [
+                _assistant_tool_message(decision, call),
+                {"role": "tool", "tool_call_id": call["id"], "content": compact_tool_result(result, 6000)},
+                {"role": "user", "content": "继续当前步骤；证据充分后提交步骤结果。"},
+            ]
+        )
+        subtask.messages_json = json.dumps(messages, ensure_ascii=False)
+        subtask.evidence_json = json.dumps(evidence, ensure_ascii=False)
+        if name == "complete_research_step":
+            subtask.result_json = json.dumps(result, ensure_ascii=False)
+            subtask.status = "reviewing"
+            subtask.current_activity = "等待 Step Reviewer"
+        elif subtask.no_new_evidence_count >= 2:
+            subtask.result_json = json.dumps(
+                {"outcome": "insufficient", "summary": "连续两次检索未获得新证据"},
+                ensure_ascii=False,
+            )
+            subtask.status = "reviewing"
+            subtask.current_activity = "等待 Step Reviewer"
+        else:
+            subtask.current_activity = f"{name} 完成，获得 {added} 条新证据"
+        session.commit()
+        return {
+            "event_type": "tool_result",
+            "summary": f"{subtask.title}：{name} 完成",
+            "payload": {
+                "subtask_id": subtask.id,
+                "tool_name": name,
+                "new_evidence": added,
+                "citations": citations[:8],
+            },
+            "usage": usage,
+        }
+
+
+async def _review_subtask(subtask_id: str) -> dict[str, Any]:
+    with SessionLocal() as session:
+        subtask = session.get(AgentResearchSubtask, subtask_id)
+        task = session.get(AgentTask, subtask.task_id)
+        profile = session.get(ModelProfile, task.model_profile_id)
+        evidence = json.loads(subtask.evidence_json or "[]")
+        evidence_text = "\n".join(
+            f"- {item.get('document_name')} | {item.get('page') or item.get('section')} | "
+            f"{item.get('excerpt', '')}"
+            for item in evidence
+        )
+        prompt = (
+            f"总体目标：{task.objective}\n"
+            f"研究步骤：{subtask.title}\n"
+            f"验收条件：{subtask.acceptance_criteria}\n"
+            f"Researcher 提交：{subtask.result_json}\n\n"
+            f"证据：\n{truncate_tokens(evidence_text, agent_decision_budget(profile.context_window).evidence_tokens)}\n\n"
+            '只输出 JSON：{"verdict":"pass|needs_more_evidence","summary":"结论",'
+            '"missing_evidence":["缺口"],"research_feedback":"补证指令"}'
+        )
+
+    raw, usage = await ModelClient(profile).complete_with_usage(
+        [{"role": "system", "content": REVIEWER_PROMPT}, {"role": "user", "content": prompt}],
+        max_tokens=900,
+        thinking_enabled=False,
+        thinking_effort="off",
+        response_format={"type": "json_object"},
+    )
+    review = _parse_step_review(raw)
+    with SessionLocal() as session:
+        subtask = session.get(AgentResearchSubtask, subtask_id)
+        subtask.input_tokens += usage.get("input_tokens", 0)
+        subtask.output_tokens += usage.get("output_tokens", 0)
+        subtask.review_round += 1
+        subtask.review_json = json.dumps(review, ensure_ascii=False)
+        if review["verdict"] == "pass":
+            subtask.status = "completed"
+            subtask.current_activity = "步骤已通过评审"
+            subtask.finished_at = utcnow()
+        elif subtask.review_round == 1:
+            subtask.status = "retrying"
+            subtask.no_new_evidence_count = 0
+            messages = json.loads(subtask.messages_json or "[]")
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "Step Reviewer 要求补证：" + review["research_feedback"],
+                }
+            )
+            subtask.messages_json = json.dumps(messages, ensure_ascii=False)
+            subtask.current_activity = "根据 Reviewer 反馈补证"
+        else:
+            subtask.status = "insufficient"
+            subtask.current_activity = "步骤证据不足"
+            subtask.finished_at = utcnow()
+        session.commit()
+        return {
+            "event_type": "step_review",
+            "summary": f"{subtask.title}：{'通过评审' if review['verdict'] == 'pass' else '需要补证'}",
+            "payload": {
+                "subtask_id": subtask.id,
+                "round": subtask.review_round,
+                **review,
+            },
+            "usage": usage,
+        }
+
+
+def _aggregate_parent(session, task: AgentTask) -> list[AgentResearchSubtask]:
+    subtasks = list(
+        session.scalars(
+            select(AgentResearchSubtask)
+            .where(AgentResearchSubtask.task_id == task.id)
+            .order_by(AgentResearchSubtask.position)
+        )
+    )
+    evidence = []
+    for item in subtasks:
+        if item.status in TERMINAL_SUBTASK_STATUSES:
+            evidence.extend(json.loads(item.evidence_json or "[]"))
+    task.evidence_json = json.dumps(_merge_evidence(evidence), ensure_ascii=False)
+    return subtasks
+
+
+def _reconcile_research(task_id: str, action_results: list[Any], actions) -> None:
+    with SessionLocal() as session:
+        task = session.get(AgentTask, task_id)
+        cancel_requested = task.status == "canceling"
+        for action, result in zip(actions, action_results):
+            kind, subtask_id, _sequence = action
+            if isinstance(result, Exception):
+                subtask = session.get(AgentResearchSubtask, subtask_id)
+                subtask.status = "failed"
+                subtask.error = str(result)[:2000]
+                subtask.current_activity = f"{kind} 失败"
+                if not cancel_requested:
+                    task.status = "failed"
+                    task.error = str(result)[:2000]
+                    task.finished_at = utcnow()
+                add_event(
+                    session,
+                    task.id,
+                    "error",
+                    f"{subtask.title} 执行失败",
+                    {"subtask_id": subtask.id, "message": str(result)[:500]},
+                )
+                continue
+            usage = result.get("usage", {})
+            task.input_tokens += usage.get("input_tokens", 0)
+            task.output_tokens += usage.get("output_tokens", 0)
+            add_event(session, task.id, result["event_type"], result["summary"], result["payload"])
+
+        subtasks = _aggregate_parent(session, task)
+        if task.status == "failed":
+            session.commit()
+            return
+        if task.status == "canceling":
+            task.status = "canceled"
+            task.current_step = "已取消"
+            task.finished_at = utcnow()
+            session.commit()
+            return
+        if task.status == "paused":
+            session.commit()
+            return
+        if _budget_exhausted(task):
+            for item in subtasks:
+                if item.status not in TERMINAL_SUBTASK_STATUSES:
+                    item.status = "insufficient"
+                    item.result_json = json.dumps(
+                        {"outcome": "insufficient", "summary": "研究预算已耗尽"},
+                        ensure_ascii=False,
+                    )
+                    item.current_activity = "预算耗尽，步骤终止"
+                    item.finished_at = utcnow()
+            subtasks = _aggregate_parent(session, task)
+        if subtasks and all(item.status in TERMINAL_SUBTASK_STATUSES for item in subtasks):
+            task.stage = "global_review"
+            task.current_step = "等待 Global Reviewer"
+        else:
+            task.current_step = "等待下一轮并行研究"
+        task.status = "queued"
+        session.commit()
+
+
+async def _run_research_cycle(task_id: str) -> None:
+    actions = _reserve_actions(task_id)
+    if not actions:
+        _reconcile_research(task_id, [], [])
+        return
+    coroutines = [
+        _review_subtask(subtask_id)
+        if kind == "review"
+        else _research_once(subtask_id, int(sequence))
+        for kind, subtask_id, sequence in actions
+    ]
+    results = await asyncio.gather(*coroutines, return_exceptions=True)
+    _reconcile_research(task_id, results, actions)
+
+
+def _global_review_context(task: AgentTask, subtasks: list[AgentResearchSubtask]) -> str:
+    coverage = "\n".join(
+        f"- {item.step_key} | {item.status} | {item.title} | "
+        f"{json.loads(item.result_json or '{}').get('summary', '')}"
+        for item in subtasks
+    )
+    evidence = json.loads(task.evidence_json or "[]")
+    evidence_text = "\n".join(
+        f"- {item.get('document_name')} | {item.get('page') or item.get('section')} | "
+        f"{item.get('excerpt', '')}"
+        for item in evidence
+    )
+    return f"步骤覆盖：\n{coverage}\n\n证据：\n{evidence_text}"
+
+
+async def _run_global_review(task_id: str) -> None:
+    with SessionLocal() as session:
+        task = session.get(AgentTask, task_id)
+        profile = session.get(ModelProfile, task.model_profile_id)
+        objective = task.objective
+        subtasks = list(
+            session.scalars(
+                select(AgentResearchSubtask)
+                .where(AgentResearchSubtask.task_id == task.id)
+                .order_by(AgentResearchSubtask.position)
+            )
+        )
+        task.current_step = "Global Reviewer 正在检查整体覆盖"
+        session.commit()
+        context = truncate_tokens(
+            _global_review_context(task, subtasks),
+            agent_final_budget(profile.context_window).evidence_tokens,
+        )
+        prompt = (
+            f"研究目标：{objective}\n\n{context}\n\n"
+            '只输出 JSON：{"verdict":"pass|needs_more_evidence","summary":"结论",'
+            '"gaps":[{"step":"补证步骤","reason":"缺口原因"}],'
+            '"report_constraints":["报告必须披露的限制"]}'
+        )
+
+    raw, usage = await ModelClient(profile).complete_with_usage(
+        [
+            {"role": "system", "content": GLOBAL_REVIEWER_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        max_tokens=1200,
+        thinking_enabled=False,
+        thinking_effort="off",
+        response_format={"type": "json_object"},
+    )
+    review = _parse_global_review(raw)
+    with SessionLocal() as session:
+        task = session.get(AgentTask, task_id)
+        subtasks = list(
+            session.scalars(
+                select(AgentResearchSubtask)
+                .where(AgentResearchSubtask.task_id == task.id)
+                .order_by(AgentResearchSubtask.position)
+            )
+        )
+        task.input_tokens += usage.get("input_tokens", 0)
+        task.output_tokens += usage.get("output_tokens", 0)
+        if _cancel_after_inflight(session, task):
+            session.commit()
+            return
+        task.review_round += 1
+        task.review_json = json.dumps(review, ensure_ascii=False)
+        can_supplement = (
+            review["verdict"] == "needs_more_evidence"
+            and task.review_round == 1
+            and review["gaps"]
+            and not _budget_exhausted(task)
+        )
+        if can_supplement:
+            position = max((item.position for item in subtasks), default=0)
+            plan = json.loads(task.plan_json or "[]")
+            for offset, gap in enumerate(review["gaps"], 1):
+                title = gap["step"]
+                session.add(
+                    AgentResearchSubtask(
+                        task_id=task.id,
+                        step_key=f"supplement_{offset}",
+                        position=position + offset,
+                        title=title,
+                        acceptance_criteria=gap["reason"],
+                        supplemental=True,
+                    )
+                )
+                plan.append(title)
+            task.plan_json = json.dumps(plan, ensure_ascii=False)
+            task.stage = "supplementing"
+            task.current_step = "等待并行补证"
+            event_type = "supplement_requested"
+            summary = f"Global Reviewer 请求 {len(review['gaps'])} 个补证步骤"
+        else:
+            task.stage = "writing"
+            task.current_step = "等待 Writer"
+            event_type = "global_review"
+            summary = "Global Reviewer 已完成整体评审"
+        add_event(
+            session,
+            task.id,
+            event_type,
+            summary,
+            {"round": task.review_round, **review, "usage": usage},
+        )
+        if task.status == "running":
+            task.status = "queued"
+        session.commit()
+
+
+async def _write_report(task_id: str) -> None:
+    with SessionLocal() as session:
+        task = session.get(AgentTask, task_id)
+        profile = session.get(ModelProfile, task.model_profile_id)
+        objective = task.objective
+        plan_json = task.plan_json
+        evidence = _merge_evidence(json.loads(task.evidence_json or "[]"))
+        budget = agent_final_budget(profile.context_window)
+        evidence_text = "\n\n".join(
+            f"[{index}] {item.get('document_name')} | page={item.get('page')} | "
+            f"section={item.get('section')}\n{item.get('excerpt', '')}"
+            for index, item in enumerate(evidence, 1)
+        )
+        evidence_text = truncate_tokens(evidence_text, budget.evidence_tokens)
+        review = json.loads(task.review_json or "{}")
+        task.current_step = "Writer 正在生成最终报告"
+        session.commit()
+        prompt = (
+            f"研究目标：{objective}\n"
+            f"研究计划：{plan_json}\n"
+            f"Global Reviewer：{json.dumps(review, ensure_ascii=False)}\n\n"
+            "生成严格回答目标的 Markdown 报告，包含综合结论、主题发现、比较、争议、"
+            "研究空白、未解决问题。先综合归纳再引用，正文不少于 600 个中文字符。"
+            "证据不足时明确说明，不得为了篇幅补充证据外内容。\n\n"
+            f"证据：\n{evidence_text or '无可用证据'}"
+        )
+
+    report, usage = await ModelClient(profile).complete_with_usage(
+        [{"role": "system", "content": WRITER_PROMPT}, {"role": "user", "content": prompt}],
+        max_tokens=budget.output_tokens,
+        thinking_enabled=False,
+        thinking_effort="off",
+    )
+    with SessionLocal() as session:
+        task = session.get(AgentTask, task_id)
+        task.input_tokens += usage.get("input_tokens", 0)
+        task.output_tokens += usage.get("output_tokens", 0)
+        if _cancel_after_inflight(session, task):
+            session.commit()
+            return
+        if usage.get("finish_reason") == "length":
+            raise RuntimeError("Writer 输出达到预算上限，报告未完整生成")
+        if len(report.strip()) < 300:
+            raise RuntimeError("Writer 未生成有效研究报告正文")
+        citations = [
+            {key: item.get(key) for key in ("document_id", "document_name", "page", "section")}
+            for item in evidence
+        ]
+        if citations:
+            references = "\n".join(
+                f"[{index}] {item['document_name']}"
+                + (f"，第 {item['page']} 页" if item.get("page") else "")
+                for index, item in enumerate(citations, 1)
+            )
+            report = without_reference_section(report) + "\n\n## 引用清单\n\n" + references
+        task.report_markdown = report.strip()
+        task.citations_json = json.dumps(citations, ensure_ascii=False)
+        task.stage = "done"
+        task.status = "succeeded"
+        task.current_step = "研究报告已完成"
+        task.finished_at = utcnow()
+        add_event(session, task.id, "report", "Writer 已完成研究报告", {"usage": usage})
+        session.commit()
+
+
+def _mark_running(task_id: str) -> tuple[str, str]:
+    with SessionLocal() as session:
+        task = session.get(AgentTask, task_id)
+        if not task or task.status not in {"queued", "running"}:
+            return "", ""
+        profile = session.get(ModelProfile, task.model_profile_id)
+        if not profile or profile.kind != "chat":
+            raise RuntimeError("Agent 对话模型配置无效")
+        if not task.started_at:
+            task.started_at = utcnow()
+        if ModelClient(profile).provider.is_local:
+            task.max_parallel_agents = 1
+        task.status = "running"
+        session.commit()
+        return task.stage, task.model_profile_id
+
+
+def _fail_task(task_id: str, exc: Exception) -> None:
+    with SessionLocal() as session:
+        task = session.get(AgentTask, task_id)
+        if not task:
+            return
+        if task.status in {"canceling", "canceled"}:
+            if task.status == "canceling":
+                task.status = "canceled"
+                task.current_step = "已取消"
+                task.finished_at = utcnow()
+                session.commit()
+            return
+        task.status = "failed"
+        task.error = str(exc)[:2000]
+        task.finished_at = utcnow()
+        add_event(session, task.id, "error", f"{task.stage} 阶段失败", {"message": str(exc)[:500]})
+        session.commit()
+
+
+async def process_agent_step(task_id: str) -> None:
+    try:
+        stage, _profile_id = _mark_running(task_id)
+        if not stage:
+            return
+        if stage == "planning":
+            await _create_plan(task_id)
+        elif stage in {"researching", "supplementing"}:
+            await _run_research_cycle(task_id)
+        elif stage == "global_review":
+            await _run_global_review(task_id)
+        elif stage == "writing":
+            await _write_report(task_id)
+        else:
+            raise RuntimeError(f"未知 Agent 阶段：{stage}")
+    except Exception as exc:
+        logger.exception("Agent task %s failed", task_id)
+        _fail_task(task_id, exc)

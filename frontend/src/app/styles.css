@@ -88,6 +88,16 @@ button,.button-link { display: inline-flex; align-items: center; justify-content
 .agent-progress-detail b { min-width: 0; overflow: hidden; color: #53625d; font-size: 9px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .agent-create-backdrop { z-index: 120; }
 .agent-create-backdrop .agent-create { width: min(700px,100%); max-height: calc(100vh - 40px); margin: 0; overflow-y: auto; box-shadow: 0 24px 90px rgba(6,28,22,.25); }
+.agent-create > div:not(.button-row) { grid-template-columns: minmax(0,1fr) 120px 150px; }
+.agent-create label > small { color: var(--muted); font-size: 8px; font-weight: 400; line-height: 1.4; }
+.agent-plan-steps { display: grid; gap: 6px; padding-left: 0 !important; list-style: none; }
+.agent-plan-step { display: flex; justify-content: space-between; gap: 8px; padding: 8px 9px; border: 1px solid #e3e6e0; border-radius: 7px; background: #fafbf8; }
+.agent-plan-step > span,.agent-plan-step strong,.agent-plan-step small { display: block; min-width: 0; }
+.agent-plan-step strong { color: #4d5c56; font-size: 9px; }
+.agent-plan-step small { margin-top: 3px; color: var(--muted); font-size: 8px; }
+.agent-plan-step em { flex: none; color: #83908b; font-size: 7px; font-style: normal; }
+.agent-plan-step.researching,.agent-plan-step.reviewing,.agent-plan-step.retrying { border-color: #bfd4cc; background: #f2f8f5; }
+.agent-plan-step.insufficient,.agent-plan-step.failed { border-color: #ebcfc7; background: #fdf4f1; }
 .chat-view-toolbar { flex: none; display: flex; justify-content: flex-end; padding: 12px 18px 0; background: #faf9f5; }.chat-view-toolbar button { min-height: 34px; padding: 0 11px; font-size: 10px; }
 .command-feedback { flex: none; display: grid; grid-template-columns: minmax(0,1fr) 28px; gap: 10px; align-items: start; margin: 8px max(30px, calc((100% - 820px)/2)) 0; padding: 10px 12px; border: 1px solid #c9e1d7; border-radius: 9px; color: var(--ink); background: var(--mint); font-size: 11px; }.command-feedback p,.command-feedback ul { margin: 0; }.command-feedback button { width: 28px; min-width: 28px; height: 28px; padding: 0; border: 0; background: transparent; }
 .answer-text.markdown-content { white-space: normal; }

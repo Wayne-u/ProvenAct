@@ -192,6 +192,7 @@ export interface ModelProfile {
   context_window: number | null
   is_default: boolean
   has_api_key: boolean
+  is_local: boolean
   created_at: string
 }
 
@@ -233,25 +234,39 @@ export interface AgentTask {
   title: string
   objective: string
   status: 'queued' | 'running' | 'paused' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
+  stage: 'planning' | 'researching' | 'global_review' | 'supplementing' | 'writing' | 'done'
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
+  max_parallel_agents: number
+  active_agent_count: number
   max_tool_calls: number
-  max_steps: number
   max_minutes: number
   tool_calls_used: number
-  step_count: number
+  review_round: number
   input_tokens: number
   output_tokens: number
   current_step: string
   plan: string[]
+  plan_steps: AgentPlanStep[]
   report_markdown: string
   citations: Array<{ document_id: string; document_name: string; page?: number; section?: string }>
   error: string | null
   retrieval_folder_ids: string[]
-  model_chain: string[]
-  locally_retryable: boolean
-  failure_stage: string | null
   created_at: string
   updated_at: string
+}
+
+export interface AgentPlanStep {
+  id: string
+  key: string
+  title: string
+  depends_on: string[]
+  acceptance_criteria: string
+  status: 'pending' | 'researching' | 'reviewing' | 'retrying' | 'completed' | 'insufficient' | 'failed'
+  supplemental: boolean
+  review_round: number
+  evidence_count: number
+  current_activity: string
+  error: string | null
 }
 
 export interface AgentEvent {

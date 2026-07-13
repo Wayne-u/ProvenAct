@@ -44,7 +44,7 @@ from ...models import (
     ModelProfile,
     StorageOperation,
 )
-from ..agent.models import AgentEvent, AgentTask, AgentToolExecution
+from ..agent.models import AgentEvent, AgentResearchSubtask, AgentTask, AgentToolExecution
 from .retrieval import retrieve
 from ...schemas import (
     DocumentRead,
@@ -447,6 +447,18 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
         raise HTTPException(404, "知识库不存在")
     documents = list(session.scalars(select(Document).where(Document.knowledge_base_id == kb_id)))
     session.execute(delete(IngestionJob).where(IngestionJob.knowledge_base_id == kb_id))
+    task_ids = list(
+        session.scalars(select(AgentTask.id).where(AgentTask.knowledge_base_id == kb_id))
+    )
+    if task_ids:
+        session.execute(delete(AgentEvent).where(AgentEvent.task_id.in_(task_ids)))
+        session.execute(
+            delete(AgentToolExecution).where(AgentToolExecution.task_id.in_(task_ids))
+        )
+        session.execute(
+            delete(AgentResearchSubtask).where(AgentResearchSubtask.task_id.in_(task_ids))
+        )
+        session.execute(delete(AgentTask).where(AgentTask.id.in_(task_ids)))
     conversations = list(
         session.scalars(select(Conversation.id).where(Conversation.knowledge_base_id == kb_id))
     )
@@ -478,15 +490,6 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
         session.execute(delete(EvaluationRun).where(EvaluationRun.dataset_id.in_(datasets)))
     session.execute(delete(EvaluationDataset).where(EvaluationDataset.knowledge_base_id == kb_id))
     document_ids = [item.id for item in documents]
-    task_ids = list(
-        session.scalars(select(AgentTask.id).where(AgentTask.knowledge_base_id == kb_id))
-    )
-    if task_ids:
-        session.execute(delete(AgentEvent).where(AgentEvent.task_id.in_(task_ids)))
-        session.execute(
-            delete(AgentToolExecution).where(AgentToolExecution.task_id.in_(task_ids))
-        )
-        session.execute(delete(AgentTask).where(AgentTask.id.in_(task_ids)))
     import_session_ids = list(
         session.scalars(
             select(DocumentImportSession.id).where(

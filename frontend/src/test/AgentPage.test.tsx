@@ -16,23 +16,35 @@ const task: AgentTask = {
   title: "无线网络时间同步研究",
   objective: "研究无线网络时间同步方法",
   status: "running",
+  stage: "researching",
   thinking_effort: "medium",
+  max_parallel_agents: 1,
+  active_agent_count: 1,
   max_tool_calls: 16,
-  max_steps: 12,
   max_minutes: 20,
   tool_calls_used: 2,
-  step_count: 2,
+  review_round: 0,
   input_tokens: 1200,
   output_tokens: 300,
   current_step: "检索文献",
   plan: ["检索相关文献"],
+  plan_steps: [{
+    id: "step-id-1",
+    key: "step_1",
+    title: "检索相关文献",
+    depends_on: [],
+    acceptance_criteria: "获得可引用的文献证据",
+    status: "researching",
+    supplemental: false,
+    review_round: 0,
+    evidence_count: 1,
+    current_activity: "检索文献",
+    error: null,
+  }],
   report_markdown: "",
   citations: [],
   error: null,
   retrieval_folder_ids: [],
-  model_chain: ["model-1"],
-  locally_retryable: false,
-  failure_stage: null,
   created_at: "2026-07-12T00:00:00Z",
   updated_at: "2026-07-12T00:00:00Z",
 };
@@ -55,7 +67,7 @@ describe("AgentPage", () => {
   it("restores a running task and can collapse its execution steps", async () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path === "/agent/tasks") return [task];
-      if (path === "/model-profiles") return [{ id: "model-1", name: "本地研究模型", kind: "chat", provider: "ollama", base_url: "http://localhost:11434/v1", model: "qwen3.5:4b-rag", dimensions: null, is_default: true, has_api_key: false, created_at: task.created_at }];
+      if (path === "/model-profiles") return [{ id: "model-1", name: "本地研究模型", kind: "chat", provider: "ollama", base_url: "http://localhost:11434/v1", model: "qwen3.5:4b-rag", dimensions: null, is_default: true, is_local: true, has_api_key: false, created_at: task.created_at }];
       if (path.endsWith("/events")) {
         return [{ id: "event-1", sequence: 1, event_type: "tool_call", summary: "调用检索工具", payload: {}, created_at: task.updated_at }];
       }
@@ -72,7 +84,7 @@ describe("AgentPage", () => {
     );
 
     expect(await screen.findByRole("button", { name: "暂停" })).toBeInTheDocument();
-    expect(await screen.findByText("本地研究模型 · qwen3.5:4b-rag")).toBeInTheDocument();
+    expect(await screen.findByText(/本地研究模型 · qwen3\.5:4b-rag/)).toBeInTheDocument();
     expect(await screen.findByText("调用检索工具")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /计划与执行/ }));
     expect(screen.queryByText("调用检索工具")).not.toBeInTheDocument();
@@ -101,7 +113,7 @@ describe("AgentPage", () => {
         return created;
       }
       if (path === "/agent/tasks") return submitted ? [created] : [];
-      if (path === "/model-profiles") return [{ id: "model-1", name: "研究模型", kind: "chat", provider: "ollama", base_url: "http://localhost:11434/v1", model: "qwen3.5:4b-rag", dimensions: null, is_default: true, has_api_key: false, created_at: task.created_at }];
+      if (path === "/model-profiles") return [{ id: "model-1", name: "研究模型", kind: "chat", provider: "ollama", base_url: "http://localhost:11434/v1", model: "qwen3.5:4b-rag", dimensions: null, is_default: true, is_local: true, has_api_key: false, created_at: task.created_at }];
       if (path === "/knowledge-bases/kb-1/folders") return [{ id: "folder-1", knowledge_base_id: "kb-1", parent_id: null, name: "资料", source_kind: "manual", external_key: null, is_system: false, direct_document_count: 1, total_document_count: 1 }];
       if (path === "/agent/tasks/created-task") return created;
       if (path === "/agent/tasks/created-task/events") return [];

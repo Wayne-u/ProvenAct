@@ -37,6 +37,25 @@ const statusNames: Record<string, string> = {
   failed: "失败",
 };
 
+const stageNames: Record<string, string> = {
+  planning: "规划",
+  researching: "研究",
+  global_review: "全局评审",
+  supplementing: "补证",
+  writing: "写作",
+  done: "完成",
+};
+
+const stepStatusNames: Record<string, string> = {
+  pending: "等待",
+  researching: "研究中",
+  reviewing: "评审中",
+  retrying: "补证中",
+  completed: "已完成",
+  insufficient: "证据不足",
+  failed: "失败",
+};
+
 function reportBody(markdown: string): string {
   return markdown.split(/^#{1,6}\s*(?:\*{1,2})?\s*(?:引用清单|可追溯引用)\s*(?:\*{1,2})?\s*$/m, 1)[0].trim();
 }
@@ -53,6 +72,7 @@ function eventDetail(event: AgentEvent): string {
   }
   if (typeof message === "string") return message;
   if (Array.isArray(plan)) return plan.join("\n");
+  if (Object.keys(event.payload).length > 0) return JSON.stringify(event.payload, null, 2);
   return "没有额外的公开执行详情。";
 }
 
@@ -89,6 +109,7 @@ export function AgentPage({
     objective: "",
     model_profile_id: "",
     thinking_effort: "medium",
+    max_parallel_agents: 2,
     retrieval_folder_ids: [] as string[],
   });
   const [error, setError] = useState("");
@@ -194,7 +215,11 @@ export function AgentPage({
       if (objective.length < 8) throw new Error("研究目标去除文件夹范围后至少需要 8 个字符");
       const created = await api<AgentTask>("/agent/tasks", {
         method: "POST",
-        body: JSON.stringify({ ...form, objective }),
+        body: JSON.stringify({
+          ...form,
+          objective,
+          max_parallel_agents: formModel?.is_local ? 1 : form.max_parallel_agents,
+        }),
       });
       setShowCreate(false);
       setForm({ ...form, conversation_id: null, objective: "", retrieval_folder_ids: [] });
@@ -231,10 +256,6 @@ export function AgentPage({
     setTask(await api(`/agent/tasks/${task.id}/regenerate-report`, { method: "POST" }));
     setEvents([]);
   };
-  const retryLocal = async () => {
-    if (!task) return;
-    setTask(await api(`/agent/tasks/${task.id}/retry-local`, { method: "POST" }));
-  };
   const mentionTerm = mentionSearchTerm(form.objective, folders);
   const folderSuggestions = mentionTerm !== null
     ? folders.filter((folder) => folderPath(folder, folders).toLowerCase().includes(mentionTerm.toLowerCase())).slice(0, 8)
@@ -243,6 +264,7 @@ export function AgentPage({
     items.findIndex((item) => item.document_id === citation.document_id && item.page === citation.page && item.section === citation.section) === index,
   ) || [];
   const taskModel = profiles.find((profile) => profile.id === task?.model_profile_id);
+  const formModel = profiles.find((profile) => profile.id === form.model_profile_id);
 
   return (
     <div className="agent-page">
@@ -266,7 +288,7 @@ export function AgentPage({
                 <Activity size={14} />
                 <span>
                   <strong title={item.title}>{item.title}</strong>
-                  <small>{statusNames[item.status] || item.status} · {item.step_count}/{item.max_steps}</small>
+                  <small>{statusNames[item.status] || item.status}</small>
                 </span>
               </button>
               {!["queued", "running", "canceling"].includes(item.status) && (
@@ -353,6 +375,19 @@ export function AgentPage({
                     <option value="xhigh">极高</option>
                   </select>
                 </label>
+                <label>
+                  并发 Agent
+                  <select
+                    value={formModel?.is_local ? 1 : form.max_parallel_agents}
+                    disabled={formModel?.is_local}
+                    onChange={(e) => setForm({ ...form, max_parallel_agents: Number(e.target.value) })}
+                  >
+                    <option value={1}>1</option>
+                    <option value={2}>2</option>
+                    <option value={3}>3</option>
+                  </select>
+                  <small>{formModel?.is_local ? "本地模型固定单并发，但仍执行完整多角色流程" : "远程 API 可并行研究与评审"}</small>
+                </label>
               </div>
               {error && <p className="row-error">{error}</p>}
               <div className="button-row">
@@ -428,25 +463,19 @@ export function AgentPage({
                     重试任务
                   </button>
                 )}
-                {task.status === "failed" && task.locally_retryable && (
-                  <button onClick={() => void retryLocal()}>
-                    <RefreshCw size={14} />
-                    使用本地模型继续
-                  </button>
-                )}
               </div>
             </header>
             <div className="agent-progress">
               <span>
                 <i
                   style={{
-                    width: `${Math.min(100, (task.step_count / task.max_steps) * 100)}%`,
+                    width: `${Math.min(100, (task.tool_calls_used / task.max_tool_calls) * 100)}%`,
                   }}
                 />
               </span>
               <small className="agent-progress-detail">
-                <span>{task.current_step} · 工具 {task.tool_calls_used}/{task.max_tool_calls}</span>
-                <b>{taskModel ? `${taskModel.name} · ${taskModel.model}` : task.model_profile_id}</b>
+                <span>{stageNames[task.stage] || task.stage} · {task.current_step} · 工具 {task.tool_calls_used}/{task.max_tool_calls}</span>
+                <b>{taskModel ? `${taskModel.name} · ${taskModel.model}` : task.model_profile_id} · Agent {task.active_agent_count}/{task.max_parallel_agents}</b>
               </small>
             </div>
             <section className="agent-content">
@@ -457,7 +486,7 @@ export function AgentPage({
                 </button>
                 {stepsExpanded && (
                   <div className="agent-timeline-body">
-                    {task.plan.length > 0 && <ol>{task.plan.map((item, index) => <li key={index}>{item}</li>)}</ol>}
+                    {task.plan_steps.length > 0 && <ol className="agent-plan-steps">{task.plan_steps.map((item) => <li className={`agent-plan-step ${item.status}`} key={item.id}><span><strong>{item.title}{item.supplemental ? " · 补证" : ""}</strong><small>{item.current_activity} · 证据 {item.evidence_count} · {stepStatusNames[item.status] || item.status}</small></span>{item.depends_on.length > 0 && <em>依赖 {item.depends_on.join("、")}</em>}</li>)}</ol>}
                     {events.map((item) => <AgentStep key={item.id} event={item} />)}
                     {["queued", "running", "canceling"].includes(task.status) && (
                       <div className="agent-running"><LoaderCircle className="spin" size={15} />{task.current_step}</div>

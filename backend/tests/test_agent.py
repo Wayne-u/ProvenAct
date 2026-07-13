@@ -1,88 +1,414 @@
-from pathlib import Path
+import asyncio
 import json
 
-from app.features.agent.prompts import SYSTEM_PROMPT
-from app.features.agent.runner import _compact_agent_messages, _parse_plan
-from app.features.agent import tools as agent_tools
 import pytest
-
-from app.features.agent.tools import TOOL_MODELS, ToolInputError, execute_tool, tool_definitions
-from app.features.auth import service as auth_service
-from app.database import SessionLocal, init_database
-from app.features.agent.models import AgentTask
-from app.models import (
-    Document,
-    DocumentFolder,
-    KnowledgeBase,
-    ModelProfile,
-    User,
-)
 from sqlalchemy import select
 
+from app.database import SessionLocal, init_database
+from app.features.agent.models import AgentEvent, AgentResearchSubtask, AgentTask, AgentToolExecution
+from app.features.agent.prompts import RESEARCHER_PROMPT
+from app.features.agent.runner import (
+    _merge_evidence,
+    _parse_global_review,
+    _parse_plan,
+    _execute_research_tool,
+    _research_once,
+    _reserve_actions,
+    process_agent_step,
+)
+from app.features.agent.tools import TOOL_MODELS, ToolInputError, execute_tool, tool_definitions
+from app.models import Document, DocumentFolder, KnowledgeBase, ModelProfile, User
 
-def test_agent_tools_are_explicit_read_only_whitelist():
+
+def test_researcher_tools_are_explicit_read_only_whitelist():
     names = {item["function"]["name"] for item in tool_definitions()}
     assert names == set(TOOL_MODELS)
+    assert "complete_research_step" in names
+    assert "finish_report" not in names
     assert "run_shell" not in names
     assert "browse_web" not in names
-    assert "不可信数据" in SYSTEM_PROMPT
-    assert "隐藏思维过程" in SYSTEM_PROMPT
+    assert "不可信数据" in RESEARCHER_PROMPT
 
 
-def test_agent_plan_requires_explicit_json_steps():
+def test_parallel_plan_requires_ordered_dependencies():
     plan = _parse_plan(
-        '```json\n["比较 TPSN 的同步精度", "分析 RBS 的误差来源", "归纳两者可验证的改进空间"]\n```'
+        json.dumps(
+            {
+                "steps": [
+                    {
+                        "key": "step_1",
+                        "title": "提取协议的同步精度数据",
+                        "depends_on": [],
+                        "acceptance_criteria": "获得带来源位置的精度证据",
+                    },
+                    {
+                        "key": "step_2",
+                        "title": "分析协议的主要误差来源",
+                        "depends_on": [],
+                        "acceptance_criteria": "获得至少一种明确误差来源",
+                    },
+                    {
+                        "key": "step_3",
+                        "title": "比较两类方法的适用条件",
+                        "depends_on": ["step_1", "step_2"],
+                        "acceptance_criteria": "形成有双方证据的比较",
+                    },
+                ]
+            },
+            ensure_ascii=False,
+        )
     )
-    assert len(plan) == 3
-    object_plan = _parse_plan(
-        '{"steps": [{"step": "提取晶振误差校准方法"}, {"step": "比较不同温度补偿方案"}, {"step": "总结校准精度与局限"}]}'
-    )
-    assert object_plan[0] == "提取晶振误差校准方法"
-    with pytest.raises(RuntimeError, match="3 至 6"):
-        _parse_plan('["检索资料"]')
+    assert plan[2]["depends_on"] == ["step_1", "step_2"]
+    invalid = json.loads(json.dumps({"steps": plan}, ensure_ascii=False))
+    invalid["steps"][1]["depends_on"] = ["step_3"]
+    with pytest.raises(RuntimeError, match="之前"):
+        _parse_plan(json.dumps(invalid, ensure_ascii=False))
 
 
-def test_agent_working_memory_is_compacted_for_local_model():
-    task = type(
-        "TaskStub",
-        (),
-        {
-            "evidence_json": json.dumps(
-                [{"document_name": "手册", "page": 3, "section": "启动", "excerpt": "步骤" * 500}]
-            )
-        },
-    )()
-    profile = type("ProfileStub", (), {"context_window": 12000})()
-    messages = [
-        {"role": "system", "content": "system"},
-        {"role": "user", "content": "objective"},
-    ]
-    for index in range(30):
-        messages.extend(
+def test_global_review_is_strict_and_limits_gaps():
+    review = _parse_global_review(
+        json.dumps(
+            {
+                "verdict": "needs_more_evidence",
+                "summary": "仍有缺口",
+                "gaps": [
+                    {"step": f"补充研究步骤 {index}", "reason": f"缺少关键证据来源 {index}"}
+                    for index in range(5)
+                ],
+                "report_constraints": ["不得扩展结论"],
+            },
+            ensure_ascii=False,
+        )
+    )
+    assert len(review["gaps"]) == 3
+    with pytest.raises(RuntimeError, match="verdict"):
+        _parse_global_review('{"verdict":"maybe"}')
+
+
+def test_evidence_merges_step_coverage_without_duplication():
+    first = {
+        "document_id": "doc-1",
+        "page": 2,
+        "section": "结果",
+        "excerpt": "精度为 1 微秒",
+        "step_keys": ["step_1"],
+    }
+    second = {**first, "step_keys": ["step_3"]}
+    merged = _merge_evidence([first, second])
+    assert len(merged) == 1
+    assert merged[0]["step_keys"] == ["step_1", "step_3"]
+
+
+def test_scheduler_dispatches_independent_steps_and_waits_for_dependencies():
+    init_database()
+    with SessionLocal() as session:
+        user = session.scalar(select(User))
+        chat = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        kb = KnowledgeBase(name="并行调度测试库", embedding_profile_id=session.scalar(
+            select(ModelProfile.id).where(ModelProfile.kind == "embedding")
+        ))
+        session.add(kb)
+        session.flush()
+        task = AgentTask(
+            user_id=user.id,
+            knowledge_base_id=kb.id,
+            model_profile_id=chat.id,
+            title="并行调度",
+            objective="验证独立步骤能够并行调度",
+            stage="researching",
+            status="running",
+            max_parallel_agents=2,
+        )
+        session.add(task)
+        session.flush()
+        session.add_all(
             [
-                {"role": "user", "content": f"step {index}" + "资料" * 1000},
-                {"role": "assistant", "content": "分析" * 1000},
+                AgentResearchSubtask(
+                    task_id=task.id,
+                    step_key="step_1",
+                    position=1,
+                    title="研究第一个独立问题",
+                    acceptance_criteria="获得第一类证据",
+                ),
+                AgentResearchSubtask(
+                    task_id=task.id,
+                    step_key="step_2",
+                    position=2,
+                    title="研究第二个独立问题",
+                    acceptance_criteria="获得第二类证据",
+                ),
+                AgentResearchSubtask(
+                    task_id=task.id,
+                    step_key="step_3",
+                    position=3,
+                    title="综合前两个研究问题",
+                    depends_on_json='["step_1","step_2"]',
+                    acceptance_criteria="形成综合比较证据",
+                ),
             ]
         )
-    compacted = _compact_agent_messages(messages, task, profile)
-    assert compacted[:2] == messages[:2]
-    assert len(compacted) < len(messages)
-    assert any("研究覆盖表" in item.get("content", "") for item in compacted)
-
-
-def test_initial_credential_cleanup_failure_is_nonfatal(monkeypatch):
-    def denied(*_args, **_kwargs):
-        raise PermissionError("denied")
-
-    monkeypatch.setattr(Path, "unlink", denied)
-    auth_service._remove_initial_credentials()
+        session.commit()
+        task_id = task.id
+    actions = _reserve_actions(task_id)
+    assert len(actions) == 2
+    assert {item[0] for item in actions} == {"research"}
+    with SessionLocal() as session:
+        third = session.scalar(
+            select(AgentResearchSubtask).where(
+                AgentResearchSubtask.task_id == task_id,
+                AgentResearchSubtask.step_key == "step_3",
+            )
+        )
+        assert third.status == "pending"
 
 
 @pytest.mark.asyncio
-async def test_invalid_tool_arguments_are_recoverable():
-    with pytest.raises(ToolInputError, match="max_results.*less than or equal to 12"):
+async def test_parallel_researchers_commit_without_sqlite_locking(monkeypatch):
+    init_database()
+    with SessionLocal() as session:
+        user = session.scalar(select(User))
+        chat = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        embedding_id = session.scalar(select(ModelProfile.id).where(ModelProfile.kind == "embedding"))
+        kb = KnowledgeBase(name="并行写入测试库", embedding_profile_id=embedding_id)
+        session.add(kb)
+        session.flush()
+        task = AgentTask(
+            user_id=user.id,
+            knowledge_base_id=kb.id,
+            model_profile_id=chat.id,
+            title="并行写入",
+            objective="验证两个研究分支能够同时完成并可靠写入数据库",
+            stage="researching",
+            status="running",
+            max_parallel_agents=2,
+        )
+        session.add(task)
+        session.flush()
+        subtasks = [
+            AgentResearchSubtask(
+                task_id=task.id,
+                step_key=f"step_{index}",
+                position=index,
+                title=f"独立研究分支 {index}",
+                acceptance_criteria="确认当前测试场景没有可用知识库证据",
+                status="researching",
+            )
+            for index in (1, 2)
+        ]
+        session.add_all(subtasks)
+        session.commit()
+        subtask_ids = [item.id for item in subtasks]
+
+    active = 0
+    peak = 0
+
+    async def decide(*_args, **_kwargs):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.03)
+        active -= 1
+        return (
+            {
+                "tool_calls": [
+                    {
+                        "id": f"call-{peak}-{active}",
+                        "type": "function",
+                        "function": {
+                            "name": "complete_research_step",
+                            "arguments": json.dumps(
+                                {
+                                    "outcome": "insufficient",
+                                    "summary": "测试知识库未提供材料，因此当前分支无法形成可靠证据结论",
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                    }
+                ]
+            },
+            {"input_tokens": 10, "output_tokens": 5},
+        )
+
+    monkeypatch.setattr(
+        "app.features.agent.runner.ModelClient.tool_decision_with_usage",
+        decide,
+    )
+    results = await asyncio.gather(
+        _research_once(subtask_ids[0], 1),
+        _research_once(subtask_ids[1], 2),
+    )
+    assert peak == 2
+    assert {item["event_type"] for item in results} == {"tool_result"}
+    with SessionLocal() as session:
+        rows = list(
+            session.scalars(
+                select(AgentResearchSubtask).where(AgentResearchSubtask.id.in_(subtask_ids))
+            )
+        )
+        assert {item.status for item in rows} == {"reviewing"}
+        assert len(
+            list(
+                session.scalars(
+                    select(AgentToolExecution).where(
+                        AgentToolExecution.subtask_id.in_(subtask_ids)
+                    )
+                )
+            )
+        ) == 2
+
+
+@pytest.mark.asyncio
+async def test_local_retrieval_is_serialized_inside_parallel_research(monkeypatch):
+    active = 0
+    peak = 0
+
+    async def execute(*_args, **_kwargs):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.03)
+        active -= 1
+        return {}, []
+
+    monkeypatch.setattr("app.features.agent.runner.execute_tool", execute)
+    await asyncio.gather(
+        _execute_research_tool(None, None, "search_knowledge_base", {"query": "CGAN"}),
+        _execute_research_tool(None, None, "search_knowledge_base", {"query": "多模态"}),
+    )
+    assert peak == 1
+
+
+@pytest.mark.asyncio
+async def test_full_parallel_research_review_and_writer_flow(monkeypatch):
+    init_database()
+    with SessionLocal() as session:
+        user = session.scalar(select(User))
+        embedding_id = session.scalar(select(ModelProfile.id).where(ModelProfile.kind == "embedding"))
+        profile = ModelProfile(
+            name="Agent 编排模拟远程模型",
+            kind="chat",
+            provider="deepseek",
+            base_url="https://api.deepseek.com",
+            model="deepseek-chat",
+            context_window=200000,
+        )
+        kb = KnowledgeBase(name="Agent 全流程测试库", embedding_profile_id=embedding_id)
+        session.add_all([profile, kb])
+        session.flush()
+        task = AgentTask(
+            user_id=user.id,
+            knowledge_base_id=kb.id,
+            model_profile_id=profile.id,
+            title="全流程编排",
+            objective="验证并行研究、交叉评审和最终写作能够完整闭环",
+            max_parallel_agents=2,
+        )
+        session.add(task)
+        session.commit()
+        task_id = task.id
+
+    async def complete(_client, messages, **_kwargs):
+        system = messages[0]["content"]
+        if "Planner" in system:
+            content = json.dumps(
+                {
+                    "steps": [
+                        {
+                            "key": f"step_{index}",
+                            "title": title,
+                            "depends_on": [],
+                            "acceptance_criteria": "提交明确结果并说明证据是否充分",
+                        }
+                        for index, title in enumerate(
+                            ["第一研究分支", "第二研究分支", "第三研究分支"], 1
+                        )
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        elif "Evidence Reviewer" in system:
+            content = '{"verdict":"pass","summary":"步骤结论已明确","missing_evidence":[],"research_feedback":""}'
+        elif "Global Reviewer" in system:
+            content = '{"verdict":"pass","summary":"整体覆盖完整","gaps":[],"report_constraints":[]}'
+        else:
+            content = "# 综合结论\n\n" + "编排验证报告正文。" * 80
+        return content, {"input_tokens": 20, "output_tokens": 10, "finish_reason": "stop"}
+
+    async def decide(_client, messages, *_args, **_kwargs):
+        second_branch = "第二研究分支" in messages[1]["content"]
+        first_action = len(messages) == 2
+        if second_branch and first_action:
+            name = "list_documents"
+            arguments = {"max_results": 5}
+        else:
+            name = "complete_research_step"
+            arguments = {
+                "outcome": "insufficient",
+                "summary": "模拟知识库没有材料，因此当前分支明确提交证据不足结论",
+            }
+        return (
+            {
+                "tool_calls": [
+                    {
+                        "id": f"call-{name}-{len(messages)}",
+                        "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(arguments)},
+                    }
+                ]
+            },
+            {"input_tokens": 10, "output_tokens": 5},
+        )
+
+    monkeypatch.setattr("app.features.agent.runner.ModelClient.complete_with_usage", complete)
+    monkeypatch.setattr(
+        "app.features.agent.runner.ModelClient.tool_decision_with_usage",
+        decide,
+    )
+    for _ in range(12):
+        await process_agent_step(task_id)
+        with SessionLocal() as session:
+            if session.get(AgentTask, task_id).status == "succeeded":
+                break
+
+    with SessionLocal() as session:
+        task = session.get(AgentTask, task_id)
+        assert task.status == "succeeded"
+        assert len(task.report_markdown) >= 300
+        assert all(
+            item.status == "completed"
+            for item in session.scalars(
+                select(AgentResearchSubtask).where(AgentResearchSubtask.task_id == task_id)
+            )
+        )
+        dispatches = [
+            json.loads(item.payload_json)["actions"]
+            for item in session.scalars(
+                select(AgentEvent).where(
+                    AgentEvent.task_id == task_id,
+                    AgentEvent.event_type == "parallel_dispatch",
+                )
+            )
+        ]
+        assert any({item["kind"] for item in actions} == {"research", "review"} for actions in dispatches)
+
+
+@pytest.mark.asyncio
+async def test_complete_step_validates_schema():
+    result, citations = await execute_tool(
+        None,
+        None,
+        "complete_research_step",
+        {"outcome": "insufficient", "summary": "当前知识库缺少能够支撑该结论的材料，因此不能形成可靠结论"},
+    )
+    assert result["outcome"] == "insufficient"
+    assert citations == []
+    with pytest.raises(ToolInputError, match="outcome"):
         await execute_tool(
-            None, None, "search_knowledge_base", {"query": "时间同步", "max_results": 15}
+            None,
+            None,
+            "complete_research_step",
+            {"outcome": "unknown", "summary": "当前知识库缺少能够支撑该结论的材料，因此不能形成可靠结论"},
         )
 
 
@@ -132,37 +458,8 @@ async def test_agent_rejects_documents_outside_folder_scope():
 
 
 @pytest.mark.asyncio
-async def test_agent_rejects_citation_only_report():
-    with pytest.raises(ToolInputError, match="不能只提交引用清单"):
+async def test_tool_argument_errors_remain_recoverable():
+    with pytest.raises(ToolInputError, match="max_results.*less than or equal to 12"):
         await execute_tool(
-            None,
-            None,
-            "finish_report",
-            {
-                "content": "## 引用清单\n\n" + "[1] 文献\n" * 30,
-                "citations": [{"document_id": "doc-1", "page": 1}],
-            },
+            None, None, "search_knowledge_base", {"query": "时间同步", "max_results": 15}
         )
-
-
-@pytest.mark.asyncio
-async def test_agent_deduplicates_report_citations(monkeypatch):
-    document = type("DocumentStub", (), {"id": "doc-1", "name": "文献一"})()
-    monkeypatch.setattr(agent_tools, "_document", lambda *_args: document)
-    result, citations = await execute_tool(
-        None,
-        None,
-        "finish_report",
-        {
-            "content": "## 综合结论\n\n"
-            + "研究结论。" * 80
-            + "\n\n#### **引用清单**\n\n[1] 旧清单",
-            "citations": [
-                {"document_id": "doc-1", "page": 1},
-                {"document_id": "doc-1", "page": 1},
-            ],
-        },
-    )
-    assert len(citations) == 1
-    assert result["content"].count("## 引用清单") == 1
-    assert "旧清单" not in result["content"]

@@ -62,6 +62,7 @@ class ModelProfileRead(ORMModel):
     context_window: int | None
     is_default: bool
     has_api_key: bool
+    is_local: bool
     created_at: datetime
 
 

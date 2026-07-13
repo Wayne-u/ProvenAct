@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from app.main import app
 from app.config import get_settings
 from app.database import SessionLocal
-from app.features.agent.models import AgentTask, AgentToolExecution
+from app.features.agent.models import AgentResearchSubtask, AgentTask, AgentToolExecution
 from app.models import Conversation, IngestionJob, Message
 from app.features.files.service import safe_relative_path
 from app.features.rag.conversation_routes import _requests_full_scope
@@ -476,6 +476,8 @@ def test_agent_task_management():
         task = created.json()
         assert task["conversation_id"] == conversation["id"]
         assert task["retrieval_folder_ids"] == [folder["id"]]
+        assert task["max_parallel_agents"] == 1
+        assert task["stage"] == "planning"
         paused = client.post(f"/api/agent/tasks/{task['id']}/pause")
         assert paused.status_code == 200
         assert paused.json()["status"] == "paused"
@@ -485,8 +487,28 @@ def test_agent_task_management():
         assert resumed.json()["status"] == "queued"
         canceled = client.post(f"/api/agent/tasks/{task['id']}/cancel")
         assert canceled.json()["status"] == "canceled"
-        assert client.delete(f"/api/agent/tasks/{task['id']}").status_code == 204
+        with SessionLocal() as session:
+            subtask = AgentResearchSubtask(
+                task_id=task["id"],
+                step_key="step_1",
+                position=1,
+                title="验证知识库删除能够清理研究分支",
+                acceptance_criteria="研究分支及其工具记录均被删除",
+            )
+            session.add(subtask)
+            session.flush()
+            session.add(
+                AgentToolExecution(
+                    task_id=task["id"],
+                    subtask_id=subtask.id,
+                    sequence=1,
+                    tool_name="list_documents",
+                    arguments_json="{}",
+                )
+            )
+            session.commit()
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
+        assert client.get(f"/api/agent/tasks/{task['id']}").status_code == 404
 
 
 def test_regenerate_agent_report_resets_research_state():
@@ -501,14 +523,22 @@ def test_regenerate_agent_report_resets_research_state():
             stored = session.get(AgentTask, task["id"])
             stored.status = "succeeded"
             stored.tool_calls_used = 10
-            stored.step_count = 8
             stored.plan_json = '["旧计划一", "旧计划二", "旧计划三"]'
-            stored.messages_json = '[{"role":"user","content":"旧上下文"}]'
             stored.evidence_json = '[{"document_id":"doc-old"}]'
             stored.report_markdown = "旧报告"
+            subtask = AgentResearchSubtask(
+                task_id=stored.id,
+                step_key="step_1",
+                position=1,
+                title="旧计划中的第一个研究步骤",
+                acceptance_criteria="获得旧计划要求的证据",
+            )
+            session.add(subtask)
+            session.flush()
             session.add(
                 AgentToolExecution(
                     task_id=stored.id,
+                    subtask_id=subtask.id,
                     sequence=1,
                     tool_name="list_documents",
                     arguments_json="{}",
@@ -520,8 +550,9 @@ def test_regenerate_agent_report_resets_research_state():
         assert regenerated.status_code == 200
         body = regenerated.json()
         assert body["tool_calls_used"] == 0
-        assert body["step_count"] == 0
         assert body["plan"] == []
+        assert body["plan_steps"] == []
+        assert body["stage"] == "planning"
         assert body["report_markdown"] == ""
         events = client.get(f"/api/agent/tasks/{task['id']}/events").json()
         assert len(events) == 1

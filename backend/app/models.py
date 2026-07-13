@@ -43,6 +43,12 @@ class ModelProfile(Base, TimestampMixin):
     def has_api_key(self) -> bool:
         return bool(self.api_key_ref)
 
+    @property
+    def is_local(self) -> bool:
+        from .features.models.providers import provider_adapter
+
+        return provider_adapter(self.provider, self.base_url).is_local
+
 
 class User(Base, TimestampMixin):
     __tablename__ = "users"

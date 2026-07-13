@@ -16,7 +16,9 @@ Every knowledge base owns a `children` table for Vector/FTS candidates and a `pa
 - `backend/app/features/auth/`: administrator authentication and persistent login throttling.
 - `backend/app/features/files/`: folders, tags, versions, directory imports and trash.
 - `backend/app/features/rag/`: retrieval and grounded chat.
-- `backend/app/features/agent/`: persistent research tasks and read-only tools.
+- `backend/app/features/agent/`: persistent DAG research tasks, bounded parallel researchers,
+  step/global reviewers, report writer, and read-only tools. Local profiles use the same graph
+  with concurrency fixed to one.
 - `backend/app/ingestion.py`, `parsing.py`, `chunking.py`: parsing and parent/child indexing.
 - `backend/app/migrate_file_management.py`: offline, idempotent file-management migration.
 

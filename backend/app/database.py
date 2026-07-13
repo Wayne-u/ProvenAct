@@ -18,6 +18,8 @@ engine = create_engine(settings.database_url, connect_args={"check_same_thread":
 @event.listens_for(engine, "connect")
 def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
     dbapi_connection.execute("PRAGMA foreign_keys = ON")
+    dbapi_connection.execute("PRAGMA journal_mode = WAL")
+    dbapi_connection.execute("PRAGMA busy_timeout = 5000")
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
@@ -80,14 +82,6 @@ def migrate_database() -> None:
             "deleted_at": "DATETIME",
             "purge_after": "DATETIME",
         },
-        "agent_tasks": {
-            "retrieval_folder_ids_json": "TEXT NOT NULL DEFAULT '[]'",
-            "model_chain_json": "TEXT NOT NULL DEFAULT '[]'",
-            "locally_retryable": "BOOLEAN NOT NULL DEFAULT 0",
-            "failure_stage": "VARCHAR(32)",
-            "input_tokens": "INTEGER NOT NULL DEFAULT 0",
-            "output_tokens": "INTEGER NOT NULL DEFAULT 0",
-        },
         "evaluation_cases": {
             "answerable": "BOOLEAN NOT NULL DEFAULT 1",
             "expected_document_ids_json": "TEXT NOT NULL DEFAULT '[]'",
@@ -103,6 +97,37 @@ def migrate_database() -> None:
             "CREATE TABLE IF NOT EXISTS schema_migrations "
             "(version VARCHAR(120) PRIMARY KEY)"
         )
+        agent_parallel_migration = "20260713_parallel_agent_v2"
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (agent_parallel_migration,),
+        ).first()
+        if not migrated:
+            from .features.agent.models import (
+                AgentEvent,
+                AgentResearchSubtask,
+                AgentTask,
+                AgentToolExecution,
+            )
+
+            for table in (
+                AgentToolExecution.__table__,
+                AgentEvent.__table__,
+                AgentResearchSubtask.__table__,
+                AgentTask.__table__,
+            ):
+                table.drop(connection, checkfirst=True)
+            for table in (
+                AgentTask.__table__,
+                AgentResearchSubtask.__table__,
+                AgentEvent.__table__,
+                AgentToolExecution.__table__,
+            ):
+                table.create(connection)
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (agent_parallel_migration,),
+            )
         for name, definition in conversation_additions.items():
             if name not in conversation_columns:
                 connection.exec_driver_sql(
