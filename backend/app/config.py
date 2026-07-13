@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     reranker_device: str = "cuda"
     reranker_batch_size: int = 2
     reranker_cuda_memory_fraction: float = 0.6
+    reranker_gpu_min_commit_gb: float = 10.0
+    reranker_gpu_idle_seconds: int = 60
+    reranker_cpu_min_commit_gb: float = 6.0
+    agent_embedding_min_commit_gb: float = 4.0
     reranker_idle_timeout_seconds: int = 180
     docling_device: str = "cpu"
     docling_num_threads: int = 2

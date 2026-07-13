@@ -1,10 +1,13 @@
 import json
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 
+from app.features.rag import reranker_worker
 from app.features.rag.retrieval import (
     _highly_repetitive,
     _select_evidence,
@@ -137,7 +140,7 @@ def test_cuda_reranker_is_serialized_reused_and_released_when_idle(monkeypatch):
 
     monkeypatch.setattr("app.features.rag.retrieval.ProcessPoolExecutor", Executor)
     monkeypatch.setattr("app.features.rag.retrieval.score_in_worker", fake_score)
-    local = LocalReranker("test", "cuda", 2, 0.6, 0.05)
+    local = LocalReranker("test", "cuda", 2, 0.6, 0, 1, 0, 0, 0.05)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: local.score("问题", ["证据"]), range(2)))
@@ -152,6 +155,133 @@ def test_cuda_reranker_is_serialized_reused_and_released_when_idle(monkeypatch):
 
     assert local._executor is None
     assert state["shutdowns"] == 1
+
+
+def test_reranker_uses_commit_aware_gpu_cpu_unload_tiers(monkeypatch):
+    gb = 1024**3
+    state = {"moves": [], "devices": [], "shutdowns": 0}
+    commit = {"available": 20 * gb}
+
+    class Future:
+        def __init__(self, value):
+            self.value = value
+
+        def result(self):
+            return self.value
+
+    class Executor:
+        def __init__(self, **_kwargs):
+            pass
+
+        def submit(self, function, *args):
+            return Future(function(*args))
+
+        def shutdown(self, **_kwargs):
+            state["shutdowns"] += 1
+
+    def fake_score(_model, device, _batch, _fraction, _query, texts):
+        state["devices"].append(device)
+        return [0.5] * len(texts)
+
+    def move_to_cpu():
+        state["moves"].append("cpu")
+
+    monkeypatch.setattr("app.features.rag.retrieval.ProcessPoolExecutor", Executor)
+    monkeypatch.setattr("app.features.rag.retrieval.score_in_worker", fake_score)
+    monkeypatch.setattr("app.features.rag.retrieval.move_reranker_to_cpu", move_to_cpu)
+
+    def create(commit_available):
+        return LocalReranker(
+            "test",
+            "cuda",
+            2,
+            0.6,
+            10 * gb,
+            60,
+            6 * gb,
+            4 * gb,
+            180,
+            commit_available=commit_available,
+        )
+
+    local = create(lambda: commit["available"])
+    local.score("问题", ["证据"])
+    assert local._tier == "gpu"
+
+    local._demote_if_idle(local._timer_generation)
+    assert local._tier == "cpu"
+    assert state["moves"] == ["cpu"]
+
+    local.prepare_for_cpu_embedding()
+    assert local._tier == "cpu"
+    assert state["moves"] == ["cpu"]
+    local.unload()
+
+    commit["available"] = 20 * gb
+    constrained = create(lambda: commit["available"])
+    constrained.score("问题", ["证据"])
+    commit["available"] = gb
+    constrained._demote_if_idle(constrained._timer_generation)
+
+    assert constrained._tier == "unloaded"
+    assert state["moves"] == ["cpu"]
+
+    commit["available"] = 9 * gb
+    blocked_gpu = create(lambda: commit["available"])
+    with pytest.raises(MemoryError, match="系统页文件"):
+        blocked_gpu.score("问题", ["证据"])
+
+    commit["available"] = 20 * gb
+    embedding_pressure = create(lambda: commit["available"])
+    embedding_pressure.score("问题", ["证据"])
+    values = iter((3 * gb, 7 * gb))
+    embedding_pressure.commit_available = lambda: next(values)
+    embedding_pressure.prepare_for_cpu_embedding()
+    assert embedding_pressure._tier == "unloaded"
+
+    blocked_embedding = create(lambda: 3 * gb)
+    with pytest.raises(MemoryError, match="Agent embedding"):
+        blocked_embedding.prepare_for_cpu_embedding()
+
+    assert state["devices"] == ["cuda", "cuda", "cuda"]
+    assert state["shutdowns"] == 3
+
+
+def test_reranker_worker_keeps_model_on_gpu_until_demoted(monkeypatch):
+    instances = []
+    cache_releases = []
+    moves = []
+
+    class CrossEncoder:
+        def __init__(self, *_args, **_kwargs):
+            self.model = SimpleNamespace(to=moves.append)
+            instances.append(self)
+
+        def predict(self, pairs, **_kwargs):
+            return [0.75] * len(pairs)
+
+    torch = SimpleNamespace(
+        float16="float16",
+        cuda=SimpleNamespace(
+            set_per_process_memory_fraction=lambda _fraction: None,
+            empty_cache=lambda: cache_releases.append(True),
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(
+        sys.modules,
+        "sentence_transformers",
+        SimpleNamespace(CrossEncoder=CrossEncoder),
+    )
+    monkeypatch.setattr(reranker_worker, "_model", None)
+
+    first = reranker_worker.score("reranker", "cuda", 2, 0.6, "问题", ["证据一"])
+    second = reranker_worker.score("reranker", "cuda", 2, 0.6, "问题", ["证据二"])
+
+    assert first == second == [0.75]
+    assert len(instances) == 1
+    assert moves == ["cuda"]
+    assert len(cache_releases) == 2
 
 
 def test_oversized_parent_does_not_hide_the_matched_child():

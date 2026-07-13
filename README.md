@@ -98,7 +98,7 @@ ollama ps
 .\scripts\check-models.ps1
 ```
 
-8GB 显存默认按阶段使用 GPU：Embedding 完成后先卸载 Ollama 模型，再以 batch 2 运行 Reranker；Reranker 完成后立即释放，并限制其最多使用 60% 显存。
+8GB 显存默认按阶段使用：普通聊天的 Embedding 使用 GPU，Agent 连续检索的 Embedding 使用 CPU；Reranker 以 batch 2 在 GPU 运行，空闲 60 秒且提交额度充足时转入内存，180 秒后卸载。Windows 的 GPU 分配同样占用系统提交额度，建议启用系统管理的页文件或至少预留 8GB；修改页文件后需要重启系统才会生效。
 
 ## Zotero
 

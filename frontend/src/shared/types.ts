@@ -255,7 +255,7 @@ export interface AgentTask {
   updated_at: string
 }
 
-export interface AgentPlanStep {
+interface AgentPlanStep {
   id: string
   key: string
   title: string
