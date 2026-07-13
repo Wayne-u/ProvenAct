@@ -38,6 +38,16 @@ def _history_budget(profile: ModelProfile | None, intent: str = "summary") -> in
     return chat_budget(profile.context_window if profile else None, intent).history_tokens
 
 
+def _displayable_answer(answer: str, citation_count: int, finish_reason: str) -> str:
+    answer = answer.strip()
+    if len(answer) < 20:
+        raise RuntimeError("模型完成了请求，但没有返回可显示的正文")
+    answer = validate_citation_markers(answer, citation_count)
+    if finish_reason == "length":
+        answer += "\n\n> 回答已达到模型输出上限，以上内容可能不完整。"
+    return answer
+
+
 async def process_chat_job(job_id: str) -> None:
     with SessionLocal() as session:
         job = session.get(IngestionJob, job_id)
@@ -70,6 +80,7 @@ async def process_chat_job(job_id: str) -> None:
         session.commit()
 
         stage = "retrieval"
+        generation_output_limit = 0
         try:
             messages = list(
                 session.scalars(
@@ -122,21 +133,27 @@ async def process_chat_job(job_id: str) -> None:
                 generation_history = _pack_history(
                     previous_messages, budget.history_tokens
                 )
+                generation_output_limit = max(
+                    budget.output_tokens,
+                    6000 if conversation.thinking_enabled else 0,
+                )
                 answer, provider_usage = await ModelClient(profile).complete_with_usage(
                     build_grounded_messages(
                         trace.standalone_question,
                         citations,
                         generation_history,
                     ),
-                    max_tokens=budget.output_tokens,
+                    max_tokens=generation_output_limit,
                     thinking_enabled=conversation.thinking_enabled,
                     thinking_effort=conversation.thinking_effort,
                 )
-                answer = validate_citation_markers(answer.strip(), len(citations))
+                answer = _displayable_answer(
+                    answer,
+                    len(citations),
+                    provider_usage.get("finish_reason", ""),
+                )
                 if provider_usage.get("finish_reason") == "length":
-                    raise RuntimeError("模型输出达到预算上限，回答未完整生成")
-                if len(answer) < 20:
-                    raise RuntimeError("模型完成了请求，但没有返回可显示的正文")
+                    provider_usage["truncated"] = True
             if not citations:
                 provider_usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
@@ -144,7 +161,7 @@ async def process_chat_job(job_id: str) -> None:
                 "budget_type": budget.budget_type if citations else "no_evidence",
                 "evidence_limit": budget.evidence_tokens if citations else 0,
                 "history_limit": budget.history_tokens if citations else 0,
-                "output_limit": budget.output_tokens if citations else 0,
+                "output_limit": generation_output_limit,
                 "evidence_tokens": sum(item.token_count for item in trace.selected_evidence),
                 "history_tokens": sum(
                     token_count(item["content"])
@@ -158,7 +175,7 @@ async def process_chat_job(job_id: str) -> None:
                             "budget_type": budget.budget_type,
                             "evidence_limit": budget.evidence_tokens,
                             "history_limit": budget.history_tokens,
-                            "output_limit": budget.output_tokens,
+                            "output_limit": generation_output_limit,
                             "model": profile.model,
                             **provider_usage,
                         }
@@ -169,6 +186,7 @@ async def process_chat_job(job_id: str) -> None:
                 **provider_usage,
             }
             job.payload_json = json.dumps(payload, ensure_ascii=False)
+            session.commit()
 
             session.expire_all()
             job = session.get(IngestionJob, job_id)

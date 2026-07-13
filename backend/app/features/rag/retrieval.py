@@ -60,6 +60,8 @@ class LocalReranker:
                         "low_cpu_mem_usage": True,
                     }
                 self._model = CrossEncoder(self.model_name, device=self.device, **options)
+            elif use_cuda:
+                self._model.model.to(self.device)
             values = self._model.predict(
                 [(query, text) for text in texts],
                 batch_size=self.batch_size,
@@ -67,8 +69,8 @@ class LocalReranker:
             )
             return [float(value) for value in np.asarray(values).reshape(-1)]
         finally:
-            if use_cuda:
-                self._model = None
+            if use_cuda and self._model is not None:
+                self._model.model.to("cpu")
                 gc.collect()
                 torch.cuda.empty_cache()
 

@@ -29,6 +29,13 @@ def test_grounded_messages_keep_session_history_before_current_question():
     assert messages[-1]["content"].startswith("问题：继续比较")
 
 
+def test_length_limited_answer_keeps_generated_content():
+    answer = chat_jobs._displayable_answer("已有的完整可读正文 [1]，但尚未生成结束。", 1, "length")
+
+    assert answer.startswith("已有的完整可读正文 [1]")
+    assert "可能不完整" in answer
+
+
 @pytest.mark.asyncio
 async def test_chat_job_finishes_without_stream_client(monkeypatch):
     async def no_hits(*_args, **_kwargs):
