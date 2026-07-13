@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ...database import Base
+from ...models import TimestampMixin, uid, utcnow
+
+
+class ConversationRun(Base, TimestampMixin):
+    __tablename__ = "conversation_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
+    user_message_id: Mapped[str] = mapped_column(ForeignKey("messages.id"), unique=True)
+    assistant_message_id: Mapped[str] = mapped_column(ForeignKey("messages.id"), unique=True)
+    mode: Mapped[str] = mapped_column(String(24), default="chat", index=True)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    stage: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    model_profile_id: Mapped[str] = mapped_column(ForeignKey("model_profiles.id"))
+    thinking_effort: Mapped[str] = mapped_column(String(16), default="off")
+    retrieval_folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    max_parallel_agents: Mapped[int] = mapped_column(Integer, default=1)
+    max_tool_calls: Mapped[int] = mapped_column(Integer, default=8)
+    tool_calls_used: Mapped[int] = mapped_column(Integer, default=0)
+    current_activity: Mapped[str] = mapped_column(Text, default="等待执行")
+    report_summary: Mapped[str] = mapped_column(Text, default="")
+    has_evidence_gaps: Mapped[bool] = mapped_column(Boolean, default=False)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    reasoning_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+Index(
+    "uq_active_conversation_run",
+    ConversationRun.conversation_id,
+    unique=True,
+    sqlite_where=ConversationRun.status.in_(("queued", "running", "canceling")),
+)
+
+
+class ResearchStep(Base, TimestampMixin):
+    __tablename__ = "research_steps"
+    __table_args__ = (UniqueConstraint("run_id", "step_key", name="uq_research_step_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    run_id: Mapped[str] = mapped_column(ForeignKey("conversation_runs.id"), index=True)
+    step_key: Mapped[str] = mapped_column(String(48))
+    position: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(500))
+    depends_on_json: Mapped[str] = mapped_column(Text, default="[]")
+    acceptance_criteria: Mapped[str] = mapped_column(Text)
+    supplemental: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
+    review_round: Mapped[int] = mapped_column(Integer, default=0)
+    tool_calls_used: Mapped[int] = mapped_column(Integer, default=0)
+    no_new_evidence_count: Mapped[int] = mapped_column(Integer, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    current_activity: Mapped[str] = mapped_column(Text, default="等待调度")
+    messages_json: Mapped[str] = mapped_column(Text, default="[]")
+    evidence_json: Mapped[str] = mapped_column(Text, default="[]")
+    result_json: Mapped[str] = mapped_column(Text, default="{}")
+    review_json: Mapped[str] = mapped_column(Text, default="{}")
+    error: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ToolExecution(Base):
+    __tablename__ = "tool_executions"
+    __table_args__ = (UniqueConstraint("run_id", "call_id", name="uq_run_tool_call"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    run_id: Mapped[str] = mapped_column(ForeignKey("conversation_runs.id"), index=True)
+    step_id: Mapped[str | None] = mapped_column(ForeignKey("research_steps.id"), index=True)
+    call_id: Mapped[str] = mapped_column(String(160))
+    tool_name: Mapped[str] = mapped_column(String(64))
+    arguments_json: Mapped[str] = mapped_column(Text, default="{}")
+    result_json: Mapped[str] = mapped_column(Text, default="{}")
+    citations_json: Mapped[str] = mapped_column(Text, default="[]")
+    status: Mapped[str] = mapped_column(String(24), default="running", index=True)
+    elapsed_ms: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RunEvent(Base):
+    __tablename__ = "run_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("conversation_runs.id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[str] = mapped_column(String(24), default="succeeded")
+    title: Mapped[str] = mapped_column(Text)
+    detail: Mapped[str] = mapped_column(Text, default="")
+    step_id: Mapped[str | None] = mapped_column(ForeignKey("research_steps.id"), index=True)
+    tool_execution_id: Mapped[str | None] = mapped_column(
+        ForeignKey("tool_executions.id"), index=True
+    )
+    fields_json: Mapped[str] = mapped_column(Text, default="[]")
+    citations_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

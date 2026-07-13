@@ -30,6 +30,7 @@ def get_session() -> Generator[Session, None, None]:
 
 def init_database() -> None:
     from . import models  # noqa: F401
+    from .features.chat import models as chat_models  # noqa: F401
     from .features.agent import models as agent_models  # noqa: F401
 
     Base.metadata.create_all(engine)
@@ -52,6 +53,8 @@ def migrate_database() -> None:
         "thinking_enabled": "BOOLEAN NOT NULL DEFAULT 0",
         "thinking_effort": "VARCHAR(16) NOT NULL DEFAULT 'medium'",
         "active_retrieval_folder_ids_json": "TEXT NOT NULL DEFAULT '[]'",
+        "summary_text": "TEXT NOT NULL DEFAULT ''",
+        "summary_until_message_id": "VARCHAR(36)",
     }
     message_columns = {column["name"] for column in inspector.get_columns("messages")}
     message_additions = {
@@ -62,10 +65,12 @@ def migrate_database() -> None:
         "scope_source": "VARCHAR(24) NOT NULL DEFAULT 'default'",
         "failure_stage": "VARCHAR(32)",
         "locally_retryable": "BOOLEAN NOT NULL DEFAULT 0",
+        "report_summary": "TEXT NOT NULL DEFAULT ''",
     }
     table_additions = {
         "model_profiles": {
             "context_window": "INTEGER",
+            "max_output_tokens": "INTEGER",
         },
         "knowledge_bases": {
             "planner_profile_id": "VARCHAR(36)",
@@ -97,6 +102,64 @@ def migrate_database() -> None:
             "CREATE TABLE IF NOT EXISTS schema_migrations "
             "(version VARCHAR(120) PRIMARY KEY)"
         )
+        conversation_runs_migration = "20260714_conversation_runs_v1"
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (conversation_runs_migration,),
+        ).first()
+        if not migrated:
+            from .features.agent.models import (
+                AgentEvent,
+                AgentResearchSubtask,
+                AgentTask,
+                AgentToolExecution,
+            )
+            from .features.chat.models import (
+                ConversationRun,
+                ResearchStep,
+                RunEvent,
+                ToolExecution,
+            )
+            from .models import Conversation, Message
+
+            connection.exec_driver_sql("DELETE FROM ingestion_jobs WHERE job_type = 'chat'")
+            for table in (
+                RunEvent.__table__,
+                ToolExecution.__table__,
+                ResearchStep.__table__,
+                ConversationRun.__table__,
+                AgentToolExecution.__table__,
+                AgentEvent.__table__,
+                AgentResearchSubtask.__table__,
+                AgentTask.__table__,
+                Message.__table__,
+                Conversation.__table__,
+            ):
+                table.drop(connection, checkfirst=True)
+            for table in (
+                Conversation.__table__,
+                Message.__table__,
+                ConversationRun.__table__,
+                ResearchStep.__table__,
+                ToolExecution.__table__,
+                RunEvent.__table__,
+                AgentTask.__table__,
+                AgentResearchSubtask.__table__,
+                AgentEvent.__table__,
+                AgentToolExecution.__table__,
+            ):
+                table.create(connection)
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (conversation_runs_migration,),
+            )
+        current_inspector = inspect(connection)
+        conversation_columns = {
+            column["name"] for column in current_inspector.get_columns("conversations")
+        }
+        message_columns = {
+            column["name"] for column in current_inspector.get_columns("messages")
+        }
         agent_parallel_migration = "20260713_parallel_agent_v2"
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",
@@ -193,6 +256,11 @@ def migrate_database() -> None:
                 (remote_context_migration,),
             )
         connection.exec_driver_sql(
+            "UPDATE model_profiles SET max_output_tokens = "
+            "CASE WHEN lower(base_url) LIKE '%localhost%' OR lower(base_url) LIKE '%127.0.0.1%' "
+            "THEN 4096 ELSE 16000 END WHERE kind = 'chat' AND max_output_tokens IS NULL"
+        )
+        connection.exec_driver_sql(
             "UPDATE model_profiles SET model = 'qwen3-embedding:0.6b-rag' "
             "WHERE kind = 'embedding' AND model = 'qwen3-embedding:0.6b' "
             "AND (lower(base_url) LIKE '%localhost%' OR lower(base_url) LIKE '%127.0.0.1%')"
@@ -216,6 +284,7 @@ def seed_model_profiles() -> None:
                     base_url=settings.ollama_base_url,
                     model=settings.chat_model,
                     context_window=12000,
+                    max_output_tokens=4096,
                     is_default=True,
                 ),
                 ModelProfile(

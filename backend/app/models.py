@@ -36,6 +36,7 @@ class ModelProfile(Base, TimestampMixin):
     model: Mapped[str] = mapped_column(String(200))
     dimensions: Mapped[int | None] = mapped_column(Integer)
     context_window: Mapped[int | None] = mapped_column(Integer)
+    max_output_tokens: Mapped[int | None] = mapped_column(Integer)
     api_key_ref: Mapped[str | None] = mapped_column(String(200))
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -279,6 +280,8 @@ class Conversation(Base, TimestampMixin):
     thinking_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     thinking_effort: Mapped[str] = mapped_column(String(16), default="medium")
     active_retrieval_folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    summary_text: Mapped[str] = mapped_column(Text, default="")
+    summary_until_message_id: Mapped[str | None] = mapped_column(String(36))
     messages: Mapped[list[Message]] = relationship(
         back_populates="conversation", cascade="all, delete-orphan"
     )
@@ -303,6 +306,7 @@ class Message(Base):
     locally_retryable: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(24), default="succeeded", index=True)
     error: Mapped[str | None] = mapped_column(Text)
+    report_summary: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")

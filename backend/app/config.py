@@ -42,6 +42,45 @@ class Settings(BaseSettings):
     context_agent_final_evidence_tokens: TokenBudget = 64_000
     context_agent_final_history_tokens: TokenBudget = 12_000
     context_agent_final_output_tokens: TokenBudget = 8_000
+    chat_evidence_budgets: dict[str, int] = {
+        "fact": 12_000,
+        "standard": 32_000,
+        "deep": 64_000,
+    }
+    chat_history_budgets: dict[str, int] = {
+        "fact": 8_000,
+        "standard": 16_000,
+        "deep": 24_000,
+    }
+    chat_output_budgets: dict[str, int] = {
+        "fact": 3_000,
+        "standard": 6_000,
+        "deep": 8_000,
+        "low": 4_000,
+        "medium": 6_000,
+        "high": 10_000,
+        "xhigh": 16_000,
+    }
+    chat_recent_turns: int = Field(default=4, ge=1, le=12)
+    chat_summary_trigger_tokens: TokenBudget = 16_000
+    chat_summary_trigger_messages: int = Field(default=20, ge=4, le=200)
+    chat_summary_max_tokens: TokenBudget = 2_000
+    chat_tool_max_rounds: int = Field(default=4, ge=1, le=12)
+    chat_tool_max_calls: int = Field(default=8, ge=1, le=32)
+    chat_tool_result_max_tokens: TokenBudget = 4_000
+    chat_tool_total_max_tokens: TokenBudget = 32_000
+    research_default_parallel_agents: int = Field(default=3, ge=1, le=3)
+    research_default_max_tool_calls: int = Field(default=32, ge=16, le=64)
+    research_max_minutes: int = Field(default=20, ge=1, le=60)
+    research_max_review_rounds: int = Field(default=1, ge=0, le=3)
+    research_branch_evidence_max_tokens: TokenBudget = 16_000
+    research_branch_history_max_tokens: TokenBudget = 12_000
+    research_decision_output_max_tokens: TokenBudget = 2_000
+    research_review_evidence_max_tokens: TokenBudget = 24_000
+    research_final_evidence_max_tokens: TokenBudget = 64_000
+    research_final_output_max_tokens: TokenBudget = 8_000
+    context_safety_ratio: float = Field(default=0.03, ge=0.01, le=0.15)
+    context_safety_min_tokens: TokenBudget = 768
     ollama_base_url: str = "http://localhost:11434/v1"
     max_upload_mb: int = 200
     max_import_mb: int = 2048

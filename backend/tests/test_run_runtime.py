@@ -1,0 +1,66 @@
+from sqlalchemy import inspect
+
+from app.database import engine, init_database
+from app.models import ModelProfile
+from app.runtime.context import context_limits, pack_history, pack_tool_history
+
+
+def profile(context_window: int, max_output_tokens: int) -> ModelProfile:
+    return ModelProfile(
+        name="test",
+        kind="chat",
+        provider="openai",
+        base_url="https://example.test/v1",
+        model="test-model",
+        context_window=context_window,
+        max_output_tokens=max_output_tokens,
+    )
+
+
+def test_conversation_run_schema_is_created():
+    init_database()
+    names = set(inspect(engine).get_table_names())
+    assert {"conversation_runs", "research_steps", "tool_executions", "run_events"} <= names
+
+
+def test_context_limits_scale_for_local_and_remote_models():
+    local = context_limits(profile(12_000, 4_096), "comparison", "high", 1_000)
+    remote = context_limits(profile(200_000, 16_000), "comparison", "high", 2_000)
+
+    assert local.output_tokens == 4_000
+    assert local.input_tokens + local.output_tokens + local.safety_tokens == 12_000
+    assert remote.output_tokens == 10_000
+    assert remote.evidence_tokens == 64_000
+    assert remote.history_tokens == 24_000
+
+
+def test_history_packing_keeps_complete_turns():
+    messages = [
+        {"role": "user", "content": "one", "status": "succeeded"},
+        {"role": "assistant", "content": "answer one", "status": "succeeded"},
+        {"role": "user", "content": "two", "status": "succeeded"},
+        {"role": "assistant", "content": "answer two", "status": "succeeded"},
+    ]
+    packed = pack_history(messages, 100)
+    assert [item["role"] for item in packed.messages] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+
+
+def test_tool_history_never_splits_call_and_result():
+    group = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"id": "call-1", "type": "function", "function": {"name": "search"}}
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call-1", "content": "result"},
+    ]
+    packed = pack_tool_history(group, 1_000)
+    assert packed.messages == group
+    assert pack_tool_history(group, 1).messages == []

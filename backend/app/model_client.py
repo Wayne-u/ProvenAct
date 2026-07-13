@@ -192,9 +192,11 @@ class ModelClient:
             finally:
                 await self._unload()
         usage = response.usage
+        details = getattr(usage, "completion_tokens_details", None) if usage else None
         return response.choices[0].message.model_dump(exclude_none=True), {
             "input_tokens": int(usage.prompt_tokens or 0) if usage else 0,
             "output_tokens": int(usage.completion_tokens or 0) if usage else 0,
             "total_tokens": int(usage.total_tokens or 0) if usage else 0,
             "finish_reason": response.choices[0].finish_reason or "",
+            "reasoning_tokens": int(getattr(details, "reasoning_tokens", 0) or 0),
         }

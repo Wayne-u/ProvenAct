@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from ..chunking import truncate_tokens
+from ..config import get_settings
+from ..database import SessionLocal
+from ..features.tools.base import InvokedTool, ToolContext, ToolInputError, ToolInvoker
+from ..model_client import ModelClient
+
+
+@dataclass(frozen=True)
+class ToolActivity:
+    phase: Literal["started", "finished", "failed"]
+    call_id: str
+    tool_name: str
+    arguments: dict[str, Any]
+    invoked: InvokedTool | None = None
+    error: str = ""
+
+
+@dataclass
+class ToolLoopResult:
+    content: str
+    messages: list[dict[str, Any]]
+    citations: list[dict[str, Any]] = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    reasoning_tokens: int = 0
+    tool_calls_used: int = 0
+    finish_reason: str = ""
+
+
+ToolObserver = Callable[[ToolActivity], Awaitable[None]]
+
+
+def _assistant_tool_message(decision: dict[str, Any]) -> dict[str, Any]:
+    message: dict[str, Any] = {
+        "role": "assistant",
+        "content": decision.get("content") or "",
+        "tool_calls": decision.get("tool_calls") or [],
+    }
+    if decision.get("reasoning_content"):
+        message["reasoning_content"] = decision["reasoning_content"]
+    return message
+
+
+def _merge_citations(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for item in items:
+        key = (
+            str(item.get("document_id") or ""),
+            str(item.get("chunk_id") or ""),
+            str(item.get("locator") or item.get("page") or item.get("section") or ""),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(item)
+    return merged
+
+
+async def run_tool_loop(
+    client: ModelClient,
+    messages: list[dict[str, Any]],
+    invoker: ToolInvoker,
+    context: ToolContext,
+    *,
+    max_rounds: int,
+    max_tool_calls: int,
+    max_output_tokens: int,
+    thinking_effort: str,
+    observer: ToolObserver,
+    tool_choice: str = "auto",
+) -> ToolLoopResult:
+    settings = get_settings()
+    working = [dict(message) for message in messages]
+    result = ToolLoopResult(content="", messages=working)
+    all_citations: list[dict[str, Any]] = []
+
+    for _round in range(max_rounds):
+        decision, usage = await client.tool_decision_with_usage(
+            working,
+            invoker.registry.definitions(),
+            thinking_effort=thinking_effort,
+            tool_choice=tool_choice,
+            max_tokens=max_output_tokens,
+        )
+        result.input_tokens += usage.get("input_tokens", 0)
+        result.output_tokens += usage.get("output_tokens", 0)
+        result.reasoning_tokens += usage.get("reasoning_tokens", 0)
+        result.finish_reason = usage.get("finish_reason", "")
+        calls = decision.get("tool_calls") or []
+        if not calls:
+            content = (decision.get("content") or "").strip()
+            if not content:
+                raise RuntimeError("模型既未调用工具，也未返回正文")
+            result.content = content
+            result.messages = working
+            result.citations = _merge_citations(all_citations)
+            return result
+
+        remaining = max_tool_calls - result.tool_calls_used
+        if remaining <= 0:
+            break
+        calls = calls[:remaining]
+        working.append(_assistant_tool_message({**decision, "tool_calls": calls}))
+
+        parsed: list[tuple[str, str, dict[str, Any]]] = []
+        for call in calls:
+            call_id = str(call.get("id") or "")
+            function = call.get("function") or {}
+            name = str(function.get("name") or "")
+            if not call_id or not name:
+                raise RuntimeError("模型返回了不完整的工具调用")
+            try:
+                arguments = json.loads(function.get("arguments") or "{}")
+            except json.JSONDecodeError:
+                arguments = {}
+                error = "工具参数不是有效 JSON"
+                await observer(ToolActivity("failed", call_id, name, arguments, error=error))
+                working.append({"role": "tool", "tool_call_id": call_id, "content": error})
+                result.tool_calls_used += 1
+                continue
+            parsed.append((call_id, name, arguments))
+            await observer(ToolActivity("started", call_id, name, arguments))
+
+        for call_id, name, arguments in parsed:
+            result.tool_calls_used += 1
+            try:
+                invoked = (
+                    await invoker.invoke_many(SessionLocal, context, [(name, arguments)])
+                )[0]
+            except ToolInputError as exc:
+                error = str(exc)
+                await observer(ToolActivity("failed", call_id, name, arguments, error=error))
+                working.append({"role": "tool", "tool_call_id": call_id, "content": error})
+                continue
+            await observer(
+                ToolActivity("finished", call_id, name, arguments, invoked=invoked)
+            )
+            all_citations.extend(invoked.result.citations)
+            tool_content = truncate_tokens(
+                json.dumps(invoked.result.data, ensure_ascii=False, default=str),
+                settings.chat_tool_result_max_tokens,
+            )
+            working.append(
+                {"role": "tool", "tool_call_id": call_id, "content": tool_content}
+            )
+        if result.tool_calls_used >= max_tool_calls:
+            break
+
+    final_messages = working + [
+        {
+            "role": "system",
+            "content": (
+                "工具轮次已经结束。现在必须基于已经获得的证据直接给出最终答案；"
+                "不得继续请求工具，不得声称执行了未发生的检索。"
+            ),
+        }
+    ]
+    content, usage = await client.complete_with_usage(
+        final_messages,
+        max_tokens=max_output_tokens,
+        thinking_enabled=thinking_effort != "off",
+        thinking_effort=thinking_effort,
+    )
+    if not content.strip():
+        raise RuntimeError("模型在最终写作阶段没有返回正文")
+    result.content = content.strip()
+    result.messages = working
+    result.citations = _merge_citations(all_citations)
+    result.input_tokens += usage.get("input_tokens", 0)
+    result.output_tokens += usage.get("output_tokens", 0)
+    result.reasoning_tokens += usage.get("reasoning_tokens", 0)
+    result.finish_reason = usage.get("finish_reason", "")
+    return result
