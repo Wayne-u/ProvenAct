@@ -97,7 +97,7 @@ def _read(session: Session, task: AgentTask) -> AgentTaskRead:
         max_parallel_agents=task.max_parallel_agents,
         active_agent_count=min(
             task.max_parallel_agents,
-            sum(item.status in {"researching", "reviewing", "retrying"} for item in steps),
+            sum(item.status in {"researching", "reviewing_active"} for item in steps),
         ),
         max_tool_calls=task.max_tool_calls,
         max_minutes=task.max_minutes,

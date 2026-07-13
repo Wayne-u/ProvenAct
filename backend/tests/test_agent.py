@@ -7,10 +7,12 @@ from sqlalchemy import select
 from app.database import SessionLocal, init_database
 from app.features.agent.models import AgentEvent, AgentResearchSubtask, AgentTask, AgentToolExecution
 from app.features.agent.prompts import RESEARCHER_PROMPT
+from app.features.agent.schemas import AgentTaskCreate
 from app.features.agent.runner import (
     _merge_evidence,
     _parse_global_review,
     _parse_plan,
+    _reconcile_research,
     _execute_research_tool,
     _research_once,
     _reserve_actions,
@@ -30,7 +32,21 @@ def test_researcher_tools_are_explicit_read_only_whitelist():
     assert "不可信数据" in RESEARCHER_PROMPT
 
 
-def test_parallel_plan_requires_ordered_dependencies():
+def test_tool_budget_accepts_only_16_to_64():
+    assert AgentTaskCreate(
+        knowledge_base_id="kb", objective="验证工具预算可以配置为六十四", max_tool_calls=64
+    ).max_tool_calls == 64
+    with pytest.raises(ValueError):
+        AgentTaskCreate(
+            knowledge_base_id="kb", objective="验证工具预算下限不能过低", max_tool_calls=15
+        )
+    with pytest.raises(ValueError):
+        AgentTaskCreate(
+            knowledge_base_id="kb", objective="验证工具预算上限不能过高", max_tool_calls=65
+        )
+
+
+def test_initial_plan_is_compiled_to_independent_evidence_tasks():
     plan = _parse_plan(
         json.dumps(
             {
@@ -58,11 +74,7 @@ def test_parallel_plan_requires_ordered_dependencies():
             ensure_ascii=False,
         )
     )
-    assert plan[2]["depends_on"] == ["step_1", "step_2"]
-    invalid = json.loads(json.dumps({"steps": plan}, ensure_ascii=False))
-    invalid["steps"][1]["depends_on"] = ["step_3"]
-    with pytest.raises(RuntimeError, match="之前"):
-        _parse_plan(json.dumps(invalid, ensure_ascii=False))
+    assert all(item["depends_on"] == [] for item in plan)
 
 
 def test_global_review_is_strict_and_limits_gaps():
@@ -99,7 +111,7 @@ def test_evidence_merges_step_coverage_without_duplication():
     assert merged[0]["step_keys"] == ["step_1", "step_3"]
 
 
-def test_scheduler_dispatches_independent_steps_and_waits_for_dependencies():
+def test_scheduler_dispatches_independent_steps_up_to_parallel_limit():
     init_database()
     with SessionLocal() as session:
         user = session.scalar(select(User))
@@ -117,7 +129,7 @@ def test_scheduler_dispatches_independent_steps_and_waits_for_dependencies():
             objective="验证独立步骤能够并行调度",
             stage="researching",
             status="running",
-            max_parallel_agents=2,
+            max_parallel_agents=3,
         )
         session.add(task)
         session.flush()
@@ -150,7 +162,7 @@ def test_scheduler_dispatches_independent_steps_and_waits_for_dependencies():
         session.commit()
         task_id = task.id
     actions = _reserve_actions(task_id)
-    assert len(actions) == 2
+    assert len(actions) == 3
     assert {item[0] for item in actions} == {"research"}
     with SessionLocal() as session:
         third = session.scalar(
@@ -159,7 +171,66 @@ def test_scheduler_dispatches_independent_steps_and_waits_for_dependencies():
                 AgentResearchSubtask.step_key == "step_3",
             )
         )
-        assert third.status == "pending"
+        assert third.status == "researching"
+
+
+def test_budget_exhaustion_reviews_existing_evidence_instead_of_discarding_it():
+    init_database()
+    with SessionLocal() as session:
+        user = session.scalar(select(User))
+        chat = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        embedding_id = session.scalar(select(ModelProfile.id).where(ModelProfile.kind == "embedding"))
+        kb = KnowledgeBase(name="预算评审测试库", embedding_profile_id=embedding_id)
+        session.add(kb)
+        session.flush()
+        task = AgentTask(
+            user_id=user.id,
+            knowledge_base_id=kb.id,
+            model_profile_id=chat.id,
+            title="预算评审",
+            objective="验证预算耗尽后已有证据仍然进入评审",
+            status="running",
+            stage="researching",
+            max_tool_calls=16,
+            tool_calls_used=16,
+        )
+        session.add(task)
+        session.flush()
+        subtask = AgentResearchSubtask(
+            task_id=task.id,
+            step_key="step_1",
+            position=1,
+            title="检查已有研究证据",
+            acceptance_criteria="已有证据必须交给 Reviewer 判断",
+            status="ready",
+            evidence_json=json.dumps(
+                [
+                    {
+                        "document_id": "doc-1",
+                        "document_name": "测试资料",
+                        "page": 1,
+                        "section": "结果",
+                        "excerpt": "已有能够评审的证据",
+                        "step_keys": ["step_1"],
+                    }
+                ],
+                ensure_ascii=False,
+            ),
+        )
+        session.add(subtask)
+        session.commit()
+        task_id = task.id
+        subtask_id = subtask.id
+
+    _reconcile_research(task_id, [], [])
+    with SessionLocal() as session:
+        task = session.get(AgentTask, task_id)
+        subtask = session.get(AgentResearchSubtask, subtask_id)
+        assert task.status == "queued"
+        assert subtask.status == "reviewing"
+        assert "提交现有 1 条证据评审" in json.loads(subtask.result_json)["summary"]
+    actions = _reserve_actions(task_id)
+    assert actions == [("review", subtask_id, None)]
 
 
 @pytest.mark.asyncio
@@ -337,8 +408,7 @@ async def test_full_parallel_research_review_and_writer_flow(monkeypatch):
 
     async def decide(_client, messages, *_args, **_kwargs):
         second_branch = "第二研究分支" in messages[1]["content"]
-        first_action = len(messages) == 2
-        if second_branch and first_action:
+        if second_branch:
             name = "list_documents"
             arguments = {"max_results": 5}
         else:
@@ -374,13 +444,18 @@ async def test_full_parallel_research_review_and_writer_flow(monkeypatch):
     with SessionLocal() as session:
         task = session.get(AgentTask, task_id)
         assert task.status == "succeeded"
+        assert task.tool_calls_used < task.max_tool_calls
         assert len(task.report_markdown) >= 300
-        assert all(
-            item.status == "completed"
-            for item in session.scalars(
-                select(AgentResearchSubtask).where(AgentResearchSubtask.task_id == task_id)
+        steps = list(
+            session.scalars(
+                select(AgentResearchSubtask)
+                .where(AgentResearchSubtask.task_id == task_id)
+                .order_by(AgentResearchSubtask.position)
             )
         )
+        assert all(item.status == "completed" for item in steps)
+        assert steps[1].tool_calls_used == 3
+        assert steps[1].review_round == 1
         dispatches = [
             json.loads(item.payload_json)["actions"]
             for item in session.scalars(

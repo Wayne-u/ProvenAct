@@ -130,8 +130,11 @@ describe("AgentPage", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "新建研究任务" });
     const objective = within(dialog).getByRole("textbox", { name: "研究目标" });
+    const toolLimit = within(dialog).getByRole("spinbutton", { name: /工具动作上限/ });
     await waitFor(() => expect(objective).toHaveValue("@资料 "));
+    expect(toolLimit).toHaveValue(16);
     fireEvent.change(objective, { target: { value: "@资料 比较不同同步协议" } });
+    fireEvent.change(toolLimit, { target: { value: "64" } });
     fireEvent.click(screen.getByRole("button", { name: "创建任务" }));
 
     await waitFor(() => expect(submitted).not.toBeNull());
@@ -139,6 +142,7 @@ describe("AgentPage", () => {
       knowledge_base_id: "kb-1",
       conversation_id: "conversation-1",
       objective: "比较不同同步协议",
+      max_tool_calls: 64,
       retrieval_folder_ids: ["folder-1"],
     });
   });

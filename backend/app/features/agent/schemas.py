@@ -14,7 +14,7 @@ class AgentTaskCreate(BaseModel):
     model_profile_id: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "medium"
     max_parallel_agents: int = Field(default=2, ge=1, le=3)
-    max_tool_calls: int = Field(default=16, ge=6, le=48)
+    max_tool_calls: int = Field(default=16, ge=16, le=64)
     max_minutes: int = Field(default=20, ge=1, le=60)
     retrieval_folder_ids: list[str] = Field(default_factory=list)
 

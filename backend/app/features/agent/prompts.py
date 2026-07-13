@@ -32,14 +32,14 @@ WRITER_PROMPT = """你是研究团队的 Report Writer。只能根据给定的�
 
 
 def plan_prompt(objective: str, max_tool_calls: int) -> str:
-    max_steps = max(3, min(6, max_tool_calls // 2))
+    max_steps = max(3, min(6, max_tool_calls // 3))
     return (
         f"研究目标：{objective}\n\n"
-        f"生成 3 至 {max_steps} 个拓扑有序的研究步骤。只输出 JSON 对象："
+        f"生成 3 至 {max_steps} 个可以独立检索证据的研究步骤。只输出 JSON 对象："
         '{"steps":[{"key":"step_1","title":"明确研究任务",'
-        '"depends_on":[],"acceptance_criteria":"可验证的完成条件"}]}。'
-        "key 必须依次为 step_1、step_2；depends_on 只能引用当前步骤之前的 key。"
-        "步骤应尽量相互独立以支持并行，只有存在真实信息依赖时才设置 depends_on。"
+        '"acceptance_criteria":"可验证的完成条件"}]}。'
+        "key 必须依次为 step_1、step_2。初始步骤必须全部能够并行开始，不要设置步骤依赖。"
+        "比较、综合、权衡和跨步骤推理交给后续 Global Reviewer 与 Writer，不要拆成研究步骤。"
         "每一步只覆盖一个具体对象、比较维度或验证任务，不能写成泛泛的检索或分析流程。"
     )
 
@@ -48,12 +48,10 @@ def researcher_task_prompt(
     objective: str,
     title: str,
     acceptance_criteria: str,
-    dependency_context: str,
 ) -> str:
     return (
         f"总体研究目标：{objective}\n"
         f"当前唯一研究步骤：{title}\n"
-        f"验收条件：{acceptance_criteria}\n"
-        f"已完成依赖步骤：\n{dependency_context or '无'}\n\n"
+        f"验收条件：{acceptance_criteria}\n\n"
         "严格围绕当前步骤调用工具，完成后调用 complete_research_step。"
     )

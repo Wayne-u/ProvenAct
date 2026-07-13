@@ -48,8 +48,10 @@ const stageNames: Record<string, string> = {
 
 const stepStatusNames: Record<string, string> = {
   pending: "等待",
+  ready: "待调度",
   researching: "研究中",
   reviewing: "评审中",
+  reviewing_active: "评审中",
   retrying: "补证中",
   completed: "已完成",
   insufficient: "证据不足",
@@ -110,6 +112,7 @@ export function AgentPage({
     model_profile_id: "",
     thinking_effort: "medium",
     max_parallel_agents: 2,
+    max_tool_calls: 16,
     retrieval_folder_ids: [] as string[],
   });
   const [error, setError] = useState("");
@@ -388,6 +391,19 @@ export function AgentPage({
                   </select>
                   <small>{formModel?.is_local ? "本地模型固定单并发，但仍执行完整多角色流程" : "远程 API 可并行研究与评审"}</small>
                 </label>
+                <label>
+                  工具动作上限
+                  <input
+                    type="number"
+                    min={16}
+                    max={64}
+                    step={1}
+                    value={form.max_tool_calls}
+                    onChange={(e) => setForm({ ...form, max_tool_calls: e.target.valueAsNumber })}
+                    required
+                  />
+                  <small>允许输入 16–64；Agent 证据充分时会提前结束</small>
+                </label>
               </div>
               {error && <p className="row-error">{error}</p>}
               <div className="button-row">
@@ -475,7 +491,7 @@ export function AgentPage({
               </span>
               <small className="agent-progress-detail">
                 <span>{stageNames[task.stage] || task.stage} · {task.current_step} · 工具 {task.tool_calls_used}/{task.max_tool_calls}</span>
-                <b>{taskModel ? `${taskModel.name} · ${taskModel.model}` : task.model_profile_id} · Agent {task.active_agent_count}/{task.max_parallel_agents}</b>
+                <b>{taskModel ? `${taskModel.name} · ${taskModel.model}` : task.model_profile_id} · 活跃 Agent {task.active_agent_count} / 上限 {task.max_parallel_agents}</b>
               </small>
             </div>
             <section className="agent-content">

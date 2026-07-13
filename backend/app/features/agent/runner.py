@@ -35,7 +35,7 @@ if not logger.handlers:
     logger.setLevel(logging.INFO)
 
 TERMINAL_SUBTASK_STATUSES = {"completed", "insufficient"}
-RESEARCH_SUBTASK_STATUSES = {"researching", "retrying"}
+RESEARCH_SUBTASK_STATUSES = {"ready", "retrying"}
 LOCAL_RETRIEVAL_LOCK = asyncio.Lock()
 
 
@@ -50,38 +50,31 @@ def _json_object(content: str, error: str) -> dict[str, Any]:
     return value
 
 
-def _parse_plan(content: str) -> list[dict[str, Any]]:
+def _parse_plan(content: str, max_steps: int = 6) -> list[dict[str, Any]]:
     value = _json_object(content, "模型未按要求生成有效的研究计划").get("steps")
-    if not isinstance(value, list) or not 3 <= len(value) <= 6:
-        raise RuntimeError("研究计划必须包含 3 至 6 个步骤")
+    if not isinstance(value, list) or not 3 <= len(value) <= max_steps:
+        raise RuntimeError(f"研究计划必须包含 3 至 {max_steps} 个步骤")
     steps: list[dict[str, Any]] = []
-    known: set[str] = set()
     for index, item in enumerate(value, 1):
         if not isinstance(item, dict):
             raise RuntimeError("研究计划步骤必须是结构化对象")
         key = item.get("key")
         title = item.get("title")
         criteria = item.get("acceptance_criteria")
-        dependencies = item.get("depends_on", [])
         if key != f"step_{index}":
             raise RuntimeError("研究计划 key 必须按 step_1、step_2 顺序编号")
         if not isinstance(title, str) or len(title.strip()) < 4:
             raise RuntimeError("研究计划步骤标题必须明确")
         if not isinstance(criteria, str) or len(criteria.strip()) < 4:
             raise RuntimeError("研究计划步骤必须包含明确验收条件")
-        if not isinstance(dependencies, list) or any(dep not in known for dep in dependencies):
-            raise RuntimeError("研究计划依赖只能引用当前步骤之前的 key")
-        if len(set(dependencies)) != len(dependencies):
-            raise RuntimeError("研究计划依赖不能重复")
         steps.append(
             {
                 "key": key,
                 "title": title.strip(),
-                "depends_on": dependencies,
+                "depends_on": [],
                 "acceptance_criteria": criteria.strip(),
             }
         )
-        known.add(key)
     return steps
 
 
@@ -184,23 +177,7 @@ def _merge_evidence(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return merged[:150]
 
 
-def _dependency_context(session, subtask: AgentResearchSubtask) -> str:
-    dependencies = set(json.loads(subtask.depends_on_json))
-    if not dependencies:
-        return ""
-    rows = session.scalars(
-        select(AgentResearchSubtask).where(
-            AgentResearchSubtask.task_id == subtask.task_id,
-            AgentResearchSubtask.step_key.in_(dependencies),
-        )
-    )
-    return "\n".join(
-        f"- {item.title}: {json.loads(item.result_json or '{}').get('summary', '未提供摘要')}"
-        for item in rows
-    )
-
-
-def _research_messages(session, task: AgentTask, subtask: AgentResearchSubtask) -> list[dict]:
+def _research_messages(task: AgentTask, subtask: AgentResearchSubtask) -> list[dict]:
     messages = json.loads(subtask.messages_json or "[]")
     if messages:
         return messages
@@ -212,7 +189,6 @@ def _research_messages(session, task: AgentTask, subtask: AgentResearchSubtask) 
                 task.objective,
                 subtask.title,
                 subtask.acceptance_criteria,
-                _dependency_context(session, subtask),
             ),
         },
     ]
@@ -236,6 +212,29 @@ def _compact_research_messages(
     }
     tail = messages[2:][-6:]
     return fixed + ([summary] if evidence_text else []) + tail
+
+
+def _branch_tool_limit(session, task: AgentTask, subtask: AgentResearchSubtask) -> int:
+    initial_count = session.scalar(
+        select(func.count())
+        .select_from(AgentResearchSubtask)
+        .where(
+            AgentResearchSubtask.task_id == task.id,
+            AgentResearchSubtask.supplemental.is_(False),
+        )
+    ) or 1
+    initial_limit = max(3, min(8, task.max_tool_calls // (initial_count * 2)))
+    extension = max(2, initial_limit // 2) if subtask.review_round else 0
+    return initial_limit + extension
+
+
+def _queue_step_review(subtask: AgentResearchSubtask, summary: str) -> None:
+    subtask.result_json = json.dumps(
+        {"outcome": "review_required", "summary": summary},
+        ensure_ascii=False,
+    )
+    subtask.status = "reviewing"
+    subtask.current_activity = "等待 Step Reviewer"
 
 
 def _assistant_tool_message(decision: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
@@ -285,7 +284,7 @@ async def _create_plan(task_id: str) -> None:
         thinking_effort="off",
         response_format={"type": "json_object"},
     )
-    steps = _parse_plan(raw)
+    steps = _parse_plan(raw, max(3, min(6, max_tool_calls // 3)))
     with SessionLocal() as session:
         task = session.get(AgentTask, task_id)
         task.input_tokens += usage.get("input_tokens", 0)
@@ -303,6 +302,8 @@ async def _create_plan(task_id: str) -> None:
                     title=item["title"],
                     depends_on_json=json.dumps(item["depends_on"], ensure_ascii=False),
                     acceptance_criteria=item["acceptance_criteria"],
+                    status="ready",
+                    current_activity="等待并行调度",
                 )
             )
         task.stage = "researching"
@@ -323,34 +324,51 @@ def _reserve_actions(task_id: str) -> list[tuple[str, str, int | None]]:
                 .order_by(AgentResearchSubtask.position)
             )
         )
-        status_by_key = {item.step_key: item.status for item in subtasks}
         for item in subtasks:
-            dependencies = json.loads(item.depends_on_json)
-            if item.status == "pending" and all(
-                status_by_key.get(key) in TERMINAL_SUBTASK_STATUSES for key in dependencies
-            ):
-                item.status = "researching"
-                item.current_activity = "等待 Researcher"
+            if item.status in {"pending", "researching"}:
+                item.status = "ready"
+                item.current_activity = "等待并行调度"
+            elif item.status == "reviewing_active":
+                item.status = "reviewing"
+                item.current_activity = "等待 Step Reviewer"
 
-        active = [
+        candidates = [
             item
             for item in subtasks
             if item.status in RESEARCH_SUBTASK_STATUSES or item.status == "reviewing"
         ]
-        if not active:
+        if not candidates:
             return []
-        active.sort(key=lambda item: (item.status != "reviewing", item.position))
-        selected = active[: task.max_parallel_agents]
+        candidates.sort(
+            key=lambda item: (
+                item.status != "reviewing",
+                item.tool_calls_used,
+                item.position,
+            )
+        )
         remaining_tools = max(0, task.max_tool_calls - task.tool_calls_used)
         research_slots = remaining_tools
         actions: list[tuple[str, str, int | None]] = []
-        for item in selected:
+        for item in candidates:
+            if len(actions) >= task.max_parallel_agents:
+                break
             if item.status == "reviewing":
+                item.status = "reviewing_active"
                 item.current_activity = "Step Reviewer 正在评审"
                 actions.append(("review", item.id, None))
             elif research_slots > 0:
+                if item.tool_calls_used >= _branch_tool_limit(session, task, item):
+                    _queue_step_review(
+                        item,
+                        f"单分支研究配额已用完，提交现有 {len(json.loads(item.evidence_json))} 条证据评审",
+                    )
+                    item.status = "reviewing_active"
+                    item.current_activity = "Step Reviewer 正在评审"
+                    actions.append(("review", item.id, None))
+                    continue
                 task.tool_calls_used += 1
                 item.tool_calls_used += 1
+                item.status = "researching"
                 item.current_activity = "Researcher 正在调用工具"
                 actions.append(("research", item.id, task.tool_calls_used))
                 research_slots -= 1
@@ -381,12 +399,22 @@ async def _research_once(subtask_id: str, sequence: int) -> dict[str, Any]:
         task_id = task.id
         thinking_effort = task.thinking_effort
         evidence = json.loads(subtask.evidence_json or "[]")
+        branch_limit = _branch_tool_limit(session, task, subtask)
         messages = _compact_research_messages(
-            _research_messages(session, task, subtask), evidence, profile
+            _research_messages(task, subtask), evidence, profile
         )
+        decision_messages = messages + [
+            {
+                "role": "user",
+                "content": (
+                    f"当前分支已使用 {subtask.tool_calls_used}/{branch_limit} 次工具动作。"
+                    "可以提前提交；本次达到上限时将由控制器强制送审。"
+                ),
+            }
+        ]
 
     decision, usage = await ModelClient(profile).tool_decision_with_usage(
-        messages,
+        decision_messages,
         tool_definitions(),
         thinking_effort=thinking_effort,
         tool_choice="required",
@@ -438,7 +466,12 @@ async def _research_once(subtask_id: str, sequence: int) -> dict[str, Any]:
             subtask.messages_json = json.dumps(messages, ensure_ascii=False)
             subtask.input_tokens += usage.get("input_tokens", 0)
             subtask.output_tokens += usage.get("output_tokens", 0)
-            subtask.current_activity = "等待 Researcher 修正工具调用"
+            task = session.get(AgentTask, subtask.task_id)
+            if subtask.tool_calls_used >= _branch_tool_limit(session, task, subtask):
+                _queue_step_review(subtask, "单分支研究配额已用完，提交现有证据评审")
+            else:
+                subtask.status = "ready"
+                subtask.current_activity = "等待 Researcher 修正工具调用"
             title = subtask.title
             session.commit()
         return {
@@ -483,17 +516,16 @@ async def _research_once(subtask_id: str, sequence: int) -> dict[str, Any]:
         subtask.messages_json = json.dumps(messages, ensure_ascii=False)
         subtask.evidence_json = json.dumps(evidence, ensure_ascii=False)
         if name == "complete_research_step":
-            subtask.result_json = json.dumps(result, ensure_ascii=False)
-            subtask.status = "reviewing"
-            subtask.current_activity = "等待 Step Reviewer"
+            _queue_step_review(subtask, result["summary"])
         elif subtask.no_new_evidence_count >= 2:
-            subtask.result_json = json.dumps(
-                {"outcome": "insufficient", "summary": "连续两次检索未获得新证据"},
-                ensure_ascii=False,
+            _queue_step_review(subtask, "连续两次检索未获得新证据")
+        elif subtask.tool_calls_used >= _branch_tool_limit(session, task, subtask):
+            _queue_step_review(
+                subtask,
+                f"单分支研究配额已用完，提交现有 {len(evidence)} 条证据评审",
             )
-            subtask.status = "reviewing"
-            subtask.current_activity = "等待 Step Reviewer"
         else:
+            subtask.status = "ready"
             subtask.current_activity = f"{name} 完成，获得 {added} 条新证据"
         session.commit()
         return {
@@ -548,7 +580,7 @@ async def _review_subtask(subtask_id: str) -> dict[str, Any]:
             subtask.status = "completed"
             subtask.current_activity = "步骤已通过评审"
             subtask.finished_at = utcnow()
-        elif subtask.review_round == 1:
+        elif subtask.review_round == 1 and not _budget_exhausted(task):
             subtask.status = "retrying"
             subtask.no_new_evidence_count = 0
             messages = json.loads(subtask.messages_json or "[]")
@@ -636,13 +668,24 @@ def _reconcile_research(task_id: str, action_results: list[Any], actions) -> Non
             return
         if _budget_exhausted(task):
             for item in subtasks:
-                if item.status not in TERMINAL_SUBTASK_STATUSES:
+                if item.status in TERMINAL_SUBTASK_STATUSES or item.status == "failed":
+                    continue
+                evidence = json.loads(item.evidence_json or "[]")
+                if item.status in {"reviewing", "reviewing_active"}:
+                    item.status = "reviewing"
+                    item.current_activity = "等待 Step Reviewer"
+                elif evidence:
+                    _queue_step_review(
+                        item,
+                        f"全局检索预算已用完，提交现有 {len(evidence)} 条证据评审",
+                    )
+                else:
                     item.status = "insufficient"
                     item.result_json = json.dumps(
-                        {"outcome": "insufficient", "summary": "研究预算已耗尽"},
+                        {"outcome": "insufficient", "summary": "检索预算用完前未获得证据"},
                         ensure_ascii=False,
                     )
-                    item.current_activity = "预算耗尽，步骤终止"
+                    item.current_activity = "无证据可供评审"
                     item.finished_at = utcnow()
             subtasks = _aggregate_parent(session, task)
         if subtasks and all(item.status in TERMINAL_SUBTASK_STATUSES for item in subtasks):
