@@ -11,6 +11,7 @@ from app.features.agent.prompts import RESEARCHER_PROMPT
 from app.features.agent.schemas import AgentTaskCreate
 from app.features.agent.runner import (
     _compact_research_messages,
+    _finalize_report_citations,
     _merge_evidence,
     _parse_global_review,
     _parse_plan,
@@ -124,6 +125,27 @@ def test_research_compaction_keeps_complete_tool_pairs_after_review_feedback():
     }
     assert assistant_ids == tool_ids == {"call-2", "call-3"}
     assert compacted[-1]["content"] == "Step Reviewer 要求补证：补充量化数据"
+
+
+def test_report_keeps_only_used_sources_and_renumbers_markers():
+    evidence = [
+        {"document_id": "doc-a", "document_name": "文档 A", "page": 1, "section": "甲"},
+        {"document_id": "doc-a", "document_name": "文档 A", "page": 1, "section": "甲"},
+        {"document_id": "doc-b", "document_name": "文档 B", "page": 2, "section": "乙"},
+        {"document_id": "doc-c", "document_name": "未使用文档", "page": 3},
+    ]
+
+    report, citations = _finalize_report_citations(
+        "结论一[2]，结论二[3]，再次引用[2]，无效引用[9]。\n\n## 引用清单\n\n旧清单",
+        evidence,
+    )
+
+    assert "结论一[1]" in report
+    assert "结论二[2]" in report
+    assert "再次引用[1]" in report
+    assert "[9]" not in report
+    assert [item["document_id"] for item in citations] == ["doc-a", "doc-b"]
+    assert report.count("## 引用清单") == 1
 
 
 def test_global_review_is_strict_and_limits_gaps():

@@ -12,7 +12,7 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../../shared/api";
@@ -54,12 +54,23 @@ const stepStatusNames: Record<string, string> = {
   reviewing_active: "评审中",
   retrying: "补证中",
   completed: "已完成",
-  insufficient: "证据不足",
+  insufficient: "验收未通过",
   failed: "失败",
 };
 
 function reportBody(markdown: string): string {
   return markdown.split(/^#{1,6}\s*(?:\*{1,2})?\s*(?:引用清单|可追溯引用)\s*(?:\*{1,2})?\s*$/m, 1)[0].trim();
+}
+
+function reportCitations(task: AgentTask | null) {
+  if (!task?.report_markdown) return [];
+  const indexes = Array.from(
+    reportBody(task.report_markdown).matchAll(/\[(\d+)\]/g),
+    (match) => Number(match[1]),
+  ).filter((index, position, items) => index > 0 && items.indexOf(index) === position);
+  return indexes
+    .filter((index) => index <= task.citations.length)
+    .map((index) => ({ index, source: task.citations[index - 1] }));
 }
 
 function eventDetail(event: AgentEvent): string {
@@ -119,6 +130,8 @@ export function AgentPage({
   const [deleteTask, setDeleteTask] = useState<AgentTask | null>(null);
   const [stepsExpanded, setStepsExpanded] = useState(true);
   const [renderMarkdown, setRenderMarkdown] = useState(true);
+  const [pollRevision, setPollRevision] = useState(0);
+  const pollEpoch = useRef(0);
 
   const refreshTasks = useCallback(async () => {
     const items = await api<AgentTask[]>("/agent/tasks");
@@ -191,13 +204,14 @@ export function AgentPage({
       setEvents([]);
       return;
     }
+    const epoch = ++pollEpoch.current;
     let active = true;
     const poll = async () => {
       const [latest, newEvents] = await Promise.all([
         api<AgentTask>(`/agent/tasks/${taskId}`),
         api<AgentEvent[]>(`/agent/tasks/${taskId}/events`),
       ]);
-      if (active) {
+      if (active && epoch === pollEpoch.current) {
         setTask(latest);
         setEvents(newEvents);
         setTasks((items) => items.map((item) => item.id === latest.id ? latest : item));
@@ -209,7 +223,7 @@ export function AgentPage({
       active = false;
       clearInterval(timer);
     };
-  }, [taskId]);
+  }, [taskId, pollRevision]);
   const create = async (event: FormEvent) => {
     event.preventDefault();
     setError("");
@@ -249,23 +263,21 @@ export function AgentPage({
     if (taskId === item.id) navigate("/agents");
     await refreshTasks();
   };
-  const retry = async () => {
+  const restart = async () => {
     if (!task) return;
-    setTask(await api(`/agent/tasks/${task.id}/retry`, { method: "POST" }));
+    const restarted = await api<AgentTask>(`/agent/tasks/${task.id}/restart`, { method: "POST" });
+    pollEpoch.current += 1;
+    setTask(restarted);
+    setTasks((items) => items.map((item) => item.id === restarted.id ? restarted : item));
     setEvents([]);
-  };
-  const regenerateReport = async () => {
-    if (!task) return;
-    setTask(await api(`/agent/tasks/${task.id}/regenerate-report`, { method: "POST" }));
-    setEvents([]);
+    setStepsExpanded(true);
+    setPollRevision((value) => value + 1);
   };
   const mentionTerm = mentionSearchTerm(form.objective, folders);
   const folderSuggestions = mentionTerm !== null
     ? folders.filter((folder) => folderPath(folder, folders).toLowerCase().includes(mentionTerm.toLowerCase())).slice(0, 8)
     : [];
-  const citations = task?.citations.filter((citation, index, items) =>
-    items.findIndex((item) => item.document_id === citation.document_id && item.page === citation.page && item.section === citation.section) === index,
-  ) || [];
+  const citations = reportCitations(task);
   const taskModel = profiles.find((profile) => profile.id === task?.model_profile_id);
   const formModel = profiles.find((profile) => profile.id === form.model_profile_id);
 
@@ -347,7 +359,7 @@ export function AgentPage({
                   required
                 />
               </label>
-              <div>
+              <div className="agent-create-options">
                 <label>
                   模型
                   <select
@@ -467,16 +479,10 @@ export function AgentPage({
                     下载 Markdown
                   </a>
                 )}
-                {task.status === "succeeded" && (
-                  <button onClick={() => void regenerateReport()}>
+                {["succeeded", "failed"].includes(task.status) && (
+                  <button onClick={() => void restart()}>
                     <RefreshCw size={14} />
-                    重新生成报告
-                  </button>
-                )}
-                {task.status === "failed" && (
-                  <button onClick={() => void retry()}>
-                    <RefreshCw size={14} />
-                    重试任务
+                    重新研究
                   </button>
                 )}
               </div>
@@ -502,7 +508,7 @@ export function AgentPage({
                 </button>
                 {stepsExpanded && (
                   <div className="agent-timeline-body">
-                    {task.plan_steps.length > 0 && <ol className="agent-plan-steps">{task.plan_steps.map((item) => <li className={`agent-plan-step ${item.status}`} key={item.id}><span><strong>{item.title}{item.supplemental ? " · 补证" : ""}</strong><small>{item.current_activity} · 证据 {item.evidence_count} · {stepStatusNames[item.status] || item.status}</small></span>{item.depends_on.length > 0 && <em>依赖 {item.depends_on.join("、")}</em>}</li>)}</ol>}
+                    {task.plan_steps.length > 0 && <ol className="agent-plan-steps">{task.plan_steps.map((item) => <li className={`agent-plan-step ${item.status}`} key={item.id}><span><strong>{item.title}{item.supplemental ? " · 补证" : ""}</strong><small>{item.current_activity} · 证据片段 {item.evidence_count} · {stepStatusNames[item.status] || item.status}</small></span>{item.depends_on.length > 0 && <em>依赖 {item.depends_on.join("、")}</em>}</li>)}</ol>}
                     {events.map((item) => <AgentStep key={item.id} event={item} />)}
                     {["queued", "running", "canceling"].includes(task.status) && (
                       <div className="agent-running"><LoaderCircle className="spin" size={15} />{task.current_step}</div>
@@ -519,16 +525,16 @@ export function AgentPage({
                 )}
                 {citations.length > 0 && (
                   <div className="agent-citations">
-                    <h4>可追溯引用</h4>
-                    {citations.map((citation, index) => (
+                    <h4>正文引用 · {citations.length}</h4>
+                    {citations.map(({ index, source }) => (
                       <a
-                        key={`${citation.document_id}-${citation.page}-${index}`}
+                        key={`${source.document_id}-${source.page}-${index}`}
                         target="_blank"
                         rel="noreferrer"
-                        href={`/api/documents/${citation.document_id}/source${citation.page ? `#page=${citation.page}` : ""}`}
+                        href={`/api/documents/${source.document_id}/source${source.page ? `#page=${source.page}` : ""}`}
                       >
-                        [{index + 1}] {citation.document_name}
-                        {citation.page ? ` · 第 ${citation.page} 页` : ""}
+                        [{index}] {source.document_name}
+                        {source.page ? ` · 第 ${source.page} 页` : ""}
                       </a>
                     ))}
                   </div>

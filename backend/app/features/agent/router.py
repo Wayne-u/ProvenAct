@@ -245,38 +245,11 @@ def resume_task(task_id: str, request: Request, session: Session = Depends(get_s
     return _read(session, task)
 
 
-@router.post("/tasks/{task_id}/retry", response_model=AgentTaskRead)
-def retry_task(task_id: str, request: Request, session: Session = Depends(get_session)):
+@router.post("/tasks/{task_id}/restart", response_model=AgentTaskRead)
+def restart_task(task_id: str, request: Request, session: Session = Depends(get_session)):
     task = _task(session, task_id, _user(request).id)
-    if task.status != "failed":
-        raise HTTPException(409, "只有失败任务可以重试")
-    failed_subtasks = list(
-        session.scalars(
-            select(AgentResearchSubtask).where(
-                AgentResearchSubtask.task_id == task.id,
-                AgentResearchSubtask.status == "failed",
-            )
-        )
-    )
-    for item in failed_subtasks:
-        item.status = "retrying" if json.loads(item.messages_json or "[]") else "pending"
-        item.error = None
-        item.finished_at = None
-        item.current_activity = "等待手动重试"
-    task.status = "queued"
-    task.error = None
-    task.finished_at = None
-    task.current_step = "等待重试失败阶段"
-    add_event(session, task.id, "status", "失败阶段已重新进入队列")
-    session.commit()
-    return _read(session, task)
-
-
-@router.post("/tasks/{task_id}/regenerate-report", response_model=AgentTaskRead)
-def regenerate_report(task_id: str, request: Request, session: Session = Depends(get_session)):
-    task = _task(session, task_id, _user(request).id)
-    if task.status != "succeeded":
-        raise HTTPException(409, "只有已完成任务可以重新研究")
+    if task.status not in {"succeeded", "failed"}:
+        raise HTTPException(409, "只有已完成或失败任务可以重新研究")
     _reset_research(session, task, "已清空旧研究，开始重新规划")
     session.commit()
     return _read(session, task)

@@ -511,7 +511,7 @@ def test_agent_task_management():
         assert client.get(f"/api/agent/tasks/{task['id']}").status_code == 404
 
 
-def test_regenerate_agent_report_resets_research_state():
+def test_restart_agent_task_resets_all_research_state():
     with TestClient(app) as client:
         authenticate(client)
         kb = client.post("/api/knowledge-bases", json={"name": "Agent 重生成测试库"}).json()
@@ -523,9 +523,14 @@ def test_regenerate_agent_report_resets_research_state():
             stored = session.get(AgentTask, task["id"])
             stored.status = "succeeded"
             stored.tool_calls_used = 10
+            stored.review_round = 2
+            stored.input_tokens = 1200
+            stored.output_tokens = 300
             stored.plan_json = '["旧计划一", "旧计划二", "旧计划三"]'
             stored.evidence_json = '[{"document_id":"doc-old"}]'
+            stored.review_json = '{"verdict":"needs_more_evidence"}'
             stored.report_markdown = "旧报告"
+            stored.citations_json = '[{"document_id":"doc-old"}]'
             subtask = AgentResearchSubtask(
                 task_id=stored.id,
                 step_key="step_1",
@@ -546,14 +551,18 @@ def test_regenerate_agent_report_resets_research_state():
             )
             session.commit()
 
-        regenerated = client.post(f"/api/agent/tasks/{task['id']}/regenerate-report")
+        regenerated = client.post(f"/api/agent/tasks/{task['id']}/restart")
         assert regenerated.status_code == 200
         body = regenerated.json()
         assert body["tool_calls_used"] == 0
+        assert body["review_round"] == 0
+        assert body["input_tokens"] == 0
+        assert body["output_tokens"] == 0
         assert body["plan"] == []
         assert body["plan_steps"] == []
         assert body["stage"] == "planning"
         assert body["report_markdown"] == ""
+        assert body["citations"] == []
         events = client.get(f"/api/agent/tasks/{task['id']}/events").json()
         assert len(events) == 1
         with SessionLocal() as session:

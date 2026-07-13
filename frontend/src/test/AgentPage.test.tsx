@@ -129,6 +129,7 @@ describe("AgentPage", () => {
     );
 
     const dialog = await screen.findByRole("dialog", { name: "新建研究任务" });
+    expect(dialog.querySelectorAll(".agent-create-options > label")).toHaveLength(4);
     const objective = within(dialog).getByRole("textbox", { name: "研究目标" });
     const toolLimit = within(dialog).getByRole("spinbutton", { name: /工具动作上限/ });
     await waitFor(() => expect(objective).toHaveValue("@资料 "));
@@ -145,5 +146,62 @@ describe("AgentPage", () => {
       max_tool_calls: 64,
       retrieval_folder_ids: ["folder-1"],
     });
+  });
+
+  it("shows only report citations and restarts from empty research state", async () => {
+    const completed: AgentTask = {
+      ...task,
+      status: "succeeded",
+      stage: "done",
+      current_step: "研究报告已完成",
+      report_markdown: "# 报告\n\n正文只引用第三项[3]。\n\n## 引用清单\n\n旧清单",
+      citations: [
+        { document_id: "doc-1", document_name: "未使用一", page: 1 },
+        { document_id: "doc-2", document_name: "未使用二", page: 2 },
+        { document_id: "doc-3", document_name: "正文来源", page: 3 },
+      ],
+    };
+    const restarted: AgentTask = {
+      ...completed,
+      status: "queued",
+      stage: "planning",
+      current_step: "等待重新规划",
+      tool_calls_used: 0,
+      plan: [],
+      plan_steps: [],
+      report_markdown: "",
+      citations: [],
+    };
+    let didRestart = false;
+    vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === `/agent/tasks/${task.id}/restart` && init?.method === "POST") {
+        didRestart = true;
+        return restarted;
+      }
+      if (path === "/agent/tasks") return [didRestart ? restarted : completed];
+      if (path === "/model-profiles") return [];
+      if (path === `/agent/tasks/${task.id}`) return didRestart ? restarted : completed;
+      if (path === `/agent/tasks/${task.id}/events`) {
+        return didRestart ? [] : [{ id: "old-event", sequence: 1, event_type: "report", summary: "旧研究记录", payload: {}, created_at: task.updated_at }];
+      }
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/agents/${task.id}`]}>
+        <Routes>
+          <Route path="/agents/:taskId?" element={<AgentPage knowledgeBases={[]} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: /\[3\] 正文来源/ })).toBeInTheDocument();
+    expect(screen.queryByText(/未使用一/)).not.toBeInTheDocument();
+    expect(await screen.findByText("旧研究记录")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重新研究" }));
+
+    await waitFor(() => expect(didRestart).toBe(true));
+    await waitFor(() => expect(screen.queryByText("旧研究记录")).not.toBeInTheDocument());
+    expect(screen.getByText("报告将在研究完成后显示。任务过程不会暴露内部思维链。")).toBeInTheDocument();
   });
 });

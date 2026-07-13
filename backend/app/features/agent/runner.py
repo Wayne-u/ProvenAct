@@ -868,6 +868,47 @@ async def _run_global_review(task_id: str) -> None:
         session.commit()
 
 
+def _finalize_report_citations(
+    report: str,
+    evidence: list[dict[str, Any]],
+) -> tuple[str, list[dict[str, Any]]]:
+    body = without_reference_section(report)
+    citations: list[dict[str, Any]] = []
+    source_numbers: dict[tuple[Any, ...], int] = {}
+
+    def replace_marker(match: re.Match[str]) -> str:
+        evidence_index = int(match.group(1)) - 1
+        if not 0 <= evidence_index < len(evidence):
+            return ""
+        item = evidence[evidence_index]
+        source_key = (
+            item.get("document_id"),
+            item.get("page"),
+            item.get("section"),
+        )
+        number = source_numbers.get(source_key)
+        if number is None:
+            citations.append(
+                {
+                    key: item.get(key)
+                    for key in ("document_id", "document_name", "page", "section")
+                }
+            )
+            number = len(citations)
+            source_numbers[source_key] = number
+        return f"[{number}]"
+
+    body = re.sub(r"\[(\d+)\]", replace_marker, body).strip()
+    if citations:
+        references = "\n".join(
+            f"[{index}] {item['document_name']}"
+            + (f"，第 {item['page']} 页" if item.get("page") else "")
+            for index, item in enumerate(citations, 1)
+        )
+        body += "\n\n## 引用清单\n\n" + references
+    return body, citations
+
+
 async def _write_report(task_id: str) -> None:
     with SessionLocal() as session:
         task = session.get(AgentTask, task_id)
@@ -901,6 +942,14 @@ async def _write_report(task_id: str) -> None:
         thinking_enabled=False,
         thinking_effort="off",
     )
+    if usage.get("finish_reason") == "length":
+        raise RuntimeError("Writer 输出达到预算上限，报告未完整生成")
+    if len(report.strip()) < 300:
+        raise RuntimeError("Writer 未生成有效研究报告正文")
+    report, citations = _finalize_report_citations(report, evidence)
+    if evidence and not citations:
+        raise RuntimeError("Writer 未在正文中提供有效引用")
+
     with SessionLocal() as session:
         task = session.get(AgentTask, task_id)
         task.input_tokens += usage.get("input_tokens", 0)
@@ -908,28 +957,20 @@ async def _write_report(task_id: str) -> None:
         if _cancel_after_inflight(session, task):
             session.commit()
             return
-        if usage.get("finish_reason") == "length":
-            raise RuntimeError("Writer 输出达到预算上限，报告未完整生成")
-        if len(report.strip()) < 300:
-            raise RuntimeError("Writer 未生成有效研究报告正文")
-        citations = [
-            {key: item.get(key) for key in ("document_id", "document_name", "page", "section")}
-            for item in evidence
-        ]
-        if citations:
-            references = "\n".join(
-                f"[{index}] {item['document_name']}"
-                + (f"，第 {item['page']} 页" if item.get("page") else "")
-                for index, item in enumerate(citations, 1)
-            )
-            report = without_reference_section(report) + "\n\n## 引用清单\n\n" + references
         task.report_markdown = report.strip()
         task.citations_json = json.dumps(citations, ensure_ascii=False)
         task.stage = "done"
         task.status = "succeeded"
-        task.current_step = "研究报告已完成"
+        has_gaps = review.get("verdict") == "needs_more_evidence"
+        task.current_step = "研究报告已完成（含证据缺口）" if has_gaps else "研究报告已完成"
         task.finished_at = utcnow()
-        add_event(session, task.id, "report", "Writer 已完成研究报告", {"usage": usage})
+        add_event(
+            session,
+            task.id,
+            "report",
+            task.current_step,
+            {"usage": usage},
+        )
         session.commit()
 
 
