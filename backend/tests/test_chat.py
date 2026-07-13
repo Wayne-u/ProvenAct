@@ -30,8 +30,14 @@ def test_only_citations_used_in_answer_are_persisted():
 async def test_tool_limit_forces_final_answer_with_existing_evidence():
     class Registry:
         @staticmethod
-        def definitions():
+        def definitions(**_kwargs):
             return [{"type": "function", "function": {"name": "search"}}]
+
+        @staticmethod
+        def get(_name):
+            return type("Spec", (), {"counts_toward_budget": True})()
+
+        has_budget_exempt_tools = False
 
     class Invoker:
         registry = Registry()

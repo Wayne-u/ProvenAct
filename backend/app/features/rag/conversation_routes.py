@@ -131,10 +131,7 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
             error=item.error,
             retrieval_folder_ids=json.loads(item.retrieval_folder_ids_json or "[]"),
             scope_source=item.scope_source,
-            failure_stage=item.failure_stage,
-            locally_retryable=item.locally_retryable,
             created_at=item.created_at,
         )
         for item in messages
     ]
-

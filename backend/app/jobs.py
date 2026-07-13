@@ -9,7 +9,7 @@ from sqlalchemy import case, delete, func, select, update
 from .database import SessionLocal
 from .evaluation import process_evaluation_run
 from .ingestion import process_ingestion_job
-from .models import Document, IngestionJob, StorageOperation
+from .models import Document, IngestionJob, Message, StorageOperation
 from .features.files.service import (
     cancel_document_ingestion,
     cleanup_expired_import_sessions,
@@ -17,9 +17,7 @@ from .features.files.service import (
     process_storage_operation,
     queue_expired_trash,
 )
-from .features.agent.models import AgentTask
-from .features.agent.runner import process_agent_step
-from .features.chat.models import ConversationRun, RunEvent, ToolExecution
+from .features.chat.models import ConversationRun, ResearchStep, RunEvent, ToolExecution
 from .features.chat.service import process_conversation_run
 
 logger = logging.getLogger(__name__)
@@ -43,14 +41,6 @@ class JobWorker:
                 .where(IngestionJob.status == "canceling")
                 .values(status="canceled", error="服务重启，取消状态丢失", finished_at=func.now())
             )
-            session.execute(
-                update(AgentTask)
-                .where(AgentTask.status == "running")
-                .values(status="queued", current_step="服务重启后恢复")
-            )
-            session.execute(
-                update(AgentTask).where(AgentTask.status == "canceling").values(status="canceled")
-            )
             interrupted_chat_runs = list(
                 session.scalars(
                     select(ConversationRun).where(
@@ -67,6 +57,54 @@ class JobWorker:
                 run.tool_calls_used = 0
                 run.current_activity = "服务重启后重新执行"
                 run.started_at = None
+                assistant = session.get(Message, run.assistant_message_id)
+                if assistant:
+                    assistant.status = "queued"
+                    assistant.content = ""
+                    assistant.citations_json = "[]"
+            interrupted_research_runs = list(
+                session.scalars(
+                    select(ConversationRun).where(
+                        ConversationRun.mode == "deep_research",
+                        ConversationRun.status == "running",
+                    )
+                )
+            )
+            for run in interrupted_research_runs:
+                running_execution_ids = list(
+                    session.scalars(
+                        select(ToolExecution.id).where(
+                            ToolExecution.run_id == run.id,
+                            ToolExecution.status == "running",
+                        )
+                    )
+                )
+                if running_execution_ids:
+                    session.execute(
+                        delete(RunEvent).where(
+                            RunEvent.tool_execution_id.in_(running_execution_ids)
+                        )
+                    )
+                    session.execute(
+                        delete(ToolExecution).where(
+                            ToolExecution.id.in_(running_execution_ids)
+                        )
+                    )
+                session.execute(
+                    update(ResearchStep)
+                    .where(ResearchStep.run_id == run.id, ResearchStep.status == "running")
+                    .values(status="pending", current_activity="服务重启后重新调度")
+                )
+                session.execute(
+                    update(ResearchStep)
+                    .where(
+                        ResearchStep.run_id == run.id,
+                        ResearchStep.status == "reviewing_active",
+                    )
+                    .values(status="reviewing", current_activity="等待 Step Reviewer")
+                )
+                run.status = "queued"
+                run.current_activity = "服务重启后恢复研究"
             session.execute(
                 update(ConversationRun)
                 .where(ConversationRun.status == "canceling")
@@ -108,7 +146,7 @@ class JobWorker:
                 run_id = session.scalar(
                     select(ConversationRun.id)
                     .where(ConversationRun.status == "queued")
-                    .order_by(ConversationRun.created_at)
+                    .order_by(ConversationRun.updated_at)
                     .limit(1)
                 )
             if run_id:
@@ -152,16 +190,6 @@ class JobWorker:
                     )
                     if changed:
                         session.commit()
-                with SessionLocal() as session:
-                    agent_task_id = session.scalar(
-                        select(AgentTask.id)
-                        .where(AgentTask.status == "queued")
-                        .order_by(AgentTask.created_at)
-                        .limit(1)
-                    )
-                if agent_task_id:
-                    await process_agent_step(agent_task_id)
-                    continue
                 await asyncio.sleep(0.5)
                 continue
             try:

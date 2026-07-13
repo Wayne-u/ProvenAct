@@ -7,8 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...model_client import ModelClient
-from ...model_budget import chat_budget
 from ...models import KnowledgeBase, ModelProfile
+from ...runtime.context import context_limits, serialized_tokens
 from ...schemas import Citation, RetrievalTrace
 
 
@@ -97,16 +97,17 @@ async def answer_from_trace(
     )
     if not profile:
         raise ValueError("尚未配置默认对话模型")
-    budget = chat_budget(profile.context_window, trace.intent)
+    messages = build_grounded_messages(question, citations)
+    budget = context_limits(profile, trace.intent, "off", serialized_tokens(messages))
     answer, usage = await ModelClient(profile).complete_with_usage(
-        build_grounded_messages(question, citations),
+        messages,
         max_tokens=budget.output_tokens,
     )
     if usage.get("finish_reason") == "length":
         raise RuntimeError("模型输出达到预算上限，评测答案未完整生成")
     usage.update(
         {
-            "budget_type": budget.budget_type,
+            "budget_type": f"chat_{trace.intent}",
             "evidence_limit": budget.evidence_tokens,
             "history_limit": budget.history_tokens,
             "output_limit": budget.output_tokens,

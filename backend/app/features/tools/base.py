@@ -35,6 +35,7 @@ class ToolResult:
     summary: str
     fields: list[DisplayField] = field(default_factory=list)
     citations: list[dict[str, Any]] = field(default_factory=list)
+    terminal: bool = False
 
 
 ToolHandler = Callable[[Session, ToolContext, BaseModel], Awaitable[ToolResult]]
@@ -50,6 +51,7 @@ class ToolSpec:
     handler: ToolHandler
     format_parameters: FieldFormatter
     parallel_safe: bool = False
+    counts_toward_budget: bool = True
 
     def definition(self) -> dict[str, Any]:
         return {
@@ -81,12 +83,20 @@ class ToolRegistry:
             raise ToolInputError("工具不在当前运行白名单中")
         return spec
 
-    def definitions(self) -> list[dict[str, Any]]:
-        return [spec.definition() for spec in self._specs.values()]
+    def definitions(self, *, budget_exhausted: bool = False) -> list[dict[str, Any]]:
+        return [
+            spec.definition()
+            for spec in self._specs.values()
+            if not budget_exhausted or not spec.counts_toward_budget
+        ]
 
     @property
     def names(self) -> set[str]:
         return set(self._specs)
+
+    @property
+    def has_budget_exempt_tools(self) -> bool:
+        return any(not spec.counts_toward_budget for spec in self._specs.values())
 
 
 @dataclass(frozen=True)

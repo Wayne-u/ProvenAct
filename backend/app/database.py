@@ -31,12 +31,10 @@ def get_session() -> Generator[Session, None, None]:
 def init_database() -> None:
     from . import models  # noqa: F401
     from .features.chat import models as chat_models  # noqa: F401
-    from .features.agent import models as agent_models  # noqa: F401
 
     Base.metadata.create_all(engine)
     migrate_database()
     seed_model_profiles()
-    initialize_knowledge_base_profiles()
     from .features.rag.folders import initialize_folder_structure
 
     initialize_folder_structure()
@@ -63,18 +61,12 @@ def migrate_database() -> None:
         "model_label": "VARCHAR(360) NOT NULL DEFAULT ''",
         "retrieval_folder_ids_json": "TEXT NOT NULL DEFAULT '[]'",
         "scope_source": "VARCHAR(24) NOT NULL DEFAULT 'default'",
-        "failure_stage": "VARCHAR(32)",
-        "locally_retryable": "BOOLEAN NOT NULL DEFAULT 0",
         "report_summary": "TEXT NOT NULL DEFAULT ''",
     }
     table_additions = {
         "model_profiles": {
             "context_window": "INTEGER",
             "max_output_tokens": "INTEGER",
-        },
-        "knowledge_bases": {
-            "planner_profile_id": "VARCHAR(36)",
-            "local_fallback_profile_id": "VARCHAR(36)",
         },
         "documents": {
             "primary_folder_id": "VARCHAR(36)",
@@ -108,12 +100,6 @@ def migrate_database() -> None:
             (conversation_runs_migration,),
         ).first()
         if not migrated:
-            from .features.agent.models import (
-                AgentEvent,
-                AgentResearchSubtask,
-                AgentTask,
-                AgentToolExecution,
-            )
             from .features.chat.models import (
                 ConversationRun,
                 ResearchStep,
@@ -128,10 +114,6 @@ def migrate_database() -> None:
                 ToolExecution.__table__,
                 ResearchStep.__table__,
                 ConversationRun.__table__,
-                AgentToolExecution.__table__,
-                AgentEvent.__table__,
-                AgentResearchSubtask.__table__,
-                AgentTask.__table__,
                 Message.__table__,
                 Conversation.__table__,
             ):
@@ -143,10 +125,6 @@ def migrate_database() -> None:
                 ResearchStep.__table__,
                 ToolExecution.__table__,
                 RunEvent.__table__,
-                AgentTask.__table__,
-                AgentResearchSubtask.__table__,
-                AgentEvent.__table__,
-                AgentToolExecution.__table__,
             ):
                 table.create(connection)
             connection.exec_driver_sql(
@@ -160,36 +138,22 @@ def migrate_database() -> None:
         message_columns = {
             column["name"] for column in current_inspector.get_columns("messages")
         }
-        agent_parallel_migration = "20260713_parallel_agent_v2"
+        remove_agents_migration = "20260714_remove_legacy_agents"
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",
-            (agent_parallel_migration,),
+            (remove_agents_migration,),
         ).first()
         if not migrated:
-            from .features.agent.models import (
-                AgentEvent,
-                AgentResearchSubtask,
-                AgentTask,
-                AgentToolExecution,
-            )
-
             for table in (
-                AgentToolExecution.__table__,
-                AgentEvent.__table__,
-                AgentResearchSubtask.__table__,
-                AgentTask.__table__,
+                "agent_tool_executions",
+                "agent_events",
+                "agent_research_subtasks",
+                "agent_tasks",
             ):
-                table.drop(connection, checkfirst=True)
-            for table in (
-                AgentTask.__table__,
-                AgentResearchSubtask.__table__,
-                AgentEvent.__table__,
-                AgentToolExecution.__table__,
-            ):
-                table.create(connection)
+                connection.exec_driver_sql(f"DROP TABLE IF EXISTS {table}")
             connection.exec_driver_sql(
                 "INSERT INTO schema_migrations (version) VALUES (?)",
-                (agent_parallel_migration,),
+                (remove_agents_migration,),
             )
         for name, definition in conversation_additions.items():
             if name not in conversation_columns:
@@ -209,6 +173,11 @@ def migrate_database() -> None:
                         f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
                     )
         obsolete_columns = {
+            "messages": ("failure_stage", "locally_retryable"),
+            "knowledge_bases": (
+                "planner_profile_id",
+                "local_fallback_profile_id",
+            ),
             "evaluation_cases": (
                 "relevant_document_ids_json",
                 "relevant_chunk_ids_json",
@@ -299,51 +268,3 @@ def seed_model_profiles() -> None:
             ]
         )
         session.commit()
-
-
-def initialize_knowledge_base_profiles() -> None:
-    from sqlalchemy import select
-
-    from .models import KnowledgeBase, ModelProfile
-
-    with SessionLocal() as session:
-        chat_profiles = list(
-            session.scalars(select(ModelProfile).where(ModelProfile.kind == "chat"))
-        )
-        remote = next(
-            (
-                profile
-                for profile in chat_profiles
-                if "localhost" not in profile.base_url.lower()
-                and "127.0.0.1" not in profile.base_url.lower()
-                and profile.is_default
-            ),
-            next(
-                (
-                    profile
-                    for profile in chat_profiles
-                    if "localhost" not in profile.base_url.lower()
-                    and "127.0.0.1" not in profile.base_url.lower()
-                ),
-                None,
-            ),
-        )
-        local = next(
-            (
-                profile
-                for profile in chat_profiles
-                if "localhost" in profile.base_url.lower()
-                or "127.0.0.1" in profile.base_url.lower()
-            ),
-            None,
-        )
-        changed = False
-        for knowledge_base in session.scalars(select(KnowledgeBase)):
-            if not knowledge_base.planner_profile_id and remote:
-                knowledge_base.planner_profile_id = remote.id
-                changed = True
-            if not knowledge_base.local_fallback_profile_id and local:
-                knowledge_base.local_fallback_profile_id = local.id
-                changed = True
-        if changed:
-            session.commit()

@@ -4,13 +4,12 @@ import json
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.main import app
 from app.config import get_settings
 from app.database import SessionLocal
-from app.features.agent.models import AgentResearchSubtask, AgentTask, AgentToolExecution
-from app.features.chat.models import ConversationRun
+from app.features.chat.models import ConversationRun, ResearchStep, ToolExecution
 from app.models import Conversation
 from app.features.files.service import safe_relative_path
 from app.features.rag.router import _assert_public_web_url
@@ -433,142 +432,75 @@ def test_model_profile_can_be_edited_and_keeps_provider_contract():
         assert client.delete(f"/api/model-profiles/{go.json()['id']}").status_code == 204
 
 
-def test_agent_task_management():
+def test_restart_deep_research_clears_all_run_state():
     with TestClient(app) as client:
         authenticate(client)
-        kb = client.post("/api/knowledge-bases", json={"name": "Agent 测试库"}).json()
-        folder = client.post(
-            f"/api/knowledge-bases/{kb['id']}/folders",
-            json={"name": "研究资料", "parent_id": None},
-        ).json()
+        kb = client.post("/api/knowledge-bases", json={"name": "研究重启测试库"}).json()
         conversation = client.post(
             "/api/conversations",
-            json={"knowledge_base_id": kb["id"], "title": "Agent 来源会话"},
+            json={"knowledge_base_id": kb["id"], "title": "研究重启"},
         ).json()
         created = client.post(
-            "/api/agent/tasks",
+            f"/api/conversations/{conversation['id']}/runs",
             json={
-                "knowledge_base_id": kb["id"],
-                "conversation_id": conversation["id"],
-                "objective": "整理测试知识库中的主要观点",
-                "retrieval_folder_ids": [folder["id"]],
+                "mode": "deep_research",
+                "content": "重新研究测试资料中的主要结论",
+                "max_parallel_agents": 3,
+                "max_tool_calls": 16,
             },
         )
-        assert created.status_code == 201
-        task = created.json()
-        assert task["conversation_id"] == conversation["id"]
-        assert task["retrieval_folder_ids"] == [folder["id"]]
-        assert task["max_parallel_agents"] == 1
-        assert task["stage"] == "planning"
-        paused = client.post(f"/api/agent/tasks/{task['id']}/pause")
-        assert paused.status_code == 200
-        assert paused.json()["status"] == "paused"
-        events = client.get(f"/api/agent/tasks/{task['id']}/events").json()
-        assert events[0]["event_type"] == "status"
-        resumed = client.post(f"/api/agent/tasks/{task['id']}/resume")
-        assert resumed.json()["status"] == "queued"
-        canceled = client.post(f"/api/agent/tasks/{task['id']}/cancel")
+        assert created.status_code == 202
+        run = created.json()["run"]
+        assert run["max_parallel_agents"] == 1
+        canceled = client.post(f"/api/runs/{run['id']}/cancel")
         assert canceled.json()["status"] == "canceled"
         with SessionLocal() as session:
-            subtask = AgentResearchSubtask(
-                task_id=task["id"],
-                step_key="step_1",
-                position=1,
-                title="验证知识库删除能够清理研究分支",
-                acceptance_criteria="研究分支及其工具记录均被删除",
-            )
-            session.add(subtask)
-            session.flush()
-            session.add(
-                AgentToolExecution(
-                    task_id=task["id"],
-                    subtask_id=subtask.id,
-                    sequence=1,
-                    tool_name="list_documents",
-                    arguments_json="{}",
-                )
-            )
-            session.commit()
-        assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
-        assert client.get(f"/api/agent/tasks/{task['id']}").status_code == 404
-
-
-def test_restart_agent_task_resets_all_research_state():
-    with TestClient(app) as client:
-        authenticate(client)
-        kb = client.post("/api/knowledge-bases", json={"name": "Agent 重生成测试库"}).json()
-        task = client.post(
-            "/api/agent/tasks",
-            json={"knowledge_base_id": kb["id"], "objective": "重新研究测试资料中的主要结论"},
-        ).json()
-        with SessionLocal() as session:
-            stored = session.get(AgentTask, task["id"])
+            stored = session.get(ConversationRun, run["id"])
             stored.status = "succeeded"
+            stored.stage = "done"
             stored.tool_calls_used = 10
-            stored.review_round = 2
             stored.input_tokens = 1200
             stored.output_tokens = 300
-            stored.plan_json = '["旧计划一", "旧计划二", "旧计划三"]'
-            stored.evidence_json = '[{"document_id":"doc-old"}]'
-            stored.review_json = '{"verdict":"needs_more_evidence"}'
-            stored.report_markdown = "旧报告"
-            stored.citations_json = '[{"document_id":"doc-old"}]'
-            subtask = AgentResearchSubtask(
-                task_id=stored.id,
+            stored.report_summary = "旧摘要"
+            step = ResearchStep(
+                run_id=stored.id,
                 step_key="step_1",
                 position=1,
-                title="旧计划中的第一个研究步骤",
-                acceptance_criteria="获得旧计划要求的证据",
+                title="旧研究步骤",
+                acceptance_criteria="旧验收条件",
                 status="insufficient",
-                review_json=json.dumps(
-                    {
-                        "summary": "现有证据没有覆盖验收条件",
-                        "missing_evidence": ["缺少量化对比"],
-                    },
-                    ensure_ascii=False,
-                ),
             )
-            session.add(subtask)
+            session.add(step)
             session.flush()
             session.add(
-                AgentToolExecution(
-                    task_id=stored.id,
-                    subtask_id=subtask.id,
-                    sequence=1,
+                ToolExecution(
+                    run_id=stored.id,
+                    step_id=step.id,
+                    call_id="old-call",
                     tool_name="list_documents",
-                    arguments_json="{}",
+                    arguments_json="[]",
                 )
             )
             session.commit()
 
-        before_restart = client.get(f"/api/agent/tasks/{task['id']}").json()
-        assert before_restart["plan_steps"][0]["review_summary"] == "现有证据没有覆盖验收条件"
-        assert before_restart["plan_steps"][0]["missing_evidence"] == ["缺少量化对比"]
-
-        regenerated = client.post(f"/api/agent/tasks/{task['id']}/restart")
+        regenerated = client.post(f"/api/runs/{run['id']}/restart")
         assert regenerated.status_code == 200
         body = regenerated.json()
         assert body["tool_calls_used"] == 0
-        assert body["review_round"] == 0
         assert body["input_tokens"] == 0
         assert body["output_tokens"] == 0
-        assert body["plan"] == []
-        assert body["plan_steps"] == []
-        assert body["stage"] == "planning"
-        assert body["report_markdown"] == ""
-        assert body["citations"] == []
-        events = client.get(f"/api/agent/tasks/{task['id']}/events").json()
+        assert body["steps"] == []
+        assert body["stage"] == "queued"
+        assert body["report_summary"] == ""
+        events = client.get(f"/api/runs/{run['id']}/events").json()
         assert len(events) == 1
         with SessionLocal() as session:
-            assert (
-                session.scalar(
-                    select(func.count())
-                    .select_from(AgentToolExecution)
-                    .where(AgentToolExecution.task_id == task["id"])
-                )
-                == 0
+            assert not session.scalar(
+                select(ToolExecution).where(ToolExecution.run_id == run["id"])
+            )
+            assert not session.scalar(
+                select(ResearchStep).where(ResearchStep.run_id == run["id"])
             )
 
-        client.post(f"/api/agent/tasks/{task['id']}/cancel")
-        assert client.delete(f"/api/agent/tasks/{task['id']}").status_code == 204
+        assert client.get("/api/agent/tasks").status_code == 404
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204

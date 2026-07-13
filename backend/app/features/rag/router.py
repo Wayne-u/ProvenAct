@@ -44,7 +44,6 @@ from ...models import (
     ModelProfile,
     StorageOperation,
 )
-from ..agent.models import AgentEvent, AgentResearchSubtask, AgentTask, AgentToolExecution
 from ..chat.service import delete_conversation_runs
 from .retrieval import retrieve
 from ...schemas import (
@@ -346,15 +345,7 @@ def remove_profile(profile_id: str, session: Session = Depends(get_session)):
     used_by_conversation = session.scalar(
         select(Conversation.id).where(Conversation.chat_profile_id == profile.id).limit(1)
     )
-    used_by_routing = session.scalar(
-        select(KnowledgeBase.id)
-        .where(
-            (KnowledgeBase.planner_profile_id == profile.id)
-            | (KnowledgeBase.local_fallback_profile_id == profile.id)
-        )
-        .limit(1)
-    )
-    if profile.is_default or used or used_by_conversation or used_by_routing:
+    if profile.is_default or used or used_by_conversation:
         raise HTTPException(409, "默认或已被知识库使用的模型配置不能删除")
     delete_api_key(profile.api_key_ref)
     session.delete(profile)
@@ -375,39 +366,11 @@ def create_knowledge_base(body: KnowledgeBaseCreate, session: Session = Depends(
     )
     if not profile or profile.kind != "embedding":
         raise HTTPException(422, "Embedding 配置无效")
-    planner = (
-        session.get(ModelProfile, body.planner_profile_id)
-        if body.planner_profile_id
-        else session.scalar(
-            select(ModelProfile)
-            .where(
-                ModelProfile.kind == "chat",
-                ~func.lower(ModelProfile.base_url).contains("localhost"),
-                ~func.lower(ModelProfile.base_url).contains("127.0.0.1"),
-            )
-            .order_by(ModelProfile.is_default.desc())
-            .limit(1)
-        )
-    )
-    for profile_id, label in (
-        (body.local_fallback_profile_id, "本地兜底模型"),
-    ):
-        selected = session.get(ModelProfile, profile_id) if profile_id else None
-        if profile_id and (not selected or selected.kind != "chat"):
-            raise HTTPException(422, f"{label}无效")
-    if body.planner_profile_id and (not planner or planner.kind != "chat"):
-        raise HTTPException(422, "规划模型无效")
-    if body.local_fallback_profile_id:
-        fallback = session.get(ModelProfile, body.local_fallback_profile_id)
-        if (fallback.context_window or 0) > 16000:
-            raise HTTPException(422, "本地兜底模型上下文不能超过 16000")
     kb = KnowledgeBase(
         name=body.name,
         description=body.description,
         embedding_profile_id=profile.id,
         evidence_threshold=body.evidence_threshold,
-        planner_profile_id=planner.id if planner else None,
-        local_fallback_profile_id=body.local_fallback_profile_id,
     )
     session.add(kb)
     try:
@@ -428,13 +391,6 @@ def update_knowledge_base(
     if not kb:
         raise HTTPException(404, "知识库不存在")
     changes = body.model_dump(exclude_unset=True)
-    for key in ("planner_profile_id", "local_fallback_profile_id"):
-        if key in changes and changes[key]:
-            profile = session.get(ModelProfile, changes[key])
-            if not profile or profile.kind != "chat":
-                raise HTTPException(422, f"{key} 对应模型无效")
-            if key == "local_fallback_profile_id" and (profile.context_window or 0) > 16000:
-                raise HTTPException(422, "本地兜底模型上下文不能超过 16000")
     for key, value in changes.items():
         setattr(kb, key, value)
     session.commit()
@@ -448,18 +404,6 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
         raise HTTPException(404, "知识库不存在")
     documents = list(session.scalars(select(Document).where(Document.knowledge_base_id == kb_id)))
     session.execute(delete(IngestionJob).where(IngestionJob.knowledge_base_id == kb_id))
-    task_ids = list(
-        session.scalars(select(AgentTask.id).where(AgentTask.knowledge_base_id == kb_id))
-    )
-    if task_ids:
-        session.execute(delete(AgentEvent).where(AgentEvent.task_id.in_(task_ids)))
-        session.execute(
-            delete(AgentToolExecution).where(AgentToolExecution.task_id.in_(task_ids))
-        )
-        session.execute(
-            delete(AgentResearchSubtask).where(AgentResearchSubtask.task_id.in_(task_ids))
-        )
-        session.execute(delete(AgentTask).where(AgentTask.id.in_(task_ids)))
     conversations = list(
         session.scalars(select(Conversation.id).where(Conversation.knowledge_base_id == kb_id))
     )

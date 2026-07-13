@@ -2,8 +2,9 @@ import json
 
 from app.config import get_settings
 from app.features.models.providers import provider_adapter
-from app.model_budget import agent_decision_budget, agent_final_budget, chat_budget
+from app.models import ModelProfile
 from app.parsing import _html_blocks
+from app.runtime.context import context_limits
 
 
 def test_deepseek_adapter_uses_official_api_and_thinking_contract():
@@ -32,46 +33,50 @@ def test_opencode_go_adapter_uses_go_openai_endpoint():
     assert deepseek_thinking["extra_body"]["thinking"]["type"] == "enabled"
 
 
-def test_reference_model_budgets_match_intent_and_context():
-    assert chat_budget(200000, "fact").__dict__ == {
-        "budget_type": "chat_fact",
-        "evidence_tokens": 8000,
-        "history_tokens": 4000,
-        "output_tokens": 2500,
-    }
-    assert chat_budget(200000, "comparison").evidence_tokens == 32000
-    assert chat_budget(12000, "comparison").evidence_tokens == 5500
-    local_thinking = chat_budget(12000, "comparison", True)
-    assert (
-        local_thinking.evidence_tokens
-        + local_thinking.history_tokens
-        + local_thinking.output_tokens
-        + 1000
-        <= 12000
+def _profile(context_window: int) -> ModelProfile:
+    return ModelProfile(
+        name="预算测试",
+        kind="chat",
+        provider="deepseek",
+        base_url="https://api.example.test",
+        model="test",
+        context_window=context_window,
+        max_output_tokens=16_000,
     )
-    assert agent_decision_budget(200000).evidence_tokens == 16000
-    assert agent_decision_budget(200000).history_tokens == 32000
-    assert agent_decision_budget(200000).output_tokens == 1600
-    assert agent_decision_budget(200000, True).output_tokens == 6000
-    assert agent_final_budget(200000).evidence_tokens == 64000
-    assert agent_final_budget(200000).history_tokens == 12000
-    assert agent_final_budget(200000).output_tokens == 8000
-    constrained = agent_final_budget(32000)
+
+
+def test_reference_model_budgets_match_intent_and_context():
+    remote = context_limits(_profile(200_000), "comparison")
+    assert remote.evidence_tokens == 64_000
+    assert remote.history_tokens == 24_000
+    assert remote.output_tokens == 8_000
+    local_thinking = context_limits(_profile(12_000), "comparison", "high")
     assert (
-        constrained.evidence_tokens
-        + constrained.history_tokens
-        + constrained.output_tokens
-        + 1000
-        <= 32000
+        local_thinking.input_tokens
+        + local_thinking.output_tokens
+        + local_thinking.safety_tokens
+        == 12_000
     )
 
 
 def test_thinking_budget_is_shared_and_configurable(monkeypatch):
-    monkeypatch.setenv("RAG_CONTEXT_THINKING_OUTPUT_TOKENS", "9000")
+    monkeypatch.setenv(
+        "RAG_CHAT_OUTPUT_BUDGETS",
+        json.dumps(
+            {
+                "fact": 3000,
+                "standard": 6000,
+                "deep": 8000,
+                "low": 4000,
+                "medium": 6000,
+                "high": 9000,
+                "xhigh": 16000,
+            }
+        ),
+    )
     get_settings.cache_clear()
     try:
-        assert chat_budget(200000, "fact", True).output_tokens == 9000
-        assert agent_decision_budget(200000, True).output_tokens == 9000
+        assert context_limits(_profile(200_000), "fact", "high").output_tokens == 9000
     finally:
         get_settings.cache_clear()
 

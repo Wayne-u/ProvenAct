@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from ...chunking import token_count, truncate_tokens
 from ...config import get_settings
 from ...local_inference import local_inference_slot
-from ...model_budget import chat_budget
+from ...runtime.context import context_limits
 from ...model_client import ModelClient
 from ...models import KnowledgeBase, ModelProfile
 from ...schemas import RetrievalHit, RetrievalTrace, SelectedEvidence
@@ -288,8 +288,8 @@ async def _plan_query(
             "required_source_count": 1,
         }, []
     profile = (
-        session.get(ModelProfile, planner_profile_id or kb.planner_profile_id)
-        if planner_profile_id or kb.planner_profile_id
+        session.get(ModelProfile, planner_profile_id)
+        if planner_profile_id
         else selected_profile or _default_chat(session)
     )
     if not profile or profile.kind != "chat":
@@ -409,7 +409,12 @@ def _evidence_budget(
     intent: str,
     policy: str = "adaptive",
 ) -> int:
-    budget = chat_budget(profile.context_window if profile else None, intent).evidence_tokens
+    settings = get_settings()
+    budget = (
+        context_limits(profile, intent).evidence_tokens
+        if profile
+        else settings.chat_evidence_budgets["standard"]
+    )
     if policy == "local_12k":
         return min(5_500, budget)
     return max(4000, budget // 2) if policy == "economy" else budget

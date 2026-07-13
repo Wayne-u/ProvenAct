@@ -11,7 +11,9 @@ TokenBudget = Annotated[int, Field(ge=256)]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="RAG_", env_file=PROJECT_ROOT / ".env")
+    model_config = SettingsConfigDict(
+        env_prefix="RAG_", env_file=PROJECT_ROOT / ".env", extra="ignore"
+    )
 
     app_name: str = "Local RAG"
     api_prefix: str = "/api"
@@ -32,16 +34,6 @@ class Settings(BaseSettings):
     docling_ocr_batch_size: int = 1
     docling_table_batch_size: int = 1
     evidence_threshold: float = 0.35
-    context_chat_evidence_tokens: TokenBudget = 32_000
-    context_chat_history_tokens: TokenBudget = 12_000
-    context_chat_output_tokens: TokenBudget = 6_000
-    context_thinking_output_tokens: TokenBudget = 6_000
-    context_agent_evidence_tokens: TokenBudget = 16_000
-    context_agent_history_tokens: TokenBudget = 32_000
-    context_agent_output_tokens: TokenBudget = 1_600
-    context_agent_final_evidence_tokens: TokenBudget = 64_000
-    context_agent_final_history_tokens: TokenBudget = 12_000
-    context_agent_final_output_tokens: TokenBudget = 8_000
     chat_evidence_budgets: dict[str, int] = {
         "fact": 12_000,
         "standard": 32_000,

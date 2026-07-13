@@ -23,6 +23,7 @@ from .schemas import (
     RunEventRead,
     ToolExecutionRead,
 )
+from .service import add_event
 
 
 router = APIRouter(tags=["conversation-runs"])
@@ -101,7 +102,8 @@ def _run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
     )
     active_agents = session.scalar(
         select(func.count()).select_from(ResearchStep).where(
-            ResearchStep.run_id == run.id, ResearchStep.status == "running"
+            ResearchStep.run_id == run.id,
+            ResearchStep.status.in_({"running", "reviewing_active"}),
         )
     )
     return ConversationRunRead(
@@ -196,6 +198,8 @@ def create_run(
         max_tool_calls=(settings.chat_tool_max_calls if body.mode == "chat" else body.max_tool_calls),
     )
     session.add(run)
+    session.flush()
+    add_event(session, run.id, "accepted", "运行已创建", status="queued")
     conversation.chat_profile_id = profile.id
     conversation.thinking_enabled = body.thinking_effort != "off"
     conversation.thinking_effort = (
@@ -326,5 +330,6 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
     run.error = None
     run.started_at = None
     run.finished_at = None
+    add_event(session, run.id, "accepted", "运行已重新创建", status="queued")
     session.commit()
     return _run_read(session, run)

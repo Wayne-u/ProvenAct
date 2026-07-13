@@ -258,7 +258,7 @@ def _fields(*names: tuple[str, str]):
     return formatter
 
 
-def knowledge_registry() -> ToolRegistry:
+def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistry:
     return ToolRegistry(
         [
             ToolSpec(
@@ -312,5 +312,6 @@ def knowledge_registry() -> ToolRegistry:
                 ),
                 True,
             ),
+            *(extra_specs or []),
         ]
     )

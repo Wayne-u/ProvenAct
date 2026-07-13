@@ -32,6 +32,7 @@ class ToolLoopResult:
     reasoning_tokens: int = 0
     tool_calls_used: int = 0
     finish_reason: str = ""
+    terminated_by_tool: str = ""
 
 
 ToolObserver = Callable[[ToolActivity], Awaitable[None]]
@@ -88,7 +89,9 @@ async def run_tool_loop(
     for _round in range(max_rounds):
         decision, usage = await client.tool_decision_with_usage(
             working,
-            invoker.registry.definitions(),
+            invoker.registry.definitions(
+                budget_exhausted=result.tool_calls_used >= max_tool_calls
+            ),
             thinking_effort=thinking_effort,
             tool_choice=tool_choice,
             max_tokens=max_output_tokens,
@@ -108,9 +111,21 @@ async def run_tool_loop(
             return result
 
         remaining = max_tool_calls - result.tool_calls_used
-        if remaining <= 0:
+        allowed_calls = []
+        for call in calls:
+            name = str((call.get("function") or {}).get("name") or "")
+            try:
+                counts_toward_budget = invoker.registry.get(name).counts_toward_budget
+            except ToolInputError:
+                counts_toward_budget = True
+            if counts_toward_budget and remaining <= 0:
+                continue
+            allowed_calls.append(call)
+            if counts_toward_budget:
+                remaining -= 1
+        if not allowed_calls:
             break
-        calls = calls[:remaining]
+        calls = allowed_calls
         working.append(_assistant_tool_message({**decision, "tool_calls": calls}))
 
         parsed: list[tuple[str, str, dict[str, Any]]] = []
@@ -127,13 +142,21 @@ async def run_tool_loop(
                 error = "工具参数不是有效 JSON"
                 await observer(ToolActivity("failed", call_id, name, arguments, error=error))
                 working.append({"role": "tool", "tool_call_id": call_id, "content": error})
-                result.tool_calls_used += 1
+                try:
+                    counts_toward_budget = invoker.registry.get(name).counts_toward_budget
+                except ToolInputError:
+                    counts_toward_budget = True
+                result.tool_calls_used += int(counts_toward_budget)
                 continue
             parsed.append((call_id, name, arguments))
             await observer(ToolActivity("started", call_id, name, arguments))
 
         for call_id, name, arguments in parsed:
-            result.tool_calls_used += 1
+            try:
+                counts_toward_budget = invoker.registry.get(name).counts_toward_budget
+            except ToolInputError:
+                counts_toward_budget = True
+            result.tool_calls_used += int(counts_toward_budget)
             try:
                 invoked = (
                     await invoker.invoke_many(SessionLocal, context, [(name, arguments)])
@@ -173,7 +196,16 @@ async def run_tool_loop(
             working.append(
                 {"role": "tool", "tool_call_id": call_id, "content": tool_content}
             )
-        if result.tool_calls_used >= max_tool_calls:
+            if invoked.result.terminal:
+                result.content = invoked.result.summary
+                result.terminated_by_tool = invoked.name
+                result.messages = working
+                result.citations = _merge_citations(all_citations)
+                return result
+        if (
+            result.tool_calls_used >= max_tool_calls
+            and not invoker.registry.has_budget_exempt_tools
+        ):
             break
 
     final_messages = working + [

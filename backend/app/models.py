@@ -79,8 +79,6 @@ class KnowledgeBase(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(160), unique=True)
     description: Mapped[str] = mapped_column(Text, default="")
     embedding_profile_id: Mapped[str] = mapped_column(ForeignKey("model_profiles.id"))
-    planner_profile_id: Mapped[str | None] = mapped_column(ForeignKey("model_profiles.id"))
-    local_fallback_profile_id: Mapped[str | None] = mapped_column(ForeignKey("model_profiles.id"))
     evidence_threshold: Mapped[float] = mapped_column(Float, default=0.35)
 
     embedding_profile: Mapped[ModelProfile] = relationship(foreign_keys=[embedding_profile_id])
@@ -302,8 +300,6 @@ class Message(Base):
     model_label: Mapped[str] = mapped_column(String(360), default="")
     retrieval_folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     scope_source: Mapped[str] = mapped_column(String(24), default="default")
-    failure_stage: Mapped[str | None] = mapped_column(String(32))
-    locally_retryable: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(24), default="succeeded", index=True)
     error: Mapped[str | None] = mapped_column(Text)
     report_summary: Mapped[str] = mapped_column(Text, default="")

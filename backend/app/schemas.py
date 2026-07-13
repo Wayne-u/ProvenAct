@@ -73,8 +73,6 @@ class KnowledgeBaseCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     description: str = ""
     embedding_profile_id: str | None = None
-    planner_profile_id: str | None = None
-    local_fallback_profile_id: str | None = None
     evidence_threshold: float = Field(default=0.35, ge=0, le=1)
 
 
@@ -82,8 +80,6 @@ class KnowledgeBaseUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = None
     evidence_threshold: float | None = Field(default=None, ge=0, le=1)
-    planner_profile_id: str | None = None
-    local_fallback_profile_id: str | None = None
 
 
 class KnowledgeBaseRead(ORMModel):
@@ -91,8 +87,6 @@ class KnowledgeBaseRead(ORMModel):
     name: str
     description: str
     embedding_profile_id: str
-    planner_profile_id: str | None
-    local_fallback_profile_id: str | None
     evidence_threshold: float
     created_at: datetime
     updated_at: datetime
@@ -265,8 +259,6 @@ class MessageRead(ORMModel):
     error: str | None = None
     retrieval_folder_ids: list[str] = Field(default_factory=list)
     scope_source: str = "default"
-    failure_stage: str | None = None
-    locally_retryable: bool = False
     created_at: datetime
 
 
