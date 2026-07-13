@@ -31,8 +31,6 @@ def score(
                 "low_cpu_mem_usage": True,
             }
         _model = CrossEncoder(model_name, device=device, **options)
-    elif use_cuda:
-        _model.model.to(device)
     values = _model.predict(
         [(query, text) for text in texts],
         batch_size=batch_size,
@@ -42,12 +40,3 @@ def score(
     if use_cuda:
         torch.cuda.empty_cache()
     return scores
-
-
-def move_to_cpu() -> None:
-    if _model is None:
-        return
-    import torch
-
-    _model.model.to("cpu")
-    torch.cuda.empty_cache()

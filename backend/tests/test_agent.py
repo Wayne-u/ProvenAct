@@ -489,7 +489,7 @@ async def test_complete_step_validates_schema():
 
 
 @pytest.mark.asyncio
-async def test_agent_search_uses_cpu_embedding_without_changing_chat(monkeypatch):
+async def test_agent_search_uses_standard_retrieval_path(monkeypatch):
     received = {}
 
     async def retrieve(*_args, **kwargs):
@@ -510,7 +510,7 @@ async def test_agent_search_uses_cpu_embedding_without_changing_chat(monkeypatch
         {"query": "TPSN"},
     )
 
-    assert received["local_embedding_num_gpu"] == 0
+    assert received == {"chat_profile_id": "chat", "retrieval_folder_ids": []}
     assert result == {"query": "TPSN", "results": []}
     assert citations == []
 

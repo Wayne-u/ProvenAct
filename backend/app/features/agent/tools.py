@@ -144,7 +144,6 @@ async def execute_tool(
             params.query,
             chat_profile_id=task.model_profile_id,
             retrieval_folder_ids=json.loads(task.retrieval_folder_ids_json or "[]"),
-            local_embedding_num_gpu=get_settings().agent_embedding_num_gpu,
         )
         hits = trace.selected_evidence
         if params.document_ids:

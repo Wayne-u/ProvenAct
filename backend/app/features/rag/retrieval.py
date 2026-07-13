@@ -23,13 +23,13 @@ from sqlalchemy.orm import Session
 
 from ...chunking import token_count, truncate_tokens
 from ...config import get_settings
+from ...local_inference import local_inference_slot
 from ...model_budget import chat_budget
 from ...model_client import ModelClient
 from ...models import KnowledgeBase, ModelProfile
 from ...schemas import RetrievalHit, RetrievalTrace, SelectedEvidence
 from ...vector_store import VectorStore
 from .folders import scoped_document_ids
-from .reranker_worker import move_to_cpu as move_reranker_to_cpu
 from .reranker_worker import score as score_in_worker
 
 
@@ -112,9 +112,6 @@ class LocalReranker:
         batch_size: int,
         cuda_memory_fraction: float,
         gpu_min_commit_bytes: int,
-        gpu_idle_seconds: float,
-        cpu_min_commit_bytes: int,
-        embedding_min_commit_bytes: int,
         idle_timeout_seconds: int,
         commit_available: Callable[[], int | None] = _available_commit_bytes,
     ):
@@ -123,15 +120,10 @@ class LocalReranker:
         self.batch_size = batch_size
         self.cuda_memory_fraction = cuda_memory_fraction
         self.gpu_min_commit_bytes = gpu_min_commit_bytes
-        self.gpu_idle_seconds = gpu_idle_seconds
-        self.cpu_min_commit_bytes = cpu_min_commit_bytes
-        self.embedding_min_commit_bytes = embedding_min_commit_bytes
         self.idle_timeout_seconds = idle_timeout_seconds
         self.commit_available = commit_available
         self._executor: ProcessPoolExecutor | None = None
         self._lock = threading.Lock()
-        self._tier: Literal["unloaded", "gpu", "cpu"] = "unloaded"
-        self._demote_timer: threading.Timer | None = None
         self._unload_timer: threading.Timer | None = None
         self._timer_generation = 0
 
@@ -139,20 +131,10 @@ class LocalReranker:
         if not texts:
             return []
         with self._lock:
-            available = self.commit_available()
-            required = (
-                self.gpu_min_commit_bytes
-                if self._executor is None and self.device.startswith("cuda")
-                else self.cpu_min_commit_bytes
-                if self._executor is None
-                else self.embedding_min_commit_bytes
-                if self._tier == "cpu"
-                else 1024**3
-            )
-            if available is not None and available < required:
-                self._cancel_timers_locked()
-                self._shutdown_worker_locked()
-                raise _commit_error(available, required, "reranker")
+            if self._executor is None:
+                available = self.commit_available()
+                if available is not None and available < self.gpu_min_commit_bytes:
+                    raise _commit_error(available, self.gpu_min_commit_bytes, "reranker")
             try:
                 if self._executor is None:
                     self._executor = ProcessPoolExecutor(
@@ -168,92 +150,45 @@ class LocalReranker:
                     query,
                     texts,
                 ).result()
-                self._tier = "gpu" if self.device.startswith("cuda") else "cpu"
             except Exception:
-                self._cancel_timers_locked()
+                self._cancel_timer_locked()
                 self._shutdown_worker_locked()
                 raise
             self._schedule_idle_locked()
             return values
 
-    def prepare_for_cpu_embedding(self) -> None:
-        with self._lock:
-            available = self.commit_available()
-            if self._executor is not None and (
-                available is not None and available < self.embedding_min_commit_bytes
-            ):
-                self._cancel_timers_locked()
-                self._shutdown_worker_locked()
-                available = self.commit_available()
-            elif self._executor is not None:
-                self._schedule_idle_locked()
-            if available is not None and available < self.embedding_min_commit_bytes:
-                raise _commit_error(
-                    available,
-                    self.embedding_min_commit_bytes,
-                    "Agent embedding",
-                )
-
     def unload(self) -> None:
         with self._lock:
-            self._cancel_timers_locked()
+            self._cancel_timer_locked()
             self._shutdown_worker_locked()
 
-    def _cancel_timers_locked(self) -> None:
+    def _cancel_timer_locked(self) -> None:
         self._timer_generation += 1
-        if self._demote_timer is not None:
-            self._demote_timer.cancel()
-            self._demote_timer = None
         if self._unload_timer is not None:
             self._unload_timer.cancel()
             self._unload_timer = None
 
     def _schedule_idle_locked(self) -> None:
-        self._cancel_timers_locked()
+        self._cancel_timer_locked()
+        if self.idle_timeout_seconds <= 0:
+            return
         generation = self._timer_generation
-        if self._tier == "gpu" and self.gpu_idle_seconds > 0:
-            self._demote_timer = threading.Timer(
-                self.gpu_idle_seconds,
-                self._demote_if_idle,
-                args=(generation,),
-            )
-            self._demote_timer.daemon = True
-            self._demote_timer.start()
-        if self.idle_timeout_seconds > 0:
-            self._unload_timer = threading.Timer(
-                self.idle_timeout_seconds,
-                self._unload_if_idle,
-                args=(generation,),
-            )
-            self._unload_timer.daemon = True
-            self._unload_timer.start()
-
-    def _demote_if_idle(self, generation: int) -> None:
-        with self._lock:
-            if generation != self._timer_generation or self._tier != "gpu":
-                return
-            self._demote_timer = None
-            available = self.commit_available()
-            if available is not None and available < self.cpu_min_commit_bytes:
-                self._cancel_timers_locked()
-                self._shutdown_worker_locked()
-                return
-            try:
-                self._executor.submit(move_reranker_to_cpu).result()
-                self._tier = "cpu"
-            except Exception:
-                self._cancel_timers_locked()
-                self._shutdown_worker_locked()
+        self._unload_timer = threading.Timer(
+            self.idle_timeout_seconds,
+            self._unload_if_idle,
+            args=(generation,),
+        )
+        self._unload_timer.daemon = True
+        self._unload_timer.start()
 
     def _unload_if_idle(self, generation: int) -> None:
         with self._lock:
             if generation != self._timer_generation:
                 return
-            self._cancel_timers_locked()
+            self._unload_timer = None
             self._shutdown_worker_locked()
 
     def _shutdown_worker_locked(self) -> None:
-        self._tier = "unloaded"
         if self._executor is None:
             return
         executor = self._executor
@@ -267,9 +202,6 @@ reranker = LocalReranker(
     settings.reranker_batch_size,
     settings.reranker_cuda_memory_fraction,
     int(settings.reranker_gpu_min_commit_gb * 1024**3),
-    settings.reranker_gpu_idle_seconds,
-    int(settings.reranker_cpu_min_commit_gb * 1024**3),
-    int(settings.agent_embedding_min_commit_gb * 1024**3),
     settings.reranker_idle_timeout_seconds,
 )
 
@@ -573,7 +505,6 @@ async def retrieve(
     retrieval_folder_ids: list[str] | None = None,
     retrieval_tag_ids: list[str] | None = None,
     budget_policy: str = "adaptive",
-    local_embedding_num_gpu: int | None = None,
 ) -> RetrievalTrace:
     started = time.perf_counter()
     timings: dict[str, int] = {}
@@ -605,10 +536,8 @@ async def retrieve(
     store = VectorStore(settings.lance_dir)
 
     async def candidates_for(current_plan: dict) -> list[dict]:
-        if embedding_profile.is_local and local_embedding_num_gpu == 0:
-            await asyncio.to_thread(reranker.prepare_for_cpu_embedding)
         vectors = await ModelClient(embedding_profile).embeddings(
-            current_plan["queries"], local_num_gpu=local_embedding_num_gpu
+            current_plan["queries"], unload_local=False
         )
 
         async def search_one(text: str, vector: list[float]):
@@ -640,7 +569,13 @@ async def retrieve(
     async def rerank_candidates(items: list[dict], question: str) -> list[dict]:
         ranked = items[:30]
         scorer = rerank or reranker.score
-        scores = await asyncio.to_thread(scorer, question, [item["text"] for item in ranked])
+        if rerank is None:
+            async with local_inference_slot():
+                scores = await asyncio.to_thread(
+                    scorer, question, [item["text"] for item in ranked]
+                )
+        else:
+            scores = await asyncio.to_thread(scorer, question, [item["text"] for item in ranked])
         for item, score in zip(ranked, scores, strict=True):
             item["rerank_score"] = score
         ranked.sort(key=lambda item: item["rerank_score"], reverse=True)

@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 from openai import AsyncOpenAI
 
+from .local_inference import local_inference_slot
 from .models import ModelProfile
 from .features.models.providers import provider_adapter
 from .security import read_api_key
@@ -38,40 +39,22 @@ class ModelClient:
         texts: list[str],
         *,
         unload_local: bool = True,
-        local_num_gpu: int | None = None,
     ) -> list[list[float]]:
-        if self.provider.is_local and local_num_gpu is not None:
-            payload: dict[str, Any] = {
-                "model": self.profile.model,
-                "input": texts,
-                "options": {"num_gpu": local_num_gpu},
-            }
+        async with local_inference_slot(self.provider.is_local):
+            kwargs = {"model": self.profile.model, "input": texts}
             if self.profile.dimensions:
-                payload["dimensions"] = self.profile.dimensions
-            if unload_local:
-                payload["keep_alive"] = 0
-            async with httpx.AsyncClient(timeout=600) as client:
-                response = await client.post(
-                    self.profile.base_url.rstrip("/").removesuffix("/v1") + "/api/embed",
-                    json=payload,
-                )
-                response.raise_for_status()
-            return response.json()["embeddings"]
+                kwargs["dimensions"] = self.profile.dimensions
+            try:
+                async with self._client() as client:
+                    response = await client.embeddings.create(**kwargs)
+                return [
+                    item.embedding for item in sorted(response.data, key=lambda item: item.index)
+                ]
+            finally:
+                if unload_local:
+                    await self._unload()
 
-        kwargs = {"model": self.profile.model, "input": texts}
-        if self.profile.dimensions:
-            kwargs["dimensions"] = self.profile.dimensions
-        try:
-            async with self._client() as client:
-                response = await client.embeddings.create(**kwargs)
-            return [
-                item.embedding for item in sorted(response.data, key=lambda item: item.index)
-            ]
-        finally:
-            if unload_local:
-                await self.unload()
-
-    async def unload(self) -> None:
+    async def _unload(self) -> None:
         base_url = self.profile.base_url.rstrip("/")
         if not self.provider.is_local:
             return
@@ -81,6 +64,10 @@ class ModelClient:
                 json={"model": self.profile.model, "keep_alive": 0, "stream": False},
             )
             response.raise_for_status()
+
+    async def unload(self) -> None:
+        async with local_inference_slot(self.provider.is_local):
+            await self._unload()
 
     async def complete(
         self,
@@ -112,7 +99,6 @@ class ModelClient:
         thinking_effort: str = "medium",
         response_format: dict[str, Any] | None = None,
     ) -> tuple[str, dict[str, Any]]:
-        await self._prepare_local_generation()
         kwargs = {
             "model": self.profile.model,
             "messages": messages,
@@ -129,11 +115,13 @@ class ModelClient:
             )
         )
         started = time.perf_counter()
-        try:
-            async with self._client() as client:
-                response = await client.chat.completions.create(**kwargs)
-        finally:
-            await self.unload()
+        async with local_inference_slot(self.provider.is_local):
+            await self._prepare_local_generation()
+            try:
+                async with self._client() as client:
+                    response = await client.chat.completions.create(**kwargs)
+            finally:
+                await self._unload()
         usage = response.usage
         message = response.choices[0].message
         reasoning_content = getattr(message, "reasoning_content", None)
@@ -176,7 +164,6 @@ class ModelClient:
         thinking_effort: str = "medium",
         tool_choice: str = "auto",
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        await self._prepare_local_generation()
         kwargs: dict[str, Any] = {
             "model": self.profile.model,
             "messages": messages,
@@ -196,11 +183,13 @@ class ModelClient:
                 thinking_effort,
             )
         )
-        try:
-            async with self._client() as client:
-                response = await client.chat.completions.create(**kwargs)
-        finally:
-            await self.unload()
+        async with local_inference_slot(self.provider.is_local):
+            await self._prepare_local_generation()
+            try:
+                async with self._client() as client:
+                    response = await client.chat.completions.create(**kwargs)
+            finally:
+                await self._unload()
         usage = response.usage
         return response.choices[0].message.model_dump(exclude_none=True), {
             "input_tokens": int(usage.prompt_tokens or 0) if usage else 0,
