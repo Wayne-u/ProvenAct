@@ -143,6 +143,8 @@ https://opencode.ai/zen/go/v1
 
 `data/` 已加入 `.gitignore`。资料和文件夹删除后进入回收站，保留 30 天后由后台任务清理文件和索引。
 
+Hugging Face、Docling 和 PyTorch 模型缓存保存在项目内的 `model_cache/`，Ollama 模型保存在 `ollama_models/`；两者均不会写入 Git。
+
 ## 测试与构建
 
 ```powershell

@@ -21,7 +21,7 @@ HTML_EXTENSIONS = {".html", ".htm"}
 
 # DocumentConverter / Docling 支持的常见 Office 与图片格式
 OFFICE_EXTENSIONS = {
-    ".docx", ".xlsx", ".pptx",
+    ".docx",".doc", ".xlsx", ".pptx",
     ".odt", ".ods", ".odp", ".rtf", ".epub",
 }
 IMAGE_EXTENSIONS = {
@@ -55,17 +55,28 @@ def is_supported_document(path: Path) -> bool:
 settings = get_settings()
 
 
+def _read_text(path: Path) -> str:
+    content = path.read_bytes()
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            return content.decode("gb18030")
+        except UnicodeDecodeError as exc:
+            raise ValueError("文本编码不受支持，请转换为 UTF-8 或 GB18030") from exc
+
+
 def parse_document(path: Path, artifact_path: Path) -> list[ParsedBlock]:
     suffix = path.suffix.lower()
     if suffix in CODE_EXTENSIONS:
-        return code_blocks(path, path.read_text(encoding="utf-8"))
+        return code_blocks(path, _read_text(path))
     if suffix in MARKUP_EXTENSIONS:
-        return markdown_blocks(path.read_text(encoding="utf-8"))
+        return markdown_blocks(_read_text(path))
     if suffix in TEXT_EXTENSIONS:
-        text = path.read_text(encoding="utf-8")
+        text = _read_text(path)
         return [ParsedBlock(text, section=path.name, locator=path.name)]
     if suffix in HTML_EXTENSIONS:
-        return _html_blocks(path.read_text(encoding="utf-8"))
+        return _html_blocks(_read_text(path))
     if suffix in IMAGE_EXTENSIONS:
         return _image_blocks(path)
     if suffix == ".pdf":

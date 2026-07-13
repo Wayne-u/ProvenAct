@@ -634,7 +634,9 @@ def list_documents(
     if folder_id:
         try:
             folder_ids = (
-                descendant_folder_ids(session, kb_id, [folder_id])
+                descendant_folder_ids(
+                    session, kb_id, [folder_id], include_deleted=trash
+                )
                 if include_descendants
                 else [folder_id]
             )

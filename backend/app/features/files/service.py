@@ -6,7 +6,7 @@ import shutil
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from ...config import get_settings
@@ -166,6 +166,7 @@ def create_document_from_entry(
 
 def trash_documents(session: Session, documents: list[Document]) -> None:
     now = utcnow()
+    cancel_document_ingestion(session, documents, "资料已移入回收站")
     for document in documents:
         if document.deleted_at:
             continue
@@ -178,6 +179,38 @@ def trash_documents(session: Session, documents: list[Document]) -> None:
                 operation="remove_index",
             )
         )
+
+
+def cancel_document_ingestion(
+    session: Session, documents: list[Document], reason: str
+) -> None:
+    document_ids = [document.id for document in documents]
+    if not document_ids:
+        return
+    for job in session.scalars(
+        select(IngestionJob).where(
+            IngestionJob.document_id.in_(document_ids),
+            IngestionJob.status.in_({"queued", "running", "canceling"}),
+        )
+    ):
+        if job.status == "queued":
+            job.status = "canceled"
+            job.error = reason
+            job.finished_at = utcnow()
+        else:
+            job.status = "canceling"
+    for version in session.scalars(
+        select(DocumentVersion).where(
+            DocumentVersion.document_id.in_(document_ids),
+            DocumentVersion.status == "queued",
+        )
+    ):
+        version.status = "canceled"
+        version.error_message = reason
+    for document in documents:
+        if document.status == "queued":
+            document.status = "canceled"
+            document.error = reason
 
 
 def trash_folders(session: Session, folders: list[DocumentFolder]) -> list[Document]:
@@ -291,6 +324,16 @@ def delete_document_records(session: Session, document: Document) -> None:
     session.execute(delete(IngestionJob).where(IngestionJob.document_id == document.id))
     session.execute(
         delete(DocumentTagAssignment).where(DocumentTagAssignment.document_id == document.id)
+    )
+    session.execute(
+        update(DocumentImportEntry)
+        .where(DocumentImportEntry.document_id == document.id)
+        .values(document_id=None)
+    )
+    session.execute(
+        update(StorageOperation)
+        .where(StorageOperation.document_id == document.id)
+        .values(document_id=None)
     )
     versions = list(
         session.scalars(select(DocumentVersion).where(DocumentVersion.document_id == document.id))

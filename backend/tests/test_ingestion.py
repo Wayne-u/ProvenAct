@@ -1,14 +1,134 @@
 import hashlib
 import json
+from datetime import timedelta
 
 import pytest
+from sqlalchemy import delete
 
 from app.config import get_settings
 from app.database import SessionLocal, init_database
 from app.ingestion import process_ingestion_job
+from app.jobs import JobWorker
 from app.model_client import ModelClient
-from app.models import Document, DocumentVersion, IngestionJob, KnowledgeBase, ModelProfile
+from app.features.files.service import delete_document_records, trash_documents
+from app.models import (
+    Document,
+    DocumentFolder,
+    DocumentImportEntry,
+    DocumentImportSession,
+    DocumentVersion,
+    IngestionJob,
+    KnowledgeBase,
+    ModelProfile,
+    StorageOperation,
+    utcnow,
+)
 from app.vector_store import VectorStore
+
+
+def test_trashing_queued_document_cancels_ingestion() -> None:
+    init_database()
+    with SessionLocal() as session:
+        session.execute(delete(StorageOperation))
+        profile = ModelProfile(
+            name="trash embedding",
+            kind="embedding",
+            provider="openai_compatible",
+            base_url="http://invalid/v1",
+            model="test",
+            dimensions=3,
+        )
+        session.add(profile)
+        session.flush()
+        kb = KnowledgeBase(name="trash queued", embedding_profile_id=profile.id)
+        session.add(kb)
+        session.flush()
+        folder = DocumentFolder(knowledge_base_id=kb.id, name="queued folder")
+        session.add(folder)
+        session.flush()
+        document = Document(
+            knowledge_base_id=kb.id,
+            primary_folder_id=folder.id,
+            name="queued.h",
+            source_type="file",
+            stored_path="queued.h",
+            sha256="queued",
+            mime_type="text/plain",
+        )
+        session.add(document)
+        session.flush()
+        job = IngestionJob(knowledge_base_id=kb.id, document_id=document.id)
+        session.add(job)
+        session.flush()
+        import_session = DocumentImportSession(
+            knowledge_base_id=kb.id,
+            folder_id=folder.id,
+            root_name="queued folder",
+            expires_at=utcnow() + timedelta(hours=1),
+        )
+        session.add(import_session)
+        session.flush()
+        entry = DocumentImportEntry(
+            session_id=import_session.id,
+            document_id=document.id,
+            relative_path="queued.h",
+            change_type="new",
+        )
+        session.add(entry)
+        session.flush()
+
+        trash_documents(session, [document])
+        session.commit()
+
+        assert document.deleted_at is not None
+        assert document.status == "canceled"
+        assert job.status == "canceled"
+        assert job.finished_at is not None
+
+        delete_document_records(session, document)
+        session.commit()
+        assert entry.document_id is None
+        assert session.get(Document, document.id) is None
+
+
+@pytest.mark.asyncio
+async def test_storage_cleanup_precedes_queued_ingestion(monkeypatch) -> None:
+    init_database()
+    with SessionLocal() as session:
+        session.execute(delete(StorageOperation))
+        profile = ModelProfile(
+            name="cleanup embedding",
+            kind="embedding",
+            provider="openai_compatible",
+            base_url="http://invalid/v1",
+            model="test",
+            dimensions=3,
+        )
+        session.add(profile)
+        session.flush()
+        kb = KnowledgeBase(name="cleanup priority", embedding_profile_id=profile.id)
+        session.add(kb)
+        session.flush()
+        session.add(IngestionJob(knowledge_base_id=kb.id))
+        operation = StorageOperation(
+            knowledge_base_id=kb.id,
+            operation="purge_folder",
+            payload_json='{"folder_ids": []}',
+        )
+        session.add(operation)
+        session.commit()
+        operation_id = operation.id
+
+    runner = JobWorker()
+    processed: list[str] = []
+
+    def process_once(_session, queued_operation) -> None:
+        processed.append(queued_operation.id)
+        runner.stopping = True
+
+    monkeypatch.setattr("app.jobs.process_storage_operation", process_once)
+    await runner.run()
+    assert processed[0] == operation_id
 
 
 @pytest.mark.asyncio

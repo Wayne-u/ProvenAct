@@ -9,6 +9,7 @@ dist/
 frontend/vite.config.js
 frontend/vite.config.d.ts
 ollama_models/
+model_cache/
 coverage/
 .env
 data/

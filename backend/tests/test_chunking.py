@@ -105,6 +105,13 @@ def test_header_file_is_treated_as_code(tmp_path: Path) -> None:
     assert any("led_init" in block.text for block in blocks)
 
 
+def test_gb18030_header_file_is_decoded(tmp_path: Path) -> None:
+    source = tmp_path / "bool.h"
+    source.write_bytes("// 中文注释\nbool enabled;\n".encode("gb18030"))
+    blocks = parse_document(source, tmp_path / "artifact.json")
+    assert "中文注释" in blocks[0].text
+
+
 def test_common_code_extensions_are_recognized() -> None:
     assert {".c", ".h", ".cpp", ".hpp", ".cs", ".rb", ".php", ".swift", ".kt", ".sh", ".json", ".yaml"}.issubset(CODE_EXTENSIONS)
 

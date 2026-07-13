@@ -1,6 +1,10 @@
 $Root = Split-Path -Parent $PSScriptRoot
 $Python = Join-Path $Root ".venv\Scripts\python.exe"
 $LogDir = Join-Path $Root "logs"
+$ModelCacheDir = Join-Path $Root "model_cache"
+$env:HF_HOME = Join-Path $ModelCacheDir "huggingface"
+$env:TORCH_HOME = Join-Path $ModelCacheDir "torch"
+$env:DOCLING_CACHE_DIR = Join-Path $ModelCacheDir "docling"
 
 function Stop-ProcessTree {
     param([int]$RootProcessId)

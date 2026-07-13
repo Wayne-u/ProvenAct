@@ -4,13 +4,14 @@ import asyncio
 import json
 import logging
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 
 from .database import SessionLocal
 from .evaluation import process_evaluation_run
 from .ingestion import process_ingestion_job
-from .models import IngestionJob, StorageOperation
+from .models import Document, IngestionJob, StorageOperation
 from .features.files.service import (
+    cancel_document_ingestion,
     cleanup_expired_import_sessions,
     finalize_import_sessions,
     process_storage_operation,
@@ -49,6 +50,28 @@ class JobWorker:
             session.execute(
                 update(AgentTask).where(AgentTask.status == "canceling").values(status="canceled")
             )
+            session.execute(
+                update(StorageOperation)
+                .where(StorageOperation.status == "running")
+                .values(status="queued")
+            )
+            deleted_documents = list(
+                session.scalars(
+                    select(Document).where(
+                        Document.deleted_at.is_not(None),
+                        Document.id.in_(
+                            select(IngestionJob.document_id).where(
+                                IngestionJob.status.in_({"queued", "running", "canceling"})
+                            )
+                        ),
+                    )
+                )
+            )
+            cancel_document_ingestion(session, deleted_documents, "资料已在回收站")
+            for document in deleted_documents:
+                if document.status in {"queued", "running"}:
+                    document.status = "canceled"
+                    document.error = "资料已在回收站"
             session.commit()
         self.task = asyncio.create_task(self.run())
 
@@ -59,6 +82,25 @@ class JobWorker:
 
     async def run(self) -> None:
         while not self.stopping:
+            with SessionLocal() as session:
+                operation = session.scalar(
+                    select(StorageOperation)
+                    .where(StorageOperation.status == "queued")
+                    .order_by(
+                        case((StorageOperation.operation == "purge_folder", 1), else_=0),
+                        StorageOperation.created_at,
+                    )
+                    .limit(1)
+                )
+                if operation:
+                    try:
+                        process_storage_operation(session, operation)
+                    except Exception:
+                        logger.exception(
+                            "Storage cleanup operation failed",
+                            extra={"operation_id": operation.id},
+                        )
+                    continue
             with SessionLocal() as session:
                 job = session.scalar(
                     select(IngestionJob)
@@ -71,21 +113,6 @@ class JobWorker:
                 payload = json.loads(job.payload_json) if job else {}
             if not job_id:
                 with SessionLocal() as session:
-                    operation = session.scalar(
-                        select(StorageOperation)
-                        .where(StorageOperation.status == "queued")
-                        .order_by(StorageOperation.created_at)
-                        .limit(1)
-                    )
-                    if operation:
-                        try:
-                            process_storage_operation(session, operation)
-                        except Exception:
-                            logger.exception(
-                                "Storage cleanup operation failed",
-                                extra={"operation_id": operation.id},
-                            )
-                        continue
                     changed = (
                         queue_expired_trash(session)
                         + cleanup_expired_import_sessions(session)

@@ -42,6 +42,7 @@ from ...schemas import (
 )
 from .service import (
     IMPORT_SESSION_TTL,
+    cancel_document_ingestion,
     create_document_from_entry,
     create_version_job,
     default_folder,
@@ -313,7 +314,6 @@ def list_trashed_folders(kb_id: str, session: Session = Depends(get_session)):
             .order_by(DocumentFolder.deleted_at.desc())
         )
     )
-    deleted_ids = {folder.id for folder in folders}
     return [
         {
             "id": folder.id,
@@ -323,7 +323,6 @@ def list_trashed_folders(kb_id: str, session: Session = Depends(get_session)):
             "purge_after": folder.purge_after,
         }
         for folder in folders
-        if folder.parent_id not in deleted_ids
     ]
 
 
@@ -357,6 +356,7 @@ def purge_trash(body: TrashBulk, session: Session = Depends(get_session)):
     for document in {item.id: item for item in documents}.values():
         if not document.deleted_at:
             raise HTTPException(409, "只能永久删除回收站中的资料")
+        cancel_document_ingestion(session, [document], "资料已永久删除")
         exists = session.scalar(
             select(StorageOperation.id).where(
                 StorageOperation.document_id == document.id,
@@ -373,13 +373,21 @@ def purge_trash(body: TrashBulk, session: Session = Depends(get_session)):
                 )
             )
     if body.folder_ids:
-        session.add(
-            StorageOperation(
-                knowledge_base_id=folders[0].knowledge_base_id,
-                operation="purge_folder",
-                payload_json=json.dumps({"folder_ids": list(folder_ids)}),
+        pending_folder_purge = session.scalar(
+            select(StorageOperation.id).where(
+                StorageOperation.operation == "purge_folder",
+                StorageOperation.status.in_({"queued", "running"}),
+                StorageOperation.payload_json.contains(folders[0].id),
             )
         )
+        if not pending_folder_purge:
+            session.add(
+                StorageOperation(
+                    knowledge_base_id=folders[0].knowledge_base_id,
+                    operation="purge_folder",
+                    payload_json=json.dumps({"folder_ids": list(folder_ids)}),
+                )
+            )
     session.commit()
     return {"queued": len(documents)}
 

@@ -15,8 +15,8 @@ export function StatusBadge({ status }: { status: string }) {
   return <span className={`status-badge ${status}`}>{labels[status] || status}</span>
 }
 
-export function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
-  return <div className="modal-backdrop" onMouseDown={onClose}><div className="modal" onMouseDown={(event) => event.stopPropagation()}><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={19} /></button></div>{children}</div></div>
+export function Modal({ title, children, onClose, className = '' }: { title: string; children: ReactNode; onClose: () => void; className?: string }) {
+  return <div className="modal-backdrop" onMouseDown={onClose}><div className={`modal ${className}`} onMouseDown={(event) => event.stopPropagation()}><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={19} /></button></div>{children}</div></div>
 }
 
 export function ErrorNote({ children }: { children: ReactNode }) {

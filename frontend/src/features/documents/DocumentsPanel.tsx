@@ -44,6 +44,14 @@ function folderHasChildren(folders: DocumentFolder[], folderId: string): boolean
   return folders.some((item) => item.parent_id === folderId)
 }
 
+interface TrashedFolder {
+  id: string
+  name: string
+  parent_id: string | null
+  deleted_at: string
+  purge_after: string
+}
+
 const EXPANDED_KEY = (kbId: string) => `kb:${kbId}:expandedFolders`
 
 function loadExpandedFolders(kbId: string): Set<string> | null {
@@ -70,6 +78,22 @@ function isFolderDescendant(folder: DocumentFolder, ancestorId: string, folders:
   let parent = folder.parent_id
   while (parent) { if (parent === ancestorId) return true; parent = folders.find((item) => item.id === parent)?.parent_id || null }
   return false
+}
+
+const IMPORT_CHANGE_LABELS: Record<string, string> = {
+  new: '新增',
+  updated: '更新',
+  renamed: '改名',
+  deleted: '删除',
+  unchanged: '未变化',
+  unsupported: '不支持',
+}
+
+function formatFileSize(bytes: number): string {
+  if (!bytes) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
 export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
@@ -99,14 +123,19 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   const [zoteroCollections, setZoteroCollections] = useState<ZoteroCollection[] | null>(null)
   const [selectedCollections, setSelectedCollections] = useState<string[]>([])
   const [tags, setTags] = useState<DocumentTag[]>([])
+  const [activeTagId, setActiveTagId] = useState<string | null>(null)
+  const [deleteTagId, setDeleteTagId] = useState<string | null>(null)
   const [page, setPage] = useState(0)
   const [search, setSearch] = useState('')
   const [trashView, setTrashView] = useState(false)
   const [importPreview, setImportPreview] = useState<DirectoryImportPreview | null>(null)
   const [pendingUpload, setPendingUpload] = useState<File[] | null>(null)
   const [versions, setVersions] = useState<{ document: Document; items: DocumentVersion[] } | null>(null)
-  const [trashedFolders, setTrashedFolders] = useState<Array<{ id: string; name: string; deleted_at: string; purge_after: string }>>([])
+  const [trashedFolders, setTrashedFolders] = useState<TrashedFolder[]>([])
+  const [expandedTrashFolders, setExpandedTrashFolders] = useState<Set<string>>(new Set())
   const [purgeFolderId, setPurgeFolderId] = useState<string | null>(null)
+  const [purgeDocumentId, setPurgeDocumentId] = useState<string | null>(null)
+  const [pendingPurge, setPendingPurge] = useState<{ documentIds: string[]; folderIds: string[] } | null>(null)
   const [newTagName, setNewTagName] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
   const directoryInput = useRef<HTMLInputElement>(null)
@@ -124,23 +153,35 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   }, [kb.id, folders])
 
   useEffect(() => { saveExpandedFolders(kb.id, expandedFolders) }, [kb.id, expandedFolders])
-  useEffect(() => { setSelectedDocs([]); setPage(0) }, [kb.id, selectedFolder, trashView, search])
+  useEffect(() => { setSelectedDocs([]); setPage(0) }, [kb.id, selectedFolder, trashView, search, activeTagId])
 
   const refresh = useCallback(async (folderId: string | null = selectedFolder) => {
-    const query = new URLSearchParams({ offset: String(page * 50), limit: '50' })
+    const query = new URLSearchParams({ offset: trashView ? '0' : String(page * 50), limit: trashView ? '500' : '50' })
     if (folderId && !trashView) query.set('folder_id', folderId)
     if (search.trim()) query.set('search', search.trim())
+    if (activeTagId && !trashView) query.set('tag_id', activeTagId)
     if (trashView) query.set('trash', 'true')
     const [docs, folderData, currentJobs, tagData, trashFolderData] = await Promise.all([
       api<DocumentList>(`/knowledge-bases/${kb.id}/documents?${query}`),
       api<DocumentFolder[]>(`/knowledge-bases/${kb.id}/folders`),
       api<Job[]>(`/jobs?knowledge_base_id=${kb.id}`),
       api<DocumentTag[]>(`/knowledge-bases/${kb.id}/tags`),
-      trashView ? api<Array<{ id: string; name: string; deleted_at: string; purge_after: string }>>(`/knowledge-bases/${kb.id}/trash/folders`) : Promise.resolve([]),
+      trashView ? api<TrashedFolder[]>(`/knowledge-bases/${kb.id}/trash/folders`) : Promise.resolve([]),
     ])
     setDocuments(docs.items); setDocumentTotal(docs.total); setFolders(folderData); setJobs(currentJobs); setTags(tagData); setTrashedFolders(trashFolderData)
-  }, [kb.id, page, search, selectedFolder, trashView])
+  }, [activeTagId, kb.id, page, search, selectedFolder, trashView])
   useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => {
+    if (!pendingPurge) return
+    const hasPendingItems = pendingPurge.documentIds.some((id) => documents.some((document) => document.id === id))
+      || pendingPurge.folderIds.some((id) => trashedFolders.some((folder) => folder.id === id))
+    if (!hasPendingItems) {
+      setPendingPurge(null)
+      return
+    }
+    const timer = window.setTimeout(() => void refresh(), 500)
+    return () => window.clearTimeout(timer)
+  }, [documents, pendingPurge, refresh, trashedFolders])
   useEffect(() => {
     const events = new EventSource(`/api/jobs/events?knowledge_base_id=${encodeURIComponent(kb.id)}`)
     const update = (event: MessageEvent) => {
@@ -218,6 +259,7 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
     const query = new URLSearchParams()
     if (selectedFolder && !trashView) query.set('folder_id', selectedFolder)
     if (search.trim()) query.set('search', search.trim())
+    if (activeTagId && !trashView) query.set('tag_id', activeTagId)
     if (trashView) query.set('trash', 'true')
     try { setSelectedDocs(await api<string[]>(`/knowledge-bases/${kb.id}/document-ids?${query}`)) }
     catch (value) { setError((value as Error).message) }
@@ -234,8 +276,16 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
     setSelectedDocs([]); await refresh()
   }
   const purgeSelected = async () => {
-    await api('/trash/purge', { method: 'POST', body: JSON.stringify({ document_ids: selectedDocs, folder_ids: [] }) })
+    const documentIds = selectedDocs
+    await api('/trash/purge', { method: 'POST', body: JSON.stringify({ document_ids: documentIds, folder_ids: [] }) })
+    setPendingPurge({ documentIds, folderIds: [] })
     setSelectedDocs([]); setPurgeOpen(false); await refresh()
+  }
+  const purgeDocument = async () => {
+    if (!purgeDocumentId) return
+    await api('/trash/purge', { method: 'POST', body: JSON.stringify({ document_ids: [purgeDocumentId], folder_ids: [] }) })
+    setPendingPurge({ documentIds: [purgeDocumentId], folderIds: [] })
+    setPurgeDocumentId(null); await refresh()
   }
   const openVersions = async (document: Document) => {
     try { setVersions({ document, items: await api<DocumentVersion[]>(`/documents/${document.id}/versions`) }) }
@@ -253,6 +303,7 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   const purgeFolder = async () => {
     if (!purgeFolderId) return
     await api('/trash/purge', { method: 'POST', body: JSON.stringify({ document_ids: [], folder_ids: [purgeFolderId] }) })
+    setPendingPurge({ documentIds: [], folderIds: [purgeFolderId] })
     setPurgeFolderId(null); await refresh()
   }
   const createTag = async (event: FormEvent) => {
@@ -262,6 +313,15 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
     try {
       await api(`/knowledge-bases/${kb.id}/tags`, { method: 'POST', body: JSON.stringify({ name }) })
       setNewTagName(''); await refresh()
+    } catch (value) { setError((value as Error).message) }
+  }
+  const deleteTag = async () => {
+    if (!deleteTagId) return
+    try {
+      await api(`/tags/${deleteTagId}`, { method: 'DELETE' })
+      setTags((items) => items.filter((tag) => tag.id !== deleteTagId))
+      if (activeTagId === deleteTagId) setActiveTagId(null)
+      setDeleteTagId(null)
     } catch (value) { setError((value as Error).message) }
   }
   const renameFolder = async () => {
@@ -317,14 +377,64 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   }
   const activeJobs = jobs.filter((job) => job.job_type === 'ingest' && ['queued', 'running'].includes(job.status))
   const selectedFolderRecord = folders.find((item) => item.id === selectedFolder)
+  const trashedFolderIds = new Set(trashedFolders.map((folder) => folder.id))
+  const standaloneTrashDocuments = documents.filter((document) => !document.primary_folder_id || !trashedFolderIds.has(document.primary_folder_id))
+  const visibleDocuments = trashView ? standaloneTrashDocuments : documents
+
+  const renderTrashFolders = (parentId: string | null, depth = 0): ReactNode => trashedFolders
+    .filter((folder) => folder.parent_id === parentId || (parentId === null && !trashedFolderIds.has(folder.parent_id || '')))
+    .map((folder) => {
+      const children = trashedFolders.some((item) => item.parent_id === folder.id)
+      const folderDocuments = documents.filter((document) => document.primary_folder_id === folder.id)
+      const isExpanded = expandedTrashFolders.has(folder.id)
+      const hasContents = children || folderDocuments.length > 0
+      return (
+        <div className="trash-tree-node" key={folder.id}>
+          <div className="trash-folder-row" style={{ paddingLeft: 10 + depth * 18 }}>
+            <button
+              type="button"
+              className="folder-toggle"
+              disabled={!hasContents}
+              aria-label={`${isExpanded ? '收起' : '展开'}${folder.name}`}
+              aria-expanded={hasContents ? isExpanded : undefined}
+              onClick={() => setExpandedTrashFolders((current) => {
+                const next = new Set(current)
+                if (next.has(folder.id)) next.delete(folder.id)
+                else next.add(folder.id)
+                return next
+              })}
+            >
+              {hasContents ? (isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />) : <span className="folder-toggle-spacer" />}
+            </button>
+            <Folder size={16} />
+            <span><strong>{folder.name}</strong><small>{new Date(folder.deleted_at).toLocaleString()}</small></span>
+            <button onClick={() => void restoreFolder(folder.id)}>恢复</button>
+            <button className="danger" onClick={() => setPurgeFolderId(folder.id)}>永久删除</button>
+          </div>
+          {isExpanded && <div className="trash-tree-children">
+            {renderTrashFolders(folder.id, depth + 1)}
+            {folderDocuments.map((document) => <div className="trash-tree-document" style={{ paddingLeft: 50 + depth * 18 }} key={document.id}>
+              <FileText size={16} />
+              <span><strong>{document.name}</strong><small>{document.mime_type || '文件'} · {document.chunk_count} 个子块</small></span>
+              <StatusBadge status={document.status} />
+              {document.version_count > 1 ? <button className="version-link" title="查看可恢复的历史版本" onClick={() => void openVersions(document)}>{document.version_count - 1} 个历史</button> : <span>—</span>}
+              <span>{new Date(document.updated_at).toLocaleString()}</span>
+              <span className="trash-document-actions"><button className="icon-button" title="恢复" onClick={() => void restoreSelected([document.id])}><RefreshCw size={16} /></button><button className="icon-button danger" title="永久删除" onClick={() => setPurgeDocumentId(document.id)}><Trash2 size={16} /></button></span>
+            </div>)}
+          </div>}
+        </div>
+      )
+    })
 
   return (
-    <div className="documents-layout">
+    <div className={`documents-layout ${trashView ? 'trash-view' : ''}`}>
       <aside className="folder-panel">
-        <div className="folder-heading"><div><span className="eyebrow">FOLDERS</span><h3>资料文件夹</h3></div><button aria-label="新建文件夹" onClick={() => setNewFolderName('')}><FolderPlus size={16} /></button></div>
-        <button className={!selectedFolder && !trashView ? 'folder-row active' : 'folder-row'} onClick={() => { setTrashView(false); setSelectedFolder(null) }}><Database size={14} /><span>全部资料</span></button>
-        <button className={trashView ? 'folder-row active' : 'folder-row'} onClick={() => { setTrashView(true); setSelectedFolder(null) }}><Trash2 size={14} /><span>回收站</span></button>
-        {(() => {
+        <div className="folder-heading"><div><span className="eyebrow">FOLDERS</span><h3>资料文件夹</h3></div>{!trashView && <button aria-label="新建文件夹" onClick={() => setNewFolderName('')}><FolderPlus size={16} /></button>}</div>
+        <div className="folder-root-entries">
+          <button className={`folder-row trash-entry ${trashView ? 'active' : ''}`} onClick={() => { setTrashView(true); setSelectedFolder(null) }}><Trash2 size={14} /><span>回收站</span></button>
+          <button className={`folder-row all-entry ${!selectedFolder && !trashView ? 'active' : ''}`} onClick={() => { setTrashView(false); setSelectedFolder(null) }}><Database size={14} /><span>全部资料</span></button>
+        </div>
+        {!trashView && (() => {
           const render = (parentId: string | null, depth: number): ReactNode => folderChildren(folders, parentId).map((folder) => {
             const isExpanded = expandedFolders.has(folder.id)
             const isSelected = selectedFolder === folder.id
@@ -381,23 +491,28 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
         })()}
       </aside>
       <section className="document-main">
-        <div className="panel-heading"><div><span className="eyebrow">SOURCES</span><h2>{trashView ? '回收站' : selectedFolder ? folderPath(folders.find((item) => item.id === selectedFolder)!, folders) : '全部资料'}</h2><p>{trashView ? '资料保留 30 天，可恢复或永久删除。' : '主文件夹管理位置，标签用于额外分类。'}</p></div>{!trashView && <div className="button-row"><button disabled={uploading} onClick={() => directoryInput.current?.click()}><FolderUp size={16} />同步目录</button><button className="primary" disabled={uploading && !uploadJobIds.length} onClick={() => uploading ? void cancelUpload() : fileInput.current?.click()}>{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}{uploading ? '停止上传' : '上传文件'}</button></div>}</div>
+        <div className="panel-heading"><div><span className="eyebrow">SOURCES</span><h2>{trashView ? '回收站' : selectedFolder ? folderPath(folders.find((item) => item.id === selectedFolder)!, folders) : '全部资料'}</h2><p>{trashView ? '资料保留 30 天，可恢复或永久删除。' : activeTagId ? `正在按标签“${tags.find((tag) => tag.id === activeTagId)?.name || ''}”筛选，与当前文件夹取交集。` : '文件夹决定资料位置；标签用于跨文件夹的附加分类。'}</p></div>{!trashView && <div className="button-row"><button disabled={uploading} onClick={() => directoryInput.current?.click()}><FolderUp size={16} />同步目录</button><button className="primary" disabled={uploading && !uploadJobIds.length} onClick={() => uploading ? void cancelUpload() : fileInput.current?.click()}>{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}{uploading ? '停止上传' : '上传文件'}</button></div>}</div>
         <div className="document-filters"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索资料名称" /><span>{documentTotal} 项</span></div>
+        {!trashView && activeTagId && <div className="active-tag-filter"><span>标签：{tags.find((tag) => tag.id === activeTagId)?.name}</span><button onClick={() => setActiveTagId(null)}><X size={13} />清除筛选</button></div>}
         <input hidden multiple ref={fileInput} type="file" onChange={(e) => void upload(e.target.files)} />
         <input hidden multiple ref={directoryInput} type="file" {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => void previewDirectory(e.target.files)} />
         {error && <ErrorNote>{error}</ErrorNote>}{notice && <div className="toast-note">{notice}<button onClick={() => setNotice('')}><X size={14} /></button></div>}
-        {!!activeJobs.length && <div className="job-strip"><LoaderCircle className="spin" size={17} /><div><strong>{activeJobs.length} 项资料正在建立索引</strong><span><i style={{ width: `${Math.max(...activeJobs.map((item) => item.progress || 0))}%` }} /></span></div></div>}
+        {!trashView && !!activeJobs.length && <div className="job-strip"><LoaderCircle className="spin" size={17} /><div><strong>{activeJobs.length} 项资料正在建立索引</strong><span><i style={{ width: `${Math.max(...activeJobs.map((item) => item.progress || 0))}%` }} /></span></div></div>}
         {!!selectedDocs.length && <div className="bulk-bar"><div className="bulk-summary"><strong>{selectedDocs.length}</strong><span>项已选择</span><button onClick={() => setSelectedDocs([])}>取消选择</button></div>{trashView ? <div className="bulk-actions"><button onClick={() => void restoreSelected()}>恢复</button><button className="danger" onClick={() => setPurgeOpen(true)}><Trash2 size={14} />永久删除</button></div> : <div className="bulk-actions"><label>移动到<select defaultValue="" onChange={(event) => { if (event.target.value) void bulkAdd(event.target.value); event.target.value = '' }}><option value="">选择文件夹</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select></label><label>添加标签<select defaultValue="" onChange={(event) => { if (event.target.value) void bulkTag(event.target.value); event.target.value = '' }}><option value="">选择标签</option>{tags.map((tag) => <option key={tag.id} value={tag.id}>{tag.name}</option>)}</select></label><button className="danger" onClick={() => setBulkDeleteOpen(true)}><Trash2 size={14} />移入回收站</button></div>}</div>}
-        {selectedDocs.length > 0 && selectedDocs.length === documents.length && documentTotal > documents.length && <button className="select-all-results" onClick={() => void selectAllResults()}>选择符合条件的全部 {documentTotal} 项</button>}
-        {trashView && trashedFolders.length > 0 && <div className="trash-folder-list">{trashedFolders.map((folder) => <div key={folder.id}><Folder size={15} /><span><strong>{folder.name}</strong><small>{new Date(folder.deleted_at).toLocaleString()}</small></span><button onClick={() => void restoreFolder(folder.id)}>恢复</button><button className="danger" onClick={() => setPurgeFolderId(folder.id)}>永久删除</button></div>)}</div>}
-        <div className="document-table">
-          <div className="table-row table-head"><span className="document-name"><input aria-label="全选资料" type="checkbox" checked={documents.length > 0 && selectedDocs.length === documents.length} onChange={(event) => setSelectedDocs(event.target.checked ? documents.map((doc) => doc.id) : [])} />资料</span><span>状态</span><span>子块</span><span>更新时间</span><span /></div>
-          {documents.map((doc) => <div className="table-row" key={doc.id}><span className="document-name"><input type="checkbox" checked={selectedDocs.includes(doc.id)} onChange={(event) => setSelectedDocs((items) => event.target.checked ? [...items, doc.id] : items.filter((id) => id !== doc.id))} /><FileText size={18} /><span><strong>{doc.name}</strong><small>{doc.source_type === 'web' ? doc.source_uri : doc.mime_type || '文件'}{doc.tag_ids.length ? ` · ${doc.tag_ids.map((id) => tags.find((tag) => tag.id === id)?.name).filter(Boolean).join('、')}` : ''}</small></span></span><span><StatusBadge status={doc.status} /></span><button className="version-link" onClick={() => void openVersions(doc)}>{doc.version_count} 版</button><span>{new Date(doc.updated_at).toLocaleString()}</span>{trashView ? <button className="icon-button" title="恢复" onClick={() => void restoreSelected([doc.id])}><RefreshCw size={16} /></button> : <button className="icon-button danger" title="移入回收站" onClick={() => setDeleteId(doc.id)}><Trash2 size={16} /></button>}{doc.error && <small className="row-error" title={doc.error}>{doc.error}</small>}</div>)}
-          {!documents.length && <div className="table-empty"><FileText size={28} /><strong>当前文件夹没有资料</strong><span>可上传 PDF、Office、Markdown、代码或网页</span></div>}
-        </div>
-        {documentTotal > 50 && <div className="pagination"><button disabled={page === 0} onClick={() => setPage((value) => value - 1)}>上一页</button><span>第 {page + 1} / {Math.ceil(documentTotal / 50)} 页</span><button disabled={(page + 1) * 50 >= documentTotal} onClick={() => setPage((value) => value + 1)}>下一页</button></div>}
+        {!trashView && selectedDocs.length > 0 && selectedDocs.length === visibleDocuments.length && documentTotal > visibleDocuments.length && <button className="select-all-results" onClick={() => void selectAllResults()}>选择符合条件的全部 {documentTotal} 项</button>}
+        {trashView && trashedFolders.length > 0 && <div className="trash-folder-tree">{renderTrashFolders(null)}</div>}
+        {(!trashView || standaloneTrashDocuments.length > 0) && <>
+          {trashView && <h3 className="trash-document-heading">单独删除的资料</h3>}
+          <div className="document-table">
+            <div className="table-row table-head"><span className="document-name"><input aria-label="全选资料" type="checkbox" checked={visibleDocuments.length > 0 && selectedDocs.length === visibleDocuments.length} onChange={(event) => setSelectedDocs(event.target.checked ? visibleDocuments.map((doc) => doc.id) : [])} /><span className="document-column-title">资料</span></span><span>状态</span><span>子块</span><span title="不含当前版本，仅统计可恢复的旧版本">历史</span><span>更新时间</span><span /></div>
+            {visibleDocuments.map((doc) => <div className="table-row" key={doc.id}><span className="document-name"><input type="checkbox" checked={selectedDocs.includes(doc.id)} onChange={(event) => setSelectedDocs((items) => event.target.checked ? [...items, doc.id] : items.filter((id) => id !== doc.id))} /><FileText size={18} /><span><strong>{doc.name}</strong><small>{doc.source_type === 'web' ? doc.source_uri : doc.mime_type || '文件'}{doc.tag_ids.length ? ` · ${doc.tag_ids.map((id) => tags.find((tag) => tag.id === id)?.name).filter(Boolean).join('、')}` : ''}</small></span></span><span><StatusBadge status={doc.status} /></span><span>{doc.chunk_count}</span>{doc.version_count > 1 ? <button className="version-link" title="查看可恢复的历史版本" onClick={() => void openVersions(doc)}>{doc.version_count - 1} 个</button> : <span>—</span>}<span>{new Date(doc.updated_at).toLocaleString()}</span>{trashView ? <span className="trash-document-actions"><button className="icon-button" title="恢复" onClick={() => void restoreSelected([doc.id])}><RefreshCw size={16} /></button><button className="icon-button danger" title="永久删除" onClick={() => setPurgeDocumentId(doc.id)}><Trash2 size={16} /></button></span> : <button className="icon-button danger" title="移入回收站" onClick={() => setDeleteId(doc.id)}><Trash2 size={16} /></button>}{doc.error && <small className="row-error" title={doc.error}>{doc.error}</small>}</div>)}
+            {!visibleDocuments.length && <div className="table-empty"><FileText size={28} /><strong>当前文件夹没有资料</strong><span>可上传 PDF、Office、Markdown、代码或网页</span></div>}
+          </div>
+        </>}
+        {trashView && !trashedFolders.length && !standaloneTrashDocuments.length && <div className="table-empty"><Trash2 size={28} /><strong>回收站为空</strong></div>}
+        {!trashView && documentTotal > 50 && <div className="pagination"><button disabled={page === 0} onClick={() => setPage((value) => value - 1)}>上一页</button><span>第 {page + 1} / {Math.ceil(documentTotal / 50)} 页</span><button disabled={(page + 1) * 50 >= documentTotal} onClick={() => setPage((value) => value + 1)}>下一页</button></div>}
       </section>
-      <aside className="source-aside"><div className="aside-card"><span className="aside-icon"><BookOpen size={18} /></span><h3>Zotero Collections</h3><p>选择需要同步的 collection，其余资料稍后手动同步。</p><button className="primary wide" disabled={syncingZotero} onClick={() => void openZotero()}><RefreshCw size={16} />选择并同步</button></div><div className="aside-card"><span className="aside-icon"><LinkIcon size={18} /></span><h3>导入网页</h3><form onSubmit={importUrl}><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" required /><button className="primary wide" disabled={importingWeb}>{importingWeb && <LoaderCircle className="spin" size={16} />}导入当前文件夹</button></form></div><div className="aside-card"><span className="aside-icon"><Plus size={18} /></span><h3>资料标签</h3><form onSubmit={createTag}><input value={newTagName} onChange={(event) => setNewTagName(event.target.value)} placeholder="新标签名称" required /><button>创建标签</button></form><div className="tag-cloud">{tags.map((tag) => <span key={tag.id} style={{ borderColor: tag.color }}>{tag.name}<small>{tag.document_count}</small></span>)}</div></div></aside>
+      {!trashView && <aside className="source-aside"><div className="aside-card"><span className="aside-icon"><BookOpen size={18} /></span><h3>Zotero Collections</h3><p>选择需要同步的 collection，其余资料稍后手动同步。</p><button className="primary wide" disabled={syncingZotero} onClick={() => void openZotero()}><RefreshCw size={16} />选择并同步</button></div><div className="aside-card"><span className="aside-icon"><LinkIcon size={18} /></span><h3>导入网页</h3><form onSubmit={importUrl}><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" required /><button className="primary wide" disabled={importingWeb}>{importingWeb && <LoaderCircle className="spin" size={16} />}导入当前文件夹</button></form></div><div className="aside-card tag-card"><span className="aside-icon"><Plus size={18} /></span><h3>资料标签</h3><p>先勾选资料，在上方批量添加标签。点击标签可跨文件夹筛选，再次点击可取消。</p><form onSubmit={createTag}><input value={newTagName} onChange={(event) => setNewTagName(event.target.value)} placeholder="新标签名称" required /><button>创建标签</button></form><div className="tag-cloud">{tags.map((tag) => <div className={activeTagId === tag.id ? 'tag-item active' : 'tag-item'} style={{ borderColor: tag.color }} key={tag.id}><button className="tag-filter-button" aria-pressed={activeTagId === tag.id} onClick={() => setActiveTagId((current) => current === tag.id ? null : tag.id)}><span>{tag.name}</span><small>{tag.document_count}</small></button><button className="tag-delete-button" title={`删除标签 ${tag.name}`} aria-label={`删除标签 ${tag.name}`} onClick={() => setDeleteTagId(tag.id)}><X size={12} /></button></div>)}</div></div></aside>}
       {newFolderName !== null && <TextInputDialog title="新建文件夹" value={newFolderName} onChange={setNewFolderName} onClose={() => setNewFolderName(null)} onConfirm={() => void createFolder()} />}
       {renameFolderName !== null && <TextInputDialog title="重命名文件夹" value={renameFolderName} onChange={setRenameFolderName} onClose={() => setRenameFolderName(null)} onConfirm={() => void renameFolder()} />}
       {moveFolderOpen && selectedFolderRecord && <Modal title="移动文件夹" onClose={() => setMoveFolderOpen(false)}><div className="folder-move-form"><label><span>新的上级文件夹</span><select value={moveFolderTarget} onChange={(event) => setMoveFolderTarget(event.target.value)}><option value="">根目录</option>{folders.filter((folder) => folder.id !== selectedFolder && !isFolderDescendant(folder, selectedFolderRecord.id, folders)).map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select></label><button className="primary wide" onClick={() => void moveFolder()}>确认移动</button></div></Modal>}
@@ -406,13 +521,12 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
       {bulkDeleteOpen && <ConfirmDialog title="移入回收站" description={`将 ${selectedDocs.length} 项资料移入回收站并保留 30 天。`} onClose={() => setBulkDeleteOpen(false)} onConfirm={() => void trashDocuments(selectedDocs)} />}
       {purgeOpen && <ConfirmDialog title="永久删除资料" description={`将永久删除 ${selectedDocs.length} 项资料的文件、版本和索引，无法恢复。`} onClose={() => setPurgeOpen(false)} onConfirm={() => void purgeSelected()} />}
       {purgeFolderId && <ConfirmDialog title="永久删除文件夹" description="将永久删除该文件夹、子文件夹及其中全部资料，无法恢复。" onClose={() => setPurgeFolderId(null)} onConfirm={() => void purgeFolder()} />}
+      {purgeDocumentId && <ConfirmDialog title="永久删除资料" description={`将永久删除“${documents.find((document) => document.id === purgeDocumentId)?.name || ''}”的文件、版本和索引，无法恢复。`} onClose={() => setPurgeDocumentId(null)} onConfirm={() => void purgeDocument()} />}
+      {deleteTagId && <ConfirmDialog title="删除标签" description={`删除“${tags.find((tag) => tag.id === deleteTagId)?.name || ''}”标签？资料本身不会被删除。`} onClose={() => setDeleteTagId(null)} onConfirm={() => void deleteTag()} />}
       {pendingUpload && <Modal title="发现同名资料" onClose={() => setPendingUpload(null)}><p className="dialog-description">当前文件夹已有同名资料，请选择处理方式。</p><div className="dialog-actions"><button onClick={() => setPendingUpload(null)}>取消</button><button onClick={() => void upload(pendingUpload, 'copy')}>保留副本</button><button className="primary" onClick={() => void upload(pendingUpload, 'replace')}>更新现有资料</button></div></Modal>}
-      {importPreview && <Modal title={`同步预览 · ${importPreview.root_name}`} onClose={() => void cancelDirectoryImport()}><div className="import-summary">{Object.entries(importPreview.summary).map(([type, count]) => <span key={type}><strong>{count}</strong>{({ new: '新增', updated: '更新', renamed: '改名', deleted: '删除', unchanged: '未变化', unsupported: '不支持' } as Record<string, string>)[type] || type}</span>)}</div><div className="import-entry-list">{importPreview.entries.filter((entry) => entry.change_type !== 'unchanged').map((entry) => <div key={`${entry.change_type}-${entry.relative_path}`}><b>{entry.change_type}</b><span>{entry.previous_path ? `${entry.previous_path} → ` : ''}{entry.relative_path}</span></div>)}</div><div className="dialog-actions"><button onClick={() => void cancelDirectoryImport()}>取消</button><button className="primary" onClick={() => void applyDirectoryImport()}>应用同步</button></div></Modal>}
+      {importPreview && <Modal className="import-preview-modal" title={`同步预览 · ${importPreview.root_name}`} onClose={() => void cancelDirectoryImport()}><div className="import-summary">{Object.entries(importPreview.summary).map(([type, count]) => <span className={type} key={type}><strong>{count}</strong>{IMPORT_CHANGE_LABELS[type] || type}</span>)}</div><div className="import-entry-head"><span>变更</span><span>资料路径</span><span>大小</span></div><div className="import-entry-list">{importPreview.entries.filter((entry) => entry.change_type !== 'unchanged').map((entry) => <div key={`${entry.change_type}-${entry.relative_path}`}><b className={entry.change_type}>{IMPORT_CHANGE_LABELS[entry.change_type] || entry.change_type}</b><span className="import-entry-path">{entry.previous_path && <small title={entry.previous_path}>{entry.previous_path} →</small>}<strong title={entry.relative_path}>{entry.relative_path}</strong></span><small className="import-entry-size">{formatFileSize(entry.size_bytes)}</small></div>)}</div><div className="dialog-actions"><button onClick={() => void cancelDirectoryImport()}>取消</button><button className="primary" onClick={() => void applyDirectoryImport()}>应用同步</button></div></Modal>}
       {versions && <Modal title={`版本历史 · ${versions.document.name}`} onClose={() => setVersions(null)}><div className="version-list">{versions.items.map((version) => <div key={version.id}><span><strong>版本 {version.version_number}{version.is_active ? ' · 当前' : ''}</strong><small>{new Date(version.created_at).toLocaleString()} · {version.chunk_count} 个子块</small></span><button disabled={version.is_active || version.status !== 'succeeded'} onClick={() => void restoreVersion(version)}>恢复此版本</button></div>)}</div></Modal>}
       {zoteroCollections && <Modal title="选择 Zotero Collection" onClose={() => setZoteroCollections(null)}><div className="zotero-collection-list">{orderedZoteroCollections(zoteroCollections).map(({ collection, depth }) => <label key={collection.key} style={{ paddingLeft: 12 + depth * 18 }}><input type="checkbox" checked={selectedCollections.includes(collection.key)} onChange={(event) => setSelectedCollections((values) => event.target.checked ? [...values, collection.key] : values.filter((key) => key !== collection.key))} /><span>{collection.name}</span><small>{collection.item_count}</small></label>)}</div><button className="primary wide" disabled={!syncingZotero && !selectedCollections.length} onClick={() => syncingZotero ? void cancelZotero() : void syncZotero()}>{syncingZotero ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}{syncingZotero ? '取消同步' : '同步选中项目'}</button></Modal>}
     </div>
   )
 }
-
-
-

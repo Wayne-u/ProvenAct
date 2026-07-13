@@ -17,7 +17,7 @@ export interface Document {
   source_type: string
   source_uri: string | null
   mime_type: string | null
-  status: 'queued' | 'running' | 'succeeded' | 'failed'
+  status: 'queued' | 'running' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
   error: string | null
   chunk_count: number
   primary_folder_id: string | null

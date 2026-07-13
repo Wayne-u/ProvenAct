@@ -248,6 +248,38 @@ def test_file_management_tags_versions_trash_and_directory_preview():
             == 204
         )
 
+        child_folder = client.post(
+            f"/api/knowledge-bases/{kb['id']}/folders",
+            json={"name": "子目录", "parent_id": second_folder["id"]},
+        ).json()
+        assert client.post(
+            "/api/documents/move",
+            json={"document_ids": [document["id"]], "folder_id": child_folder["id"]},
+        ).status_code == 204
+        assert client.post(
+            "/api/trash",
+            json={"document_ids": [], "folder_ids": [second_folder["id"]]},
+        ).status_code == 204
+        trashed_folders = client.get(
+            f"/api/knowledge-bases/{kb['id']}/trash/folders"
+        ).json()
+        assert {item["id"] for item in trashed_folders} == {
+            second_folder["id"],
+            child_folder["id"],
+        }
+        assert next(
+            item for item in trashed_folders if item["id"] == child_folder["id"]
+        )["parent_id"] == second_folder["id"]
+        folder_trash = client.get(
+            f"/api/knowledge-bases/{kb['id']}/documents",
+            params={"trash": "true", "folder_id": second_folder["id"]},
+        ).json()["items"]
+        assert any(item["id"] == document["id"] for item in folder_trash)
+        assert client.post(
+            "/api/trash/restore",
+            json={"document_ids": [], "folder_ids": [second_folder["id"]]},
+        ).status_code == 204
+
         preview = client.post(
             f"/api/knowledge-bases/{kb['id']}/directory-imports/preview",
             data={
