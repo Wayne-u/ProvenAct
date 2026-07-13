@@ -298,6 +298,10 @@ def cancel_run(run_id: str, session: Session = Depends(get_session)):
         if assistant:
             assistant.status = "canceled"
     session.commit()
+    if run.mode == "deep_research" and run.status == "canceling":
+        from ..research.scheduler import cancel_research_action
+
+        cancel_research_action(run.id)
     return _run_read(session, run)
 
 

@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from ...config import get_settings
 from ...database import SessionLocal
 from ...models import Message, ModelProfile, utcnow
-from ..chat.models import ConversationRun, ResearchStep
+from ..chat.models import ConversationRun, ResearchStep, ToolExecution
 from ..chat.service import add_event
 from .planner import create_plan
 from .researcher import research_step
@@ -17,6 +18,18 @@ from .writer import write_report
 
 
 TERMINAL_STEP_STATUSES = {"completed", "insufficient"}
+_action_lock = threading.Lock()
+_active_actions: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Task]] = {}
+
+
+def cancel_research_action(run_id: str) -> bool:
+    with _action_lock:
+        active = _active_actions.get(run_id)
+    if not active:
+        return False
+    loop, task = active
+    loop.call_soon_threadsafe(task.cancel)
+    return True
 
 
 def _elapsed_minutes(run: ConversationRun) -> float:
@@ -36,6 +49,19 @@ def _mark_canceled(session, run: ConversationRun) -> None:
     assistant = session.get(Message, run.assistant_message_id)
     if assistant:
         assistant.status = "canceled"
+    session.execute(
+        update(ResearchStep)
+        .where(
+            ResearchStep.run_id == run.id,
+            ResearchStep.status.in_({"running", "reviewing", "reviewing_active"}),
+        )
+        .values(status="canceled", current_activity="已取消", finished_at=utcnow())
+    )
+    session.execute(
+        update(ToolExecution)
+        .where(ToolExecution.run_id == run.id, ToolExecution.status == "running")
+        .values(status="canceled", error="运行已取消", finished_at=utcnow())
+    )
     add_event(session, run.id, "done", "深度研究已取消", status="canceled")
 
 
@@ -164,16 +190,31 @@ async def process_research_run(run_id: str) -> None:
             stage = run.stage
         session.commit()
 
-    if stage == "planning":
-        await create_plan(run_id)
-    elif stage in {"researching", "supplementing"}:
-        await _run_research_cycle(run_id)
-    elif stage == "global_review":
-        await global_review(run_id)
-    elif stage == "writing":
-        await write_report(run_id)
-    else:
+    actions = {
+        "planning": create_plan,
+        "researching": _run_research_cycle,
+        "supplementing": _run_research_cycle,
+        "global_review": global_review,
+        "writing": write_report,
+    }
+    action = actions.get(stage)
+    if not action:
         raise RuntimeError(f"未知深度研究阶段：{stage}")
+    task = asyncio.create_task(action(run_id))
+    with _action_lock:
+        _active_actions[run_id] = (asyncio.get_running_loop(), task)
+    try:
+        with SessionLocal() as session:
+            current = session.get(ConversationRun, run_id)
+            if current and current.status == "canceling":
+                task.cancel()
+        await task
+    except asyncio.CancelledError:
+        pass
+    finally:
+        with _action_lock:
+            if _active_actions.get(run_id, (None, None))[1] is task:
+                _active_actions.pop(run_id, None)
 
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)

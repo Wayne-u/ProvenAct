@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 from app.database import SessionLocal, init_database
 from app.features.chat.models import ConversationRun, ResearchStep, RunEvent, ToolExecution
 from app.features.research.researcher import research_registry
-from app.features.research.scheduler import process_research_run
+from app.features.research.scheduler import cancel_research_action, process_research_run
 from app.models import Conversation, KnowledgeBase, Message, ModelProfile
 from app.runtime.tool_loop import ToolLoopResult
 
@@ -188,14 +188,14 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
         assert len(citations) == 1
         assert citations[0]["index"] == 1
 
-    async def cancel_during_planning(run_id: str):
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            run.status = "canceling"
-            session.commit()
+    planning_started = asyncio.Event()
+
+    async def wait_during_planning(_run_id: str):
+        planning_started.set()
+        await asyncio.Future()
 
     monkeypatch.setattr(
-        "app.features.research.scheduler.create_plan", cancel_during_planning
+        "app.features.research.scheduler.create_plan", wait_during_planning
     )
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids[0])
@@ -204,7 +204,14 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
         run.stage = "planning"
         assistant.status = "queued"
         session.commit()
-    await process_research_run(ids[0])
+    processing = asyncio.create_task(process_research_run(ids[0]))
+    await planning_started.wait()
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, ids[0])
+        run.status = "canceling"
+        session.commit()
+    assert cancel_research_action(ids[0])
+    await processing
 
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids[0])
