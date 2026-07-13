@@ -266,15 +266,6 @@ class MessageRead(ORMModel):
     created_at: datetime
 
 
-class ChatRequest(BaseModel):
-    content: str = Field(min_length=1)
-    chat_profile_id: str | None = None
-    thinking_enabled: bool | None = None
-    thinking_effort: Literal["low", "medium", "high", "xhigh"] | None = None
-    retrieval_folder_ids: list[str] = Field(default_factory=list)
-    scope_action: Literal["set", "inherit", "reset"] = "inherit"
-
-
 class Citation(BaseModel):
     index: int
     chunk_id: str

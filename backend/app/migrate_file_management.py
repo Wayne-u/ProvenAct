@@ -121,7 +121,7 @@ def _replace_json_folder_id(session, old_id: str, new_id: str) -> None:
     tables = (
         ("conversations", "active_retrieval_folder_ids_json"),
         ("messages", "retrieval_folder_ids_json"),
-        ("agent_tasks", "retrieval_folder_ids_json"),
+        ("conversation_runs", "retrieval_folder_ids_json"),
         ("evaluation_cases", "retrieval_folder_ids_json"),
     )
     for table, column in tables:
@@ -241,41 +241,11 @@ def _remove_sha_unique_constraint(path: Path) -> None:
         connection.close()
 
 
-def _remove_orphan_records() -> None:
-    with SessionLocal() as session:
-        orphan_ids = [
-            row[0]
-            for row in session.connection().exec_driver_sql(
-                "SELECT agent_tasks.id FROM agent_tasks "
-                "LEFT JOIN knowledge_bases ON knowledge_bases.id = agent_tasks.knowledge_base_id "
-                "WHERE knowledge_bases.id IS NULL"
-            )
-        ]
-        if orphan_ids:
-            placeholders = ",".join("?" for _ in orphan_ids)
-            session.connection().exec_driver_sql(
-                f"DELETE FROM agent_events WHERE task_id IN ({placeholders})", tuple(orphan_ids)
-            )
-            session.connection().exec_driver_sql(
-                f"DELETE FROM agent_tool_executions WHERE task_id IN ({placeholders})",
-                tuple(orphan_ids),
-            )
-            session.connection().exec_driver_sql(
-                f"DELETE FROM agent_research_subtasks WHERE task_id IN ({placeholders})",
-                tuple(orphan_ids),
-            )
-            session.connection().exec_driver_sql(
-                f"DELETE FROM agent_tasks WHERE id IN ({placeholders})", tuple(orphan_ids)
-            )
-        session.commit()
-
-
 def migrate() -> None:
     settings = get_settings()
     database_path = settings.data_dir / "metadata.db"
     memberships = _read_legacy_memberships(database_path)
     init_database()
-    _remove_orphan_records()
     _migrate_documents(memberships)
     _collapse_duplicate_folders()
     _remove_sha_unique_constraint(database_path)

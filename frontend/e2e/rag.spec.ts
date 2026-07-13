@@ -40,7 +40,7 @@ test('validates folders, chat scope controls and model routing', async ({ page }
 
   await page.goto(`/kb/${knowledgeBase.id}/chat`)
   await expect(page.getByText('范围：全部资料')).toBeVisible()
-  const composer = page.getByPlaceholder(/输入 @ 限定文件夹/)
+  const composer = page.getByPlaceholder(/输入问题/)
   await composer.fill('@')
   await expect(page.locator('.mention-menu')).toBeVisible()
   await page.locator('.mention-menu button', { hasText: `@${folderName}` }).click()
@@ -53,15 +53,14 @@ test('validates folders, chat scope controls and model routing', async ({ page }
 
   await composer.fill(`/agent @${folderName} `)
   await composer.press('Enter')
-  await expect(page).toHaveURL(/\/agents\?create=1$/)
-  const createDialog = page.getByRole('dialog', { name: '新建研究任务' })
-  await expect(createDialog).toBeVisible()
-  await expect(createDialog.getByRole('textbox', { name: '研究目标' })).toHaveValue(`@${folderName} `)
+  await expect(page.getByRole('button', { name: '深度研究', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('dialog', { name: '深度研究设置' })).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`/kb/${knowledgeBase.id}/chat$`))
 
   await page.goto('/settings')
-  await expect(page.getByRole('heading', { name: '知识库规划与兜底模型' })).toBeVisible()
-  await expect(page.getByText('查询规划模型').first()).toBeVisible()
-  await expect(page.getByText('12K 本地兜底').first()).toBeVisible()
+  await expect(page.getByRole('heading', { name: '模型设置' })).toBeVisible()
+  await expect(page.getByText('最大输出 Token')).toBeVisible()
+  await expect(page.getByText('知识库规划与兜底模型')).toHaveCount(0)
 
   const removed = await page.request.post('/api/trash', {
     headers: { 'X-CSRF-Token': csrfToken! },
@@ -77,7 +76,6 @@ test('keeps primary pages usable in a portrait viewport', async ({ page }) => {
   for (const path of [
     `/kb/${knowledgeBase.id}/documents`,
     `/kb/${knowledgeBase.id}/chat`,
-    '/agents',
     '/evaluations',
     '/settings',
   ]) {
@@ -86,6 +84,8 @@ test('keeps primary pages usable in a portrait viewport', async ({ page }) => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow, `${path} has horizontal overflow`).toBeLessThanOrEqual(1)
   }
+  await page.goto('/agents')
+  await expect(page.getByText('研究 Agent')).toHaveCount(0)
 })
 
 test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
@@ -183,7 +183,7 @@ test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
     await expect(page.getByText('启动手册.md').first()).toBeVisible()
 
     await page.goto(`/kb/${kb.id}/chat`)
-    const composer = page.getByPlaceholder(/输入 @ 限定文件夹/)
+    const composer = page.getByPlaceholder(/输入问题/)
     await composer.fill('@验收资料')
     await page.getByRole('option', { name: '@验收资料 3', exact: true }).click()
     await composer.pressSequentially('安全启动命令是什么？')
@@ -229,20 +229,23 @@ test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
       return (await response.json())[0]?.status
     }, { timeout: 120_000 }).toBe('succeeded')
 
-    const profiles = await (await page.request.get('/api/model-profiles')).json()
-    const profile = profiles.find((item: { kind: string; is_default: boolean }) => item.kind === 'chat' && item.is_default)
-    const agentResponse = await page.request.post('/api/agent/tasks', {
+    const conversations = await (await page.request.get(`/api/conversations?knowledge_base_id=${kb.id}`)).json()
+    const researchResponse = await page.request.post(`/api/conversations/${conversations[0].id}/runs`, {
       headers,
       data: {
-        knowledge_base_id: kb.id,
-        objective: '基于 @验收资料 总结安全启动方式',
-        model_profile_id: profile.id,
+        mode: 'deep_research',
+        content: '总结安全启动方式',
         retrieval_folder_ids: [folder.id],
+        scope_action: 'set',
+        max_parallel_agents: 3,
+        max_tool_calls: 16,
       },
     })
-    const agent = await agentResponse.json()
-    expect(agent.retrieval_folder_ids).toEqual([folder.id])
-    await page.request.post(`/api/agent/tasks/${agent.id}/cancel`, { headers })
+    expect(researchResponse.status()).toBe(202)
+    const research = (await researchResponse.json()).run
+    expect(research.retrieval_folder_ids).toEqual([folder.id])
+    expect(research.mode).toBe('deep_research')
+    await page.request.post(`/api/runs/${research.id}/cancel`, { headers })
 
     const renamed = await page.request.patch(`/api/folders/${folder.id}`, {
       headers,
