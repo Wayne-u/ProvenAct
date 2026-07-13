@@ -1,5 +1,6 @@
 import json
 
+from app.config import get_settings
 from app.features.models.providers import provider_adapter
 from app.model_budget import agent_decision_budget, agent_final_budget, chat_budget
 from app.parsing import _html_blocks
@@ -40,9 +41,18 @@ def test_reference_model_budgets_match_intent_and_context():
     }
     assert chat_budget(200000, "comparison").evidence_tokens == 32000
     assert chat_budget(12000, "comparison").evidence_tokens == 5500
-    assert agent_decision_budget(200000).evidence_tokens + agent_decision_budget(
-        200000
-    ).history_tokens == 20000
+    local_thinking = chat_budget(12000, "comparison", True)
+    assert (
+        local_thinking.evidence_tokens
+        + local_thinking.history_tokens
+        + local_thinking.output_tokens
+        + 1000
+        <= 12000
+    )
+    assert agent_decision_budget(200000).evidence_tokens == 16000
+    assert agent_decision_budget(200000).history_tokens == 32000
+    assert agent_decision_budget(200000).output_tokens == 1600
+    assert agent_decision_budget(200000, True).output_tokens == 6000
     assert agent_final_budget(200000).evidence_tokens == 64000
     assert agent_final_budget(200000).history_tokens == 12000
     assert agent_final_budget(200000).output_tokens == 8000
@@ -54,6 +64,16 @@ def test_reference_model_budgets_match_intent_and_context():
         + 1000
         <= 32000
     )
+
+
+def test_thinking_budget_is_shared_and_configurable(monkeypatch):
+    monkeypatch.setenv("RAG_CONTEXT_THINKING_OUTPUT_TOKENS", "9000")
+    get_settings.cache_clear()
+    try:
+        assert chat_budget(200000, "fact", True).output_tokens == 9000
+        assert agent_decision_budget(200000, True).output_tokens == 9000
+    finally:
+        get_settings.cache_clear()
 
 
 def test_modelscope_embedded_readme_is_extracted_from_dynamic_html():

@@ -10,6 +10,7 @@ from app.features.agent.models import AgentEvent, AgentResearchSubtask, AgentTas
 from app.features.agent.prompts import RESEARCHER_PROMPT
 from app.features.agent.schemas import AgentTaskCreate
 from app.features.agent.runner import (
+    _compact_research_messages,
     _merge_evidence,
     _parse_global_review,
     _parse_plan,
@@ -20,6 +21,7 @@ from app.features.agent.runner import (
     process_agent_step,
 )
 from app.features.agent.tools import TOOL_MODELS, ToolInputError, execute_tool, tool_definitions
+from app.model_budget import agent_decision_budget
 from app.models import Document, DocumentFolder, KnowledgeBase, ModelProfile, User
 
 
@@ -76,6 +78,52 @@ def test_initial_plan_is_compiled_to_independent_evidence_tasks():
         )
     )
     assert all(item["depends_on"] == [] for item in plan)
+
+
+def test_research_compaction_keeps_complete_tool_pairs_after_review_feedback():
+    def tool_turn(number: int) -> list[dict]:
+        call_id = f"call-{number}"
+        return [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": call_id,
+                        "type": "function",
+                        "function": {"name": "read_document_section", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": call_id, "content": f"证据 {number}"},
+            {"role": "user", "content": "继续当前步骤；证据充分后提交步骤结果。"},
+        ]
+
+    messages = [
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "task"},
+        {"role": "user", "content": "当前步骤证据：旧摘要"},
+        *tool_turn(1),
+        *tool_turn(2),
+        *tool_turn(3),
+        {"role": "user", "content": "Step Reviewer 要求补证：补充量化数据"},
+    ]
+    compacted = _compact_research_messages(
+        messages,
+        [{"document_name": "资料", "page": 1, "excerpt": "新证据"}],
+        agent_decision_budget(200000, True),
+    )
+
+    assistant_ids = {
+        call["id"]
+        for message in compacted
+        for call in message.get("tool_calls", [])
+    }
+    tool_ids = {
+        message["tool_call_id"] for message in compacted if message["role"] == "tool"
+    }
+    assert assistant_ids == tool_ids == {"call-2", "call-3"}
+    assert compacted[-1]["content"] == "Step Reviewer 要求补证：补充量化数据"
 
 
 def test_global_review_is_strict_and_limits_gaps():

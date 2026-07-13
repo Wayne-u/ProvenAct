@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from ...chunking import token_count, truncate_tokens
 from ...config import get_settings
 from ...database import SessionLocal
-from ...model_budget import agent_decision_budget, agent_final_budget
+from ...model_budget import ModelBudget, agent_decision_budget, agent_final_budget
 from ...model_client import ModelClient
 from ...models import ModelProfile, utcnow
 from .models import AgentEvent, AgentResearchSubtask, AgentTask, AgentToolExecution
@@ -194,23 +194,63 @@ def _research_messages(task: AgentTask, subtask: AgentResearchSubtask) -> list[d
     ]
 
 
+def _recent_research_turns(messages: list[dict], max_tool_turns: int = 2) -> list[dict]:
+    groups: list[tuple[bool, list[dict]]] = []
+    index = 2
+    while index < len(messages):
+        message = messages[index]
+        calls = message.get("tool_calls") or []
+        if message.get("role") == "assistant" and calls:
+            expected_ids = {call.get("id") for call in calls if call.get("id")}
+            cursor = index + 1
+            results = []
+            while cursor < len(messages) and messages[cursor].get("role") == "tool":
+                results.append(messages[cursor])
+                cursor += 1
+            result_ids = {item.get("tool_call_id") for item in results}
+            if (
+                expected_ids
+                and len(expected_ids) == len(calls) == len(results)
+                and expected_ids == result_ids
+            ):
+                group = [message, *results]
+                if cursor < len(messages) and messages[cursor].get("role") == "user":
+                    content = messages[cursor].get("content") or ""
+                    if content.startswith(("继续当前步骤", "修正工具参数")):
+                        group.append(messages[cursor])
+                        cursor += 1
+                groups.append((True, group))
+            index = cursor
+            continue
+        if message.get("role") == "tool":
+            index += 1
+            continue
+        content = message.get("content") or ""
+        if not (message.get("role") == "user" and content.startswith("当前步骤证据：")):
+            groups.append((False, [message]))
+        index += 1
+
+    tool_indexes = [index for index, (is_tool, _group) in enumerate(groups) if is_tool]
+    start = tool_indexes[-max_tool_turns] if len(tool_indexes) >= max_tool_turns else 0
+    return [message for _is_tool, group in groups[start:] for message in group]
+
+
 def _compact_research_messages(
-    messages: list[dict], evidence: list[dict], profile: ModelProfile
+    messages: list[dict], evidence: list[dict], budget: ModelBudget
 ) -> list[dict]:
-    budget = agent_decision_budget(profile.context_window)
     fixed = messages[:2]
     fixed_tokens = token_count(json.dumps(fixed, ensure_ascii=False))
     evidence_text = "\n".join(
         f"- {item.get('document_name')} | {item.get('page') or item.get('section')} | "
         f"{item.get('excerpt', '')}"
-        for item in evidence[-12:]
+        for item in evidence
     )
     summary_limit = max(0, budget.evidence_tokens - fixed_tokens)
     summary = {
         "role": "user",
         "content": truncate_tokens("当前步骤证据：\n" + evidence_text, summary_limit),
     }
-    tail = messages[2:][-6:]
+    tail = _recent_research_turns(messages)
     return fixed + ([summary] if evidence_text else []) + tail
 
 
@@ -400,8 +440,12 @@ async def _research_once(subtask_id: str, sequence: int) -> dict[str, Any]:
         thinking_effort = task.thinking_effort
         evidence = json.loads(subtask.evidence_json or "[]")
         branch_limit = _branch_tool_limit(session, task, subtask)
+        budget = agent_decision_budget(
+            profile.context_window,
+            thinking_effort != "off",
+        )
         messages = _compact_research_messages(
-            _research_messages(task, subtask), evidence, profile
+            _research_messages(task, subtask), evidence, budget
         )
         decision_messages = messages + [
             {
@@ -418,6 +462,7 @@ async def _research_once(subtask_id: str, sequence: int) -> dict[str, Any]:
         tool_definitions(),
         thinking_effort=thinking_effort,
         tool_choice="required",
+        max_tokens=budget.output_tokens,
     )
     calls = decision.get("tool_calls") or []
     if not calls:

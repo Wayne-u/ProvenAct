@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .config import get_settings
+
 
 LOCAL_CONTEXT_LIMIT = 16_000
 
@@ -14,13 +16,13 @@ class ModelBudget:
     output_tokens: int
 
 
-REMOTE_CHAT_BUDGETS = {
-    "fact": ModelBudget("chat_fact", 8_000, 4_000, 2_500),
-    "summary": ModelBudget("chat_summary", 16_000, 8_000, 4_000),
-    "procedural": ModelBudget("chat_procedural", 16_000, 8_000, 4_000),
-    "code": ModelBudget("chat_code", 16_000, 8_000, 4_000),
-    "comparison": ModelBudget("chat_comparison", 32_000, 12_000, 6_000),
-    "exploratory": ModelBudget("chat_exploratory", 32_000, 12_000, 6_000),
+REMOTE_CHAT_FACTORS = {
+    "fact": (1 / 4, 1 / 3, 5 / 12),
+    "summary": (1 / 2, 2 / 3, 2 / 3),
+    "procedural": (1 / 2, 2 / 3, 2 / 3),
+    "code": (1 / 2, 2 / 3, 2 / 3),
+    "comparison": (1, 1, 1),
+    "exploratory": (1, 1, 1),
 }
 
 
@@ -40,35 +42,67 @@ def _fit_to_context(context_window: int | None, budget: ModelBudget) -> ModelBud
     )
 
 
-def chat_budget(context_window: int | None, intent: str) -> ModelBudget:
+def chat_budget(
+    context_window: int | None,
+    intent: str,
+    thinking_enabled: bool = False,
+) -> ModelBudget:
+    settings = get_settings()
     if (context_window or 12_000) <= LOCAL_CONTEXT_LIMIT:
-        budget = ModelBudget("chat_local_12k", 5_500, 800, 2_000)
+        output = (
+            max(2_000, settings.context_thinking_output_tokens)
+            if thinking_enabled
+            else 2_000
+        )
+        budget = ModelBudget("chat_local_12k", 5_500, 800, output)
     else:
-        budget = REMOTE_CHAT_BUDGETS.get(intent, REMOTE_CHAT_BUDGETS["summary"])
+        evidence_factor, history_factor, output_factor = REMOTE_CHAT_FACTORS.get(
+            intent, REMOTE_CHAT_FACTORS["summary"]
+        )
+        output = int(settings.context_chat_output_tokens * output_factor)
+        if thinking_enabled:
+            output = max(output, settings.context_thinking_output_tokens)
+        budget = ModelBudget(
+            f"chat_{intent}",
+            int(settings.context_chat_evidence_tokens * evidence_factor),
+            int(settings.context_chat_history_tokens * history_factor),
+            output,
+        )
     return _fit_to_context(context_window, budget)
 
 
-def agent_decision_budget(context_window: int | None) -> ModelBudget:
+def agent_decision_budget(
+    context_window: int | None,
+    thinking_enabled: bool = False,
+) -> ModelBudget:
+    settings = get_settings()
     context = context_window or 12_000
-    input_tokens = (
-        20_000
-        if context > LOCAL_CONTEXT_LIMIT
-        else max(6_000, context - 4_000)
-    )
+    remote = context > LOCAL_CONTEXT_LIMIT
+    evidence = settings.context_agent_evidence_tokens if remote else 4_000
+    history = settings.context_agent_history_tokens if remote else max(2_000, context - 8_000)
+    output = settings.context_agent_output_tokens
+    if thinking_enabled:
+        output = max(output, settings.context_thinking_output_tokens)
     return _fit_to_context(
         context_window,
         ModelBudget(
             "agent_decision",
-            4_000,
-            input_tokens - 4_000,
-            1_600,
+            evidence,
+            history,
+            output,
         ),
     )
 
 
 def agent_final_budget(context_window: int | None) -> ModelBudget:
+    settings = get_settings()
     if (context_window or 12_000) <= LOCAL_CONTEXT_LIMIT:
         budget = ModelBudget("agent_final_local_12k", 5_500, 0, 4_000)
     else:
-        budget = ModelBudget("agent_final", 64_000, 12_000, 8_000)
+        budget = ModelBudget(
+            "agent_final",
+            settings.context_agent_final_evidence_tokens,
+            settings.context_agent_final_history_tokens,
+            settings.context_agent_final_output_tokens,
+        )
     return _fit_to_context(context_window, budget)

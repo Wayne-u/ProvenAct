@@ -163,13 +163,14 @@ class ModelClient:
         *,
         thinking_effort: str = "medium",
         tool_choice: str = "auto",
+        max_tokens: int = 1600,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         kwargs: dict[str, Any] = {
             "model": self.profile.model,
             "messages": messages,
             "tools": tools,
             "temperature": 0.1,
-            "max_tokens": 1600,
+            "max_tokens": max_tokens,
         }
         enabled = thinking_effort != "off"
         if self.provider.supports_tool_choice and not (

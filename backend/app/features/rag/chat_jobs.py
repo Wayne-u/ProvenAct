@@ -142,14 +142,15 @@ async def process_chat_job(job_id: str) -> None:
                 if not profile:
                     raise RuntimeError("尚未配置对话模型")
                 stage = "generation"
-                budget = chat_budget(profile.context_window, trace.intent)
+                budget = chat_budget(
+                    profile.context_window,
+                    trace.intent,
+                    conversation.thinking_enabled,
+                )
                 generation_history = _pack_history(
                     previous_messages, budget.history_tokens
                 )
-                generation_output_limit = max(
-                    budget.output_tokens,
-                    6000 if conversation.thinking_enabled else 0,
-                )
+                generation_output_limit = budget.output_tokens
                 generation_messages = build_grounded_messages(
                     user_message.content,
                     citations,
