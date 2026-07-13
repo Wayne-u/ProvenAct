@@ -241,7 +241,8 @@ def _compact_research_messages(
     fixed = messages[:2]
     fixed_tokens = token_count(json.dumps(fixed, ensure_ascii=False))
     evidence_text = "\n".join(
-        f"- {item.get('document_name')} | {item.get('page') or item.get('section')} | "
+        f"- document_id={item.get('document_id')} | {item.get('document_name')} | "
+        f"{item.get('page') or item.get('section')} | "
         f"{item.get('excerpt', '')}"
         for item in evidence
     )
@@ -317,7 +318,10 @@ async def _create_plan(task_id: str) -> None:
     raw, usage = await ModelClient(profile).complete_with_usage(
         [
             {"role": "system", "content": "你是研究 Planner，只输出指定 JSON。"},
-            {"role": "user", "content": plan_prompt(objective, max_tool_calls)},
+            {
+                "role": "user",
+                "content": plan_prompt(objective, max_tool_calls, utcnow().date().isoformat()),
+            },
         ],
         max_tokens=1200,
         thinking_enabled=False,
@@ -598,6 +602,7 @@ async def _review_subtask(subtask_id: str) -> dict[str, Any]:
             for item in evidence
         )
         prompt = (
+            f"当前日期：{utcnow().date().isoformat()}\n"
             f"总体目标：{task.objective}\n"
             f"研究步骤：{subtask.title}\n"
             f"验收条件：{subtask.acceptance_criteria}\n"

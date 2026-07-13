@@ -537,6 +537,14 @@ def test_restart_agent_task_resets_all_research_state():
                 position=1,
                 title="旧计划中的第一个研究步骤",
                 acceptance_criteria="获得旧计划要求的证据",
+                status="insufficient",
+                review_json=json.dumps(
+                    {
+                        "summary": "现有证据没有覆盖验收条件",
+                        "missing_evidence": ["缺少量化对比"],
+                    },
+                    ensure_ascii=False,
+                ),
             )
             session.add(subtask)
             session.flush()
@@ -550,6 +558,10 @@ def test_restart_agent_task_resets_all_research_state():
                 )
             )
             session.commit()
+
+        before_restart = client.get(f"/api/agent/tasks/{task['id']}").json()
+        assert before_restart["plan_steps"][0]["review_summary"] == "现有证据没有覆盖验收条件"
+        assert before_restart["plan_steps"][0]["missing_evidence"] == ["缺少量化对比"]
 
         regenerated = client.post(f"/api/agent/tasks/{task['id']}/restart")
         assert regenerated.status_code == 200

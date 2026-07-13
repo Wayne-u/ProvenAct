@@ -39,6 +39,8 @@ const task: AgentTask = {
     review_round: 0,
     evidence_count: 1,
     current_activity: "检索文献",
+    review_summary: null,
+    missing_evidence: [],
     error: null,
   }],
   report_markdown: "",
@@ -95,6 +97,37 @@ describe("AgentPage", () => {
     expect(screen.getByRole("heading", { name: task.title })).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(screen.queryByRole("dialog", { name: "新建研究任务" })).not.toBeInTheDocument();
+  });
+
+  it("shows the acceptance basis and missing evidence for a rejected step", async () => {
+    const reviewed = {
+      ...task,
+      plan_steps: [{
+        ...task.plan_steps[0],
+        status: "insufficient" as const,
+        review_summary: "证据只有定性描述，未形成量化对比",
+        missing_evidence: ["同步精度数据", "能耗数据"],
+      }],
+    };
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === "/agent/tasks") return [reviewed];
+      if (path === "/model-profiles") return [];
+      if (path === `/agent/tasks/${task.id}`) return reviewed;
+      if (path === `/agent/tasks/${task.id}/events`) return [];
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/agents/${task.id}`]}>
+        <Routes>
+          <Route path="/agents/:taskId?" element={<AgentPage knowledgeBases={[]} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("验收：获得可引用的文献证据")).toBeInTheDocument();
+    expect(screen.getByText("未通过：证据只有定性描述，未形成量化对比")).toBeInTheDocument();
+    expect(screen.getByText("证据缺口：同步精度数据；能耗数据")).toBeInTheDocument();
   });
 
   it("inherits chat folder scope and submits a clean agent objective", async () => {

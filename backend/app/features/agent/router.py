@@ -64,22 +64,27 @@ def _plan_steps(session: Session, task: AgentTask) -> list[AgentPlanStepRead]:
         .where(AgentResearchSubtask.task_id == task.id)
         .order_by(AgentResearchSubtask.position)
     )
-    return [
-        AgentPlanStepRead(
-            id=item.id,
-            key=item.step_key,
-            title=item.title,
-            depends_on=json.loads(item.depends_on_json or "[]"),
-            acceptance_criteria=item.acceptance_criteria,
-            status=item.status,
-            supplemental=item.supplemental,
-            review_round=item.review_round,
-            evidence_count=len(json.loads(item.evidence_json or "[]")),
-            current_activity=item.current_activity,
-            error=item.error,
+    result = []
+    for item in rows:
+        review = json.loads(item.review_json or "{}")
+        result.append(
+            AgentPlanStepRead(
+                id=item.id,
+                key=item.step_key,
+                title=item.title,
+                depends_on=json.loads(item.depends_on_json or "[]"),
+                acceptance_criteria=item.acceptance_criteria,
+                status=item.status,
+                supplemental=item.supplemental,
+                review_round=item.review_round,
+                evidence_count=len(json.loads(item.evidence_json or "[]")),
+                current_activity=item.current_activity,
+                review_summary=review.get("summary") or None,
+                missing_evidence=review.get("missing_evidence") or [],
+                error=item.error,
+            )
         )
-        for item in rows
-    ]
+    return result
 
 
 def _read(session: Session, task: AgentTask) -> AgentTaskRead:

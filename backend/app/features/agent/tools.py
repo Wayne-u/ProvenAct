@@ -19,7 +19,11 @@ from .models import AgentTask
 
 class SearchKnowledgeBase(BaseModel):
     query: str = Field(min_length=2, max_length=500)
-    document_ids: list[str] = Field(default_factory=list, max_length=50)
+    document_ids: list[str] = Field(
+        default_factory=list,
+        max_length=50,
+        description="可选；只能逐字复制当前步骤上下文或工具结果中的 document_id",
+    )
     max_results: int = Field(default=8, ge=1, le=12)
 
 
@@ -30,18 +34,22 @@ class ListDocuments(BaseModel):
 
 
 class DocumentId(BaseModel):
-    document_id: str
+    document_id: str = Field(description="只能逐字复制当前步骤上下文或工具结果中的 document_id")
 
 
 class SearchDocumentText(BaseModel):
-    document_ids: list[str] = Field(min_length=1, max_length=20)
+    document_ids: list[str] = Field(
+        min_length=1,
+        max_length=20,
+        description="只能逐字复制当前步骤上下文或工具结果中的 document_id",
+    )
     query: str = Field(min_length=2, max_length=200)
     case_sensitive: bool = False
     max_results: int = Field(default=20, ge=1, le=30)
 
 
 class ReadDocumentSection(BaseModel):
-    document_id: str
+    document_id: str = Field(description="只能逐字复制当前步骤上下文或工具结果中的 document_id")
     page: int | None = Field(default=None, ge=1)
     section: str | None = Field(default=None, max_length=300)
     max_chars: int = Field(default=8000, ge=500, le=12000)
@@ -97,7 +105,12 @@ def tool_definitions() -> list[dict[str, Any]]:
 
 def _document(session: Session, task: AgentTask, document_id: str) -> Document:
     document = session.get(Document, document_id)
-    if not document or document.knowledge_base_id != task.knowledge_base_id:
+    if not document:
+        raise ToolInputError(
+            "文档 ID 不存在；请先调用 list_documents 或 search_knowledge_base，"
+            "并逐字复制其返回的 document_id"
+        )
+    if document.knowledge_base_id != task.knowledge_base_id:
         raise ToolInputError("文档不属于当前 Agent 的知识库")
     folder_ids = json.loads(task.retrieval_folder_ids_json or "[]")
     allowed = scoped_document_ids(session, task.knowledge_base_id, folder_ids)

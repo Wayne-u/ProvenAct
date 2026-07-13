@@ -508,7 +508,7 @@ export function AgentPage({
                 </button>
                 {stepsExpanded && (
                   <div className="agent-timeline-body">
-                    {task.plan_steps.length > 0 && <ol className="agent-plan-steps">{task.plan_steps.map((item) => <li className={`agent-plan-step ${item.status}`} key={item.id}><span><strong>{item.title}{item.supplemental ? " · 补证" : ""}</strong><small>{item.current_activity} · 证据片段 {item.evidence_count} · {stepStatusNames[item.status] || item.status}</small></span>{item.depends_on.length > 0 && <em>依赖 {item.depends_on.join("、")}</em>}</li>)}</ol>}
+                    {task.plan_steps.length > 0 && <ol className="agent-plan-steps">{task.plan_steps.map((item) => <li className={`agent-plan-step ${item.status}`} key={item.id}><span><strong>{item.title}{item.supplemental ? " · 补证" : ""}</strong><small>{item.current_activity} · 证据片段 {item.evidence_count} · {stepStatusNames[item.status] || item.status}</small><small>验收：{item.acceptance_criteria}</small>{item.review_summary && <small className="agent-plan-review">{item.status === "completed" ? "评审" : "未通过"}：{item.review_summary}</small>}{item.missing_evidence.length > 0 && <small className="agent-plan-review">证据缺口：{item.missing_evidence.join("；")}</small>}</span>{item.depends_on.length > 0 && <em>依赖 {item.depends_on.join("、")}</em>}</li>)}</ol>}
                     {events.map((item) => <AgentStep key={item.id} event={item} />)}
                     {["queued", "running", "canceling"].includes(task.status) && (
                       <div className="agent-running"><LoaderCircle className="spin" size={15} />{task.current_step}</div>

@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.database import SessionLocal, init_database
 from app.features.agent.models import AgentEvent, AgentResearchSubtask, AgentTask, AgentToolExecution
-from app.features.agent.prompts import RESEARCHER_PROMPT
+from app.features.agent.prompts import RESEARCHER_PROMPT, plan_prompt
 from app.features.agent.schemas import AgentTaskCreate
 from app.features.agent.runner import (
     _compact_research_messages,
@@ -48,6 +48,10 @@ def test_tool_budget_accepts_only_16_to_64():
         AgentTaskCreate(
             knowledge_base_id="kb", objective="验证工具预算上限不能过高", max_tool_calls=65
         )
+
+
+def test_planner_receives_current_date_for_relative_acceptance_windows():
+    assert "当前日期：2026-07-13" in plan_prompt("检索近五年研究", 16, "2026-07-13")
 
 
 def test_initial_plan_is_compiled_to_independent_evidence_tasks():
@@ -111,7 +115,7 @@ def test_research_compaction_keeps_complete_tool_pairs_after_review_feedback():
     ]
     compacted = _compact_research_messages(
         messages,
-        [{"document_name": "资料", "page": 1, "excerpt": "新证据"}],
+        [{"document_id": "doc-1", "document_name": "资料", "page": 1, "excerpt": "新证据"}],
         agent_decision_budget(200000, True),
     )
 
@@ -124,6 +128,7 @@ def test_research_compaction_keeps_complete_tool_pairs_after_review_feedback():
         message["tool_call_id"] for message in compacted if message["role"] == "tool"
     }
     assert assistant_ids == tool_ids == {"call-2", "call-3"}
+    assert "document_id=doc-1" in compacted[2]["content"]
     assert compacted[-1]["content"] == "Step Reviewer 要求补证：补充量化数据"
 
 
@@ -627,6 +632,13 @@ async def test_agent_rejects_documents_outside_folder_scope():
                 task,
                 "get_document_metadata",
                 {"document_id": document.id},
+            )
+        with pytest.raises(ToolInputError, match="文档 ID 不存在.*list_documents"):
+            await execute_tool(
+                session,
+                task,
+                "get_document_metadata",
+                {"document_id": "00000000-0000-0000-0000-000000000000"},
             )
 
 

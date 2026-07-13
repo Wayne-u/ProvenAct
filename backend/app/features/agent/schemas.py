@@ -30,6 +30,8 @@ class AgentPlanStepRead(BaseModel):
     review_round: int
     evidence_count: int
     current_activity: str
+    review_summary: str | None
+    missing_evidence: list[str]
     error: str | None
 
 

@@ -266,6 +266,8 @@ interface AgentPlanStep {
   review_round: number
   evidence_count: number
   current_activity: string
+  review_summary: string | null
+  missing_evidence: string[]
   error: string | null
 }
 
