@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import logging
+import shutil
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ...core.config import get_settings
+from ...persistence.database import get_session
+from ...persistence.models import (
+    Conversation,
+    Document,
+    DocumentFolder,
+    DocumentImportEntry,
+    DocumentImportSession,
+    DocumentImportSource,
+    DocumentTag,
+    DocumentTagAssignment,
+    DocumentVersion,
+    EvaluationCase,
+    EvaluationDataset,
+    EvaluationResult,
+    EvaluationRun,
+    IngestionJob,
+    KnowledgeBase,
+    Message,
+    ModelProfile,
+    StorageOperation,
+)
+from ...persistence.vector_store import VectorStore
+from ..chat.service import delete_conversation_runs
+from ..files.schemas import KnowledgeBaseCreate, KnowledgeBaseRead, KnowledgeBaseUpdate
+from .capabilities import default_embedding_profile, knowledge_base_read
+from .folders import system_folders
+
+logger = logging.getLogger(__name__)
+settings = get_settings()
+router = APIRouter(tags=["knowledge-bases"])
+
+
+def _delete_document_files(document: Document) -> None:
+    path = Path(document.stored_path)
+    if path.parent.exists():
+        shutil.rmtree(path.parent, ignore_errors=True)
+    if document.parsed_path:
+        try:
+            Path(document.parsed_path).unlink(missing_ok=True)
+        except OSError:
+            logger.exception(
+                "Failed to remove parsed document artifact",
+                extra={"document_id": document.id},
+            )
+
+
+@router.get("/knowledge-bases", response_model=list[KnowledgeBaseRead])
+def list_knowledge_bases(session: Session = Depends(get_session)):
+    items = session.scalars(select(KnowledgeBase).order_by(KnowledgeBase.created_at.desc()))
+    return [knowledge_base_read(session, item) for item in items]
+
+
+@router.post("/knowledge-bases", response_model=KnowledgeBaseRead, status_code=201)
+def create_knowledge_base(body: KnowledgeBaseCreate, session: Session = Depends(get_session)):
+    profile = (
+        session.get(ModelProfile, body.embedding_profile_id)
+        if body.embedding_profile_id
+        else default_embedding_profile(session)
+    )
+    if profile and (
+        profile.kind != "embedding" or not profile.is_enabled or not profile.dimensions
+    ):
+        raise HTTPException(422, "Embedding 配置无效")
+    kb = KnowledgeBase(
+        name=body.name,
+        description=body.description,
+        embedding_profile_id=profile.id if profile else None,
+        evidence_threshold=body.evidence_threshold,
+    )
+    session.add(kb)
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(409, "知识库名称已存在") from exc
+    system_folders(session, kb.id)
+    session.commit()
+    return knowledge_base_read(session, kb)
+
+
+@router.patch("/knowledge-bases/{kb_id}", response_model=KnowledgeBaseRead)
+def update_knowledge_base(
+    kb_id: str, body: KnowledgeBaseUpdate, session: Session = Depends(get_session)
+):
+    kb = session.get(KnowledgeBase, kb_id)
+    if not kb:
+        raise HTTPException(404, "知识库不存在")
+    changes = body.model_dump(exclude_unset=True)
+    if "embedding_profile_id" in changes and changes["embedding_profile_id"] != kb.embedding_profile_id:
+        has_documents = session.scalar(
+            select(Document.id).where(Document.knowledge_base_id == kb.id).limit(1)
+        )
+        if has_documents:
+            raise HTTPException(409, "知识库已有资料，不能切换或解绑 Embedding")
+        profile_id = changes["embedding_profile_id"]
+        profile = session.get(ModelProfile, profile_id) if profile_id else None
+        if profile_id and (
+            not profile
+            or profile.kind != "embedding"
+            or not profile.is_enabled
+            or not profile.dimensions
+        ):
+            raise HTTPException(422, "Embedding 配置无效")
+    for key, value in changes.items():
+        setattr(kb, key, value)
+    session.commit()
+    return knowledge_base_read(session, kb)
+
+
+@router.delete("/knowledge-bases/{kb_id}", status_code=204)
+def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
+    kb = session.get(KnowledgeBase, kb_id)
+    if not kb:
+        raise HTTPException(404, "知识库不存在")
+    documents = list(session.scalars(select(Document).where(Document.knowledge_base_id == kb_id)))
+    session.execute(delete(IngestionJob).where(IngestionJob.knowledge_base_id == kb_id))
+    conversations = list(
+        session.scalars(select(Conversation.id).where(Conversation.knowledge_base_id == kb_id))
+    )
+    if conversations:
+        delete_conversation_runs(session, conversations)
+        session.execute(delete(Message).where(Message.conversation_id.in_(conversations)))
+    session.execute(delete(Conversation).where(Conversation.knowledge_base_id == kb_id))
+    datasets = list(
+        session.scalars(
+            select(EvaluationDataset.id).where(EvaluationDataset.knowledge_base_id == kb_id)
+        )
+    )
+    if datasets:
+        case_ids = list(
+            session.scalars(
+                select(EvaluationCase.id).where(EvaluationCase.dataset_id.in_(datasets))
+            )
+        )
+        run_ids = list(
+            session.scalars(select(EvaluationRun.id).where(EvaluationRun.dataset_id.in_(datasets)))
+        )
+        if case_ids or run_ids:
+            session.execute(
+                delete(EvaluationResult).where(
+                    (EvaluationResult.case_id.in_(case_ids))
+                    | (EvaluationResult.run_id.in_(run_ids))
+                )
+            )
+        session.execute(delete(EvaluationCase).where(EvaluationCase.dataset_id.in_(datasets)))
+        session.execute(delete(EvaluationRun).where(EvaluationRun.dataset_id.in_(datasets)))
+    session.execute(delete(EvaluationDataset).where(EvaluationDataset.knowledge_base_id == kb_id))
+    document_ids = [item.id for item in documents]
+    import_session_ids = list(
+        session.scalars(
+            select(DocumentImportSession.id).where(
+                DocumentImportSession.knowledge_base_id == kb_id
+            )
+        )
+    )
+    if import_session_ids:
+        session.execute(
+            delete(DocumentImportEntry).where(
+                DocumentImportEntry.session_id.in_(import_session_ids)
+            )
+        )
+        session.execute(
+            delete(DocumentImportSession).where(DocumentImportSession.id.in_(import_session_ids))
+        )
+    if document_ids:
+        session.execute(
+            delete(StorageOperation).where(StorageOperation.document_id.in_(document_ids))
+        )
+        session.execute(
+            delete(DocumentVersion).where(DocumentVersion.document_id.in_(document_ids))
+        )
+        session.execute(
+            delete(DocumentTagAssignment).where(
+                DocumentTagAssignment.document_id.in_(document_ids)
+            )
+        )
+    session.execute(delete(Document).where(Document.knowledge_base_id == kb_id))
+    session.execute(
+        delete(StorageOperation).where(StorageOperation.knowledge_base_id == kb_id)
+    )
+    session.execute(
+        delete(DocumentImportSource).where(DocumentImportSource.knowledge_base_id == kb_id)
+    )
+    session.execute(delete(DocumentTag).where(DocumentTag.knowledge_base_id == kb_id))
+    session.execute(delete(DocumentFolder).where(DocumentFolder.knowledge_base_id == kb_id))
+    session.delete(kb)
+    session.commit()
+    try:
+        VectorStore(settings.lance_dir).drop_knowledge_base(kb_id)
+    except Exception:
+        logger.exception("Failed to remove knowledge base vector tables", extra={"kb_id": kb_id})
+    for document in documents:
+        _delete_document_files(document)

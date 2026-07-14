@@ -79,10 +79,12 @@ class KnowledgeBase(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     name: Mapped[str] = mapped_column(String(160), unique=True)
     description: Mapped[str] = mapped_column(Text, default="")
-    embedding_profile_id: Mapped[str] = mapped_column(ForeignKey("model_profiles.id"))
+    embedding_profile_id: Mapped[str | None] = mapped_column(ForeignKey("model_profiles.id"))
     evidence_threshold: Mapped[float] = mapped_column(Float, default=0.35)
 
-    embedding_profile: Mapped[ModelProfile] = relationship(foreign_keys=[embedding_profile_id])
+    embedding_profile: Mapped[ModelProfile | None] = relationship(
+        foreign_keys=[embedding_profile_id]
+    )
     documents: Mapped[list[Document]] = relationship(back_populates="knowledge_base")
 
 

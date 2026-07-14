@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hmac
 import logging
 import uuid
@@ -23,9 +22,9 @@ from .features.auth.service import (
 )
 from .features.chat.router import router as chat_router
 from .features.files.router import router as files_router
-from .features.rag.retrieval import reranker
 from .features.rag.router import router as rag_router
 from .persistence.database import init_database
+from .runtime.rag_runtime import rag_runtime
 from .runtime.worker import worker
 
 settings = get_settings()
@@ -42,16 +41,15 @@ def _error(message: str, status: int, code: str, request_id: str | None = None) 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_database()
-    if settings.reranker_preload:
-        await asyncio.to_thread(reranker.warmup)
     if settings.run_background_worker:
         await worker.start()
+    rag_runtime.start_background()
     try:
         yield
     finally:
+        await rag_runtime.stop()
         if settings.run_background_worker:
             await worker.stop()
-        reranker.unload()
 
 
 app = FastAPI(

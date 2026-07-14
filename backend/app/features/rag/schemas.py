@@ -134,3 +134,7 @@ class HealthRead(BaseModel):
     ollama_enabled: bool
     chat_model: str
     embedding_model: str
+    rag_state: str
+    rag_error: str
+    embedding_ready: bool
+    reranker_ready: bool

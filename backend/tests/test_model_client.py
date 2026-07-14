@@ -80,3 +80,37 @@ async def test_only_local_embedding_requests_share_inference_slot(
     )
 
     assert state["max_active"] == expected_parallelism
+
+
+@pytest.mark.asyncio
+async def test_tool_decision_does_not_unload_rag_before_local_generation(monkeypatch):
+    profile = ModelProfile(
+        name="local chat",
+        kind="chat",
+        provider="ollama",
+        base_url="http://localhost:11434/v1",
+        model="qwen-test",
+    )
+    message = SimpleNamespace(
+        model_dump=lambda **_kwargs: {"content": "直接回答"},
+    )
+    response = SimpleNamespace(
+        usage=None,
+        choices=[SimpleNamespace(message=message, finish_reason="stop")],
+    )
+    openai_client = AsyncMock()
+    openai_client.chat.completions.create.return_value = response
+    context = AsyncMock()
+    context.__aenter__.return_value = openai_client
+    unload = AsyncMock()
+    monkeypatch.setattr(ModelClient, "_client", lambda _self: context)
+    monkeypatch.setattr(ModelClient, "_unload", unload)
+
+    decision, _usage = await ModelClient(profile).tool_decision_with_usage(
+        [{"role": "user", "content": "你好"}],
+        [],
+        thinking_effort="off",
+    )
+
+    assert decision["content"] == "直接回答"
+    unload.assert_awaited_once_with()

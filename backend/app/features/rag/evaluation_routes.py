@@ -27,6 +27,7 @@ from .schemas import (
     EvaluationRunCreate,
     EvaluationRunRead,
 )
+from .capabilities import require_rag
 
 router = APIRouter(tags=["evaluations"])
 
@@ -265,7 +266,7 @@ def case_from_message(
 @router.post(
     "/evaluations/datasets/{dataset_id}/runs", response_model=EvaluationRunRead, status_code=202
 )
-def start_run(
+async def start_run(
     dataset_id: str,
     body: EvaluationRunCreate,
     session: Session = Depends(get_session),
@@ -292,7 +293,9 @@ def start_run(
         not planner or planner.kind != "chat" or not planner.is_enabled
     ):
         raise HTTPException(422, "规划模型无效")
-    embedding = session.get(ModelProfile, kb.embedding_profile_id) if kb else None
+    if not kb:
+        raise HTTPException(404, "知识库不存在")
+    embedding = await require_rag(session, kb)
     run = EvaluationRun(
         dataset_id=dataset_id,
         config_json=json.dumps(

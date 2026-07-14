@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import time
 from typing import Any
 
@@ -26,13 +25,6 @@ class ModelClient:
         return AsyncOpenAI(
             **self._client_options,
         )
-
-    async def _prepare_local_generation(self) -> None:
-        if not self.provider.is_local:
-            return
-        from ..rag.retrieval import reranker
-
-        await asyncio.to_thread(reranker.unload)
 
     async def embeddings(
         self,
@@ -116,7 +108,6 @@ class ModelClient:
         )
         started = time.perf_counter()
         async with local_inference_slot(self.provider.is_local):
-            await self._prepare_local_generation()
             try:
                 async with self._client() as client:
                     response = await client.chat.completions.create(**kwargs)
@@ -185,7 +176,6 @@ class ModelClient:
             )
         )
         async with local_inference_slot(self.provider.is_local):
-            await self._prepare_local_generation()
             try:
                 async with self._client() as client:
                     response = await client.chat.completions.create(**kwargs)

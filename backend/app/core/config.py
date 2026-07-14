@@ -27,8 +27,9 @@ class Settings(BaseSettings):
     reranker_cuda_memory_fraction: float = 0.6
     reranker_gpu_min_commit_gb: float = 10.0
     reranker_idle_timeout_seconds: int = 0
-    reranker_preload: bool = False
-    local_models_enabled: bool = False
+    rag_preload_enabled: bool = True
+    local_chat_enabled: bool = False
+    local_embedding_enabled: bool = True
     docling_device: str = "cpu"
     docling_num_threads: int = 2
     docling_layout_batch_size: int = 2

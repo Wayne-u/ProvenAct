@@ -25,6 +25,12 @@ def test_conversation_run_schema_is_created():
     knowledge_columns = {item["name"] for item in inspect(engine).get_columns("knowledge_bases")}
     assert "planner_profile_id" not in knowledge_columns
     assert "local_fallback_profile_id" not in knowledge_columns
+    embedding_column = next(
+        item
+        for item in inspect(engine).get_columns("knowledge_bases")
+        if item["name"] == "embedding_profile_id"
+    )
+    assert embedding_column["nullable"] is True
 
 
 def test_migration_drops_multiple_obsolete_columns_in_one_transaction():

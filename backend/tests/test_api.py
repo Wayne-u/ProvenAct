@@ -59,6 +59,16 @@ def test_health_and_knowledge_base_crud():
         health = client.get("/api/health")
         assert health.status_code == 200
         assert health.json()["database"] is True
+        assert health.json()["rag_state"] in {
+            "starting",
+            "unavailable",
+            "warming_embedding",
+            "warming_reranker",
+            "ready",
+            "failed",
+        }
+        assert "embedding_ready" in health.json()
+        assert "reranker_ready" in health.json()
         assert health.headers["x-content-type-options"] == "nosniff"
         assert "frame-ancestors 'none'" in health.headers["content-security-policy"]
         assert client.get("/api/knowledge-bases").status_code == 401
@@ -81,6 +91,25 @@ def test_health_and_knowledge_base_crud():
         )
         assert blocked.status_code == 422
         assert client.delete(f"/api/knowledge-bases/{kb_id}").status_code == 204
+
+
+def test_knowledge_base_can_be_created_without_embedding(monkeypatch):
+    monkeypatch.setattr(
+        "app.features.rag.knowledge_routes.default_embedding_profile",
+        lambda _session: None,
+    )
+    with TestClient(app) as client:
+        authenticate(client)
+        created = client.post(
+            "/api/knowledge-bases",
+            json={"name": "无 Embedding 知识库"},
+        )
+        assert created.status_code == 201
+        payload = created.json()
+        assert payload["embedding_profile_id"] is None
+        assert payload["retrieval_available"] is False
+        assert payload["retrieval_unavailable_reason"] == "embedding_not_configured"
+        assert client.delete(f"/api/knowledge-bases/{payload['id']}").status_code == 204
 
 
 def test_folder_crud_cycle_protection_and_path_safety():
@@ -202,7 +231,7 @@ def test_purge_folder_cleans_canceled_directory_preview():
 def test_document_source_and_reveal(monkeypatch):
     opened: list[list[str]] = []
     monkeypatch.setattr(
-        "app.features.rag.router.subprocess.Popen",
+        "app.features.rag.document_routes.subprocess.Popen",
         lambda args: opened.append(args),
     )
     with TestClient(app) as client:

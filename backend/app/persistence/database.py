@@ -1,3 +1,4 @@
+import sqlite3
 from collections.abc import Generator
 
 from sqlalchemy import create_engine, event, inspect
@@ -43,7 +44,56 @@ def init_database() -> None:
     bootstrap_admin()
 
 
+def _make_knowledge_base_embedding_nullable() -> None:
+    inspector = inspect(engine)
+    if "knowledge_bases" not in inspector.get_table_names():
+        return
+    embedding_column = next(
+        column
+        for column in inspector.get_columns("knowledge_bases")
+        if column["name"] == "embedding_profile_id"
+    )
+    if embedding_column["nullable"]:
+        return
+
+    engine.dispose()
+    database_path = settings.data_dir / "metadata.db"
+    with sqlite3.connect(database_path) as connection:
+        connection.execute("PRAGMA foreign_keys = OFF")
+        connection.executescript(
+            """
+            BEGIN;
+            DROP TABLE IF EXISTS knowledge_bases_new;
+            CREATE TABLE knowledge_bases_new (
+                id VARCHAR(36) NOT NULL PRIMARY KEY,
+                name VARCHAR(160) NOT NULL UNIQUE,
+                description TEXT NOT NULL,
+                embedding_profile_id VARCHAR(36),
+                evidence_threshold FLOAT NOT NULL,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                FOREIGN KEY(embedding_profile_id) REFERENCES model_profiles (id)
+            );
+            INSERT INTO knowledge_bases_new (
+                id, name, description, embedding_profile_id, evidence_threshold,
+                created_at, updated_at
+            )
+            SELECT id, name, description, embedding_profile_id, evidence_threshold,
+                   created_at, updated_at
+            FROM knowledge_bases;
+            DROP TABLE knowledge_bases;
+            ALTER TABLE knowledge_bases_new RENAME TO knowledge_bases;
+            COMMIT;
+            """
+        )
+        connection.execute("PRAGMA foreign_keys = ON")
+        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise RuntimeError(f"知识库表迁移后外键校验失败: {violations[:3]}")
+
+
 def migrate_database() -> None:
+    _make_knowledge_base_embedding_nullable()
     inspector = inspect(engine)
     conversation_columns = {column["name"] for column in inspector.get_columns("conversations")}
     conversation_additions = {
@@ -233,16 +283,47 @@ def migrate_database() -> None:
             (local_models_disabled_migration,),
         ).first()
         if not migrated:
-            if not settings.local_models_enabled:
-                connection.exec_driver_sql(
-                    "UPDATE model_profiles SET is_enabled = 0, is_default = 0 "
-                    "WHERE provider = 'ollama' OR lower(base_url) LIKE '%localhost%' "
-                    "OR lower(base_url) LIKE '%127.0.0.1%' "
-                    "OR lower(base_url) LIKE '%:11434%'"
-                )
             connection.exec_driver_sql(
                 "INSERT INTO schema_migrations (version) VALUES (?)",
                 (local_models_disabled_migration,),
+            )
+        local_rag_defaults_migration = "20260714_local_rag_defaults_v1"
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (local_rag_defaults_migration,),
+        ).first()
+        if not migrated:
+            local_condition = (
+                "provider = 'ollama' OR lower(base_url) LIKE '%localhost%' "
+                "OR lower(base_url) LIKE '%127.0.0.1%' OR lower(base_url) LIKE '%:11434%'"
+            )
+            if not settings.local_chat_enabled:
+                connection.exec_driver_sql(
+                    "UPDATE model_profiles SET is_enabled = 0, is_default = 0 "
+                    f"WHERE kind = 'chat' AND ({local_condition})"
+                )
+            if settings.local_embedding_enabled:
+                connection.exec_driver_sql(
+                    "UPDATE model_profiles SET is_enabled = 1 "
+                    f"WHERE kind = 'embedding' AND ({local_condition})"
+                )
+                has_default = connection.exec_driver_sql(
+                    "SELECT 1 FROM model_profiles WHERE kind = 'embedding' "
+                    "AND is_enabled = 1 AND is_default = 1 LIMIT 1"
+                ).first()
+                if not has_default:
+                    local_embedding = connection.exec_driver_sql(
+                        "SELECT id FROM model_profiles WHERE kind = 'embedding' "
+                        f"AND ({local_condition}) ORDER BY created_at LIMIT 1"
+                    ).first()
+                    if local_embedding:
+                        connection.exec_driver_sql(
+                            "UPDATE model_profiles SET is_default = 1 WHERE id = ?",
+                            (local_embedding[0],),
+                        )
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (local_rag_defaults_migration,),
             )
         connection.exec_driver_sql(
             "UPDATE model_profiles SET max_output_tokens = "
@@ -274,8 +355,8 @@ def seed_model_profiles() -> None:
                     model=settings.chat_model,
                     context_window=12000,
                     max_output_tokens=4096,
-                    is_enabled=settings.local_models_enabled,
-                    is_default=settings.local_models_enabled,
+                    is_enabled=settings.local_chat_enabled,
+                    is_default=settings.local_chat_enabled,
                 ),
                 ModelProfile(
                     name="Ollama Embedding",
@@ -284,8 +365,8 @@ def seed_model_profiles() -> None:
                     base_url=settings.ollama_base_url,
                     model=settings.embedding_model,
                     dimensions=settings.embedding_dimensions,
-                    is_enabled=settings.local_models_enabled,
-                    is_default=settings.local_models_enabled,
+                    is_enabled=settings.local_embedding_enabled,
+                    is_default=settings.local_embedding_enabled,
                 ),
             ]
         )

@@ -32,6 +32,7 @@ from ...persistence.models import (
     utcnow,
 )
 from ..rag.folders import descendant_folder_ids, set_primary_folder
+from ..rag.capabilities import require_rag
 from .schemas import (
     DocumentMoveBulk,
     DocumentVersionRead,
@@ -259,7 +260,7 @@ def list_document_versions(document_id: str, session: Session = Depends(get_sess
 
 
 @router.post("/documents/{document_id}/versions/{version_id}/restore", status_code=202)
-def restore_document_version(
+async def restore_document_version(
     document_id: str,
     version_id: str,
     session: Session = Depends(get_session),
@@ -268,6 +269,10 @@ def restore_document_version(
     version = session.get(DocumentVersion, version_id)
     if not document or not version or version.document_id != document.id:
         raise HTTPException(404, "文档版本不存在")
+    kb = session.get(KnowledgeBase, document.knowledge_base_id)
+    if not kb:
+        raise HTTPException(404, "知识库不存在")
+    await require_rag(session, kb)
     source = Path(version.stored_path)
     if not source.is_file():
         raise HTTPException(410, "该版本原文件不存在")
@@ -511,8 +516,10 @@ async def preview_directory_import(
 ):
     if len(files) != len(relative_paths):
         raise HTTPException(422, "文件与相对路径数量不一致")
-    if not session.get(KnowledgeBase, kb_id):
+    kb = session.get(KnowledgeBase, kb_id)
+    if not kb:
         raise HTTPException(404, "知识库不存在")
+    await require_rag(session, kb)
     target = session.get(DocumentFolder, folder_id) if folder_id else default_folder(session, kb_id)
     source = session.get(DocumentImportSource, source_id) if source_id else None
     if not target or target.knowledge_base_id != kb_id:
@@ -656,13 +663,17 @@ def _apply_import_entry(
 
 
 @router.post("/directory-imports/{import_session_id}/apply", status_code=202)
-def apply_directory_import(
+async def apply_directory_import(
     import_session_id: str,
     session: Session = Depends(get_session),
 ):
     import_session = session.get(DocumentImportSession, import_session_id)
     if not import_session or import_session.status != "preview":
         raise HTTPException(409, "导入预览已失效")
+    kb = session.get(KnowledgeBase, import_session.knowledge_base_id)
+    if not kb:
+        raise HTTPException(404, "知识库不存在")
+    await require_rag(session, kb)
     expires_at = import_session.expires_at
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)

@@ -19,6 +19,7 @@ from ..features.rag.evaluation import process_evaluation_run
 from ..ingestion.service import process_ingestion_job
 from ..persistence.database import SessionLocal
 from ..persistence.models import Document, IngestionJob, Message, StorageOperation
+from .rag_runtime import rag_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -191,6 +192,18 @@ class JobWorker:
                     if changed:
                         session.commit()
                 await asyncio.sleep(0.5)
+                continue
+            rag_state = rag_runtime.status.state
+            if rag_state in {"starting", "warming_embedding", "warming_reranker"}:
+                await asyncio.sleep(0.5)
+                continue
+            if rag_state != "ready":
+                with SessionLocal() as session:
+                    job = session.get(IngestionJob, job_id)
+                    if job:
+                        job.status = "failed"
+                        job.error = rag_runtime.status.error or "RAG 当前不可用"
+                        session.commit()
                 continue
             try:
                 if job_type == "evaluate":

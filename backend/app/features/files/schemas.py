@@ -15,6 +15,7 @@ class KnowledgeBaseCreate(BaseModel):
 class KnowledgeBaseUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = None
+    embedding_profile_id: str | None = None
     evidence_threshold: float | None = Field(default=None, ge=0, le=1)
 
 
@@ -22,8 +23,11 @@ class KnowledgeBaseRead(ORMModel):
     id: str
     name: str
     description: str
-    embedding_profile_id: str
+    embedding_profile_id: str | None
     evidence_threshold: float
+    retrieval_available: bool
+    retrieval_unavailable_reason: str | None
+    rag_state: str
     created_at: datetime
     updated_at: datetime
 
