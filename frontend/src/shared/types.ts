@@ -2,10 +2,26 @@ export interface KnowledgeBase {
   id: string
   name: string
   description: string
-  embedding_profile_id: string
+  embedding_profile_id: string | null
   evidence_threshold: number
+  retrieval_available: boolean
+  retrieval_unavailable_reason: string | null
+  rag_state: string
   created_at: string
   updated_at: string
+}
+
+export interface Health {
+  status: string
+  database: boolean
+  ollama: boolean
+  ollama_enabled: boolean
+  chat_model: string
+  embedding_model: string
+  rag_state: string
+  rag_error: string
+  embedding_ready: boolean
+  reranker_ready: boolean
 }
 
 export interface Document {

@@ -3,7 +3,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../../shared/Dialog'
 import { MarkdownContent } from '../../shared/MarkdownContent'
-import { api, createRun, getModelProfiles, getRun, getRunEvents, streamRun } from '../../shared/api'
+import { api, createRun, getRun, getRunEvents, streamRun } from '../../shared/api'
 import type {
   Conversation,
   ConversationRun,
@@ -16,6 +16,8 @@ import type {
   RunMode,
 } from '../../shared/types'
 import { Modal } from '../../app/AppPrimitives'
+import { ragUnavailableMessage } from '../rag/capability'
+import { RagStatusNotice } from '../rag/RagStatusNotice'
 import { ChatComposer } from './ChatComposer'
 import { MessageCard } from './MessageCard'
 import { parseAgentCommand, parseSlashCommand, slashCommands } from './commands'
@@ -24,6 +26,7 @@ import type { ResearchPreferences } from './ResearchSettingsPopover'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
 const activeStatuses = new Set(['queued', 'running', 'canceling'])
+const disabledProfileMessage = '当前会话使用的模型已被禁用，请重新选择模型。'
 
 function storedResearchPreferences(): ResearchPreferences {
   try {
@@ -37,16 +40,16 @@ function storedResearchPreferences(): ResearchPreferences {
   }
 }
 
-export function ChatPanel({ kb, conversationId, conversations, refreshConversations, upsertConversation }: {
+export function ChatPanel({ kb, conversationId, conversations, profiles, refreshConversations, upsertConversation }: {
   kb: KnowledgeBase
   conversationId?: string
   conversations: Conversation[]
+  profiles: ModelProfile[]
   refreshConversations: () => Promise<void>
   upsertConversation: (conversation: Conversation) => void
 }) {
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
-  const [profiles, setProfiles] = useState<ModelProfile[]>([])
   const [folders, setFolders] = useState<DocumentFolder[]>([])
   const [runs, setRuns] = useState<Record<string, ConversationRun>>({})
   const [events, setEvents] = useState<Record<string, RunEvent[]>>({})
@@ -93,12 +96,6 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
 
   useEffect(() => {
     let active = true
-    void getModelProfiles().then((modelProfiles) => {
-      if (!active) return
-      const chatProfiles = modelProfiles.filter((item) => item.kind === 'chat' && item.is_enabled)
-      setProfiles(chatProfiles)
-      setProfileId((current) => current || chatProfiles.find((item) => item.is_default)?.id || chatProfiles[0]?.id || '')
-    })
     void Promise.all([
       api<DocumentFolder[]>(`/knowledge-bases/${kb.id}/folders`),
       api<EvaluationDataset[]>(`/evaluations/datasets?knowledge_base_id=${kb.id}`),
@@ -126,7 +123,10 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
     if (indexedConversation) {
       setConversation(indexedConversation)
       const savedProfile = profiles.find((item) => item.id === indexedConversation.chat_profile_id)
-      setProfileId(savedProfile?.id || profiles.find((item) => item.is_default)?.id || profiles[0]?.id || '')
+      setProfileId(savedProfile?.id || '')
+      setCommandFeedback((current) => indexedConversation.chat_profile_id && !savedProfile
+        ? disabledProfileMessage
+        : current === disabledProfileMessage ? '' : current)
       setThinking(indexedConversation.thinking_enabled ? indexedConversation.thinking_effort : 'off')
       return
     }
@@ -139,6 +139,12 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
   useEffect(() => {
     localStorage.setItem('research-preferences', JSON.stringify(preferences))
   }, [preferences])
+  useEffect(() => {
+    if (!kb.retrieval_available) {
+      setDeepResearch(false)
+      setSettingsOpen(false)
+    }
+  }, [kb.retrieval_available])
   useEffect(() => { if (followLatest.current) bottom.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages, events])
 
   const runByMessage = useMemo(() => Object.fromEntries(Object.values(runs).map((run) => [run.assistant_message_id, run])), [runs])
@@ -232,6 +238,10 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
   const startRun = async (raw: string, mode: RunMode, overrides?: Partial<ResearchPreferences>) => {
     if (!profileId) { setCommandFeedback('请先在模型设置中启用对话模型。'); return }
     const explicitIds = mentionedFolderIds(raw, folders)
+    if ((mode === 'deep_research' || explicitIds.length > 0) && !kb.retrieval_available) {
+      setCommandFeedback(ragUnavailableMessage(kb))
+      return
+    }
     const clean = stripFolderMentions(raw, folders)
     if (!clean) { setCommandFeedback('请输入研究目标或实际问题。'); return }
     const currentPreferences = { ...preferences, ...overrides }
@@ -339,6 +349,7 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
   return (
     <div className="chat-layout">
       <section className="chat-main">
+        <RagStatusNotice kb={kb} />
         {commandFeedback && <div className="command-feedback"><MarkdownContent enabled text={commandFeedback} /><button type="button" aria-label="关闭命令提示" onClick={() => setCommandFeedback('')}><X size={14} /></button></div>}
         <div className="chat-scroll" ref={chatScroll} onScroll={() => { const element = chatScroll.current; if (element) followLatest.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80 }}>
           {!messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>从知识库开始提问</h2><p>普通问题由助手按需调用工具；复杂任务可开启深度研究。</p><div className="prompt-suggestions">{['总结这批资料的核心内容', '有哪些值得注意的关键结论？', '比较不同文档中的相关观点'].map((text) => <button key={text} onClick={() => setInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
@@ -348,7 +359,7 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
           })}
           <div ref={bottom} />
         </div>
-        <ChatComposer input={input} onInput={setInput} onSubmit={(event) => void submit(event)} disabled={submitting || Boolean(activeRun)} profiles={profiles} profileId={profileId} onProfile={(value) => { setProfileId(value); void patchConversation({ chat_profile_id: value }) }} thinking={thinking} onThinking={(value) => { setThinking(value); void patchConversation({ thinking_enabled: value !== 'off', ...(value === 'off' ? {} : { thinking_effort: value }) }) }} folders={folders} deepResearch={deepResearch} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} />
+        <ChatComposer input={input} onInput={setInput} onSubmit={(event) => void submit(event)} disabled={submitting || Boolean(activeRun)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); setProfileId(value); void patchConversation({ chat_profile_id: value }) }} thinking={thinking} onThinking={(value) => { setThinking(value); void patchConversation({ thinking_enabled: value !== 'off', ...(value === 'off' ? {} : { thinking_effort: value }) }) }} folders={folders} deepResearch={deepResearch} deepResearchAvailable={kb.retrieval_available} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} />
       </section>
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" onClose={() => setConfirmClear(false)} onConfirm={() => void clearConversation()} />}
       {evaluationMessageId && <Modal title="加入评测集" onClose={() => setEvaluationMessageId(null)}><label>评测集<select value={evaluationDatasetId} onChange={(event) => setEvaluationDatasetId(event.target.value)}>{evaluationDatasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><p>将保存该轮实际检索文件夹范围，并以草稿状态等待审核。</p><button className="primary wide" onClick={() => void addMessageToEvaluation()}>加入评测</button></Modal>}

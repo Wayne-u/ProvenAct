@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatComposer } from '../features/chat/ChatComposer'
 import type { ModelProfile } from '../shared/types'
 
@@ -21,10 +21,14 @@ const profiles: ModelProfile[] = ['主模型', '备用模型'].map((name, index)
 }))
 
 describe('ChatComposer', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
   it('uses matching rounded menus for model and Thinking selection', () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
     const onProfile = vi.fn()
     const onThinking = vi.fn()
-    render(<ChatComposer input="" onInput={vi.fn()} onSubmit={vi.fn()} disabled={false} profiles={profiles} profileId="profile-0" onProfile={onProfile} thinking="off" onThinking={onThinking} folders={[]} deepResearch={false} onDeepResearch={vi.fn()} researchPreferences={{ parallel: 3, tools: 32 }} onResearchPreferences={vi.fn()} settingsOpen={false} onSettingsOpen={vi.fn()} />)
+    render(<ChatComposer input="" onInput={vi.fn()} onSubmit={vi.fn()} disabled={false} profiles={profiles} profileId="profile-0" onProfile={onProfile} thinking="off" onThinking={onThinking} folders={[]} deepResearch={false} deepResearchAvailable onDeepResearch={vi.fn()} researchPreferences={{ parallel: 3, tools: 32 }} onResearchPreferences={vi.fn()} settingsOpen={false} onSettingsOpen={vi.fn()} />)
 
     expect(screen.getByPlaceholderText(/输入问题/)).toHaveAttribute('rows', '1')
     fireEvent.click(screen.getByLabelText('模型'))
@@ -36,5 +40,15 @@ describe('ChatComposer', () => {
     expect(screen.getByRole('listbox', { name: 'Thinking选项' })).toHaveClass('composer-select-menu')
     fireEvent.click(screen.getByRole('option', { name: 'Thinking 高' }))
     expect(onThinking).toHaveBeenCalledWith('high')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps ordinary chat usable while disabling Deep Research without RAG', () => {
+    render(<ChatComposer input="普通聊天" onInput={vi.fn()} onSubmit={vi.fn()} disabled={false} profiles={profiles} profileId="profile-0" onProfile={vi.fn()} thinking="off" onThinking={vi.fn()} folders={[]} deepResearch={false} deepResearchAvailable={false} onDeepResearch={vi.fn()} researchPreferences={{ parallel: 3, tools: 32 }} onResearchPreferences={vi.fn()} settingsOpen={false} onSettingsOpen={vi.fn()} />)
+
+    expect(screen.getByPlaceholderText(/输入问题/)).toBeEnabled()
+    expect(screen.getByRole('button', { name: '深度研究' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '深度研究设置' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled()
   })
 })

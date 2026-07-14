@@ -16,7 +16,7 @@ describe('App', () => {
       const data = url.includes('/auth/me')
         ? { username: 'admin', is_admin: true, must_change_password: false }
         : url.includes('/health')
-          ? { status: 'ok', database: true, ollama: false, ollama_enabled: false, chat_model: 'qwen3.5:4b', embedding_model: 'qwen3-embedding:0.6b-rag' }
+          ? { status: 'ok', database: true, ollama: false, ollama_enabled: false, chat_model: 'qwen3.5:4b', embedding_model: 'qwen3-embedding:0.6b-rag', rag_state: 'ready', rag_error: '', embedding_ready: true, reranker_ready: true }
           : url.endsWith('/knowledge-bases')
             ? knowledgeBases
             : url.endsWith('/conversations')
@@ -36,7 +36,7 @@ describe('App', () => {
   })
 
   it('routes knowledge cards to documents and nests conversations in the sidebar', async () => {
-    knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', embedding_profile_id: 'embedding-1', evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null, rag_state: 'ready', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     conversations = [{ id: 'chat-1', knowledge_base_id: 'kb-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     const { container } = render(<MemoryRouter><App /></MemoryRouter>)
 
@@ -49,7 +49,7 @@ describe('App', () => {
   })
 
   it('keeps chat selection exclusive and closes search after navigation', async () => {
-    knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', embedding_profile_id: 'embedding-1', evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null, rag_state: 'ready', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     conversations = [{ id: 'chat-1', knowledge_base_id: 'kb-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     render(<MemoryRouter initialEntries={['/kb/kb-1/chat/chat-1']}><App /></MemoryRouter>)
 

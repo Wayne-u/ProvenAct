@@ -34,6 +34,8 @@ import type {
   ZoteroSyncResult,
 } from '../../shared/types'
 import { folderPath } from '../chat/mentions'
+import { ragUnavailableMessage } from '../rag/capability'
+import { RagStatusNotice } from '../rag/RagStatusNotice'
 import { ErrorNote, Modal, StatusBadge } from '../../app/AppPrimitives'
 
 function folderChildren(folders: DocumentFolder[], parentId: string | null): DocumentFolder[] {
@@ -110,6 +112,8 @@ function browserCanOpen(document: Document): boolean {
 }
 
 export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
+  const retrievalDisabled = !kb.retrieval_available
+  const retrievalDisabledReason = ragUnavailableMessage(kb)
   const [documents, setDocuments] = useState<Document[]>([])
   const [documentTotal, setDocumentTotal] = useState(0)
   const [folders, setFolders] = useState<DocumentFolder[]>([])
@@ -224,6 +228,7 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   }, [kb.id, refresh])
 
   const upload = async (input: FileList | File[] | null, conflictMode = 'ask') => {
+    if (retrievalDisabled) { setError(retrievalDisabledReason); return }
     const files = input ? Array.from(input) : []
     if (!files.length) return
     setUploading(true); setError(''); setUploadJobIds([])
@@ -242,6 +247,7 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
     } finally { setUploading(false) }
   }
   const previewDirectory = async (files: FileList | null) => {
+    if (retrievalDisabled) { setError(retrievalDisabledReason); return }
     if (!files?.length) return
     setUploading(true); setError('')
     const form = new FormData()
@@ -256,6 +262,7 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   }
   const applyDirectoryImport = async () => {
     if (!importPreview) return
+    if (retrievalDisabled) { setError(retrievalDisabledReason); return }
     try {
       await api(`/directory-imports/${importPreview.id}/apply`, { method: 'POST' })
       setImportPreview(null); await refresh()
@@ -390,15 +397,19 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
     } catch (value) { setError((value as Error).message) }
   }
   const importUrl = async (event: FormEvent) => {
-    event.preventDefault(); setImportingWeb(true); setError('')
+    event.preventDefault()
+    if (retrievalDisabled) { setError(retrievalDisabledReason); return }
+    setImportingWeb(true); setError('')
     try { await api(`/knowledge-bases/${kb.id}/sources/web`, { method: 'POST', body: JSON.stringify({ url, folder_id: selectedFolder }) }); setUrl(''); await refresh() }
     catch (value) { setError((value as Error).message) } finally { setImportingWeb(false) }
   }
   const openZotero = async () => {
+    if (retrievalDisabled) { setError(retrievalDisabledReason); return }
     try { setZoteroCollections(await api<ZoteroCollection[]>('/sources/zotero/collections')) }
     catch (value) { setError((value as Error).message) }
   }
   const syncZotero = async () => {
+    if (retrievalDisabled) { setError(retrievalDisabledReason); return }
     setSyncingZotero(true); setError('')
     zoteroAbort.current = new AbortController()
     try {
@@ -550,11 +561,12 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
         </div>
       </aside>
       <section className="document-main">
-        <div className="panel-heading column-heading"><div><span className="eyebrow">SOURCES</span><h2>{trashView ? '回收站' : selectedFolder ? folderPath(folders.find((item) => item.id === selectedFolder)!, folders) : '全部资料'}</h2><p>{trashView ? '资料保留 30 天，可恢复或永久删除。' : activeTagId ? `正在按标签“${tags.find((tag) => tag.id === activeTagId)?.name || ''}”筛选，与当前文件夹取交集。` : '文件夹决定资料位置；标签用于跨文件夹的附加分类。'}</p></div><div className="button-row"><button className="mobile-folder-button" aria-expanded={folderPanelOpen} onClick={() => setFolderPanelOpen((value) => !value)}><Folder size={15} />文件夹</button>{!trashView && <><button disabled={uploading} onClick={() => directoryInput.current?.click()}><FolderUp size={16} />同步目录</button><button className="primary" disabled={uploading && !uploadJobIds.length} onClick={() => uploading ? void cancelUpload() : fileInput.current?.click()}>{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}{uploading ? '停止上传' : '上传文件'}</button></>}</div></div>
+        <RagStatusNotice kb={kb} />
+        <div className="panel-heading column-heading"><div><span className="eyebrow">SOURCES</span><h2>{trashView ? '回收站' : selectedFolder ? folderPath(folders.find((item) => item.id === selectedFolder)!, folders) : '全部资料'}</h2><p>{trashView ? '资料保留 30 天，可恢复或永久删除。' : activeTagId ? `正在按标签“${tags.find((tag) => tag.id === activeTagId)?.name || ''}”筛选，与当前文件夹取交集。` : '文件夹决定资料位置；标签用于跨文件夹的附加分类。'}</p></div><div className="button-row"><button className="mobile-folder-button" aria-expanded={folderPanelOpen} onClick={() => setFolderPanelOpen((value) => !value)}><Folder size={15} />文件夹</button>{!trashView && <><button title={retrievalDisabled ? retrievalDisabledReason : undefined} disabled={uploading || retrievalDisabled} onClick={() => directoryInput.current?.click()}><FolderUp size={16} />同步目录</button><button className="primary" title={!uploading && retrievalDisabled ? retrievalDisabledReason : undefined} disabled={(!uploading && retrievalDisabled) || (uploading && !uploadJobIds.length)} onClick={() => uploading ? void cancelUpload() : fileInput.current?.click()}>{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}{uploading ? '停止上传' : '上传文件'}</button></>}</div></div>
         <div className="document-filters"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索资料名称" /><span>{documentTotal} 项</span></div>
         {!trashView && activeTagId && <div className="active-tag-filter"><span>标签：{tags.find((tag) => tag.id === activeTagId)?.name}</span><button onClick={() => setActiveTagId(null)}><X size={13} />清除筛选</button></div>}
-        <input hidden multiple ref={fileInput} type="file" onChange={(e) => void upload(e.target.files)} />
-        <input hidden multiple ref={directoryInput} type="file" {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => void previewDirectory(e.target.files)} />
+        <input hidden multiple ref={fileInput} type="file" disabled={retrievalDisabled} onChange={(e) => void upload(e.target.files)} />
+        <input hidden multiple ref={directoryInput} type="file" disabled={retrievalDisabled} {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => void previewDirectory(e.target.files)} />
         {error && <ErrorNote>{error}</ErrorNote>}{notice && <div className="toast-note">{notice}<button onClick={() => setNotice('')}><X size={14} /></button></div>}
         {!trashView && !!activeJobs.length && <div className="job-strip"><LoaderCircle className="spin" size={17} /><div><strong>{activeJobs.length} 项资料正在建立索引</strong><span><i style={{ width: `${Math.max(...activeJobs.map((item) => item.progress || 0))}%` }} /></span></div></div>}
         {trashView && documents.length + trashedFolders.length > 0 && <label className="trash-select-all"><input type="checkbox" checked={allTrashSelected} onChange={(event) => toggleAllTrash(event.target.checked)} /><span><strong>全选回收站</strong><small>{documents.length} 项资料 · {trashedFolders.length} 个文件夹</small></span></label>}
@@ -572,7 +584,7 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
         </>}
         {trashView && !trashedFolders.length && !standaloneTrashDocuments.length && <div className="table-empty"><Trash2 size={28} /><strong>回收站为空</strong></div>}
       </section>
-      {!trashView && <aside className="source-aside"><div className="panel-heading column-heading"><div><span className="eyebrow">TOOLS</span><h2>资料工具</h2><p>同步、导入与标签管理。</p></div></div><div className="aside-card"><span className="aside-icon"><BookOpen size={18} /></span><h3>Zotero Collections</h3><p>选择需要同步的 collection，其余资料稍后手动同步。</p><button className="primary wide" disabled={syncingZotero} onClick={() => void openZotero()}><RefreshCw size={16} />选择并同步</button></div><div className="aside-card"><span className="aside-icon"><LinkIcon size={18} /></span><h3>导入网页</h3><form onSubmit={importUrl}><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" required /><button className="primary wide" disabled={importingWeb}>{importingWeb && <LoaderCircle className="spin" size={16} />}导入当前文件夹</button></form></div><div className="aside-card tag-card"><span className="aside-icon"><Plus size={18} /></span><h3>资料标签</h3><p>先勾选资料，在上方批量添加标签。点击标签可跨文件夹筛选，再次点击可取消。</p><form onSubmit={createTag}><input value={newTagName} onChange={(event) => setNewTagName(event.target.value)} placeholder="新标签名称" required /><button>创建标签</button></form><div className="tag-cloud">{tags.map((tag) => <div className={activeTagId === tag.id ? 'tag-item active' : 'tag-item'} style={{ borderColor: tag.color }} key={tag.id}><button className="tag-filter-button" aria-pressed={activeTagId === tag.id} onClick={() => setActiveTagId((current) => current === tag.id ? null : tag.id)}><span>{tag.name}</span><small>{tag.document_count}</small></button><button className="tag-delete-button" title={`删除标签 ${tag.name}`} aria-label={`删除标签 ${tag.name}`} onClick={() => setDeleteTagId(tag.id)}><X size={12} /></button></div>)}</div></div></aside>}
+      {!trashView && <aside className="source-aside"><div className="panel-heading column-heading"><div><span className="eyebrow">TOOLS</span><h2>资料工具</h2><p>同步、导入与标签管理。</p></div></div><div className="aside-card"><span className="aside-icon"><BookOpen size={18} /></span><h3>Zotero Collections</h3><p>选择需要同步的 collection，其余资料稍后手动同步。</p><button className="primary wide" title={retrievalDisabled ? retrievalDisabledReason : undefined} disabled={syncingZotero || retrievalDisabled} onClick={() => void openZotero()}><RefreshCw size={16} />选择并同步</button></div><div className="aside-card"><span className="aside-icon"><LinkIcon size={18} /></span><h3>导入网页</h3><form onSubmit={importUrl}><input type="url" disabled={retrievalDisabled} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" required /><button className="primary wide" title={retrievalDisabled ? retrievalDisabledReason : undefined} disabled={importingWeb || retrievalDisabled}>{importingWeb && <LoaderCircle className="spin" size={16} />}导入当前文件夹</button></form></div><div className="aside-card tag-card"><span className="aside-icon"><Plus size={18} /></span><h3>资料标签</h3><p>先勾选资料，在上方批量添加标签。点击标签可跨文件夹筛选，再次点击可取消。</p><form onSubmit={createTag}><input value={newTagName} onChange={(event) => setNewTagName(event.target.value)} placeholder="新标签名称" required /><button>创建标签</button></form><div className="tag-cloud">{tags.map((tag) => <div className={activeTagId === tag.id ? 'tag-item active' : 'tag-item'} style={{ borderColor: tag.color }} key={tag.id}><button className="tag-filter-button" aria-pressed={activeTagId === tag.id} onClick={() => setActiveTagId((current) => current === tag.id ? null : tag.id)}><span>{tag.name}</span><small>{tag.document_count}</small></button><button className="tag-delete-button" title={`删除标签 ${tag.name}`} aria-label={`删除标签 ${tag.name}`} onClick={() => setDeleteTagId(tag.id)}><X size={12} /></button></div>)}</div></div></aside>}
       {newFolderName !== null && <TextInputDialog title="新建文件夹" value={newFolderName} onChange={setNewFolderName} onClose={() => setNewFolderName(null)} onConfirm={() => void createFolder()} />}
       {renameFolderName !== null && <TextInputDialog title="重命名文件夹" value={renameFolderName} onChange={setRenameFolderName} onClose={() => setRenameFolderName(null)} onConfirm={() => void renameFolder()} />}
       {moveFolderOpen && selectedFolderRecord && <Modal title="移动文件夹" onClose={() => setMoveFolderOpen(false)}><div className="folder-move-form"><label><span>新的上级文件夹</span><select value={moveFolderTarget} onChange={(event) => setMoveFolderTarget(event.target.value)}><option value="">根目录</option>{folders.filter((folder) => folder.id !== selectedFolder && !isFolderDescendant(folder, selectedFolderRecord.id, folders)).map((folder) => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}</select></label><button className="primary wide" onClick={() => void moveFolder()}>确认移动</button></div></Modal>}
@@ -583,10 +595,10 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
       {purgeFolderId && <ConfirmDialog title="永久删除文件夹" description="将永久删除该文件夹、子文件夹及其中全部资料，无法恢复。" onClose={() => setPurgeFolderId(null)} onConfirm={() => void purgeFolder()} />}
       {purgeDocumentId && <ConfirmDialog title="永久删除资料" description={`将永久删除“${documents.find((document) => document.id === purgeDocumentId)?.name || ''}”的文件、版本和索引，无法恢复。`} onClose={() => setPurgeDocumentId(null)} onConfirm={() => void purgeDocument()} />}
       {deleteTagId && <ConfirmDialog title="删除标签" description={`删除“${tags.find((tag) => tag.id === deleteTagId)?.name || ''}”标签？资料本身不会被删除。`} onClose={() => setDeleteTagId(null)} onConfirm={() => void deleteTag()} />}
-      {pendingUpload && <Modal title="发现同名资料" onClose={() => setPendingUpload(null)}><p className="dialog-description">当前文件夹已有同名资料，请选择处理方式。</p><div className="dialog-actions"><button onClick={() => setPendingUpload(null)}>取消</button><button onClick={() => void upload(pendingUpload, 'copy')}>保留副本</button><button className="primary" onClick={() => void upload(pendingUpload, 'replace')}>更新现有资料</button></div></Modal>}
-      {importPreview && <Modal className="import-preview-modal" title={`同步预览 · ${importPreview.root_name}`} onClose={() => void cancelDirectoryImport()}><div className="import-summary">{Object.entries(importPreview.summary).map(([type, count]) => <span className={type} key={type}><strong>{count}</strong>{IMPORT_CHANGE_LABELS[type] || type}</span>)}</div><div className="import-entry-head"><span>变更</span><span>资料路径</span><span>大小</span></div><div className="import-entry-list">{importPreview.entries.filter((entry) => entry.change_type !== 'unchanged').map((entry) => <div key={`${entry.change_type}-${entry.relative_path}`}><b className={entry.change_type}>{IMPORT_CHANGE_LABELS[entry.change_type] || entry.change_type}</b><span className="import-entry-path">{entry.previous_path && <small title={entry.previous_path}>{entry.previous_path} →</small>}<strong title={entry.relative_path}>{entry.relative_path}</strong></span><small className="import-entry-size">{formatFileSize(entry.size_bytes)}</small></div>)}</div><div className="dialog-actions"><button onClick={() => void cancelDirectoryImport()}>取消</button><button className="primary" onClick={() => void applyDirectoryImport()}>应用同步</button></div></Modal>}
+      {pendingUpload && <Modal title="发现同名资料" onClose={() => setPendingUpload(null)}><p className="dialog-description">当前文件夹已有同名资料，请选择处理方式。</p><div className="dialog-actions"><button onClick={() => setPendingUpload(null)}>取消</button><button disabled={retrievalDisabled} onClick={() => void upload(pendingUpload, 'copy')}>保留副本</button><button className="primary" disabled={retrievalDisabled} onClick={() => void upload(pendingUpload, 'replace')}>更新现有资料</button></div></Modal>}
+      {importPreview && <Modal className="import-preview-modal" title={`同步预览 · ${importPreview.root_name}`} onClose={() => void cancelDirectoryImport()}><div className="import-summary">{Object.entries(importPreview.summary).map(([type, count]) => <span className={type} key={type}><strong>{count}</strong>{IMPORT_CHANGE_LABELS[type] || type}</span>)}</div><div className="import-entry-head"><span>变更</span><span>资料路径</span><span>大小</span></div><div className="import-entry-list">{importPreview.entries.filter((entry) => entry.change_type !== 'unchanged').map((entry) => <div key={`${entry.change_type}-${entry.relative_path}`}><b className={entry.change_type}>{IMPORT_CHANGE_LABELS[entry.change_type] || entry.change_type}</b><span className="import-entry-path">{entry.previous_path && <small title={entry.previous_path}>{entry.previous_path} →</small>}<strong title={entry.relative_path}>{entry.relative_path}</strong></span><small className="import-entry-size">{formatFileSize(entry.size_bytes)}</small></div>)}</div><div className="dialog-actions"><button onClick={() => void cancelDirectoryImport()}>取消</button><button className="primary" disabled={retrievalDisabled} onClick={() => void applyDirectoryImport()}>应用同步</button></div></Modal>}
       {versions && <Modal title={`版本历史 · ${versions.document.name}`} onClose={() => setVersions(null)}><div className="version-list">{versions.items.map((version) => <div key={version.id}><span><strong>版本 {version.version_number}{version.is_active ? ' · 当前' : ''}</strong><small>{new Date(version.created_at).toLocaleString()} · {version.chunk_count} 个子块</small></span><button disabled={version.is_active || version.status !== 'succeeded'} onClick={() => void restoreVersion(version)}>恢复此版本</button></div>)}</div></Modal>}
-      {zoteroCollections && <Modal title="选择 Zotero Collection" onClose={() => setZoteroCollections(null)}><div className="zotero-collection-list">{orderedZoteroCollections(zoteroCollections).map(({ collection, depth }) => <label key={collection.key} style={{ paddingLeft: 12 + depth * 18 }}><input type="checkbox" checked={selectedCollections.includes(collection.key)} onChange={(event) => setSelectedCollections((values) => event.target.checked ? [...values, collection.key] : values.filter((key) => key !== collection.key))} /><span>{collection.name}</span><small>{collection.item_count}</small></label>)}</div><button className="primary wide" disabled={!syncingZotero && !selectedCollections.length} onClick={() => syncingZotero ? void cancelZotero() : void syncZotero()}>{syncingZotero ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}{syncingZotero ? '取消同步' : '同步选中项目'}</button></Modal>}
+      {zoteroCollections && <Modal title="选择 Zotero Collection" onClose={() => setZoteroCollections(null)}><div className="zotero-collection-list">{orderedZoteroCollections(zoteroCollections).map(({ collection, depth }) => <label key={collection.key} style={{ paddingLeft: 12 + depth * 18 }}><input type="checkbox" checked={selectedCollections.includes(collection.key)} onChange={(event) => setSelectedCollections((values) => event.target.checked ? [...values, collection.key] : values.filter((key) => key !== collection.key))} /><span>{collection.name}</span><small>{collection.item_count}</small></label>)}</div><button className="primary wide" disabled={retrievalDisabled || (!syncingZotero && !selectedCollections.length)} onClick={() => syncingZotero ? void cancelZotero() : void syncZotero()}>{syncingZotero ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}{syncingZotero ? '取消同步' : '同步选中项目'}</button></Modal>}
     </div>
   )
 }

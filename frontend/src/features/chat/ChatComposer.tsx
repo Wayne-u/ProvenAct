@@ -57,6 +57,7 @@ export function ChatComposer({
   onThinking,
   folders,
   deepResearch,
+  deepResearchAvailable,
   onDeepResearch,
   researchPreferences,
   onResearchPreferences,
@@ -74,6 +75,7 @@ export function ChatComposer({
   onThinking: (value: ThinkingEffort) => void
   folders: DocumentFolder[]
   deepResearch: boolean
+  deepResearchAvailable: boolean
   onDeepResearch: (value: boolean) => void
   researchPreferences: ResearchPreferences
   onResearchPreferences: (value: ResearchPreferences) => void
@@ -135,10 +137,10 @@ export function ChatComposer({
           <ComposerSelect label="模型" className="model-select" value={profileId} options={profiles.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` }))} onChange={onProfile} disabled={disabled} />
           <ComposerSelect label="Thinking" className="thinking-select" value={thinking} options={[{ value: 'off', label: 'Thinking 关' }, { value: 'low', label: 'Thinking 低' }, { value: 'medium', label: 'Thinking 中' }, { value: 'high', label: 'Thinking 高' }, { value: 'xhigh', label: 'Thinking 极高' }]} onChange={(value) => onThinking(value as ThinkingEffort)} disabled={disabled} active={thinking !== 'off'} />
           <div className={deepResearch ? 'research-control active' : 'research-control'}>
-            <button type="button" className="research-toggle" aria-pressed={deepResearch} onClick={() => onDeepResearch(!deepResearch)} disabled={disabled}>
+            <button type="button" className="research-toggle" aria-pressed={deepResearch} title={deepResearchAvailable ? '' : 'RAG 可用后才能启动深度研究'} onClick={() => onDeepResearch(!deepResearch)} disabled={disabled || !deepResearchAvailable}>
               <Search size={14} />深度研究
             </button>
-            <button type="button" className="research-settings-toggle" aria-label="深度研究设置" aria-expanded={settingsOpen} onClick={() => onSettingsOpen(!settingsOpen)} disabled={disabled}><ChevronDown size={14} /></button>
+            <button type="button" className="research-settings-toggle" aria-label="深度研究设置" aria-expanded={settingsOpen} onClick={() => onSettingsOpen(!settingsOpen)} disabled={disabled || !deepResearchAvailable}><ChevronDown size={14} /></button>
             <ResearchSettingsPopover open={settingsOpen} value={researchPreferences} onChange={onResearchPreferences} />
           </div>
         </div>
