@@ -15,14 +15,15 @@ Every knowledge base owns a `children` table for Vector/FTS candidates and a `pa
 - `backend/app/main.py`: application assembly and global security middleware.
 - `backend/app/features/auth/`: administrator authentication and persistent login throttling.
 - `backend/app/features/files/`: folders, tags, versions, directory imports and trash.
-- `backend/app/features/rag/`: retrieval and grounded chat.
-- `backend/app/features/agent/`: persistent DAG research tasks, bounded parallel researchers,
-  step/global reviewers, report writer, and read-only tools. Local profiles use the same graph
-  with concurrency fixed to one.
+- `backend/app/features/rag/`: deterministic retrieval and evaluation.
+- `backend/app/features/chat/`: persistent conversations, runs, events, and intelligent chat.
+- `backend/app/features/research/`: planner, bounded parallel researchers, reviewers, and writer.
+- `backend/app/features/tools/` and `backend/app/runtime/`: scoped knowledge tools, context budgets,
+  and the shared tool loop. Local research uses the same flow with concurrency fixed to one.
 - `backend/app/ingestion.py`, `parsing.py`, `chunking.py`: parsing and parent/child indexing.
 - `backend/app/migrate_file_management.py`: offline, idempotent file-management migration.
 
-Product capabilities belong under `backend/app/features/<feature>/` and expose a focused router. Agent tools receive immutable scope identifiers and cannot read documents outside the selected scope.
+Product capabilities belong under `backend/app/features/<feature>/` and expose a focused router. Knowledge tools receive immutable scope identifiers and cannot read documents outside the selected scope.
 
 ## Frontend
 

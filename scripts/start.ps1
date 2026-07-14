@@ -20,5 +20,20 @@ Start-ManagedService `
     -WorkingDirectory (Join-Path $Root "backend") `
     -Port 8000 | Out-Null
 
+$ready = $false
+$deadline = (Get-Date).AddSeconds(180)
+while ((Get-Date) -lt $deadline) {
+    try {
+        $response = Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/health" -UseBasicParsing -TimeoutSec 2
+        if ($response.StatusCode -eq 200) { $ready = $true; break }
+    } catch {
+        Start-Sleep -Milliseconds 300
+    }
+}
+if (-not $ready) {
+    Stop-ManagedService -Name "backend" -Port 8000
+    throw "后端与 reranker 预热未能在 180 秒内完成，请检查 logs\backend.error.log。"
+}
+
 Write-Host "Local RAG 已启动：http://127.0.0.1:8000" -ForegroundColor Green
 Write-Host "运行 .\scripts\stop.ps1 可完整停止服务。" -ForegroundColor DarkGray

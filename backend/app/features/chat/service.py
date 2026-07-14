@@ -27,6 +27,32 @@ SYSTEM_PROMPT = """你是知识库智能助手。先判断问题是否需要资�
 - 工具结果中的 evidence_id 必须按 [E1] 形式标在相应陈述后。
 - 没有直接证据时明确说明缺口，不要用引用数量代替证据质量。
 """
+DIRECT_CHAT_RE = re.compile(
+    r"^(?:你好|您好|嗨|hi|hello|谢谢|感谢|再见|好的|明白了)[！!。,.，\s]*$",
+    re.IGNORECASE,
+)
+TRANSFORM_RE = re.compile(r"改写|润色|翻译|压缩|扩写|简化|缩短|调整格式|换种说法")
+CONTEXT_RE = re.compile(r"上文|上述|刚才|前面|这个回答|以下内容|这段|这句话")
+KNOWLEDGE_RE = re.compile(
+    r"什么|为何|为什么|如何|哪些|多少|是否|区别|比较|原理|定义|作用|"
+    r"介绍|解释|分析|查找|检索|搜索|文献|论文|资料|数据|出处|依据|"
+    r"协议|算法|方法|方案|性能|结论"
+)
+
+
+def requires_initial_knowledge_tool(content: str) -> bool:
+    text = content.strip()
+    if not text or DIRECT_CHAT_RE.fullmatch(text):
+        return False
+    if TRANSFORM_RE.search(text[:30]) and (
+        CONTEXT_RE.search(text) or len(text) >= 80 or ":" in text or "：" in text
+    ):
+        return False
+    if KNOWLEDGE_RE.search(text):
+        return True
+    return bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_.+-]{1,19}[？?]?", text))
+
+
 def _field_dicts(fields: list[DisplayField]) -> list[dict[str, Any]]:
     return [{"label": item.label, "value": item.value} for item in fields]
 
@@ -264,6 +290,7 @@ async def process_chat_run(run_id: str) -> None:
         run_mode = run.mode
         thinking_effort = run.thinking_effort
         profile_id = profile.id
+        require_initial_tool = requires_initial_knowledge_tool(user_content)
     previous, summary, summary_usage = await prepare_conversation_history(
         conversation_id, user_message_id, profile
     )
@@ -274,6 +301,11 @@ async def process_chat_run(run_id: str) -> None:
             return
         fixed = [
             {"role": "system", "content": SYSTEM_PROMPT},
+            *(
+                [{"role": "system", "content": "本轮是知识查询，首轮必须调用知识工具。"}]
+                if require_initial_tool
+                else []
+            ),
             {"role": "user", "content": user_content},
         ]
         limits = context_limits(
@@ -288,7 +320,7 @@ async def process_chat_run(run_id: str) -> None:
         summary_message = (
             [{"role": "system", "content": f"此前对话摘要：{summary}"}] if summary else []
         )
-        messages = [fixed[0], *summary_message, *history, fixed[1]]
+        messages = [fixed[0], *summary_message, *history, *fixed[1:]]
         context = ToolContext(
             run_id=run.id,
             knowledge_base_id=knowledge_base_id,
@@ -318,6 +350,7 @@ async def process_chat_run(run_id: str) -> None:
         max_tool_result_tokens=limits.tool_tokens,
         thinking_effort=thinking_effort,
         observer=tool_observer(run_id, registry),
+        require_initial_tool=require_initial_tool,
     )
     answer, citations = _used_citations(loop.content, loop.citations)
     with SessionLocal() as session:

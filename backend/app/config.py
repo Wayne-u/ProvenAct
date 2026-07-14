@@ -27,7 +27,8 @@ class Settings(BaseSettings):
     reranker_batch_size: int = 2
     reranker_cuda_memory_fraction: float = 0.6
     reranker_gpu_min_commit_gb: float = 10.0
-    reranker_idle_timeout_seconds: int = 180
+    reranker_idle_timeout_seconds: int = 0
+    reranker_preload: bool = True
     docling_device: str = "cpu"
     docling_num_threads: int = 2
     docling_layout_batch_size: int = 2

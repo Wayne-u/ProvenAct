@@ -162,6 +162,9 @@ class LocalReranker:
             self._cancel_timer_locked()
             self._shutdown_worker_locked()
 
+    def warmup(self) -> None:
+        self.score("模型预热", ["模型预热"])
+
     def _cancel_timer_locked(self) -> None:
         self._timer_generation += 1
         if self._unload_timer is not None:

@@ -135,6 +135,12 @@ button,.button-link { display: inline-flex; align-items: center; justify-content
 /* Unified chat and deep research */
 .chat-layout { grid-template-columns: 260px minmax(0,1fr); }
 .message-body { min-width: 0; }
+@media (min-width: 761px) {
+  .chat-scroll { padding-inline: max(30px, calc((100% - 920px)/2)); }
+  .message { max-width: 920px; }
+  .chat-composer { left: max(30px, calc((100% - 920px)/2)); right: max(30px, calc((100% - 920px)/2)); }
+  .command-feedback { margin-inline: max(30px, calc((100% - 920px)/2)); }
+}
 .message.deep_research { max-width: 980px; }
 .composer-footer { gap: 10px; }
 .composer-footer .send-button { width: auto; min-width: 72px; padding: 0 13px; gap: 6px; }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 import hmac
 import logging
@@ -35,6 +36,8 @@ def _error(message: str, status: int, code: str, request_id: str | None = None) 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_database()
+    if settings.reranker_preload:
+        await asyncio.to_thread(reranker.warmup)
     if settings.run_background_worker:
         await worker.start()
     try:

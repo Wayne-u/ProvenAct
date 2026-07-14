@@ -12,7 +12,7 @@
 - LanceDB Vector + FTS、RRF、多查询与 Qwen3 Reranker
 - `@文件夹` 检索范围、跨轮继承和 `@全部资料` 重置
 - 本地/远程模型切换、Thinking 强度控制和系统凭据库 API Key
-- 研究 Agent：DAG 规划、并行 Researcher、分支与全局评审、可追溯 Markdown 报告
+- 深度研究：计划、并行 Researcher、分步与全局评审、可追溯 Markdown 报告
 - 检索调试及 Recall、MRR、nDCG 等评测
 
 ## 环境要求
@@ -82,7 +82,7 @@ Get-NetTCPConnection -LocalPort 8000,5173 -State Listen -ErrorAction SilentlyCon
 
 - 对话：`qwen3.5:4b-rag`，共享 `qwen3.5:4b` 权重，当前上下文为 12000
 - Embedding：`qwen3-embedding:0.6b-rag`，1024 维，2048 上下文
-- Reranker：`Qwen/Qwen3-Reranker-0.6B`，首次检索时下载
+- Reranker：`Qwen/Qwen3-Reranker-0.6B`，首次启动时下载并预热
 
 RAG 模型配置位于 `scripts/qwen3.5-rag.Modelfile`。修改 `num_ctx` 后需要重新创建模型并停止旧实例：
 
@@ -98,7 +98,7 @@ ollama ps
 .\scripts\check-models.ps1
 ```
 
-8GB 显存默认按阶段使用：普通聊天的 Embedding 使用 GPU，Agent 连续检索的 Embedding 使用 CPU；Reranker 以 batch 2 在 GPU 运行，空闲 60 秒且提交额度充足时转入内存，180 秒后卸载。Windows 的 GPU 分配同样占用系统提交额度，建议启用系统管理的页文件或至少预留 8GB；修改页文件后需要重启系统才会生效。
+8GB 显存默认按阶段使用：Embedding 和 Reranker 在 GPU 运行，Reranker 在服务启动时预热并为远程聊天保持常驻；切换到本地生成模型前会主动卸载 Reranker，避免与 Ollama 争用显存。`RAG_RERANKER_PRELOAD` 控制启动预热，`RAG_RERANKER_IDLE_TIMEOUT_SECONDS=0` 表示不按空闲时间卸载。Windows 的 GPU 分配同样占用系统提交额度，建议启用系统管理的页文件或至少预留 8GB；修改页文件后需要重启系统才会生效。
 
 ## Zotero
 
@@ -110,9 +110,9 @@ Zotero 按所选 collection 手动增量同步；内容未变化时不会重新�
 
 ## 上下文预算
 
-远程模型的能力窗口默认记录为 200K，但检索不会填满窗口：事实、总结/流程、跨资料比较和 Agent 最终综合的证据上限分别为 8K、16K、32K 和 64K。研究 Agent 对远程 API 最多并发 3 个研究或评审分支；工具动作上限可设为 16–64，调度器按分支公平分配并允许证据充分时提前结束。本地模型仍执行相同的 Planner、Researcher、Reviewer、Writer 流程，但固定单并发。Ollama 12K 仅作为用户手动选择的兜底模型，证据预算约 5.5K，不会在远程模型失败时自动切换。
+远程模型的能力窗口默认记录为 200K，但检索不会填满窗口：事实、标准和深度证据预算默认上限分别为 12K、32K 和 64K。深度研究对远程 API 最多并发 3 个研究或评审分支；工具动作上限可设为 16–64，调度器按分支公平分配并允许证据充分时提前结束。本地模型执行相同的 Planner、Researcher、Reviewer、Writer 流程，但固定单并发。Ollama 仅在用户手动选择时使用，不会在远程模型失败时自动切换。
 
-知识库设置可分别选择查询规划模型和本地兜底模型。只有比较、综合、多条件和依赖历史的追问会直接调用查询规划器；简单事实问题走单查询。
+智能聊天不再运行固定前置 RAG 或知识库查询规划器：知识问题首轮调用确定性混合检索，普通闲聊和基于上文的改写可以直接回答；深度研究的 Planner、Reviewer 和 Writer 使用当前 Run 选择的模型。
 
 ## OpenCode Go
 
@@ -158,4 +158,4 @@ npm run build
 
 ## 当前边界
 
-当前为单用户本地部署，包含登录与研究 Agent，但不包含多租户、云盘连接器、音视频处理、目录实时监听或整站爬取。Embedding 模型维度与知识库索引绑定；更换 Embedding 模型时应新建知识库并重新导入资料。
+当前为单用户本地部署，包含登录、智能聊天和深度研究，但不包含多租户、云盘连接器、音视频处理、目录实时监听或整站爬取。Embedding 模型维度与知识库索引绑定；更换 Embedding 模型时应新建知识库并重新导入资料。

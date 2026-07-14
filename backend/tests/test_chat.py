@@ -6,7 +6,11 @@ from sqlalchemy import delete, select
 
 from app.database import SessionLocal, init_database
 from app.features.chat.models import ConversationRun, RunEvent
-from app.features.chat.service import _used_citations, process_chat_run
+from app.features.chat.service import (
+    _used_citations,
+    process_chat_run,
+    requires_initial_knowledge_tool,
+)
 from app.features.tools.base import DisplayField, InvokedTool, ToolResult
 from app.models import Conversation, KnowledgeBase, Message, ModelProfile
 from app.runtime.tool_loop import run_tool_loop
@@ -24,6 +28,21 @@ def test_only_citations_used_in_answer_are_persisted():
     assert answer == "结论一 [1]。重复引用 [1]，不存在的引用 。"
     assert [item["document_id"] for item in citations] == ["doc-2"]
     assert citations[0]["index"] == 1
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("你好", False),
+        ("把上面的回答再简化一下", False),
+        ("请改写这句话：TPSN 很重要", False),
+        ("TPSN 是什么？", True),
+        ("比较 TPSN 和 RBS 的同步精度", True),
+        ("tpsn", True),
+    ],
+)
+def test_knowledge_questions_require_an_initial_tool(content, expected):
+    assert requires_initial_knowledge_tool(content) is expected
 
 
 @pytest.mark.asyncio

@@ -83,6 +83,10 @@ def _citation(row: dict) -> dict:
     }
 
 
+def _duration(milliseconds: int) -> str:
+    return f"{milliseconds / 1000:.1f} 秒"
+
+
 async def list_documents(
     session: Session, context: ToolContext, value: BaseModel
 ) -> ToolResult:
@@ -140,6 +144,8 @@ async def search_knowledge(
                 "主要文档",
                 list(dict.fromkeys(item["document_name"] for item in citations))[:6],
             ),
+            DisplayField("混合召回耗时", _duration(trace.timings.get("retrieval_ms", 0))),
+            DisplayField("Rerank 耗时", _duration(trace.timings.get("rerank_ms", 0))),
         ],
         citations,
     )

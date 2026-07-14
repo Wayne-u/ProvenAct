@@ -78,6 +78,7 @@ async def run_tool_loop(
     thinking_effort: str,
     observer: ToolObserver,
     tool_choice: str = "auto",
+    require_initial_tool: bool = False,
     finalize_instruction: str = "",
 ) -> ToolLoopResult:
     settings = get_settings()
@@ -88,13 +89,16 @@ async def run_tool_loop(
     tool_result_tokens = 0
 
     for _round in range(max_rounds):
+        current_tool_choice = (
+            "required" if require_initial_tool and result.tool_calls_used == 0 else tool_choice
+        )
         decision, usage = await client.tool_decision_with_usage(
             working,
             invoker.registry.definitions(
                 budget_exhausted=result.tool_calls_used >= max_tool_calls
             ),
             thinking_effort=thinking_effort,
-            tool_choice=tool_choice,
+            tool_choice=current_tool_choice,
             max_tokens=max_output_tokens,
         )
         result.input_tokens += usage.get("input_tokens", 0)
