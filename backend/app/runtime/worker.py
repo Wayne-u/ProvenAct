@@ -87,9 +87,7 @@ class JobWorker:
                         )
                     )
                     session.execute(
-                        delete(ToolExecution).where(
-                            ToolExecution.id.in_(running_execution_ids)
-                        )
+                        delete(ToolExecution).where(ToolExecution.id.in_(running_execution_ids))
                     )
                 session.execute(
                     update(ResearchStep)
@@ -102,7 +100,7 @@ class JobWorker:
                         ResearchStep.run_id == run.id,
                         ResearchStep.status == "reviewing_active",
                     )
-                    .values(status="reviewing", current_activity="等待 Step Reviewer")
+                    .values(status="reviewing", current_activity="已提交评审")
                 )
                 run.status = "queued"
                 run.current_activity = "服务重启后恢复研究"

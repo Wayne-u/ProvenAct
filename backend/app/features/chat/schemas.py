@@ -57,7 +57,7 @@ class RunCreate(BaseModel):
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
     retrieval_folder_ids: list[str] = Field(default_factory=list, max_length=100)
     max_parallel_agents: int = Field(default=3, ge=1, le=3)
-    max_tool_calls: int = Field(default=32, ge=16, le=64)
+    max_tool_calls: int = Field(default=24, ge=16, le=64)
 
 
 class DisplayFieldRead(BaseModel):
@@ -90,6 +90,8 @@ class ResearchStepRead(BaseModel):
     supplemental: bool
     evidence_count: int
     current_activity: str
+    result_summary: str
+    termination_reason: str
     review_summary: str
     missing_evidence: list[str]
 

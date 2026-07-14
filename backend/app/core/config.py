@@ -65,11 +65,11 @@ class Settings(BaseSettings):
     chat_tool_total_max_tokens: TokenBudget = 32_000
     research_max_minutes: int = Field(default=20, ge=1, le=60)
     research_max_review_rounds: int = Field(default=1, ge=0, le=3)
-    research_branch_evidence_max_tokens: TokenBudget = 16_000
+    research_branch_evidence_max_tokens: TokenBudget = 10_000
     research_branch_history_max_tokens: TokenBudget = 12_000
     research_decision_output_max_tokens: TokenBudget = 2_000
-    research_review_evidence_max_tokens: TokenBudget = 24_000
-    research_final_evidence_max_tokens: TokenBudget = 64_000
+    research_review_evidence_max_tokens: TokenBudget = 16_000
+    research_final_evidence_max_tokens: TokenBudget = 32_000
     research_final_output_max_tokens: TokenBudget = 8_000
     context_safety_ratio: float = Field(default=0.03, ge=0.01, le=0.15)
     context_safety_min_tokens: TokenBudget = 768

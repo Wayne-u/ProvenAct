@@ -11,7 +11,7 @@ const run: ConversationRun = {
   report_summary: '摘要', has_evidence_gaps: false, input_tokens: 10, output_tokens: 20, reasoning_tokens: 5,
   error: null, active_agent_count: 0, created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:02Z',
   started_at: '2026-07-14T00:00:00Z', finished_at: '2026-07-14T00:00:02Z',
-  steps: [{ id: 'step-1', key: 'step_1', title: '查找证据', position: 0, depends_on: [], acceptance_criteria: '至少一条证据', status: 'completed', supplemental: false, evidence_count: 1, current_activity: '完成', review_summary: '通过', missing_evidence: [] }],
+  steps: [{ id: 'step-1', key: 'step_1', title: '查找证据', position: 0, depends_on: [], acceptance_criteria: '至少一条证据', status: 'completed', supplemental: false, evidence_count: 1, current_activity: '完成', result_summary: '', termination_reason: '达到步骤知识工具预算', review_summary: '通过', missing_evidence: [] }],
 }
 
 const events: RunEvent[] = [{
@@ -26,6 +26,7 @@ describe('RunDisclosure', () => {
     fireEvent.click(screen.getByText(/研究完成/))
     fireEvent.click(screen.getByText('查找证据'))
     fireEvent.click(screen.getByText('搜索知识库'))
+    expect(screen.getByText('达到步骤知识工具预算')).toBeInTheDocument()
     expect(screen.getByText('TPSN 动态场景')).toBeInTheDocument()
     expect(screen.getByText('论文 A')).toBeInTheDocument()
     expect(document.querySelector('pre')).toBeNull()
@@ -44,6 +45,79 @@ describe('RunDisclosure', () => {
     expect(screen.getByText('搜索知识库')).toBeInTheDocument()
     expect(screen.queryByText('运行已创建')).not.toBeInTheDocument()
     expect(screen.queryByText('回答已生成')).not.toBeInTheDocument()
+  })
+
+  it('shows the research result once at step level and hides duplicate lifecycle events', () => {
+    const lifecycle: RunEvent[] = [
+      { id: 2, event_type: 'research_step', status: 'succeeded', title: '查找证据 已提交评审', detail: '## 旧的重复结论', step_id: 'step-1', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:01Z' },
+      { id: 3, event_type: 'review', status: 'succeeded', title: '查找证据 评审完成', detail: '通过', step_id: 'step-1', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:02Z' },
+    ]
+    render(
+      <RunDisclosure
+        run={{ ...run, steps: [{ ...run.steps[0], result_summary: '## 性能结论\n\n**TPSN** 误差更低。' }] }}
+        events={lifecycle}
+        citationCount={1}
+        onCancel={vi.fn()}
+        onRestart={vi.fn()}
+        onLoadEvents={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByText(/研究完成/))
+    fireEvent.click(screen.getByText('查找证据'))
+
+    expect(screen.getByRole('heading', { name: '性能结论' })).toBeInTheDocument()
+    expect(screen.getByText('TPSN')).toBeInTheDocument()
+    expect(screen.queryByText('查找证据 已提交评审')).not.toBeInTheDocument()
+    expect(screen.queryByText('查找证据 评审完成')).not.toBeInTheDocument()
+  })
+
+  it('groups evidence chunks that point to the same document page', () => {
+    const citationEvent: RunEvent = {
+      ...events[0],
+      tool: {
+        ...events[0].tool!,
+        citations: [
+          { document_id: 'doc-1', document_name: '论文.pdf', chunk_id: 'chunk-1', page: 7 },
+          { document_id: 'doc-1', document_name: '论文.pdf', chunk_id: 'chunk-2', page: 7 },
+        ],
+      },
+    }
+    const { container } = render(
+      <RunDisclosure run={run} events={[citationEvent]} citationCount={2} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />,
+    )
+
+    fireEvent.click(screen.getByText(/研究完成/))
+    fireEvent.click(screen.getByText('查找证据'))
+    fireEvent.click(screen.getByText('搜索知识库'))
+
+    expect(screen.getByText(/第 7 页 · 2 个片段/)).toBeInTheDocument()
+    expect(container.querySelectorAll('.tool-citations a')).toHaveLength(1)
+  })
+
+  it('keeps an expanded tool row stable when its live event finishes', () => {
+    const runningEvent: RunEvent = {
+      ...events[0],
+      event_type: 'tool_started',
+      tool: { ...events[0].tool!, status: 'running', summary: '', elapsed_ms: 0 },
+    }
+    const view = render(
+      <RunDisclosure run={run} events={[runningEvent]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />,
+    )
+
+    fireEvent.click(screen.getByText(/研究完成/))
+    fireEvent.click(screen.getByText('查找证据'))
+    fireEvent.click(screen.getByText('搜索知识库'))
+    const runningRow = view.container.querySelector('.tool-execution')
+    expect(runningRow).toHaveAttribute('open')
+
+    view.rerender(
+      <RunDisclosure run={run} events={[{ ...events[0], id: 2 }]} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />,
+    )
+
+    const finishedRow = view.container.querySelector('.tool-execution')
+    expect(finishedRow).toBe(runningRow)
+    expect(finishedRow).toHaveAttribute('open')
   })
 
   it('keeps parallel progress in the research header only', () => {
@@ -66,6 +140,29 @@ describe('RunDisclosure', () => {
     }
     render(<RunDisclosure run={dependentRun} events={[]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
     expect(screen.getByText(/依赖步骤 1/)).toBeInTheDocument()
+  })
+
+  it('shows a concrete supplemental task with its original step association', () => {
+    const supplementalRun = {
+      ...run,
+      steps: [
+        run.steps[0],
+        {
+          ...run.steps[0],
+          id: 'supplement-1',
+          key: 'supplement_1',
+          title: '补充实际应用条件的直接证据',
+          position: 1,
+          depends_on: ['step_1'],
+          supplemental: true,
+        },
+      ],
+    }
+    render(<RunDisclosure run={supplementalRun} events={[]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    expect(screen.getByText('补充实际应用条件的直接证据 · 补证')).toBeInTheDocument()
+    expect(screen.getByText(/依赖步骤 1/)).toBeInTheDocument()
+    expect(screen.queryByText(/补证：step_/)).not.toBeInTheDocument()
   })
 
   it('collapses research reports to a preview together with citations', () => {

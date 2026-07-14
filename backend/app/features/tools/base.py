@@ -35,6 +35,7 @@ class ToolResult:
     summary: str
     fields: list[DisplayField] = field(default_factory=list)
     citations: list[dict[str, Any]] = field(default_factory=list)
+    terminal_content: str = ""
     terminal: bool = False
 
 
@@ -52,6 +53,7 @@ class ToolSpec:
     format_parameters: FieldFormatter
     parallel_safe: bool = False
     counts_toward_budget: bool = True
+    produces_evidence: bool = False
 
     def definition(self) -> dict[str, Any]:
         return {
@@ -121,6 +123,8 @@ class ToolInvoker:
         spec = self.registry.get(name)
         params = spec.validate(arguments)
         result = await spec.handler(session, context, params)
+        if result.terminal and not result.terminal_content.strip():
+            raise RuntimeError(f"终止工具 {name} 未提供最终内容")
         return InvokedTool(
             name=spec.name,
             display_name=spec.display_name,
@@ -140,9 +144,7 @@ class ToolInvoker:
 
         if all(self.registry.get(name).parallel_safe for name, _arguments in calls):
             return list(
-                await asyncio.gather(
-                    *(invoke_one(name, arguments) for name, arguments in calls)
-                )
+                await asyncio.gather(*(invoke_one(name, arguments) for name, arguments in calls))
             )
         results = []
         for name, arguments in calls:

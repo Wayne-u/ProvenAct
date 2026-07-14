@@ -50,16 +50,36 @@ def _folder_ids(
 
 def _tool_read(execution: ToolExecution) -> ToolExecutionRead:
     result = _json(execution.result_json, {})
+    display_name = result.get("display_name") or execution.tool_name
+    parameters = [
+        DisplayFieldRead.model_validate(item) for item in _json(execution.arguments_json, [])
+    ]
+    results = [DisplayFieldRead.model_validate(item) for item in result.get("fields", [])]
+    summary = result.get("summary") or execution.error or ""
+    if execution.tool_name == "submit_research_step":
+        display_name = "提前结束检索并提交评审"
+        parameters = [field for field in parameters if field.label != "摘要"]
+        results = [field for field in results if field.label != "摘要"]
+        step_result = next(
+            (
+                field.value
+                for field in results
+                if field.label == "步骤结果" and isinstance(field.value, str)
+            ),
+            None,
+        )
+        if step_result:
+            summary = step_result
     return ToolExecutionRead(
         id=execution.id,
         call_id=execution.call_id,
         tool_name=execution.tool_name,
-        display_name=result.get("display_name") or execution.tool_name,
+        display_name=display_name,
         status=execution.status,
-        summary=result.get("summary") or execution.error or "",
+        summary=summary,
         elapsed_ms=execution.elapsed_ms,
-        parameters=[DisplayFieldRead.model_validate(item) for item in _json(execution.arguments_json, [])],
-        results=[DisplayFieldRead.model_validate(item) for item in result.get("fields", [])],
+        parameters=parameters,
+        results=results,
         citations=_json(execution.citations_json, []),
         error=execution.error,
     )
@@ -67,9 +87,7 @@ def _tool_read(execution: ToolExecution) -> ToolExecutionRead:
 
 def _event_read(session: Session, event: RunEvent) -> RunEventRead:
     execution = (
-        session.get(ToolExecution, event.tool_execution_id)
-        if event.tool_execution_id
-        else None
+        session.get(ToolExecution, event.tool_execution_id) if event.tool_execution_id else None
     )
     return RunEventRead(
         id=event.id,
@@ -94,7 +112,9 @@ def _run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         )
     )
     active_agents = session.scalar(
-        select(func.count()).select_from(ResearchStep).where(
+        select(func.count())
+        .select_from(ResearchStep)
+        .where(
             ResearchStep.run_id == run.id,
             ResearchStep.status.in_({"running", "reviewing_active"}),
         )
@@ -133,6 +153,8 @@ def _run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
                 supplemental=step.supplemental,
                 evidence_count=len(_json(step.evidence_json, [])),
                 current_activity=step.current_activity,
+                result_summary=_json(step.result_json, {}).get("summary", ""),
+                termination_reason=_json(step.result_json, {}).get("termination_reason", ""),
                 review_summary=_json(step.review_json, {}).get("summary", ""),
                 missing_evidence=_json(step.review_json, {}).get("missing_evidence", []),
             )
@@ -145,12 +167,8 @@ def _run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
     )
 
 
-@router.post(
-    "/conversations/{conversation_id}/runs", response_model=RunAccepted, status_code=202
-)
-def create_run(
-    conversation_id: str, body: RunCreate, session: Session = Depends(get_session)
-):
+@router.post("/conversations/{conversation_id}/runs", response_model=RunAccepted, status_code=202)
+def create_run(conversation_id: str, body: RunCreate, session: Session = Depends(get_session)):
     conversation = session.get(Conversation, conversation_id)
     if not conversation:
         raise HTTPException(404, "对话不存在")
@@ -198,7 +216,9 @@ def create_run(
         thinking_effort=body.thinking_effort,
         retrieval_folder_ids_json=json.dumps(folder_ids),
         max_parallel_agents=body.max_parallel_agents,
-        max_tool_calls=(settings.chat_tool_max_calls if body.mode == "chat" else body.max_tool_calls),
+        max_tool_calls=(
+            settings.chat_tool_max_calls if body.mode == "chat" else body.max_tool_calls
+        ),
     )
     session.add(run)
     session.flush()
@@ -330,6 +350,7 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
     run.tool_calls_used = 0
     run.current_activity = "等待执行"
     run.report_summary = ""
+    run.global_review_json = "{}"
     run.has_evidence_gaps = False
     run.input_tokens = 0
     run.output_tokens = 0

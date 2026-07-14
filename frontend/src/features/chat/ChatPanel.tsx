@@ -33,10 +33,10 @@ function storedResearchPreferences(): ResearchPreferences {
     const value = JSON.parse(localStorage.getItem('research-preferences') || '{}')
     return {
       parallel: [1, 2, 3].includes(value.parallel) ? value.parallel : 3,
-      tools: Number.isInteger(value.tools) && value.tools >= 16 && value.tools <= 64 ? value.tools : 32,
+      tools: Number.isInteger(value.tools) && value.tools >= 16 && value.tools <= 64 ? value.tools : 24,
     }
   } catch {
-    return { parallel: 3, tools: 32 }
+    return { parallel: 3, tools: 24 }
   }
 }
 
@@ -180,7 +180,7 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
             ...current,
             [activeRunId]: {
               ...run,
-              current_activity: event.detail || event.title,
+              current_activity: event.event_type === 'tool_started' ? `正在${event.title}` : `${event.title}已完成`,
               tool_calls_used: Math.min(run.max_tool_calls, run.tool_calls_used + Number(counted)),
             },
           }

@@ -21,6 +21,8 @@ def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
     dbapi_connection.execute("PRAGMA foreign_keys = ON")
     dbapi_connection.execute("PRAGMA journal_mode = WAL")
     dbapi_connection.execute("PRAGMA busy_timeout = 5000")
+
+
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
@@ -121,11 +123,13 @@ def migrate_database() -> None:
             "notes": "TEXT NOT NULL DEFAULT ''",
             "status": "VARCHAR(24) NOT NULL DEFAULT 'draft'",
         },
+        "conversation_runs": {
+            "global_review_json": "TEXT NOT NULL DEFAULT '{}'",
+        },
     }
     with engine.begin() as connection:
         connection.exec_driver_sql(
-            "CREATE TABLE IF NOT EXISTS schema_migrations "
-            "(version VARCHAR(120) PRIMARY KEY)"
+            "CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(120) PRIMARY KEY)"
         )
         chat_schema_version = "20260714_chat_system_v2"
         migrated = connection.exec_driver_sql(
@@ -206,9 +210,7 @@ def migrate_database() -> None:
             if table not in inspect(connection).get_table_names():
                 continue
             for name in names:
-                columns = {
-                    column["name"] for column in inspect(connection).get_columns(table)
-                }
+                columns = {column["name"] for column in inspect(connection).get_columns(table)}
                 if name in columns:
                     connection.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {name}")
         connection.exec_driver_sql(

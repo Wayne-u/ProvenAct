@@ -27,6 +27,7 @@ class ConversationRun(Base, TimestampMixin):
     tool_calls_used: Mapped[int] = mapped_column(Integer, default=0)
     current_activity: Mapped[str] = mapped_column(Text, default="等待执行")
     report_summary: Mapped[str] = mapped_column(Text, default="")
+    global_review_json: Mapped[str] = mapped_column(Text, default="{}")
     has_evidence_gaps: Mapped[bool] = mapped_column(Boolean, default=False)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)

@@ -285,6 +285,8 @@ export interface ResearchStep {
   supplemental: boolean
   evidence_count: number
   current_activity: string
+  result_summary: string
+  termination_reason?: string
   review_summary: string
   missing_evidence: string[]
 }

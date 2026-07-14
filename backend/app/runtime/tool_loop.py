@@ -31,8 +31,10 @@ class ToolLoopResult:
     output_tokens: int = 0
     reasoning_tokens: int = 0
     tool_calls_used: int = 0
+    no_new_evidence_count: int = 0
     finish_reason: str = ""
     terminated_by_tool: str = ""
+    stop_reason: str = ""
 
 
 ToolObserver = Callable[[ToolActivity], Awaitable[None]]
@@ -97,8 +99,7 @@ def _bounded_tool_payload(payload: dict[str, Any], max_tokens: int) -> str:
     if max_tokens <= 0:
         return ""
     candidate = {
-        key: list(value) if isinstance(value, list) else value
-        for key, value in payload.items()
+        key: list(value) if isinstance(value, list) else value for key, value in payload.items()
     }
 
     def serialize() -> str:
@@ -135,6 +136,9 @@ async def run_tool_loop(
     tool_choice: str = "auto",
     tool_policy: ToolPolicy = "auto",
     finalize_instruction: str = "",
+    max_no_new_evidence_calls: int | None = None,
+    max_calls_per_round: int | None = None,
+    finalize_on_budget_exhaustion: bool = False,
 ) -> ToolLoopResult:
     settings = get_settings()
     working = [dict(message) for message in messages]
@@ -142,6 +146,7 @@ async def run_tool_loop(
     all_citations: list[dict[str, Any]] = []
     evidence_ids: dict[tuple[str, str, str], str] = {}
     tool_result_tokens = 0
+    stop_for_no_new_evidence = False
 
     for _round in range(max_rounds):
         definitions = invoker.registry.definitions(
@@ -173,9 +178,13 @@ async def run_tool_loop(
             if not content:
                 raise RuntimeError("模型既未调用工具，也未返回正文")
             result.content = content
+            result.stop_reason = "completed"
             result.messages = working
             result.citations = _merge_citations(all_citations)
             return result
+
+        if max_calls_per_round is not None:
+            calls = calls[:max_calls_per_round]
 
         remaining = max_tool_calls - result.tool_calls_used
         allowed_calls = []
@@ -225,19 +234,16 @@ async def run_tool_loop(
                 counts_toward_budget = True
             result.tool_calls_used += int(counts_toward_budget)
             try:
-                invoked = (
-                    await invoker.invoke_many(SessionLocal, context, [(name, arguments)])
-                )[0]
+                invoked = (await invoker.invoke_many(SessionLocal, context, [(name, arguments)]))[0]
             except ToolInputError as exc:
                 error = str(exc)
                 await observer(ToolActivity("failed", call_id, name, arguments, error=error))
                 working.append({"role": "tool", "tool_call_id": call_id, "content": error})
                 continue
             except Exception as exc:
-                await observer(
-                    ToolActivity("failed", call_id, name, arguments, error=str(exc))
-                )
+                await observer(ToolActivity("failed", call_id, name, arguments, error=str(exc)))
                 raise
+            previous_evidence_count = len(evidence_ids)
             for citation in invoked.result.citations:
                 key = (
                     str(citation.get("document_id") or ""),
@@ -252,38 +258,51 @@ async def run_tool_loop(
                 if key not in evidence_ids:
                     evidence_ids[key] = f"E{len(evidence_ids) + 1}"
                 citation["evidence_id"] = evidence_ids[key]
-            await observer(
-                ToolActivity("finished", call_id, name, arguments, invoked=invoked)
-            )
+            spec = invoker.registry.get(name)
+            if getattr(spec, "produces_evidence", False):
+                if len(evidence_ids) > previous_evidence_count:
+                    result.no_new_evidence_count = 0
+                else:
+                    result.no_new_evidence_count += 1
+                stop_for_no_new_evidence = bool(
+                    max_no_new_evidence_calls
+                    and result.no_new_evidence_count >= max_no_new_evidence_calls
+                )
+            await observer(ToolActivity("finished", call_id, name, arguments, invoked=invoked))
             all_citations.extend(invoked.result.citations)
             payload = dict(invoked.result.data)
             if invoked.result.citations:
                 payload["evidence"] = invoked.result.citations
             remaining_tokens = max(0, max_tool_result_tokens - tool_result_tokens)
+            remaining_call_slots = max(1, max_tool_calls - result.tool_calls_used + 1)
+            reserved_share = remaining_tokens // remaining_call_slots
             tool_content = _bounded_tool_payload(
                 payload,
-                min(settings.chat_tool_result_max_tokens, remaining_tokens),
+                min(settings.chat_tool_result_max_tokens, reserved_share),
             )
             tool_result_tokens += token_count(tool_content)
-            working.append(
-                {"role": "tool", "tool_call_id": call_id, "content": tool_content}
-            )
+            working.append({"role": "tool", "tool_call_id": call_id, "content": tool_content})
             if invoked.result.terminal:
-                result.content = invoked.result.summary
+                result.content = invoked.result.terminal_content
                 result.terminated_by_tool = invoked.name
+                result.stop_reason = "terminal_tool"
                 result.messages = working
                 result.citations = _merge_citations(all_citations)
                 return result
-        if (
-            result.tool_calls_used >= max_tool_calls
-            and not invoker.registry.has_budget_exempt_tools
+        if stop_for_no_new_evidence:
+            result.stop_reason = "evidence_stalled"
+            break
+        if result.tool_calls_used >= max_tool_calls and (
+            finalize_on_budget_exhaustion or not invoker.registry.has_budget_exempt_tools
         ):
+            result.stop_reason = "budget_exhausted"
             break
 
     instruction = finalize_instruction or (
         "基于已经获得的证据直接给出最终答案；不得声称执行了未发生的检索。"
         "引用证据时使用工具结果中的 [E编号]，不要创建不存在的编号。"
     )
+    result.stop_reason = result.stop_reason or "round_limit"
     final_messages = _finalization_messages(working, instruction)
     content, usage = await client.complete_with_usage(
         final_messages,

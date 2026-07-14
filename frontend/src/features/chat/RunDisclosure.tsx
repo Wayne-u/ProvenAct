@@ -1,5 +1,6 @@
 import { ChevronRight, CircleAlert, LoaderCircle } from 'lucide-react'
 import { useState } from 'react'
+import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, ResearchStep, RunEvent } from '../../shared/types'
 import { ToolExecutionDetails } from './ToolExecutionDetails'
 
@@ -49,6 +50,7 @@ function EventRow({ event }: { event: RunEvent }) {
 
 function StepDisclosure({ step, events, dependencies }: { step: ResearchStep; events: RunEvent[]; dependencies: number[] }) {
   const [open, setOpen] = useState(['running', 'reviewing_active'].includes(step.status))
+  const toolEvents = visibleEvents(events).filter((event) => Boolean(event.tool))
   return (
     <details className={`research-step ${step.status}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
@@ -57,9 +59,16 @@ function StepDisclosure({ step, events, dependencies }: { step: ResearchStep; ev
       </summary>
       <div className="research-step-body">
         <p><b>验收条件：</b>{step.acceptance_criteria}</p>
+        {step.termination_reason && <p><b>检索结束：</b>{step.termination_reason}</p>}
+        {step.result_summary && (
+          <section className="research-step-result">
+            <h5>研究结论</h5>
+            <MarkdownContent enabled text={step.result_summary} />
+          </section>
+        )}
         {step.review_summary && <p><b>评审：</b>{step.review_summary}</p>}
         {step.missing_evidence.length > 0 && <p className="evidence-gap"><b>证据缺口：</b>{step.missing_evidence.join('；')}</p>}
-        {visibleEvents(events).map((event) => <EventRow key={event.id} event={event} />)}
+        {toolEvents.map((event) => <EventRow key={event.tool?.id ?? event.id} event={event} />)}
       </div>
     </details>
   )

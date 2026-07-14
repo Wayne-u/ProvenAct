@@ -106,12 +106,14 @@ async def _run_research_cycle(run_id: str) -> None:
             selected = reviewing[: run.max_parallel_agents]
             for step in selected:
                 step.status = "reviewing_active"
-                step.current_activity = "Step Reviewer 正在评审"
+                step.current_activity = "正在评审"
             action = "review"
             allowances: list[int] = []
         else:
             candidates = [step for step in steps if step.status == "pending"]
-            remaining = max(0, run.max_tool_calls - run.tool_calls_used)
+            reserve = run.max_tool_calls // 7 if run.stage == "researching" else 0
+            phase_limit = run.max_tool_calls - reserve
+            remaining = max(0, phase_limit - run.tool_calls_used)
             if candidates and remaining == 0:
                 for step in candidates:
                     step.status = "insufficient"
@@ -127,7 +129,10 @@ async def _run_research_cycle(run_id: str) -> None:
                 _reconcile_cycle(run_id)
                 return
             base, extra = divmod(remaining, len(candidates))
-            allowances = [base + int(index < extra) for index in range(len(selected))]
+            branch_limit = 4 if run.stage == "supplementing" else 8
+            allowances = [
+                min(branch_limit, base + int(index < extra)) for index in range(len(selected))
+            ]
             for step in selected:
                 step.status = "running"
                 step.current_activity = "Researcher 正在研究"

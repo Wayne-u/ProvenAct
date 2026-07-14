@@ -101,9 +101,7 @@ def _duration(milliseconds: int) -> str:
     return f"{milliseconds / 1000:.1f} 秒"
 
 
-async def list_documents(
-    session: Session, context: ToolContext, value: BaseModel
-) -> ToolResult:
+async def list_documents(session: Session, context: ToolContext, value: BaseModel) -> ToolResult:
     await _wait_for_rag(session, context)
     params = ListDocumentsInput.model_validate(value)
     query = select(Document).where(
@@ -133,9 +131,7 @@ async def list_documents(
     )
 
 
-async def search_knowledge(
-    session: Session, context: ToolContext, value: BaseModel
-) -> ToolResult:
+async def search_knowledge(session: Session, context: ToolContext, value: BaseModel) -> ToolResult:
     await _wait_for_rag(session, context)
     params = SearchKnowledgeInput.model_validate(value)
     for document_id in params.document_ids:
@@ -150,7 +146,9 @@ async def search_knowledge(
         document_ids=params.document_ids or None,
         evidence_budget=get_settings().chat_tool_result_max_tokens,
     )
-    citations = [_citation(item.model_dump()) for item in trace.selected_evidence[: params.max_results]]
+    citations = [
+        _citation(item.model_dump()) for item in trace.selected_evidence[: params.max_results]
+    ]
     return ToolResult(
         {"query": params.query, "results": citations},
         f"检索到 {len(citations)} 条候选证据",
@@ -167,16 +165,12 @@ async def search_knowledge(
     )
 
 
-async def list_sections(
-    session: Session, context: ToolContext, value: BaseModel
-) -> ToolResult:
+async def list_sections(session: Session, context: ToolContext, value: BaseModel) -> ToolResult:
     await _wait_for_rag(session, context)
     params = DocumentInput.model_validate(value)
     document = _document(session, context, params.document_id)
     store = VectorStore(get_settings().lance_dir)
-    chunks = await asyncio.to_thread(
-        store.document_chunks, context.knowledge_base_id, document.id
-    )
+    chunks = await asyncio.to_thread(store.document_chunks, context.knowledge_base_id, document.id)
     sections = []
     seen = set()
     for row in chunks:
@@ -192,9 +186,7 @@ async def list_sections(
     )
 
 
-async def search_document(
-    session: Session, context: ToolContext, value: BaseModel
-) -> ToolResult:
+async def search_document(session: Session, context: ToolContext, value: BaseModel) -> ToolResult:
     await _wait_for_rag(session, context)
     params = SearchDocumentInput.model_validate(value)
     documents = [_document(session, context, document_id) for document_id in params.document_ids]
@@ -238,16 +230,12 @@ async def search_document(
     )
 
 
-async def read_section(
-    session: Session, context: ToolContext, value: BaseModel
-) -> ToolResult:
+async def read_section(session: Session, context: ToolContext, value: BaseModel) -> ToolResult:
     await _wait_for_rag(session, context)
     params = ReadSectionInput.model_validate(value)
     document = _document(session, context, params.document_id)
     store = VectorStore(get_settings().lance_dir)
-    chunks = await asyncio.to_thread(
-        store.document_chunks, context.knowledge_base_id, document.id
-    )
+    chunks = await asyncio.to_thread(store.document_chunks, context.knowledge_base_id, document.id)
     selected = [
         row
         for row in chunks
@@ -277,7 +265,9 @@ def _fields(*names: tuple[str, str]):
         for attribute, label in names:
             current = getattr(value, attribute, None)
             if current not in (None, "", []):
-                result.append(DisplayField(label, current if isinstance(current, list) else str(current)))
+                result.append(
+                    DisplayField(label, current if isinstance(current, list) else str(current))
+                )
         return result
 
     return formatter
@@ -302,6 +292,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                 SearchKnowledgeInput,
                 search_knowledge,
                 _fields(("query", "检索词"), ("document_ids", "限定文档")),
+                produces_evidence=True,
             ),
             ToolSpec(
                 "list_document_sections",
@@ -323,6 +314,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                     ("mode", "检索方式"),
                     ("document_ids", "文档 ID"),
                 ),
+                produces_evidence=True,
             ),
             ToolSpec(
                 "read_document_section",
@@ -336,6 +328,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                     ("section", "章节"),
                 ),
                 True,
+                produces_evidence=True,
             ),
             *(extra_specs or []),
         ]
