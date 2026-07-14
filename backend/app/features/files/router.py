@@ -14,9 +14,10 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ...config import get_settings
-from ...database import SessionLocal, get_session
-from ...models import (
+from ...core.config import get_settings
+from ...ingestion.parsing import is_supported_document
+from ...persistence.database import SessionLocal, get_session
+from ...persistence.models import (
     Document,
     DocumentFolder,
     DocumentImportEntry,
@@ -30,8 +31,8 @@ from ...models import (
     StorageOperation,
     utcnow,
 )
-from ...parsing import is_supported_document
-from ...schemas import (
+from ..rag.folders import descendant_folder_ids, set_primary_folder
+from .schemas import (
     DocumentMoveBulk,
     DocumentVersionRead,
     JobRead,
@@ -54,9 +55,6 @@ from .service import (
     trash_documents,
     trash_folders,
 )
-from ..rag.folders import set_primary_folder
-from ..rag.folders import descendant_folder_ids
-
 
 settings = get_settings()
 router = APIRouter(tags=["files"])

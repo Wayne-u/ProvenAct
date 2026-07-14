@@ -5,8 +5,8 @@ from collections import defaultdict, deque
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...database import SessionLocal
-from ...models import (
+from ...persistence.database import SessionLocal
+from ...persistence.models import (
     Document,
     DocumentFolder,
     DocumentTag,

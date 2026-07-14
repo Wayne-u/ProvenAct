@@ -10,7 +10,6 @@ from typing import Any
 
 import tiktoken
 
-
 CODE_EXTENSIONS = {
     ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
     ".java", ".go", ".rs", ".rlib",

@@ -2,7 +2,6 @@ import logging
 
 import keyring
 
-
 SERVICE_NAME = "local-rag"
 logger = logging.getLogger(__name__)
 

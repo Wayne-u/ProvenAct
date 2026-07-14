@@ -5,14 +5,14 @@ from typing import TypeVar
 
 from pydantic import BaseModel, Field, model_validator
 
-from ...chunking import truncate_tokens
-from ...config import get_settings
-from ...database import SessionLocal
-from ...model_client import ModelClient
-from ...models import Message, ModelProfile, utcnow
+from ...core.config import get_settings
+from ...ingestion.chunking import truncate_tokens
+from ...persistence.database import SessionLocal
+from ...persistence.models import Message, ModelProfile, utcnow
 from ...runtime.context import context_limits, serialized_tokens
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event
+from ..models.client import ModelClient
 
 
 class PlanStep(BaseModel):

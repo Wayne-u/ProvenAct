@@ -5,6 +5,52 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ...core.schemas import ORMModel
+
+
+class ConversationCreate(BaseModel):
+    knowledge_base_id: str
+    title: str = "新对话"
+    chat_profile_id: str | None = None
+    thinking_enabled: bool = False
+    thinking_effort: Literal["low", "medium", "high", "xhigh"] = "medium"
+
+
+class ConversationUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    chat_profile_id: str | None = None
+    thinking_enabled: bool | None = None
+    thinking_effort: Literal["low", "medium", "high", "xhigh"] | None = None
+
+
+class ConversationRead(ORMModel):
+    id: str
+    knowledge_base_id: str
+    title: str
+    chat_profile_id: str | None
+    thinking_enabled: bool
+    thinking_effort: str
+    active_retrieval_folder_ids: list[str] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class MessageRead(ORMModel):
+    id: str
+    role: str
+    content: str
+    citations: list[dict[str, Any]] = []
+    model_label: str = ""
+    status: str = "succeeded"
+    error: str | None = None
+    retrieval_folder_ids: list[str] = Field(default_factory=list)
+    scope_source: str = "default"
+    report_summary: str = ""
+    run_id: str | None = None
+    run_mode: str | None = None
+    run_status: str | None = None
+    created_at: datetime
+
 
 class RunCreate(BaseModel):
     mode: Literal["chat", "deep_research"] = "chat"

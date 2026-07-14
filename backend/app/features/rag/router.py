@@ -22,11 +22,10 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ...config import get_settings
-from ...database import get_session
-from ...model_client import ModelClient
-from ..models.providers import provider_adapter
-from ...models import (
+from ...core.config import get_settings
+from ...ingestion.parsing import is_supported_document
+from ...persistence.database import get_session
+from ...persistence.models import (
     Conversation,
     Document,
     DocumentFolder,
@@ -38,42 +37,38 @@ from ...models import (
     DocumentVersion,
     EvaluationCase,
     EvaluationDataset,
-    EvaluationRun,
     EvaluationResult,
+    EvaluationRun,
     IngestionJob,
     KnowledgeBase,
     Message,
     ModelProfile,
     StorageOperation,
 )
+from ...persistence.vector_store import VectorStore
 from ..chat.service import delete_conversation_runs
-from .retrieval import retrieve
-from ...schemas import (
-    DocumentRead,
+from ..files.schemas import (
     DocumentListRead,
+    DocumentRead,
     FolderCreate,
     FolderRead,
     FolderUpdate,
-    HealthRead,
     JobRead,
     KnowledgeBaseCreate,
     KnowledgeBaseRead,
     KnowledgeBaseUpdate,
-    ModelProfileCreate,
-    ModelProfileRead,
-    ModelProfileUpdate,
-    RetrievalDebugRequest,
-    RetrievalTrace,
     WebSourceCreate,
     ZoteroCollectionRead,
-    ZoteroSyncRequest,
     ZoteroSyncRead,
+    ZoteroSyncRequest,
 )
-
-from ...security import delete_api_key, read_api_key, save_api_key
-from ...vector_store import VectorStore
-from ...parsing import is_supported_document
-from ...zotero_sync import (
+from ..files.service import (
+    create_version_job,
+    default_folder,
+    ensure_relative_folder,
+    safe_relative_path,
+)
+from ..files.zotero import (
     ZoteroCanceled,
     ZoteroUnavailable,
     clear_zotero_cancel,
@@ -81,14 +76,22 @@ from ...zotero_sync import (
     request_zotero_cancel,
     sync_zotero_library,
 )
-from .folders import descendant_folder_ids, system_folders
-from .evaluation_routes import router as evaluation_router
+from ..models.client import ModelClient
+from ..models.credentials import delete_api_key, read_api_key, save_api_key
+from ..models.providers import provider_adapter
+from ..models.schemas import (
+    ModelProfileCreate,
+    ModelProfileRead,
+    ModelProfileUpdate,
+)
 from .conversation_routes import router as conversation_router
-from ..files.service import (
-    create_version_job,
-    default_folder,
-    ensure_relative_folder,
-    safe_relative_path,
+from .evaluation_routes import router as evaluation_router
+from .folders import descendant_folder_ids, system_folders
+from .retrieval import retrieve
+from .schemas import (
+    HealthRead,
+    RetrievalDebugRequest,
+    RetrievalTrace,
 )
 
 logger = logging.getLogger(__name__)

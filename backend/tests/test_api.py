@@ -1,19 +1,23 @@
-from pathlib import Path
 import json
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.main import app
-from app.config import get_settings
-from app.database import SessionLocal
+from app.core.config import get_settings
 from app.features.chat.models import ConversationRun, ResearchStep, ToolExecution
-from app.models import Conversation, DocumentFolder, DocumentImportSession, StorageOperation
 from app.features.files.service import process_storage_operation, safe_relative_path
 from app.features.rag.router import _assert_public_web_url
-
+from app.main import app
+from app.persistence.database import SessionLocal
+from app.persistence.models import (
+    Conversation,
+    DocumentFolder,
+    DocumentImportSession,
+    StorageOperation,
+)
 
 TEST_PASSWORD = "TestAdminPassword!2026"
 

@@ -7,9 +7,9 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...config import get_settings
-from ...models import Document
-from ...vector_store import VectorStore
+from ...core.config import get_settings
+from ...persistence.models import Document
+from ...persistence.vector_store import VectorStore
 from ..rag.folders import scoped_document_ids
 from ..rag.retrieval import retrieve
 from .base import DisplayField, ToolContext, ToolInputError, ToolRegistry, ToolResult, ToolSpec

@@ -5,12 +5,12 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, select
 
-from app.database import SessionLocal, init_database
 from app.features.chat.models import ConversationRun, ResearchStep, RunEvent, ToolExecution
 from app.features.research.researcher import research_registry
 from app.features.research.reviewer import StepReview
 from app.features.research.scheduler import cancel_research_action, process_research_run
-from app.models import Conversation, KnowledgeBase, Message, ModelProfile
+from app.persistence.database import SessionLocal, init_database
+from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
 from app.runtime.tool_loop import ToolLoopResult
 
 

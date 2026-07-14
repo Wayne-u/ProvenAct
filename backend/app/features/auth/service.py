@@ -12,11 +12,10 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pwdlib import PasswordHash
 from sqlalchemy import delete, func, select
 
-from ...config import get_settings
-from ...database import SessionLocal
-from ...models import AuthSession, LoginAttempt, User, utcnow
-from ...schemas import AuthUserRead, ChangePasswordRequest, LoginRequest
-
+from ...core.config import get_settings
+from ...persistence.database import SessionLocal
+from ...persistence.models import AuthSession, LoginAttempt, User, utcnow
+from .schemas import AuthUserRead, ChangePasswordRequest, LoginRequest
 
 settings = get_settings()
 router = APIRouter(prefix="/auth", tags=["auth"])

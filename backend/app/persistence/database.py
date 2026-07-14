@@ -3,7 +3,7 @@ from collections.abc import Generator
 from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from .config import get_settings
+from ..core.config import get_settings
 
 
 class Base(DeclarativeBase):
@@ -29,16 +29,16 @@ def get_session() -> Generator[Session, None, None]:
 
 
 def init_database() -> None:
+    from ..features.chat import models as chat_models  # noqa: F401
     from . import models  # noqa: F401
-    from .features.chat import models as chat_models  # noqa: F401
 
     Base.metadata.create_all(engine)
     migrate_database()
     seed_model_profiles()
-    from .features.rag.folders import initialize_folder_structure
+    from ..features.rag.folders import initialize_folder_structure
 
     initialize_folder_structure()
-    from .features.auth import bootstrap_admin
+    from ..features.auth.service import bootstrap_admin
 
     bootstrap_admin()
 
@@ -100,7 +100,7 @@ def migrate_database() -> None:
             (conversation_runs_migration,),
         ).first()
         if not migrated:
-            from .features.chat.models import (
+            from ..features.chat.models import (
                 ConversationRun,
                 ResearchStep,
                 RunEvent,

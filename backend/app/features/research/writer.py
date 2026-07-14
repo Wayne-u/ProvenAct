@@ -6,15 +6,14 @@ from typing import Any
 
 from sqlalchemy import select
 
-from ...chunking import token_count, truncate_tokens
-from ...config import get_settings
-from ...database import SessionLocal
-from ...model_client import ModelClient
-from ...models import Message, ModelProfile, utcnow
+from ...core.config import get_settings
+from ...ingestion.chunking import token_count, truncate_tokens
+from ...persistence.database import SessionLocal
+from ...persistence.models import Message, ModelProfile, utcnow
 from ...runtime.context import context_limits, serialized_tokens
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event
-
+from ..models.client import ModelClient
 
 WRITER_PROMPT = """你是研究团队的 Report Writer，只能根据给定的研究证据和评审结论写报告。
 不得添加证据外事实。每个关键事实后使用与证据编号一致的 [1] 或 [1, 2] 引用。

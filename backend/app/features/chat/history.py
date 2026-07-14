@@ -4,13 +4,12 @@ import json
 
 from sqlalchemy import select
 
-from ...chunking import truncate_tokens
-from ...config import get_settings
-from ...database import SessionLocal
-from ...model_client import ModelClient
-from ...models import Conversation, Message, ModelProfile
+from ...core.config import get_settings
+from ...ingestion.chunking import truncate_tokens
+from ...persistence.database import SessionLocal
+from ...persistence.models import Conversation, Message, ModelProfile
 from ...runtime.context import context_limits, serialized_tokens
-
+from ..models.client import ModelClient
 
 SUMMARY_PROMPT = """压缩下面的对话历史，保留用户目标、明确事实、已有结论、限制条件和未解决问题。
 不要加入新事实，不保留工具过程，不使用 Markdown 标题。输出一段可供后续对话使用的中文摘要。"""

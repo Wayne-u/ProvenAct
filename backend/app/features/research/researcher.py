@@ -5,18 +5,17 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ...chunking import truncate_tokens
-from ...config import get_settings
-from ...database import SessionLocal
-from ...model_client import ModelClient
-from ...models import Conversation, Message, ModelProfile
+from ...core.config import get_settings
+from ...ingestion.chunking import truncate_tokens
+from ...persistence.database import SessionLocal
+from ...persistence.models import Conversation, Message, ModelProfile
 from ...runtime.context import context_limits, serialized_tokens
 from ...runtime.tool_loop import run_tool_loop
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event, tool_observer
+from ..models.client import ModelClient
 from ..tools.base import DisplayField, ToolContext, ToolInvoker, ToolResult, ToolSpec
 from ..tools.knowledge import knowledge_registry
-
 
 RESEARCHER_PROMPT = """你是文献研究团队中的 Researcher，只负责一个明确步骤。
 事实性结论只能来自当前知识库工具返回的证据，不得使用记忆补充。

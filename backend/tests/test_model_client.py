@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.model_client import ModelClient
-from app.models import ModelProfile
+from app.features.models.client import ModelClient
+from app.persistence.models import ModelProfile
 
 
 @pytest.mark.asyncio

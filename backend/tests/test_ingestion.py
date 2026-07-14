@@ -5,13 +5,12 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import delete
 
-from app.config import get_settings
-from app.database import SessionLocal, init_database
-from app.ingestion import process_ingestion_job
-from app.jobs import JobWorker
-from app.model_client import ModelClient
+from app.core.config import get_settings
 from app.features.files.service import delete_document_records, trash_documents
-from app.models import (
+from app.features.models.client import ModelClient
+from app.ingestion.service import process_ingestion_job
+from app.persistence.database import SessionLocal, init_database
+from app.persistence.models import (
     Document,
     DocumentFolder,
     DocumentImportEntry,
@@ -23,7 +22,8 @@ from app.models import (
     StorageOperation,
     utcnow,
 )
-from app.vector_store import VectorStore
+from app.persistence.vector_store import VectorStore
+from app.runtime.worker import JobWorker
 
 
 def test_trashing_queued_document_cancels_ingestion() -> None:
@@ -126,7 +126,7 @@ async def test_storage_cleanup_precedes_queued_ingestion(monkeypatch) -> None:
         processed.append(queued_operation.id)
         runner.stopping = True
 
-    monkeypatch.setattr("app.jobs.process_storage_operation", process_once)
+    monkeypatch.setattr("app.runtime.worker.process_storage_operation", process_once)
     await runner.run()
     assert processed[0] == operation_id
 
@@ -205,7 +205,7 @@ async def test_failed_update_keeps_active_version_available(monkeypatch):
     def fail_parse(*_args):
         raise ValueError("解析失败")
 
-    monkeypatch.setattr("app.ingestion.parse_document_isolated", fail_parse)
+    monkeypatch.setattr("app.ingestion.service.parse_document_isolated", fail_parse)
     with SessionLocal() as session:
         profile = ModelProfile(
             name="update embedding",

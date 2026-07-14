@@ -5,8 +5,8 @@ from datetime import datetime
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ...database import Base
-from ...models import TimestampMixin, uid, utcnow
+from ...persistence.database import Base
+from ...persistence.models import TimestampMixin, uid, utcnow
 
 
 class ConversationRun(Base, TimestampMixin):

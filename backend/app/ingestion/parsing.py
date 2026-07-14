@@ -12,9 +12,8 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
+from ..core.config import get_settings
 from .chunking import CODE_EXTENSIONS, ParsedBlock, code_blocks, markdown_blocks
-from .config import get_settings
-
 
 TEXT_EXTENSIONS = {".txt", ".csv"}
 MARKUP_EXTENSIONS = {".md", ".markdown"}
@@ -99,7 +98,7 @@ def parse_document_isolated(path: Path, artifact_path: Path) -> list[ParsedBlock
             [
                 sys.executable,
                 "-m",
-                "app.parsing_worker",
+                "app.ingestion.parsing_worker",
                 str(path),
                 str(artifact_path),
                 str(output),

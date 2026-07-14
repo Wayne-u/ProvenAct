@@ -8,14 +8,21 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..core.config import get_settings
+from ..features.files.service import queue_old_versions
+from ..features.models.client import ModelClient
+from ..persistence.database import SessionLocal
+from ..persistence.models import (
+    Document,
+    DocumentVersion,
+    IngestionJob,
+    KnowledgeBase,
+    ModelProfile,
+    utcnow,
+)
+from ..persistence.vector_store import VectorStore
 from .chunking import build_chunk_tree
-from .config import get_settings
-from .database import SessionLocal
-from .features.files.service import queue_old_versions
-from .model_client import ModelClient
-from .models import Document, DocumentVersion, IngestionJob, KnowledgeBase, ModelProfile, utcnow
 from .parsing import parse_document_isolated
-from .vector_store import VectorStore
 
 settings = get_settings()
 

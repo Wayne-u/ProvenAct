@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFil
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...database import get_session
-from ...models import (
+from ...persistence.database import get_session
+from ...persistence.models import (
     Conversation,
     EvaluationCase,
     EvaluationDataset,
@@ -18,7 +18,7 @@ from ...models import (
     Message,
     ModelProfile,
 )
-from ...schemas import (
+from .schemas import (
     EvaluationCaseCreate,
     EvaluationCaseUpdate,
     EvaluationDatasetCreate,
@@ -27,7 +27,6 @@ from ...schemas import (
     EvaluationRunCreate,
     EvaluationRunRead,
 )
-
 
 router = APIRouter(tags=["evaluations"])
 

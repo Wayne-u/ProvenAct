@@ -5,11 +5,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from ..chunking import token_count, truncate_tokens
-from ..config import get_settings
-from ..database import SessionLocal
+from ..core.config import get_settings
+from ..features.models.client import ModelClient
 from ..features.tools.base import InvokedTool, ToolContext, ToolInputError, ToolInvoker
-from ..model_client import ModelClient
+from ..ingestion.chunking import token_count, truncate_tokens
+from ..persistence.database import SessionLocal
 
 
 @dataclass(frozen=True)

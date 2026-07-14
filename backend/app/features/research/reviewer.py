@@ -6,16 +6,15 @@ from datetime import timezone
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from ...chunking import truncate_tokens
-from ...config import get_settings
-from ...database import SessionLocal
-from ...model_client import ModelClient
-from ...models import Message, ModelProfile, utcnow
+from ...core.config import get_settings
+from ...ingestion.chunking import truncate_tokens
+from ...persistence.database import SessionLocal
+from ...persistence.models import Message, ModelProfile, utcnow
 from ...runtime.context import context_limits, serialized_tokens
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event
+from ..models.client import ModelClient
 from .planner import parse_json_model
-
 
 STEP_REVIEW_PROMPT = """你是 Evidence Reviewer，只判断给定研究步骤是否达到验收条件。
 不得补充证据中不存在的事实。证据能直接支撑步骤目标时 pass；缺少关键对象、比较维度或来源位置时 needs_more_evidence。

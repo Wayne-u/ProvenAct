@@ -46,7 +46,7 @@ class ModelProfile(Base, TimestampMixin):
 
     @property
     def is_local(self) -> bool:
-        from .features.models.providers import provider_adapter
+        from ..features.models.providers import provider_adapter
 
         return provider_adapter(self.provider, self.base_url).is_local
 

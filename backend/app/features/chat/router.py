@@ -9,9 +9,9 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ...config import get_settings
-from ...database import SessionLocal, get_session
-from ...models import Conversation, Message, ModelProfile, utcnow
+from ...core.config import get_settings
+from ...persistence.database import SessionLocal, get_session
+from ...persistence.models import Conversation, Message, ModelProfile, utcnow
 from ..rag.folders import descendant_folder_ids
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
 from .schemas import (
@@ -24,7 +24,6 @@ from .schemas import (
     ToolExecutionRead,
 )
 from .service import add_event
-
 
 router = APIRouter(tags=["conversation-runs"])
 TERMINAL_STATUSES = {"canceled", "succeeded", "failed"}

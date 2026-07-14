@@ -1,14 +1,14 @@
 import pytest
 from sqlalchemy import select
 
-from app.database import SessionLocal, init_database
-from app.models import (
+from app.features.files.zotero import sync_zotero_library
+from app.persistence.database import SessionLocal, init_database
+from app.persistence.models import (
     Document,
     DocumentFolder,
     KnowledgeBase,
     ModelProfile,
 )
-from app.zotero_sync import sync_zotero_library
 
 
 class FakeZotero:
@@ -57,7 +57,7 @@ class FakeCollectionZotero(FakeZotero):
 @pytest.mark.asyncio
 async def test_zotero_sync_imports_and_updates(monkeypatch):
     init_database()
-    monkeypatch.setattr("app.zotero_sync.ZoteroClient", FakeZotero)
+    monkeypatch.setattr("app.features.files.zotero.ZoteroClient", FakeZotero)
     with SessionLocal() as session:
         profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "embedding"))
         kb = KnowledgeBase(
@@ -94,7 +94,7 @@ async def test_zotero_sync_imports_and_updates(monkeypatch):
 async def test_zotero_selected_collection_removes_stale_membership(monkeypatch):
     init_database()
     FakeCollectionZotero.include_item = True
-    monkeypatch.setattr("app.zotero_sync.ZoteroClient", FakeCollectionZotero)
+    monkeypatch.setattr("app.features.files.zotero.ZoteroClient", FakeCollectionZotero)
     with SessionLocal() as session:
         profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "embedding"))
         kb = KnowledgeBase(name="Zotero 归类测试", embedding_profile_id=profile.id)

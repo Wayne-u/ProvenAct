@@ -6,18 +6,18 @@ import time
 
 from sqlalchemy import delete, select
 
-from .chunking import token_count
-from .database import SessionLocal
-from .features.rag.chat import answer_from_trace
-from .features.rag.retrieval import near_duplicate, retrieve
-from .model_client import ModelClient
-from .models import (
+from ...ingestion.chunking import token_count
+from ...persistence.database import SessionLocal
+from ...persistence.models import (
     EvaluationCase,
     EvaluationDataset,
     EvaluationResult,
     EvaluationRun,
     ModelProfile,
 )
+from ..models.client import ModelClient
+from .chat import answer_from_trace
+from .retrieval import near_duplicate, retrieve
 
 
 def recall_at_k(retrieved: list[str], relevant: set[str], k: int) -> float:

@@ -1,9 +1,9 @@
 import json
 
-from app.config import get_settings
+from app.core.config import get_settings
 from app.features.models.providers import provider_adapter
-from app.models import ModelProfile
-from app.parsing import _html_blocks
+from app.ingestion.parsing import _html_blocks
+from app.persistence.models import ModelProfile
 from app.runtime.context import context_limits
 
 

@@ -4,16 +4,17 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from ...database import get_session
-from ...features.chat.models import ConversationRun
-from ...features.chat.service import delete_conversation_runs
-from ...models import Conversation, KnowledgeBase, Message, ModelProfile, utcnow
-from ...schemas import (
+from ...persistence.database import get_session
+from ...persistence.models import Conversation, KnowledgeBase, Message, ModelProfile, utcnow
+from ..chat.models import ConversationRun
+from ..chat.schemas import (
     ConversationCreate,
     ConversationRead,
     ConversationUpdate,
     MessageRead,
 )
+from ..chat.service import delete_conversation_runs
+
 router = APIRouter(tags=["conversations"])
 ACTIVE_RUN_STATUSES = {"queued", "running", "canceling"}
 

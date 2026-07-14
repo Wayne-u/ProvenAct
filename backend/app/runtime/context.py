@@ -5,10 +5,9 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from ..chunking import token_count, truncate_tokens
-from ..config import get_settings
-from ..models import ModelProfile
-
+from ..core.config import get_settings
+from ..ingestion.chunking import token_count, truncate_tokens
+from ..persistence.models import ModelProfile
 
 INTENT_BUCKETS = {
     "fact": "fact",

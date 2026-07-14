@@ -1,6 +1,6 @@
 import pytest
 
-from app.evaluation import ndcg_at_k, recall_at_k, reciprocal_rank
+from app.features.rag.evaluation import ndcg_at_k, recall_at_k, reciprocal_rank
 
 
 def test_retrieval_metrics():

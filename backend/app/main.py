@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 import hmac
 import logging
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -12,15 +12,21 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .features.rag.router import router
+from .core.config import PROJECT_ROOT, get_settings
+from .features.auth.service import (
+    CSRF_COOKIE,
+    authenticate_request,
+    digest,
+)
+from .features.auth.service import (
+    router as auth_router,
+)
 from .features.chat.router import router as chat_router
+from .features.files.router import router as files_router
 from .features.rag.retrieval import reranker
-from .features.files import router as files_router
-from .features.auth import CSRF_COOKIE, authenticate_request, digest, router as auth_router
-from .config import PROJECT_ROOT, get_settings
-from .database import init_database
-from .jobs import worker
-
+from .features.rag.router import router as rag_router
+from .persistence.database import init_database
+from .runtime.worker import worker
 
 settings = get_settings()
 logger = logging.getLogger("local_rag.api")
@@ -128,7 +134,7 @@ async def security_middleware(request, call_next):
 
 
 app.include_router(auth_router, prefix=settings.api_prefix)
-app.include_router(router, prefix=settings.api_prefix)
+app.include_router(rag_router, prefix=settings.api_prefix)
 app.include_router(chat_router, prefix=settings.api_prefix)
 app.include_router(files_router, prefix=settings.api_prefix)
 

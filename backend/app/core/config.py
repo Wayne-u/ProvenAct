@@ -5,8 +5,7 @@ from typing import Annotated
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 TokenBudget = Annotated[int, Field(ge=256)]
 
 
@@ -19,7 +18,6 @@ class Settings(BaseSettings):
     api_prefix: str = "/api"
     data_dir: Path = PROJECT_ROOT / "data"
     jieba_cache_dir: Path = PROJECT_ROOT / "model_cache" / "jieba"
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     chat_model: str = "qwen3.5:4b-rag"
     embedding_model: str = "qwen3-embedding:0.6b-rag"
     embedding_dimensions: int = 1024
@@ -63,8 +61,6 @@ class Settings(BaseSettings):
     chat_tool_max_calls: int = Field(default=8, ge=1, le=32)
     chat_tool_result_max_tokens: TokenBudget = 4_000
     chat_tool_total_max_tokens: TokenBudget = 32_000
-    research_default_parallel_agents: int = Field(default=3, ge=1, le=3)
-    research_default_max_tool_calls: int = Field(default=32, ge=16, le=64)
     research_max_minutes: int = Field(default=20, ge=1, le=60)
     research_max_review_rounds: int = Field(default=1, ge=0, le=3)
     research_branch_evidence_max_tokens: TokenBudget = 16_000

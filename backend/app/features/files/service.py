@@ -9,8 +9,8 @@ from pathlib import Path, PurePosixPath
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from ...config import get_settings
-from ...models import (
+from ...core.config import get_settings
+from ...persistence.models import (
     Document,
     DocumentFolder,
     DocumentImportEntry,
@@ -22,9 +22,8 @@ from ...models import (
     StorageOperation,
     utcnow,
 )
-from ...vector_store import VectorStore
+from ...persistence.vector_store import VectorStore
 from ..rag.folders import descendant_folder_ids, system_folders
-
 
 settings = get_settings()
 TRASH_RETENTION = timedelta(days=30)

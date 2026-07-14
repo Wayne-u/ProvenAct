@@ -9,15 +9,15 @@ import pytest
 
 from app.features.rag import reranker_worker
 from app.features.rag.retrieval import (
+    LocalReranker,
     _highly_repetitive,
     _select_evidence,
     _standalone,
     _validate_plan,
-    LocalReranker,
     fuse_results,
     trim_trace_evidence,
 )
-from app.schemas import RetrievalTrace, SelectedEvidence
+from app.features.rag.schemas import RetrievalTrace, SelectedEvidence
 
 
 def test_rrf_rewards_hits_from_both_legs():

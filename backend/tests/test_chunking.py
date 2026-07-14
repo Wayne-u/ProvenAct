@@ -1,7 +1,14 @@
 from pathlib import Path
 
-from app.chunking import CODE_EXTENSIONS, ParsedBlock, build_chunk_tree, code_blocks, markdown_blocks, token_count
-from app.parsing import (
+from app.ingestion.chunking import (
+    CODE_EXTENSIONS,
+    ParsedBlock,
+    build_chunk_tree,
+    code_blocks,
+    markdown_blocks,
+    token_count,
+)
+from app.ingestion.parsing import (
     _image_blocks,
     _looks_like_pdf_heading,
     _markdown_table,
@@ -124,7 +131,7 @@ def test_office_lock_files_are_rejected_and_legacy_word_is_accepted() -> None:
 def test_image_uses_direct_ocr(monkeypatch, tmp_path: Path) -> None:
     source = tmp_path / "scan.png"
     source.write_bytes(b"image")
-    monkeypatch.setattr("app.parsing._ocr_text", lambda _image: "识别出的正文")
+    monkeypatch.setattr("app.ingestion.parsing._ocr_text", lambda _image: "识别出的正文")
     blocks = _image_blocks(source)
     assert blocks[0].text == "识别出的正文"
     assert blocks[0].metadata["parser"] == "ocr"

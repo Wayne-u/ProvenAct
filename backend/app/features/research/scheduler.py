@@ -6,16 +6,15 @@ from datetime import timezone
 
 from sqlalchemy import select, update
 
-from ...config import get_settings
-from ...database import SessionLocal
-from ...models import Message, ModelProfile, utcnow
+from ...core.config import get_settings
+from ...persistence.database import SessionLocal
+from ...persistence.models import Message, ModelProfile, utcnow
 from ..chat.models import ConversationRun, ResearchStep, ToolExecution
 from ..chat.service import add_event
 from .planner import create_plan
 from .researcher import research_step
 from .reviewer import global_review, review_step
 from .writer import write_report
-
 
 TERMINAL_STEP_STATUSES = {"completed", "insufficient"}
 _action_lock = threading.Lock()

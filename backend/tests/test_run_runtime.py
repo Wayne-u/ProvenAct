@@ -1,7 +1,7 @@
 from sqlalchemy import inspect
 
-from app.database import engine, init_database, migrate_database
-from app.models import ModelProfile
+from app.persistence.database import engine, init_database, migrate_database
+from app.persistence.models import ModelProfile
 from app.runtime.context import context_limits, pack_history, pack_tool_history
 
 

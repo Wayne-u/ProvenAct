@@ -7,10 +7,10 @@ from typing import Any
 import httpx
 from openai import AsyncOpenAI
 
-from .local_inference import local_inference_slot
-from .models import ModelProfile
-from .features.models.providers import provider_adapter
-from .security import read_api_key
+from ...persistence.models import ModelProfile
+from ...runtime.inference import local_inference_slot
+from .credentials import read_api_key
+from .providers import provider_adapter
 
 
 class ModelClient:
@@ -30,7 +30,7 @@ class ModelClient:
     async def _prepare_local_generation(self) -> None:
         if not self.provider.is_local:
             return
-        from .features.rag.retrieval import reranker
+        from ..rag.retrieval import reranker
 
         await asyncio.to_thread(reranker.unload)
 

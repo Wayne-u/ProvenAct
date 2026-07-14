@@ -11,15 +11,14 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .config import get_settings
-from .features.rag.folders import classify_documents, ensure_document_membership, system_folders
-from .models import (
+from ...core.config import get_settings
+from ...persistence.models import (
     Document,
     DocumentFolder,
     IngestionJob,
     KnowledgeBase,
 )
-
+from ..rag.folders import classify_documents, ensure_document_membership, system_folders
 
 settings = get_settings()
 ZOTERO_BASE_URL = "http://127.0.0.1:23119/api/users/0"

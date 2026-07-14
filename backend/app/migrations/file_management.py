@@ -8,16 +8,16 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from .config import get_settings
-from .database import SessionLocal, init_database
-from .models import (
+from ..core.config import get_settings
+from ..persistence.database import SessionLocal, init_database
+from ..persistence.models import (
     Document,
     DocumentFolder,
     DocumentTag,
     DocumentTagAssignment,
     DocumentVersion,
 )
-from .vector_store import VectorStore
+from ..persistence.vector_store import VectorStore
 
 
 def _folder_depth(folder: DocumentFolder, folders: dict[str, DocumentFolder]) -> int:

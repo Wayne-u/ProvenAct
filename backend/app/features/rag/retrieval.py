@@ -21,17 +21,16 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...chunking import token_count, truncate_tokens
-from ...config import get_settings
-from ...local_inference import local_inference_slot
+from ...core.config import get_settings
+from ...ingestion.chunking import token_count, truncate_tokens
+from ...persistence.models import KnowledgeBase, ModelProfile
+from ...persistence.vector_store import VectorStore
 from ...runtime.context import context_limits
-from ...model_client import ModelClient
-from ...models import KnowledgeBase, ModelProfile
-from ...schemas import RetrievalHit, RetrievalTrace, SelectedEvidence
-from ...vector_store import VectorStore
+from ...runtime.inference import local_inference_slot
+from ..models.client import ModelClient
 from .folders import scoped_document_ids
 from .reranker_worker import score as score_in_worker
-
+from .schemas import RetrievalHit, RetrievalTrace, SelectedEvidence
 
 settings = get_settings()
 CONTEXTUAL_MARKERS = (

@@ -7,17 +7,16 @@ from typing import Any
 
 from sqlalchemy import delete, select, update
 
-from ...config import get_settings
-from ...database import SessionLocal
-from ...model_client import ModelClient
-from ...models import Conversation, Message, ModelProfile, utcnow
+from ...core.config import get_settings
+from ...persistence.database import SessionLocal
+from ...persistence.models import Conversation, Message, ModelProfile, utcnow
 from ...runtime.context import context_limits, pack_history, serialized_tokens
 from ...runtime.tool_loop import ToolActivity, run_tool_loop
+from ..models.client import ModelClient
 from ..tools.base import DisplayField, ToolContext, ToolInvoker
 from ..tools.knowledge import knowledge_registry
 from .history import prepare_conversation_history
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
-
 
 SYSTEM_PROMPT = """你是知识库智能助手。先判断问题是否需要资料：
 - 问候、改写、翻译、基于现有对话的说明可以直接回答。

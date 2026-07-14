@@ -6,10 +6,10 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...model_client import ModelClient
-from ...models import KnowledgeBase, ModelProfile
+from ...persistence.models import KnowledgeBase, ModelProfile
 from ...runtime.context import context_limits, serialized_tokens
-from ...schemas import Citation, RetrievalTrace
+from ..models.client import ModelClient
+from .schemas import Citation, RetrievalTrace
 
 
 def citations_from_trace(trace: RetrievalTrace) -> list[Citation]:

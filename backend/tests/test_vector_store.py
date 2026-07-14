@@ -1,8 +1,8 @@
-from app.chunking import ParsedBlock, build_chunk_tree
 import jieba
 
-from app.config import get_settings
-from app.vector_store import VectorStore
+from app.core.config import get_settings
+from app.ingestion.chunking import ParsedBlock, build_chunk_tree
+from app.persistence.vector_store import VectorStore
 
 
 def test_jieba_cache_stays_in_project_model_cache():

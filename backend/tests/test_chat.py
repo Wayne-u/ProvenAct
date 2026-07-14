@@ -4,7 +4,6 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, select
 
-from app.database import SessionLocal, init_database
 from app.features.chat.models import ConversationRun, RunEvent
 from app.features.chat.service import (
     _used_citations,
@@ -12,7 +11,8 @@ from app.features.chat.service import (
     requires_initial_knowledge_tool,
 )
 from app.features.tools.base import DisplayField, InvokedTool, ToolResult
-from app.models import Conversation, KnowledgeBase, Message, ModelProfile
+from app.persistence.database import SessionLocal, init_database
+from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
 from app.runtime.tool_loop import run_tool_loop
 
 
