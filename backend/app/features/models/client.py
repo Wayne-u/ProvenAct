@@ -159,12 +159,13 @@ class ModelClient:
         kwargs: dict[str, Any] = {
             "model": self.profile.model,
             "messages": messages,
-            "tools": tools,
             "temperature": 0.1,
             "max_tokens": max_tokens,
         }
+        if tools:
+            kwargs["tools"] = tools
         enabled = thinking_effort != "off"
-        if self.provider.supports_tool_choice and not (
+        if tools and self.provider.supports_tool_choice and not (
             enabled and self.provider.rejects_tool_choice_with_thinking
         ):
             kwargs["tool_choice"] = tool_choice

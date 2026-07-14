@@ -19,12 +19,11 @@ import { Modal } from '../../app/AppPrimitives'
 import { ChatComposer } from './ChatComposer'
 import { MessageCard } from './MessageCard'
 import { parseAgentCommand, parseSlashCommand, slashCommands } from './commands'
-import { folderPath, mentionedFolderIds, stripFolderMentions } from './mentions'
+import { mentionedFolderIds, stripFolderMentions } from './mentions'
 import type { ResearchPreferences } from './ResearchSettingsPopover'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
 const activeStatuses = new Set(['queued', 'running', 'canceling'])
-const resetScopePattern = /@全部资料|从\s*全部资料中|基于\s*全部资料|检索\s*全部资料|在\s*整个知识库中|不要限制文件夹/
 
 function storedResearchPreferences(): ResearchPreferences {
   try {
@@ -232,9 +231,7 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
 
   const startRun = async (raw: string, mode: RunMode, overrides?: Partial<ResearchPreferences>) => {
     if (!profileId) { setCommandFeedback('请先在模型设置中启用对话模型。'); return }
-    const resetScope = resetScopePattern.test(raw)
     const explicitIds = mentionedFolderIds(raw, folders)
-    const scopeAction = resetScope ? 'reset' : explicitIds.length ? 'set' : 'inherit'
     const clean = stripFolderMentions(raw, folders)
     if (!clean) { setCommandFeedback('请输入研究目标或实际问题。'); return }
     const currentPreferences = { ...preferences, ...overrides }
@@ -248,8 +245,7 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
         content: clean,
         chat_profile_id: profileId,
         thinking_effort: thinking,
-        retrieval_folder_ids: resetScope ? [] : explicitIds,
-        scope_action: scopeAction,
+        retrieval_folder_ids: explicitIds,
         max_parallel_agents: profile?.is_local ? 1 : currentPreferences.parallel,
         max_tool_calls: currentPreferences.tools,
       })
@@ -310,11 +306,6 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
     await api(`/conversations/${conversation.id}/messages`, { method: 'DELETE' })
     dropConversationRuns(conversation.id); setMessages([]); setConfirmClear(false); await refreshConversations()
   }
-  const resetScope = async () => {
-    if (!conversation) return
-    const updated = await api<Conversation>(`/conversations/${conversation.id}/retrieval-scope/reset`, { method: 'POST' })
-    setConversation(updated); upsertConversation(updated)
-  }
   const cancelRun = async (run: ConversationRun) => {
     const updated = await api<ConversationRun>(`/runs/${run.id}/cancel`, { method: 'POST' })
     setRuns((current) => ({ ...current, [updated.id]: updated }))
@@ -349,7 +340,6 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
   return (
     <div className="chat-layout">
       <section className="chat-main">
-        {Boolean(conversation?.active_retrieval_folder_ids.length) && <div className="chat-view-toolbar"><span>{`范围：${conversation!.active_retrieval_folder_ids.map((id) => folders.find((item) => item.id === id)).filter(Boolean).map((item) => `@${folderPath(item!, folders)}`).join('、')}`}</span><button onClick={() => void resetScope()} disabled={Boolean(activeRun)}>清除范围</button></div>}
         {commandFeedback && <div className="command-feedback"><MarkdownContent enabled text={commandFeedback} /><button type="button" aria-label="关闭命令提示" onClick={() => setCommandFeedback('')}><X size={14} /></button></div>}
         <div className="chat-scroll" ref={chatScroll} onScroll={() => { const element = chatScroll.current; if (element) followLatest.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80 }}>
           {!messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>从知识库开始提问</h2><p>普通问题由助手按需调用工具；复杂任务可开启深度研究。</p><div className="prompt-suggestions">{['总结这批资料的核心内容', '有哪些值得注意的关键结论？', '比较不同文档中的相关观点'].map((text) => <button key={text} onClick={() => setInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}

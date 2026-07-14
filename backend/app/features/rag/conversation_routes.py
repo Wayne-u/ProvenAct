@@ -5,7 +5,14 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ...persistence.database import get_session
-from ...persistence.models import Conversation, KnowledgeBase, Message, ModelProfile, utcnow
+from ...persistence.models import (
+    EMPTY_CONVERSATION_MEMORY,
+    Conversation,
+    KnowledgeBase,
+    Message,
+    ModelProfile,
+    utcnow,
+)
 from ..chat.models import ConversationRun
 from ..chat.schemas import (
     ConversationCreate,
@@ -89,21 +96,6 @@ def update_conversation(
     return conversation
 
 
-@router.post(
-    "/conversations/{conversation_id}/retrieval-scope/reset", response_model=ConversationRead
-)
-def reset_conversation_retrieval_scope(
-    conversation_id: str, session: Session = Depends(get_session)
-):
-    conversation = session.get(Conversation, conversation_id)
-    if not conversation:
-        raise HTTPException(404, "对话不存在")
-    conversation.active_retrieval_folder_ids_json = "[]"
-    conversation.updated_at = utcnow()
-    session.commit()
-    return conversation
-
-
 @router.delete("/conversations/{conversation_id}/messages", status_code=204)
 def clear_conversation(conversation_id: str, session: Session = Depends(get_session)):
     conversation = session.get(Conversation, conversation_id)
@@ -112,7 +104,8 @@ def clear_conversation(conversation_id: str, session: Session = Depends(get_sess
     _ensure_no_active_run(session, conversation_id)
     delete_conversation_runs(session, [conversation_id])
     session.execute(delete(Message).where(Message.conversation_id == conversation_id))
-    conversation.active_retrieval_folder_ids_json = "[]"
+    conversation.memory_json = EMPTY_CONVERSATION_MEMORY
+    conversation.memory_until_message_id = None
     conversation.updated_at = utcnow()
     session.commit()
 
@@ -162,7 +155,6 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
                 status=item.status,
                 error=item.error,
                 retrieval_folder_ids=json.loads(item.retrieval_folder_ids_json or "[]"),
-                scope_source=item.scope_source,
                 report_summary=item.report_summary,
                 run_id=run.id if run else None,
                 run_mode=run.mode if run else None,

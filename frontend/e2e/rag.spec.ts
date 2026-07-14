@@ -339,7 +339,6 @@ test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
         mode: 'deep_research',
         content: '总结安全启动方式',
         retrieval_folder_ids: [folder.id],
-        scope_action: 'set',
         max_parallel_agents: 3,
         max_tool_calls: 16,
       },

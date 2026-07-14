@@ -66,7 +66,6 @@ export function MessageCard({
         ) : text && <MarkdownContent enabled={message.role === 'assistant'} text={text} />}
         {message.role === 'user' && message.retrieval_folder_ids?.length ? (
           <small className="message-scope">
-            {message.scope_source === 'inherited' ? '沿用 ' : ''}
             {message.retrieval_folder_ids.map((id) => folders.find((item) => item.id === id)).filter(Boolean).map((item) => `@${folderPath(item!, folders)}`).join('、')}
           </small>
         ) : null}

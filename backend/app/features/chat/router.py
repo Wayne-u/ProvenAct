@@ -36,22 +36,15 @@ def _json(value: str, fallback):
         return fallback
 
 
-def _scope(
-    session: Session, conversation: Conversation, body: RunCreate
-) -> tuple[list[str], str]:
-    if body.scope_action == "reset":
-        conversation.active_retrieval_folder_ids_json = "[]"
-        return [], "reset"
-    if body.scope_action == "set" or body.retrieval_folder_ids:
-        folder_ids = list(dict.fromkeys(body.retrieval_folder_ids))
-        try:
-            descendant_folder_ids(session, conversation.knowledge_base_id, folder_ids)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        conversation.active_retrieval_folder_ids_json = json.dumps(folder_ids)
-        return folder_ids, "mention"
-    folder_ids = _json(conversation.active_retrieval_folder_ids_json, [])
-    return folder_ids, "inherited" if folder_ids else "default"
+def _folder_ids(
+    session: Session, conversation: Conversation, requested_ids: list[str]
+) -> list[str]:
+    folder_ids = list(dict.fromkeys(requested_ids))
+    try:
+        descendant_folder_ids(session, conversation.knowledge_base_id, folder_ids)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return folder_ids
 
 
 def _tool_read(execution: ToolExecution) -> ToolExecutionRead:
@@ -167,13 +160,12 @@ def create_run(
     )
     if not profile or profile.kind != "chat" or not profile.is_enabled:
         raise HTTPException(422, "对话模型配置无效")
-    folder_ids, scope_source = _scope(session, conversation, body)
+    folder_ids = _folder_ids(session, conversation, body.retrieval_folder_ids)
     user_message = Message(
         conversation_id=conversation.id,
         role="user",
         content=body.content,
         retrieval_folder_ids_json=json.dumps(folder_ids),
-        scope_source=scope_source,
     )
     assistant = Message(
         conversation_id=conversation.id,

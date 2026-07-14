@@ -113,4 +113,39 @@ async def test_tool_decision_does_not_unload_rag_before_local_generation(monkeyp
     )
 
     assert decision["content"] == "直接回答"
+    call = openai_client.chat.completions.create.await_args.kwargs
+    assert "tools" not in call
+    assert "tool_choice" not in call
     unload.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_provider_without_native_required_omits_tool_choice(monkeypatch):
+    profile = ModelProfile(
+        name="OpenCode Go",
+        kind="chat",
+        provider="opencode_go",
+        base_url="https://opencode.ai/zen/go/v1",
+        model="glm-test",
+    )
+    message = SimpleNamespace(model_dump=lambda **_kwargs: {"content": "直接回答"})
+    response = SimpleNamespace(
+        usage=None,
+        choices=[SimpleNamespace(message=message, finish_reason="stop")],
+    )
+    openai_client = AsyncMock()
+    openai_client.chat.completions.create.return_value = response
+    context = AsyncMock()
+    context.__aenter__.return_value = openai_client
+    monkeypatch.setattr(ModelClient, "_client", lambda _self: context)
+
+    await ModelClient(profile).tool_decision_with_usage(
+        [{"role": "user", "content": "查资料"}],
+        [{"type": "function", "function": {"name": "search"}}],
+        thinking_effort="off",
+        tool_choice="required",
+    )
+
+    call = openai_client.chat.completions.create.await_args.kwargs
+    assert call["tools"]
+    assert "tool_choice" not in call

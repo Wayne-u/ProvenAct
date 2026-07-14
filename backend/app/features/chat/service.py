@@ -9,47 +9,23 @@ from sqlalchemy import delete, select, update
 
 from ...core.config import get_settings
 from ...persistence.database import SessionLocal
-from ...persistence.models import Conversation, Message, ModelProfile, utcnow
+from ...persistence.models import (
+    Conversation,
+    DocumentFolder,
+    KnowledgeBase,
+    Message,
+    ModelProfile,
+    utcnow,
+)
 from ...runtime.context import context_limits, pack_history, serialized_tokens
 from ...runtime.tool_loop import ToolActivity, run_tool_loop
 from ..models.client import ModelClient
-from ..tools.base import DisplayField, ToolContext, ToolInvoker
+from ..tools.base import DisplayField, ToolContext, ToolInvoker, ToolRegistry
 from ..tools.knowledge import knowledge_registry
+from .capabilities import require_deep_research, resolve_chat_capability
 from .history import prepare_conversation_history
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
-
-SYSTEM_PROMPT = """你是知识库智能助手。先判断问题是否需要资料：
-- 问候、改写、翻译、基于现有对话的说明可以直接回答。
-- 涉及知识库事实、文献内容、比较、数据或出处时必须调用知识工具。
-- 检索词应具体；需要精确定位时先搜索，再限定文档或读取章节。
-- 只能依据工具实际返回的证据陈述知识库事实。
-- 工具结果中的 evidence_id 必须按 [E1] 形式标在相应陈述后。
-- 没有直接证据时明确说明缺口，不要用引用数量代替证据质量。
-"""
-DIRECT_CHAT_RE = re.compile(
-    r"^(?:你好|您好|嗨|hi|hello|谢谢|感谢|再见|好的|明白了)[！!。,.，\s]*$",
-    re.IGNORECASE,
-)
-TRANSFORM_RE = re.compile(r"改写|润色|翻译|压缩|扩写|简化|缩短|调整格式|换种说法")
-CONTEXT_RE = re.compile(r"上文|上述|刚才|前面|这个回答|以下内容|这段|这句话")
-KNOWLEDGE_RE = re.compile(
-    r"什么|为何|为什么|如何|哪些|多少|是否|区别|比较|原理|定义|作用|"
-    r"介绍|解释|分析|查找|检索|搜索|文献|论文|资料|数据|出处|依据|"
-    r"协议|算法|方法|方案|性能|结论"
-)
-
-
-def requires_initial_knowledge_tool(content: str) -> bool:
-    text = content.strip()
-    if not text or DIRECT_CHAT_RE.fullmatch(text):
-        return False
-    if TRANSFORM_RE.search(text[:30]) and (
-        CONTEXT_RE.search(text) or len(text) >= 80 or ":" in text or "：" in text
-    ):
-        return False
-    if KNOWLEDGE_RE.search(text):
-        return True
-    return bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_.+-]{1,19}[？?]?", text))
+from .prompts import build_chat_system_prompt
 
 
 def _field_dicts(fields: list[DisplayField]) -> list[dict[str, Any]]:
@@ -270,7 +246,6 @@ def tool_observer(run_id: str, registry, step_id: str | None = None):
 
 
 async def process_chat_run(run_id: str) -> None:
-    registry = knowledge_registry()
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
         if not run or run.status != "queued":
@@ -279,7 +254,18 @@ async def process_chat_run(run_id: str) -> None:
         user_message = session.get(Message, run.user_message_id)
         assistant = session.get(Message, run.assistant_message_id)
         profile = session.get(ModelProfile, run.model_profile_id)
-        if not conversation or not user_message or not assistant or not profile:
+        knowledge_base = (
+            session.get(KnowledgeBase, conversation.knowledge_base_id)
+            if conversation
+            else None
+        )
+        if (
+            not conversation
+            or not user_message
+            or not assistant
+            or not profile
+            or not knowledge_base
+        ):
             raise RuntimeError("聊天运行缺少必要数据")
         conversation_id = conversation.id
         user_message_id = user_message.id
@@ -289,7 +275,17 @@ async def process_chat_run(run_id: str) -> None:
         run_mode = run.mode
         thinking_effort = run.thinking_effort
         profile_id = profile.id
-        require_initial_tool = requires_initial_knowledge_tool(user_content)
+        capability = resolve_chat_capability(session, knowledge_base, folder_ids)
+        folder_names = (
+            list(
+                session.scalars(
+                    select(DocumentFolder.name).where(DocumentFolder.id.in_(folder_ids))
+                )
+            )
+            if folder_ids
+            else []
+        )
+    registry = knowledge_registry() if capability.tools_enabled else ToolRegistry([])
     previous, summary, summary_usage = await prepare_conversation_history(
         conversation_id, user_message_id, profile
     )
@@ -298,28 +294,31 @@ async def process_chat_run(run_id: str) -> None:
         assistant = session.get(Message, run.assistant_message_id) if run else None
         if not run or not assistant or run.status != "queued":
             return
+        system_prompt = build_chat_system_prompt(
+            capability,
+            memory=summary,
+            folder_names=folder_names,
+        )
         fixed = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            *(
-                [{"role": "system", "content": "本轮是知识查询，首轮必须调用知识工具。"}]
-                if require_initial_tool
-                else []
-            ),
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_content},
         ]
+        tool_definitions = registry.definitions()
         limits = context_limits(
             profile,
             "fact",
             run.thinking_effort,
             serialized_tokens(
-                fixed + [{"role": "system", "content": json.dumps(registry.definitions())}]
+                fixed
+                + (
+                    [{"role": "system", "content": json.dumps(tool_definitions)}]
+                    if tool_definitions
+                    else []
+                )
             ),
         )
         history = pack_history(previous, limits.history_tokens).messages
-        summary_message = (
-            [{"role": "system", "content": f"此前对话摘要：{summary}"}] if summary else []
-        )
-        messages = [fixed[0], *summary_message, *history, *fixed[1:]]
+        messages = [fixed[0], *history, fixed[1]]
         context = ToolContext(
             run_id=run.id,
             knowledge_base_id=knowledge_base_id,
@@ -330,7 +329,9 @@ async def process_chat_run(run_id: str) -> None:
         run.status = "running"
         run.stage = "chatting"
         run.started_at = run.started_at or utcnow()
-        run.current_activity = "模型正在判断是否需要工具"
+        run.current_activity = (
+            "模型正在判断是否需要工具" if capability.tools_enabled else "模型正在回答"
+        )
         assistant.status = "running"
         run.input_tokens += summary_usage.get("input_tokens", 0)
         run.output_tokens += summary_usage.get("output_tokens", 0)
@@ -346,10 +347,10 @@ async def process_chat_run(run_id: str) -> None:
         max_rounds=get_settings().chat_tool_max_rounds,
         max_tool_calls=get_settings().chat_tool_max_calls,
         max_output_tokens=limits.output_tokens,
-        max_tool_result_tokens=limits.tool_tokens,
+        max_tool_result_tokens=limits.tool_tokens if capability.tools_enabled else 0,
         thinking_effort=thinking_effort,
         observer=tool_observer(run_id, registry),
-        require_initial_tool=require_initial_tool,
+        tool_policy=capability.tool_policy,
     )
     answer, citations = _used_citations(loop.content, loop.citations)
     with SessionLocal() as session:
@@ -396,6 +397,19 @@ async def process_conversation_run(run_id: str) -> None:
         if mode == "chat":
             await process_chat_run(run_id)
         elif mode == "deep_research":
+            with SessionLocal() as session:
+                run = session.get(ConversationRun, run_id)
+                conversation = (
+                    session.get(Conversation, run.conversation_id) if run else None
+                )
+                knowledge_base = (
+                    session.get(KnowledgeBase, conversation.knowledge_base_id)
+                    if conversation
+                    else None
+                )
+                if not knowledge_base:
+                    raise RuntimeError("Deep Research 运行缺少知识库")
+                await require_deep_research(session, knowledge_base)
             from ..research.scheduler import process_research_run
 
             await process_research_run(run_id)

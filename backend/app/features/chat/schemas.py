@@ -30,7 +30,6 @@ class ConversationRead(ORMModel):
     chat_profile_id: str | None
     thinking_enabled: bool
     thinking_effort: str
-    active_retrieval_folder_ids: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -44,7 +43,6 @@ class MessageRead(ORMModel):
     status: str = "succeeded"
     error: str | None = None
     retrieval_folder_ids: list[str] = Field(default_factory=list)
-    scope_source: str = "default"
     report_summary: str = ""
     run_id: str | None = None
     run_mode: str | None = None
@@ -58,7 +56,6 @@ class RunCreate(BaseModel):
     chat_profile_id: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
     retrieval_folder_ids: list[str] = Field(default_factory=list, max_length=100)
-    scope_action: Literal["set", "inherit", "reset"] = "inherit"
     max_parallel_agents: int = Field(default=3, ge=1, le=3)
     max_tool_calls: int = Field(default=32, ge=16, le=64)
 

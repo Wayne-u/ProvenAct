@@ -8,7 +8,7 @@ from typing import Any, Literal
 from ..core.config import get_settings
 from ..features.models.client import ModelClient
 from ..features.tools.base import InvokedTool, ToolContext, ToolInputError, ToolInvoker
-from ..ingestion.chunking import token_count, truncate_tokens
+from ..ingestion.chunking import token_count
 from ..persistence.database import SessionLocal
 
 
@@ -36,6 +36,7 @@ class ToolLoopResult:
 
 
 ToolObserver = Callable[[ToolActivity], Awaitable[None]]
+ToolPolicy = Literal["disabled", "auto", "required"]
 
 
 def _finalization_messages(
@@ -92,6 +93,33 @@ def _merge_citations(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return merged
 
 
+def _bounded_tool_payload(payload: dict[str, Any], max_tokens: int) -> str:
+    if max_tokens <= 0:
+        return ""
+    candidate = {
+        key: list(value) if isinstance(value, list) else value
+        for key, value in payload.items()
+    }
+
+    def serialize() -> str:
+        return json.dumps(candidate, ensure_ascii=False, default=str)
+
+    content = serialize()
+    if token_count(content) <= max_tokens:
+        return content
+    candidate.pop("text", None)
+    candidate["truncated"] = True
+    content = serialize()
+    while token_count(content) > max_tokens:
+        lists = [value for value in candidate.values() if isinstance(value, list) and value]
+        if not lists:
+            minimal = json.dumps({"truncated": True}, ensure_ascii=False)
+            return minimal if token_count(minimal) <= max_tokens else ""
+        max(lists, key=len).pop()
+        content = serialize()
+    return content
+
+
 async def run_tool_loop(
     client: ModelClient,
     messages: list[dict[str, Any]],
@@ -105,7 +133,7 @@ async def run_tool_loop(
     thinking_effort: str,
     observer: ToolObserver,
     tool_choice: str = "auto",
-    require_initial_tool: bool = False,
+    tool_policy: ToolPolicy = "auto",
     finalize_instruction: str = "",
 ) -> ToolLoopResult:
     settings = get_settings()
@@ -116,14 +144,17 @@ async def run_tool_loop(
     tool_result_tokens = 0
 
     for _round in range(max_rounds):
+        definitions = invoker.registry.definitions(
+            budget_exhausted=result.tool_calls_used >= max_tool_calls
+        )
+        if tool_policy == "disabled" and definitions:
+            raise RuntimeError("禁用工具的运行不应包含工具定义")
         current_tool_choice = (
-            "required" if require_initial_tool and result.tool_calls_used == 0 else tool_choice
+            "required" if tool_policy == "required" and _round == 0 else tool_choice
         )
         decision, usage = await client.tool_decision_with_usage(
             working,
-            invoker.registry.definitions(
-                budget_exhausted=result.tool_calls_used >= max_tool_calls
-            ),
+            definitions,
             thinking_effort=thinking_effort,
             tool_choice=current_tool_choice,
             max_tokens=max_output_tokens,
@@ -133,7 +164,11 @@ async def run_tool_loop(
         result.reasoning_tokens += usage.get("reasoning_tokens", 0)
         result.finish_reason = usage.get("finish_reason", "")
         calls = decision.get("tool_calls") or []
+        if tool_policy == "disabled" and calls:
+            raise RuntimeError("模型调用了本轮未提供的工具")
         if not calls:
+            if tool_policy == "required" and _round == 0:
+                raise RuntimeError("模型未按要求在首轮调用知识工具")
             content = (decision.get("content") or "").strip()
             if not content:
                 raise RuntimeError("模型既未调用工具，也未返回正文")
@@ -198,6 +233,11 @@ async def run_tool_loop(
                 await observer(ToolActivity("failed", call_id, name, arguments, error=error))
                 working.append({"role": "tool", "tool_call_id": call_id, "content": error})
                 continue
+            except Exception as exc:
+                await observer(
+                    ToolActivity("failed", call_id, name, arguments, error=str(exc))
+                )
+                raise
             for citation in invoked.result.citations:
                 key = (
                     str(citation.get("document_id") or ""),
@@ -220,8 +260,8 @@ async def run_tool_loop(
             if invoked.result.citations:
                 payload["evidence"] = invoked.result.citations
             remaining_tokens = max(0, max_tool_result_tokens - tool_result_tokens)
-            tool_content = truncate_tokens(
-                json.dumps(payload, ensure_ascii=False, default=str),
+            tool_content = _bounded_tool_payload(
+                payload,
                 min(settings.chat_tool_result_max_tokens, remaining_tokens),
             )
             tool_result_tokens += token_count(tool_content)

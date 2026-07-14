@@ -133,7 +133,6 @@ export interface Message {
   status?: 'queued' | 'running' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
   error?: string | null
   retrieval_folder_ids?: string[]
-  scope_source?: 'default' | 'mention' | 'inherited' | 'reset'
   report_summary?: string
   run_id?: string | null
   run_mode?: RunMode | null
@@ -148,7 +147,6 @@ export interface Conversation {
   chat_profile_id: string | null
   thinking_enabled: boolean
   thinking_effort: 'low' | 'medium' | 'high' | 'xhigh'
-  active_retrieval_folder_ids: string[]
   created_at: string
   updated_at: string
 }
@@ -329,7 +327,6 @@ export interface RunCreateInput {
   chat_profile_id?: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
   retrieval_folder_ids: string[]
-  scope_action: 'set' | 'inherit' | 'reset'
   max_parallel_agents: number
   max_tool_calls: number
 }

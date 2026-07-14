@@ -13,6 +13,7 @@ from app.features.rag.router import _assert_public_web_url
 from app.main import app
 from app.persistence.database import SessionLocal
 from app.persistence.models import (
+    EMPTY_CONVERSATION_MEMORY,
     Conversation,
     DocumentFolder,
     DocumentImportSession,
@@ -405,10 +406,6 @@ def test_conversation_management():
         assert updated["title"] == "手动命名"
         assert updated["thinking_enabled"] is True
         assert updated["thinking_effort"] == "high"
-        with SessionLocal() as session:
-            saved = session.get(Conversation, conversation["id"])
-            saved.active_retrieval_folder_ids_json = "[]"
-            session.commit()
         accepted = client.post(
             f"/api/conversations/{conversation['id']}/runs",
             json={"content": "敏感上下文", "mode": "chat"},
@@ -424,23 +421,56 @@ def test_conversation_management():
         assert assistant["report_summary"] == ""
         assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 409
         assert client.post(f"/api/runs/{run_id}/cancel").json()["status"] == "canceled"
-        reset = client.post(f"/api/conversations/{conversation['id']}/retrieval-scope/reset")
-        assert reset.status_code == 200
-        assert reset.json()["active_retrieval_folder_ids"] == []
+        assert (
+            client.post(f"/api/conversations/{conversation['id']}/retrieval-scope/reset").status_code
+            == 405
+        )
         with SessionLocal() as session:
-            session.get(Conversation, conversation["id"]).active_retrieval_folder_ids_json = (
-                '["folder-a"]'
-            )
+            session.get(Conversation, conversation["id"]).memory_json = '{"version": 1}'
             session.commit()
         assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 204
         assert client.get(f"/api/conversations/{conversation['id']}/messages").json() == []
         with SessionLocal() as session:
             saved = session.get(Conversation, conversation["id"])
-            assert saved.active_retrieval_folder_ids_json == "[]"
+            assert saved.memory_json == EMPTY_CONVERSATION_MEMORY
+            assert saved.memory_until_message_id is None
             assert session.get(ConversationRun, run_id) is None
         assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 204
         assert client.get(f"/api/conversations/{conversation['id']}/messages").status_code == 404
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
+
+
+def test_retrieval_folder_scope_applies_only_to_the_current_run():
+    with TestClient(app) as client:
+        authenticate(client)
+        kb = client.post("/api/knowledge-bases", json={"name": "单轮范围测试库"}).json()
+        folder = client.post(
+            f"/api/knowledge-bases/{kb['id']}/folders",
+            json={"name": "限定资料"},
+        ).json()
+        conversation = client.post(
+            "/api/conversations",
+            json={"knowledge_base_id": kb["id"]},
+        ).json()
+
+        first = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "只查这个文件夹", "retrieval_folder_ids": [folder["id"]]},
+        ).json()["run"]
+        assert first["retrieval_folder_ids"] == [folder["id"]]
+        client.post(f"/api/runs/{first['id']}/cancel")
+
+        second = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "下一轮不限定范围"},
+        ).json()["run"]
+        assert second["retrieval_folder_ids"] == []
+        client.post(f"/api/runs/{second['id']}/cancel")
+
+        messages = client.get(f"/api/conversations/{conversation['id']}/messages").json()
+        user_messages = [item for item in messages if item["role"] == "user"]
+        assert user_messages[0]["retrieval_folder_ids"] == [folder["id"]]
+        assert user_messages[1]["retrieval_folder_ids"] == []
 
 
 def test_evaluation_case_json_and_csv_exchange():

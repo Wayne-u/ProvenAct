@@ -151,6 +151,7 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
         thinking_effort=thinking_effort,
         observer=tool_observer(run.id, registry, step_id),
         tool_choice="required",
+        tool_policy="required",
         finalize_instruction=(
             "工具轮次已经结束。现在只输出当前研究步骤的证据摘要，明确直接证据、"
             "综合判断和证据缺口；不得继续请求工具，不得撰写最终报告。"

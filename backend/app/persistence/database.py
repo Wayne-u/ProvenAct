@@ -95,24 +95,6 @@ def _make_knowledge_base_embedding_nullable() -> None:
 def migrate_database() -> None:
     _make_knowledge_base_embedding_nullable()
     inspector = inspect(engine)
-    conversation_columns = {column["name"] for column in inspector.get_columns("conversations")}
-    conversation_additions = {
-        "chat_profile_id": "VARCHAR(36)",
-        "thinking_enabled": "BOOLEAN NOT NULL DEFAULT 0",
-        "thinking_effort": "VARCHAR(16) NOT NULL DEFAULT 'medium'",
-        "active_retrieval_folder_ids_json": "TEXT NOT NULL DEFAULT '[]'",
-        "summary_text": "TEXT NOT NULL DEFAULT ''",
-        "summary_until_message_id": "VARCHAR(36)",
-    }
-    message_columns = {column["name"] for column in inspector.get_columns("messages")}
-    message_additions = {
-        "status": "VARCHAR(24) NOT NULL DEFAULT 'succeeded'",
-        "error": "TEXT",
-        "model_label": "VARCHAR(360) NOT NULL DEFAULT ''",
-        "retrieval_folder_ids_json": "TEXT NOT NULL DEFAULT '[]'",
-        "scope_source": "VARCHAR(24) NOT NULL DEFAULT 'default'",
-        "report_summary": "TEXT NOT NULL DEFAULT ''",
-    }
     table_additions = {
         "model_profiles": {
             "context_window": "INTEGER",
@@ -145,10 +127,10 @@ def migrate_database() -> None:
             "CREATE TABLE IF NOT EXISTS schema_migrations "
             "(version VARCHAR(120) PRIMARY KEY)"
         )
-        conversation_runs_migration = "20260714_conversation_runs_v1"
+        chat_schema_version = "20260714_chat_system_v2"
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",
-            (conversation_runs_migration,),
+            (chat_schema_version,),
         ).first()
         if not migrated:
             from ..features.chat.models import (
@@ -180,15 +162,8 @@ def migrate_database() -> None:
                 table.create(connection)
             connection.exec_driver_sql(
                 "INSERT INTO schema_migrations (version) VALUES (?)",
-                (conversation_runs_migration,),
+                (chat_schema_version,),
             )
-        current_inspector = inspect(connection)
-        conversation_columns = {
-            column["name"] for column in current_inspector.get_columns("conversations")
-        }
-        message_columns = {
-            column["name"] for column in current_inspector.get_columns("messages")
-        }
         remove_agents_migration = "20260714_remove_legacy_agents"
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",
@@ -206,14 +181,6 @@ def migrate_database() -> None:
                 "INSERT INTO schema_migrations (version) VALUES (?)",
                 (remove_agents_migration,),
             )
-        for name, definition in conversation_additions.items():
-            if name not in conversation_columns:
-                connection.exec_driver_sql(
-                    f"ALTER TABLE conversations ADD COLUMN {name} {definition}"
-                )
-        for name, definition in message_additions.items():
-            if name not in message_columns:
-                connection.exec_driver_sql(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
         for table, additions in table_additions.items():
             if table not in inspector.get_table_names():
                 continue

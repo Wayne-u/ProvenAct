@@ -37,7 +37,7 @@ describe('App', () => {
 
   it('routes knowledge cards to documents and nests conversations in the sidebar', async () => {
     knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
-    conversations = [{ id: 'chat-1', knowledge_base_id: 'kb-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', active_retrieval_folder_ids: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    conversations = [{ id: 'chat-1', knowledge_base_id: 'kb-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     const { container } = render(<MemoryRouter><App /></MemoryRouter>)
 
     expect(await screen.findByRole('heading', { name: '项目资料' })).toBeInTheDocument()
@@ -50,7 +50,7 @@ describe('App', () => {
 
   it('keeps chat selection exclusive and closes search after navigation', async () => {
     knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
-    conversations = [{ id: 'chat-1', knowledge_base_id: 'kb-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', active_retrieval_folder_ids: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    conversations = [{ id: 'chat-1', knowledge_base_id: 'kb-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     render(<MemoryRouter initialEntries={['/kb/kb-1/chat/chat-1']}><App /></MemoryRouter>)
 
     const conversationLink = await screen.findByRole('link', { name: '部署步骤' })

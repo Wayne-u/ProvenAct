@@ -8,8 +8,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
-from ...persistence.models import Document
+from ...persistence.models import Document, KnowledgeBase
 from ...persistence.vector_store import VectorStore
+from ...runtime.rag_runtime import RagUnavailable, rag_runtime
+from ..rag.capabilities import retrieval_capability
 from ..rag.folders import scoped_document_ids
 from ..rag.retrieval import retrieve
 from .base import DisplayField, ToolContext, ToolInputError, ToolRegistry, ToolResult, ToolSpec
@@ -61,6 +63,18 @@ def _allowed_document_ids(session: Session, context: ToolContext) -> set[str]:
     )
 
 
+async def _wait_for_rag(session: Session, context: ToolContext) -> None:
+    knowledge_base = session.get(KnowledgeBase, context.knowledge_base_id)
+    if not knowledge_base:
+        raise ToolInputError("知识库不存在")
+    if not retrieval_capability(session, knowledge_base).embedding_configured:
+        raise RuntimeError("当前知识库未配置可用的 Embedding")
+    try:
+        await rag_runtime.wait_ready()
+    except RagUnavailable as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
 def _document(session: Session, context: ToolContext, document_id: str) -> Document:
     document = session.get(Document, document_id)
     if not document or document.knowledge_base_id != context.knowledge_base_id:
@@ -90,6 +104,7 @@ def _duration(milliseconds: int) -> str:
 async def list_documents(
     session: Session, context: ToolContext, value: BaseModel
 ) -> ToolResult:
+    await _wait_for_rag(session, context)
     params = ListDocumentsInput.model_validate(value)
     query = select(Document).where(
         Document.knowledge_base_id == context.knowledge_base_id,
@@ -121,6 +136,7 @@ async def list_documents(
 async def search_knowledge(
     session: Session, context: ToolContext, value: BaseModel
 ) -> ToolResult:
+    await _wait_for_rag(session, context)
     params = SearchKnowledgeInput.model_validate(value)
     for document_id in params.document_ids:
         _document(session, context, document_id)
@@ -154,6 +170,7 @@ async def search_knowledge(
 async def list_sections(
     session: Session, context: ToolContext, value: BaseModel
 ) -> ToolResult:
+    await _wait_for_rag(session, context)
     params = DocumentInput.model_validate(value)
     document = _document(session, context, params.document_id)
     store = VectorStore(get_settings().lance_dir)
@@ -178,6 +195,7 @@ async def list_sections(
 async def search_document(
     session: Session, context: ToolContext, value: BaseModel
 ) -> ToolResult:
+    await _wait_for_rag(session, context)
     params = SearchDocumentInput.model_validate(value)
     documents = [_document(session, context, document_id) for document_id in params.document_ids]
     if params.mode == "semantic":
@@ -223,6 +241,7 @@ async def search_document(
 async def read_section(
     session: Session, context: ToolContext, value: BaseModel
 ) -> ToolResult:
+    await _wait_for_rag(session, context)
     params = ReadSectionInput.model_validate(value)
     document = _document(session, context, params.document_id)
     store = VectorStore(get_settings().lance_dir)
@@ -270,7 +289,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
             ToolSpec(
                 "list_documents",
                 "列出文档",
-                "列出并筛选当前知识库范围内的文档。",
+                "需要确认当前范围有哪些文档或按名称、来源筛选文档时使用；不返回正文证据。",
                 ListDocumentsInput,
                 list_documents,
                 _fields(("name_contains", "名称包含"), ("source_type", "资料类型")),
@@ -279,7 +298,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
             ToolSpec(
                 "search_knowledge_base",
                 "搜索知识库",
-                "对当前知识库进行一次混合语义与全文检索。",
+                "问题依赖知识库事实但尚未锁定文档时使用，返回可引用的候选证据。",
                 SearchKnowledgeInput,
                 search_knowledge,
                 _fields(("query", "检索词"), ("document_ids", "限定文档")),
@@ -287,7 +306,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
             ToolSpec(
                 "list_document_sections",
                 "查看文档章节",
-                "列出一篇文档可读取的章节和页码。",
+                "已知文档且需要定位可读取的章节或页码时使用；不返回正文证据。",
                 DocumentInput,
                 list_sections,
                 _fields(("document_id", "文档 ID")),
@@ -296,7 +315,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
             ToolSpec(
                 "search_document",
                 "搜索指定文档",
-                "在指定文档中进行精确匹配或语义检索。",
+                "已锁定一篇或多篇文档，需要在其中精确匹配或语义检索证据时使用。",
                 SearchDocumentInput,
                 search_document,
                 _fields(
@@ -308,7 +327,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
             ToolSpec(
                 "read_document_section",
                 "读取文档章节",
-                "按页码或章节读取一篇文档的连续正文。",
+                "已知文档和页码或章节，需要读取该位置的连续正文证据时使用。",
                 ReadSectionInput,
                 read_section,
                 _fields(
