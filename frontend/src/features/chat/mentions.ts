@@ -34,7 +34,7 @@ export function stripFolderMentions(input: string, folders: DocumentFolder[]): s
   const paths = folders.map((folder) => folderPath(folder, folders)).sort((a, b) => b.length - a.length)
   let result = input
   for (const path of paths) result = result.replace(mentionPattern(path), ' ')
-  return result.replace(/@全部资料(?=$|[\s，,。！？!?；;：:])/g, ' ').replace(/\s+/g, ' ').trim()
+  return result.replace(/\s+/g, ' ').trim()
 }
 
 export function mentionSearchTerm(input: string, folders: DocumentFolder[]): string | null {

@@ -10,7 +10,7 @@
 - 类型感知父子索引：章节、表格、代码符号和页码/行号定位
 - Docling OCR 与复杂版面解析；可提取文字的 PDF 使用低内存结构化路径
 - LanceDB Vector + FTS、RRF、多查询与 Qwen3 Reranker
-- `@文件夹` 检索范围、跨轮继承和 `@全部资料` 重置
+- `@文件夹` 仅限定当前轮检索范围，下一轮自动恢复 Agent 按需判断
 - 本地/远程模型切换、Thinking 强度控制和系统凭据库 API Key
 - 深度研究：计划、并行 Researcher、分步与全局评审、可追溯 Markdown 报告
 - 检索调试及 Recall、MRR、nDCG 等评测
@@ -82,9 +82,9 @@ Get-NetTCPConnection -LocalPort 8000,5173 -State Listen -ErrorAction SilentlyCon
 
 - 对话：本地 Chat 默认禁用；启用时按模型 Profile 配置上下文窗口，与 API 模型使用同一工作流
 - Embedding：`qwen3-embedding:0.6b-rag`，1024 维，2048 上下文
-- Reranker：`Qwen/Qwen3-Reranker-0.6B`，首次执行检索时按需加载
+- Reranker：`Qwen/Qwen3-Reranker-0.6B`，后端启动后在后台预热并常驻
 
-内置的 Ollama 对话与 Embedding 配置默认禁用；需要使用时在“模型设置”中启用并设为默认。禁用的对话模型不会出现在聊天模型列表中。
+内置的 Ollama Chat 配置默认禁用；Ollama Embedding 默认启用并设为默认。RAG 预热在后台执行，不会阻塞后端和普通 Chat 启动；Ollama 不可用时知识检索暂停，普通 Chat 仍可使用。禁用的对话模型不会出现在聊天模型列表中。
 
 RAG 模型配置位于 `scripts/qwen3.5-rag.Modelfile`。修改 `num_ctx` 后需要重新创建模型并停止旧实例：
 
@@ -100,7 +100,7 @@ ollama ps
 .\scripts\check-models.ps1
 ```
 
-8GB 显存默认按阶段使用：Embedding 和 Reranker 在 GPU 运行；切换到本地生成模型前会主动卸载 Reranker，避免与 Ollama 争用显存。`RAG_RERANKER_PRELOAD=true` 可选择在启动时预热，`RAG_RERANKER_IDLE_TIMEOUT_SECONDS=0` 表示加载后不按空闲时间卸载。Windows 的 GPU 分配同样占用系统提交额度，建议启用系统管理的页文件或至少预留 8GB；修改页文件后需要重启系统才会生效。
+Embedding 和 Reranker 默认预热后常驻，`RAG_RERANKER_IDLE_TIMEOUT_SECONDS=0` 表示不按空闲时间卸载。本地生成模型不会触发 Reranker 卸载；启用本地 Chat 前应确认显存与系统提交额度足够。Windows 建议启用系统管理的页文件；修改页文件后需要重启系统才会生效。
 
 ## Zotero
 
@@ -108,13 +108,13 @@ ollama ps
 
 Zotero 按所选 collection 手动增量同步；内容未变化时不会重新解析或重建索引。
 
-每份资料有一个主文件夹，并可附加多个标签。目录同步会保留相对层级并在应用前展示新增、更新、改名和删除差异。聊天输入 `@` 可选择一个或多个文件夹，后续追问会继承范围；使用 `@全部资料`、“从全部资料中……”或界面的清除按钮恢复全库检索。
+每份资料有一个主文件夹，并可附加多个标签。目录同步会保留相对层级并在应用前展示新增、更新、改名和删除差异。聊天输入 `@` 可选择一个或多个文件夹，该范围只作用于当前轮；下一轮未再次指定时恢复 Agent 自动判断。
 
 ## 上下文预算
 
 模型的能力窗口默认记录为 200K，但检索不会填满窗口：事实、标准和深度证据预算默认上限分别为 12K、32K 和 64K。深度研究最多并行 3 个研究或评审分支；工具动作上限可设为 16–64，调度器按分支公平分配并允许证据充分时提前结束。本地模型与 API 模型执行相同的 Planner、Researcher、Reviewer、Writer 流程。Ollama 仅在用户手动选择时使用，不会在远程模型失败时自动切换。
 
-智能聊天不再运行固定前置 RAG 或知识库查询规划器：知识问题首轮调用确定性混合检索，普通闲聊和基于上文的改写可以直接回答；深度研究的 Planner、Reviewer 和 Writer 使用当前 Run 选择的模型。
+智能聊天不再运行固定前置 RAG 或知识库查询规划器：普通消息由模型判断是否调用知识工具，普通闲聊和基于上文的改写可以直接回答；使用 `@文件夹` 时首轮必须调用知识工具。深度研究的 Planner、Reviewer 和 Writer 使用当前 Run 选择的模型。
 
 ## OpenCode Go
 

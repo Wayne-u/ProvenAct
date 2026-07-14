@@ -23,9 +23,9 @@ describe('folder mentions', () => {
     expect(stripFolderMentions(input, folders)).toBe('比较诊断方法')
   })
 
-  it('supports multiple folders and removes the full-scope token', () => {
+  it('supports multiple current-turn folders', () => {
     expect(mentionedFolderIds('@资料 总结 @资料/风电 故障', folders)).toEqual(['root', 'child'])
-    expect(stripFolderMentions('@全部资料 比较不同方案', folders)).toBe('比较不同方案')
+    expect(stripFolderMentions('@资料 总结 @资料/风电 故障', folders)).toBe('总结')
   })
 
   it('closes suggestions after selection and can replace an active mention', () => {

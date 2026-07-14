@@ -173,7 +173,9 @@ async def test_profile(profile_id: str, session: Session = Depends(get_session))
         raise HTTPException(404, "模型配置不存在")
     try:
         if profile.kind == "embedding":
-            vector = (await ModelClient(profile).embeddings(["连接测试"]))[0]
+            vector = (
+                await ModelClient(profile).embeddings(["连接测试"], unload_local=False)
+            )[0]
             return {"ok": True, "dimensions": len(vector)}
         answer = await ModelClient(profile).complete(
             [{"role": "user", "content": "只回答 OK"}], max_tokens=32

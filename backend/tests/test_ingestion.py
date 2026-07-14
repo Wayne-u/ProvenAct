@@ -139,8 +139,10 @@ async def test_persistent_ingestion_pipeline(monkeypatch):
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text("本地知识库通过持久任务建立索引。", encoding="utf-8")
 
+    unload_flags: list[bool] = []
+
     async def fake_embeddings(self, texts, *, unload_local=True):
-        del unload_local
+        unload_flags.append(unload_local)
         return [[1.0, 0.0, 0.0] for _text in texts]
 
     unloads = 0
@@ -181,7 +183,8 @@ async def test_persistent_ingestion_pipeline(monkeypatch):
         job_id, kb_id, document_id = job.id, kb.id, document.id
 
     await process_ingestion_job(job_id)
-    assert unloads == 1
+    assert unload_flags and not any(unload_flags)
+    assert unloads == 0
 
     with SessionLocal() as session:
         completed = session.get(IngestionJob, job_id)

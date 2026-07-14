@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.features.chat.models import ConversationRun, ResearchStep, ToolExecution
 from app.features.files.service import process_storage_operation, safe_relative_path
+from app.features.models.client import ModelClient
 from app.features.rag.router import _assert_public_web_url
 from app.main import app
 from app.persistence.database import SessionLocal
@@ -629,6 +630,28 @@ def test_model_profile_can_be_edited_and_keeps_provider_contract():
             json={"context_window": None},
         ).status_code == 422
         assert client.delete(f"/api/model-profiles/{local.json()['id']}").status_code == 204
+
+
+def test_embedding_profile_connection_test_keeps_model_resident(monkeypatch):
+    unload_flags: list[bool] = []
+
+    async def fake_embeddings(_client, _texts, *, unload_local=True):
+        unload_flags.append(unload_local)
+        return [[1.0, 0.0, 0.0]]
+
+    monkeypatch.setattr(ModelClient, "embeddings", fake_embeddings)
+    with TestClient(app) as client:
+        authenticate(client)
+        profile = next(
+            item
+            for item in client.get("/api/model-profiles").json()
+            if item["kind"] == "embedding"
+        )
+        response = client.post(f"/api/model-profiles/{profile['id']}/test")
+
+    assert response.status_code == 200
+    assert response.json()["dimensions"] == 3
+    assert unload_flags == [False]
 
 
 def test_restart_deep_research_clears_all_run_state():

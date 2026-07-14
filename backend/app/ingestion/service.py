@@ -80,21 +80,18 @@ async def _embed_chunks(
 ) -> list[list[float]] | None:
     client = ModelClient(profile)
     vectors: list[list[float]] = []
-    try:
-        for start in range(0, len(chunks), 32):
-            batch = chunks[start : start + 32]
-            vectors.extend(
-                await client.embeddings(
-                    [chunk.embedding_text for chunk in batch], unload_local=False
-                )
+    for start in range(0, len(chunks), 32):
+        batch = chunks[start : start + 32]
+        vectors.extend(
+            await client.embeddings(
+                [chunk.embedding_text for chunk in batch], unload_local=False
             )
-            job.progress = 45 + int(40 * min(start + len(batch), len(chunks)) / len(chunks))
-            session.commit()
-            if _check_canceled(session, job, document, version, keep_active_document):
-                return None
-        return vectors
-    finally:
-        await client.unload()
+        )
+        job.progress = 45 + int(40 * min(start + len(batch), len(chunks)) / len(chunks))
+        session.commit()
+        if _check_canceled(session, job, document, version, keep_active_document):
+            return None
+    return vectors
 
 
 def _complete_job(
