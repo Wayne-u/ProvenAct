@@ -74,16 +74,16 @@ def _profile(context_window: int) -> ModelProfile:
 
 
 def test_reference_model_budgets_match_intent_and_context():
-    remote = context_limits(_profile(200_000), "comparison")
-    assert remote.evidence_tokens == 64_000
-    assert remote.history_tokens == 24_000
-    assert remote.output_tokens == 8_000
-    local_thinking = context_limits(_profile(12_000), "comparison", "high")
+    limits = context_limits(_profile(200_000), "comparison")
+    assert limits.evidence_tokens == 64_000
+    assert limits.history_tokens == 24_000
+    assert limits.output_tokens == 8_000
+    large_context_thinking = context_limits(_profile(128_000), "comparison", "high")
     assert (
-        local_thinking.input_tokens
-        + local_thinking.output_tokens
-        + local_thinking.safety_tokens
-        == 12_000
+        large_context_thinking.input_tokens
+        + large_context_thinking.output_tokens
+        + large_context_thinking.safety_tokens
+        == 128_000
     )
 
 

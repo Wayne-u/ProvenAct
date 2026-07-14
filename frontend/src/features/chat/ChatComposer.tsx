@@ -87,8 +87,6 @@ export function ChatComposer({
   const mentions = mentionTerm === null ? [] : folders
     .filter((folder) => folderPath(folder, folders).toLowerCase().includes(mentionTerm.toLowerCase()))
     .slice(0, 8)
-  const profile = profiles.find((item) => item.id === profileId)
-
   useEffect(() => setCommandIndex(0), [input])
   useEffect(() => setMentionIndex(0), [mentions.length])
 
@@ -141,7 +139,7 @@ export function ChatComposer({
               <Search size={14} />深度研究
             </button>
             <button type="button" className="research-settings-toggle" aria-label="深度研究设置" aria-expanded={settingsOpen} onClick={() => onSettingsOpen(!settingsOpen)} disabled={disabled}><ChevronDown size={14} /></button>
-            <ResearchSettingsPopover open={settingsOpen} profile={profile} value={researchPreferences} onChange={onResearchPreferences} />
+            <ResearchSettingsPopover open={settingsOpen} value={researchPreferences} onChange={onResearchPreferences} />
           </div>
         </div>
         <button className="send-button" type="submit" aria-label="发送" disabled={disabled || !profileId || !input.trim()}><Send size={16} />发送</button>

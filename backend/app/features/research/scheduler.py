@@ -175,8 +175,6 @@ async def process_research_run(run_id: str) -> None:
         assistant = session.get(Message, run.assistant_message_id)
         if not profile or not assistant:
             raise RuntimeError("深度研究缺少模型或助手消息")
-        if profile.is_local:
-            run.max_parallel_agents = 1
         run.status = "running"
         run.started_at = run.started_at or utcnow()
         assistant.status = "running"

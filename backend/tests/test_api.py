@@ -473,6 +473,36 @@ def test_retrieval_folder_scope_applies_only_to_the_current_run():
         assert user_messages[1]["retrieval_folder_ids"] == []
 
 
+def test_current_message_over_profile_input_limit_returns_422():
+    with TestClient(app) as client:
+        authenticate(client)
+        kb = client.post("/api/knowledge-bases", json={"name": "输入上限测试库"}).json()
+        profile = client.post(
+            "/api/model-profiles",
+            json={
+                "name": "小窗口边界测试",
+                "kind": "chat",
+                "provider": "openai_compatible",
+                "base_url": "https://example.test/v1",
+                "model": "small-context-test",
+                "context_window": 4096,
+                "max_output_tokens": 512,
+            },
+        ).json()
+        conversation = client.post(
+            "/api/conversations",
+            json={"knowledge_base_id": kb["id"], "chat_profile_id": profile["id"]},
+        ).json()
+
+        response = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "问" * 100_000},
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"]["message"] == "当前消息超过模型输入上限"
+        assert client.get(f"/api/conversations/{conversation['id']}/messages").json() == []
+
+
 def test_evaluation_case_json_and_csv_exchange():
     with TestClient(app) as client:
         authenticate(client)
@@ -592,6 +622,12 @@ def test_model_profile_can_be_edited_and_keeps_provider_contract():
         )
         assert local.status_code == 201
         assert local.json()["is_enabled"] is False
+        assert local.json()["context_window"] == 200000
+        assert local.json()["max_output_tokens"] == 16000
+        assert client.patch(
+            f"/api/model-profiles/{local.json()['id']}",
+            json={"context_window": None},
+        ).status_code == 422
         assert client.delete(f"/api/model-profiles/{local.json()['id']}").status_code == 204
 
 
@@ -614,7 +650,7 @@ def test_restart_deep_research_clears_all_run_state():
         )
         assert created.status_code == 202
         run = created.json()["run"]
-        assert run["max_parallel_agents"] == 1
+        assert run["max_parallel_agents"] == 3
         canceled = client.post(f"/api/runs/{run['id']}/cancel")
         assert canceled.json()["status"] == "canceled"
         with SessionLocal() as session:

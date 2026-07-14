@@ -171,7 +171,6 @@ async def write_report(run_id: str) -> None:
         ],
         max_tokens=min(
             settings.research_final_output_max_tokens,
-            profile.max_output_tokens or settings.research_final_output_max_tokens,
             limits.output_tokens,
         ),
         thinking_enabled=False,

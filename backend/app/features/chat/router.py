@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from ...core.config import get_settings
 from ...persistence.database import SessionLocal, get_session
 from ...persistence.models import Conversation, Message, ModelProfile, utcnow
+from ...runtime.context import context_limits, serialized_tokens
 from ..rag.folders import descendant_folder_ids
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
 from .schemas import (
@@ -160,6 +161,17 @@ def create_run(
     )
     if not profile or profile.kind != "chat" or not profile.is_enabled:
         raise HTTPException(422, "对话模型配置无效")
+    try:
+        input_limit = context_limits(
+            profile,
+            "deep" if body.mode == "deep_research" else "fact",
+            body.thinking_effort,
+            tools_enabled=False,
+        ).input_tokens
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if serialized_tokens([{"role": "user", "content": body.content}]) > input_limit:
+        raise HTTPException(422, "当前消息超过模型输入上限")
     folder_ids = _folder_ids(session, conversation, body.retrieval_folder_ids)
     user_message = Message(
         conversation_id=conversation.id,
@@ -185,7 +197,7 @@ def create_run(
         model_profile_id=profile.id,
         thinking_effort=body.thinking_effort,
         retrieval_folder_ids_json=json.dumps(folder_ids),
-        max_parallel_agents=1 if profile.is_local else body.max_parallel_agents,
+        max_parallel_agents=body.max_parallel_agents,
         max_tool_calls=(settings.chat_tool_max_calls if body.mode == "chat" else body.max_tool_calls),
     )
     session.add(run)

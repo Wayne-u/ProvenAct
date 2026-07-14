@@ -55,10 +55,10 @@ class Settings(BaseSettings):
         "high": 10_000,
         "xhigh": 16_000,
     }
-    chat_recent_turns: int = Field(default=4, ge=1, le=12)
-    chat_summary_trigger_tokens: TokenBudget = 16_000
-    chat_summary_trigger_messages: int = Field(default=20, ge=4, le=200)
-    chat_summary_max_tokens: TokenBudget = 2_000
+    chat_recent_turns: int = Field(default=6, ge=1, le=12)
+    chat_memory_trigger_messages: int = Field(default=12, ge=4, le=200)
+    chat_memory_trigger_ratio: float = Field(default=0.8, ge=0.5, le=1.0)
+    chat_memory_max_tokens: TokenBudget = 2_000
     chat_tool_max_rounds: int = Field(default=4, ge=1, le=12)
     chat_tool_max_calls: int = Field(default=8, ge=1, le=32)
     chat_tool_result_max_tokens: TokenBudget = 4_000

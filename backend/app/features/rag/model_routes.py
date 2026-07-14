@@ -88,7 +88,9 @@ async def create_profile(body: ModelProfileCreate, session: Session = Depends(ge
         raise HTTPException(422, "Embedding 配置必须指定向量维度")
     values = body.model_dump(exclude={"api_key"})
     if body.kind == "chat" and not values.get("context_window"):
-        values["context_window"] = 12000 if body.provider == "ollama" else 200000
+        values["context_window"] = 200000
+    if body.kind == "chat" and not values.get("max_output_tokens"):
+        values["max_output_tokens"] = 16000
     adapter = provider_adapter(body.provider, body.base_url)
     values["base_url"] = adapter.normalize_base_url(body.base_url)
     if "is_enabled" not in body.model_fields_set and adapter.is_local:
@@ -126,6 +128,11 @@ async def update_profile(
     if not profile:
         raise HTTPException(404, "模型配置不存在")
     changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
+    if profile.kind == "chat" and any(
+        name in changes and not changes[name]
+        for name in ("context_window", "max_output_tokens")
+    ):
+        raise HTTPException(422, "Chat 模型必须配置上下文窗口和最大输出")
     provider = changes.get("provider", profile.provider)
     base_url = changes.get("base_url", profile.base_url)
     changes["base_url"] = provider_adapter(provider, base_url).normalize_base_url(base_url)

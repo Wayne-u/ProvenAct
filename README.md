@@ -80,7 +80,7 @@ Get-NetTCPConnection -LocalPort 8000,5173 -State Listen -ErrorAction SilentlyCon
 
 ## 本地模型与上下文
 
-- 对话：`qwen3.5:4b-rag`，共享 `qwen3.5:4b` 权重，当前上下文为 12000
+- 对话：本地 Chat 默认禁用；启用时按模型 Profile 配置上下文窗口，与 API 模型使用同一工作流
 - Embedding：`qwen3-embedding:0.6b-rag`，1024 维，2048 上下文
 - Reranker：`Qwen/Qwen3-Reranker-0.6B`，首次执行检索时按需加载
 
@@ -112,7 +112,7 @@ Zotero 按所选 collection 手动增量同步；内容未变化时不会重新�
 
 ## 上下文预算
 
-远程模型的能力窗口默认记录为 200K，但检索不会填满窗口：事实、标准和深度证据预算默认上限分别为 12K、32K 和 64K。深度研究对远程 API 最多并发 3 个研究或评审分支；工具动作上限可设为 16–64，调度器按分支公平分配并允许证据充分时提前结束。本地模型执行相同的 Planner、Researcher、Reviewer、Writer 流程，但固定单并发。Ollama 仅在用户手动选择时使用，不会在远程模型失败时自动切换。
+模型的能力窗口默认记录为 200K，但检索不会填满窗口：事实、标准和深度证据预算默认上限分别为 12K、32K 和 64K。深度研究最多并行 3 个研究或评审分支；工具动作上限可设为 16–64，调度器按分支公平分配并允许证据充分时提前结束。本地模型与 API 模型执行相同的 Planner、Researcher、Reviewer、Writer 流程。Ollama 仅在用户手动选择时使用，不会在远程模型失败时自动切换。
 
 智能聊天不再运行固定前置 RAG 或知识库查询规划器：知识问题首轮调用确定性混合检索，普通闲聊和基于上文的改写可以直接回答；深度研究的 Planner、Reviewer 和 Writer 使用当前 Run 选择的模型。
 

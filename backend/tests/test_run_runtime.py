@@ -52,15 +52,21 @@ def test_migration_drops_multiple_obsolete_columns_in_one_transaction():
     assert "locally_retryable" not in message_columns
 
 
-def test_context_limits_scale_for_local_and_remote_models():
-    local = context_limits(profile(12_000, 4_096), "comparison", "high", 1_000)
-    remote = context_limits(profile(200_000, 16_000), "comparison", "high", 2_000)
+def test_context_limits_use_the_same_workflow_for_large_context_profiles():
+    limits_128k = context_limits(profile(128_000, 16_000), "comparison", "high", 1_000)
+    limits_200k = context_limits(profile(200_000, 16_000), "comparison", "high", 2_000)
 
-    assert local.output_tokens == 4_000
-    assert local.input_tokens + local.output_tokens + local.safety_tokens == 12_000
-    assert remote.output_tokens == 10_000
-    assert remote.evidence_tokens == 64_000
-    assert remote.history_tokens == 24_000
+    assert limits_128k.output_tokens == limits_200k.output_tokens == 10_000
+    assert limits_128k.evidence_tokens == limits_200k.evidence_tokens == 64_000
+    assert limits_128k.history_tokens == limits_200k.history_tokens == 24_000
+    no_rag = context_limits(
+        profile(128_000, 16_000),
+        "comparison",
+        "high",
+        tools_enabled=False,
+    )
+    assert no_rag.tool_tokens == 0
+    assert no_rag.evidence_tokens == 0
 
 
 def test_history_packing_keeps_complete_turns():
@@ -80,7 +86,7 @@ def test_history_packing_keeps_complete_turns():
     ]
 
 
-def test_history_packing_prioritizes_the_most_recent_turn():
+def test_history_packing_drops_a_turn_instead_of_truncating_it():
     messages = [
         {"role": "user", "content": "旧问题", "status": "succeeded"},
         {"role": "assistant", "content": "旧回答", "status": "succeeded"},
@@ -90,8 +96,8 @@ def test_history_packing_prioritizes_the_most_recent_turn():
 
     packed = pack_history(messages, 300)
 
-    assert "新问题" in packed.messages[0]["content"]
-    assert all("旧" not in item["content"] for item in packed.messages)
+    assert packed.messages == []
+    assert packed.dropped_groups == 2
 
 
 def test_tool_history_never_splits_call_and_result():

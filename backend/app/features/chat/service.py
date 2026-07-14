@@ -24,6 +24,7 @@ from ..tools.base import DisplayField, ToolContext, ToolInvoker, ToolRegistry
 from ..tools.knowledge import knowledge_registry
 from .capabilities import require_deep_research, resolve_chat_capability
 from .history import prepare_conversation_history
+from .memory import update_conversation_memory
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
 from .prompts import build_chat_system_prompt
 
@@ -286,9 +287,7 @@ async def process_chat_run(run_id: str) -> None:
             else []
         )
     registry = knowledge_registry() if capability.tools_enabled else ToolRegistry([])
-    previous, summary, summary_usage = await prepare_conversation_history(
-        conversation_id, user_message_id, profile
-    )
+    previous, memory = prepare_conversation_history(conversation_id, user_message_id)
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
         assistant = session.get(Message, run.assistant_message_id) if run else None
@@ -296,7 +295,7 @@ async def process_chat_run(run_id: str) -> None:
             return
         system_prompt = build_chat_system_prompt(
             capability,
-            memory=summary,
+            memory=memory,
             folder_names=folder_names,
         )
         fixed = [
@@ -316,6 +315,7 @@ async def process_chat_run(run_id: str) -> None:
                     else []
                 )
             ),
+            tools_enabled=capability.tools_enabled,
         )
         history = pack_history(previous, limits.history_tokens).messages
         messages = [fixed[0], *history, fixed[1]]
@@ -333,9 +333,6 @@ async def process_chat_run(run_id: str) -> None:
             "模型正在判断是否需要工具" if capability.tools_enabled else "模型正在回答"
         )
         assistant.status = "running"
-        run.input_tokens += summary_usage.get("input_tokens", 0)
-        run.output_tokens += summary_usage.get("output_tokens", 0)
-        run.reasoning_tokens += summary_usage.get("reasoning_tokens", 0)
         add_event(session, run.id, "stage", "开始智能聊天", status="running")
         session.commit()
 
@@ -347,7 +344,7 @@ async def process_chat_run(run_id: str) -> None:
         max_rounds=get_settings().chat_tool_max_rounds,
         max_tool_calls=get_settings().chat_tool_max_calls,
         max_output_tokens=limits.output_tokens,
-        max_tool_result_tokens=limits.tool_tokens if capability.tools_enabled else 0,
+        max_tool_result_tokens=limits.tool_tokens,
         thinking_effort=thinking_effort,
         observer=tool_observer(run_id, registry),
         tool_policy=capability.tool_policy,
@@ -384,6 +381,16 @@ async def process_chat_run(run_id: str) -> None:
         add_event(session, run.id, "answer", "回答已生成")
         add_event(session, run.id, "done", "智能聊天完成")
         session.commit()
+
+    memory_usage = await update_conversation_memory(conversation_id, profile)
+    if memory_usage:
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, run_id)
+            if run:
+                run.input_tokens += memory_usage.get("input_tokens", 0)
+                run.output_tokens += memory_usage.get("output_tokens", 0)
+                run.reasoning_tokens += memory_usage.get("reasoning_tokens", 0)
+                session.commit()
 
 
 async def process_conversation_run(run_id: str) -> None:

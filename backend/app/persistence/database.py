@@ -225,25 +225,9 @@ def migrate_database() -> None:
         )
         connection.exec_driver_sql(
             "UPDATE model_profiles SET context_window = "
-            "CASE WHEN lower(base_url) LIKE '%localhost%' OR lower(base_url) LIKE '%127.0.0.1%' "
-            "THEN 12000 ELSE 200000 END "
+            "200000 "
             "WHERE kind = 'chat' AND context_window IS NULL"
         )
-        remote_context_migration = "20260713_remote_context_defaults"
-        migrated = connection.exec_driver_sql(
-            "SELECT 1 FROM schema_migrations WHERE version = ?",
-            (remote_context_migration,),
-        ).first()
-        if not migrated:
-            connection.exec_driver_sql(
-                "UPDATE model_profiles SET context_window = 200000 "
-                "WHERE kind = 'chat' AND context_window = 12000 "
-                "AND provider IN ('deepseek', 'opencode_go', 'openai', 'siliconflow')"
-            )
-            connection.exec_driver_sql(
-                "INSERT INTO schema_migrations (version) VALUES (?)",
-                (remote_context_migration,),
-            )
         local_models_disabled_migration = "20260714_local_models_disabled_by_default"
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",
@@ -294,8 +278,7 @@ def migrate_database() -> None:
             )
         connection.exec_driver_sql(
             "UPDATE model_profiles SET max_output_tokens = "
-            "CASE WHEN lower(base_url) LIKE '%localhost%' OR lower(base_url) LIKE '%127.0.0.1%' "
-            "THEN 4096 ELSE 16000 END WHERE kind = 'chat' AND max_output_tokens IS NULL"
+            "16000 WHERE kind = 'chat' AND max_output_tokens IS NULL"
         )
         connection.exec_driver_sql(
             "UPDATE model_profiles SET model = 'qwen3-embedding:0.6b-rag' "
@@ -320,8 +303,8 @@ def seed_model_profiles() -> None:
                     provider="ollama",
                     base_url=settings.ollama_base_url,
                     model=settings.chat_model,
-                    context_window=12000,
-                    max_output_tokens=4096,
+                    context_window=200000,
+                    max_output_tokens=16000,
                     is_enabled=settings.local_chat_enabled,
                     is_default=settings.local_chat_enabled,
                 ),

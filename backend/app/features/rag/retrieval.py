@@ -421,8 +421,6 @@ def _evidence_budget(
         if profile
         else settings.chat_evidence_budgets["standard"]
     )
-    if policy == "local_12k":
-        return min(5_500, budget)
     return max(4000, budget // 2) if policy == "economy" else budget
 
 

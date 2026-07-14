@@ -2,16 +2,16 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
+from ...core.config import get_settings
 from ...persistence.database import SessionLocal
-from ...persistence.models import EMPTY_CONVERSATION_MEMORY, Conversation, Message, ModelProfile
+from ...persistence.models import EMPTY_CONVERSATION_MEMORY, Conversation, Message
+from .memory import complete_turns, messages_after_boundary
 
 
-async def prepare_conversation_history(
+def prepare_conversation_history(
     conversation_id: str,
     current_message_id: str,
-    profile: ModelProfile,
-) -> tuple[list[Message], str, dict[str, int]]:
-    del profile
+) -> tuple[list[Message], str]:
     with SessionLocal() as session:
         conversation = session.get(Conversation, conversation_id)
         current = session.get(Message, current_message_id)
@@ -27,6 +27,10 @@ async def prepare_conversation_history(
                 .order_by(Message.created_at)
             )
         )
+        pending = messages_after_boundary(previous, conversation.memory_until_message_id)
+        recent = complete_turns(pending)[-get_settings().chat_recent_turns :]
         memory = conversation.memory_json
-    usage = {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
-    return previous, memory if memory != EMPTY_CONVERSATION_MEMORY else "", usage
+    return (
+        [message for turn in recent for message in turn],
+        memory if memory != EMPTY_CONVERSATION_MEMORY else "",
+    )

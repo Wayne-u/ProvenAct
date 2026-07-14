@@ -239,14 +239,13 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
     setSubmitting(true); setCommandFeedback('')
     try {
       const target = await ensureConversation()
-      const profile = profiles.find((item) => item.id === profileId)
       const accepted = await createRun(target.id, {
         mode,
         content: clean,
         chat_profile_id: profileId,
         thinking_effort: thinking,
         retrieval_folder_ids: explicitIds,
-        max_parallel_agents: profile?.is_local ? 1 : currentPreferences.parallel,
+        max_parallel_agents: currentPreferences.parallel,
         max_tool_calls: currentPreferences.tools,
       })
       setRuns((current) => ({ ...current, [accepted.run.id]: accepted.run }))

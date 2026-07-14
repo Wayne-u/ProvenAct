@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..core.config import get_settings
-from ..ingestion.chunking import token_count, truncate_tokens
+from ..ingestion.chunking import token_count
 from ..persistence.models import ModelProfile
 
 INTENT_BUCKETS = {
@@ -42,24 +42,39 @@ def context_limits(
     intent: str = "fact",
     thinking_effort: str = "off",
     fixed_tokens: int = 0,
+    *,
+    tools_enabled: bool = True,
 ) -> ContextLimits:
     settings = get_settings()
-    context_window = profile.context_window or 12_000
+    if not profile.context_window or not profile.max_output_tokens:
+        raise ValueError("Chat 模型必须配置 context_window 和 max_output_tokens")
+    context_window = profile.context_window
     bucket = INTENT_BUCKETS.get(intent, "standard")
     requested_output = settings.chat_output_budgets[
         bucket if thinking_effort == "off" else thinking_effort
     ]
-    model_output = profile.max_output_tokens or (4_096 if profile.is_local else 16_000)
-    output_tokens = min(requested_output, model_output, max(1_000, context_window // 3))
+    output_tokens = min(
+        requested_output,
+        profile.max_output_tokens,
+        max(1_000, context_window // 3),
+    )
     safety_tokens = max(
         settings.context_safety_min_tokens,
         math.ceil(context_window * settings.context_safety_ratio),
     )
-    input_tokens = max(1_000, context_window - output_tokens - safety_tokens)
+    input_tokens = context_window - output_tokens - safety_tokens
+    if input_tokens <= 0:
+        raise ValueError("Chat 模型的上下文窗口不足以容纳输出和安全预算")
     usable = max(0, input_tokens - fixed_tokens)
     history_tokens = min(settings.chat_history_budgets[bucket], usable // 4)
-    evidence_tokens = min(settings.chat_evidence_budgets[bucket], usable)
-    tool_tokens = min(settings.chat_tool_total_max_tokens, int(usable * 0.55))
+    evidence_tokens = (
+        min(settings.chat_evidence_budgets[bucket], usable) if tools_enabled else 0
+    )
+    tool_tokens = (
+        min(settings.chat_tool_total_max_tokens, int(usable * 0.55))
+        if tools_enabled
+        else 0
+    )
     return ContextLimits(
         context_window=context_window,
         safety_tokens=safety_tokens,
@@ -77,19 +92,19 @@ def serialized_tokens(messages: list[dict[str, Any]]) -> int:
 
 def _conversation_groups(messages: list[Any]) -> list[list[dict[str, str]]]:
     groups: list[list[dict[str, str]]] = []
-    current: list[dict[str, str]] = []
+    user_message: dict[str, str] | None = None
     for item in messages:
         role = item.get("role") if isinstance(item, dict) else item.role
         content = item.get("content") if isinstance(item, dict) else item.content
         status = item.get("status", "succeeded") if isinstance(item, dict) else item.status
         if status != "succeeded" or not content or role not in {"user", "assistant"}:
             continue
-        if role == "user" and current:
-            groups.append(current)
-            current = []
-        current.append({"role": role, "content": content})
-    if current:
-        groups.append(current)
+        message = {"role": role, "content": content}
+        if role == "user":
+            user_message = message
+        elif user_message:
+            groups.append([user_message, message])
+            user_message = None
     return groups
 
 
@@ -105,15 +120,6 @@ def pack_history(messages: list[Any], limit: int) -> PackedContext:
         used += size
     selected.reverse()
     flat = [message for group in selected for message in group]
-    if not flat and groups and limit >= 256:
-        last = groups[-1]
-        per_message = max(128, limit // len(last))
-        flat = [
-            {**message, "content": truncate_tokens(message["content"], per_message)}
-            for message in last
-        ]
-        used = serialized_tokens(flat)
-        return PackedContext(flat, used, len(groups) - 1)
     return PackedContext(flat, used, len(groups) - len(selected))
 
 

@@ -107,7 +107,7 @@ class EvaluationRunCreate(BaseModel):
     answer_profile_id: str
     judge_profile_id: str
     planner_profile_id: str | None = None
-    context_budget_policy: Literal["adaptive", "economy", "local_12k"] = "adaptive"
+    context_budget_policy: Literal["adaptive", "economy"] = "adaptive"
 
 
 class EvaluationDatasetRead(ORMModel):
