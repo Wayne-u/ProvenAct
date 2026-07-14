@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     app_name: str = "Local RAG"
     api_prefix: str = "/api"
     data_dir: Path = PROJECT_ROOT / "data"
+    jieba_cache_dir: Path = PROJECT_ROOT / "model_cache" / "jieba"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     chat_model: str = "qwen3.5:4b-rag"
     embedding_model: str = "qwen3-embedding:0.6b-rag"
@@ -110,6 +111,7 @@ class Settings(BaseSettings):
             self.upload_dir,
             self.artifact_dir,
             self.log_dir,
+            self.jieba_cache_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)
 

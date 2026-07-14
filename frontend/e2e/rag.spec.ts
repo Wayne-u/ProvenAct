@@ -1,16 +1,4 @@
-import { expect, test } from '@playwright/test'
-
-const sessionToken = process.env.E2E_SESSION_TOKEN
-const csrfToken = process.env.E2E_CSRF_TOKEN
-const baseURL = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173'
-
-test.beforeEach(async ({ context }) => {
-  test.skip(!sessionToken || !csrfToken, 'Authenticated RAG checks require test session tokens')
-  await context.addCookies([
-    { name: 'rag_session', value: sessionToken!, url: baseURL, httpOnly: true, sameSite: 'Strict' },
-    { name: 'rag_csrf', value: csrfToken!, url: baseURL, sameSite: 'Strict' },
-  ])
-})
+import { csrfToken, expect, test } from './auth'
 
 test('validates folders, chat scope controls and model routing', async ({ page }) => {
   await page.goto('/')
@@ -86,6 +74,96 @@ test('keeps primary pages usable in a portrait viewport', async ({ page }) => {
   }
   await page.goto('/agents')
   await expect(page.getByText('研究 Agent')).toHaveCount(0)
+})
+
+test('manages knowledge base sources, navigation and sidebar conversation history', async ({ page }) => {
+  test.setTimeout(180_000)
+  const headers = { 'X-CSRF-Token': csrfToken! }
+  const kbName = `侧栏验收 ${Date.now()}`
+  let kb: { id: string; name: string } | undefined
+  try {
+    await page.goto('/')
+    await page.getByRole('button', { name: '新建知识库' }).click()
+    const createDialog = page.locator('.modal').filter({ hasText: '新建知识库' })
+    await createDialog.getByLabel('名称').fill(kbName)
+    await createDialog.getByLabel('说明').fill('验证资料入口与会话侧栏')
+    await createDialog.getByRole('button', { name: '创建并开始导入' }).click()
+    await expect(page).toHaveURL(/\/kb\/[^/]+\/documents$/, { timeout: 20_000 })
+    const knowledgeBases = await (await page.request.get('/api/knowledge-bases')).json()
+    kb = knowledgeBases.find((item: { name: string }) => item.name === kbName)
+    expect(kb).toBeTruthy()
+
+    await expect(page.getByRole('heading', { name: '资料文件夹' })).toBeVisible({ timeout: 20_000 })
+    await page.getByPlaceholder('新标签名称').fill('浏览器验收标签')
+    await page.getByRole('button', { name: '创建标签' }).click()
+    const tag = page.locator('.tag-filter-button').filter({ hasText: '浏览器验收标签' })
+    await expect(tag).toBeVisible()
+    await tag.click()
+    await expect(tag).toHaveAttribute('aria-pressed', 'true')
+    await tag.click()
+    await expect(tag).toHaveAttribute('aria-pressed', 'false')
+
+    await page.getByPlaceholder('https://…').fill('https://example.com')
+    await page.getByRole('button', { name: '导入当前文件夹' }).click()
+    await expect.poll(async () => {
+      const documents = await (await page.request.get(`/api/knowledge-bases/${kb!.id}/documents`)).json()
+      return documents.items.find((item: { name: string }) => item.name === 'Example Domain')?.status
+    }, { timeout: 90_000 }).toBe('succeeded')
+
+    await page.goto('/')
+    const card = page.locator('.kb-card').filter({ hasText: kbName })
+    await card.locator('.kb-card-link').click()
+    await expect(page).toHaveURL(`/kb/${kb!.id}/documents`)
+    await page.goto('/')
+    await page.locator('.kb-card').filter({ hasText: kbName }).getByRole('link', { name: '开始问答' }).click()
+    await expect(page).toHaveURL(`/kb/${kb!.id}/chat`)
+    expect(await (await page.request.get(`/api/conversations?knowledge_base_id=${kb!.id}`)).json()).toHaveLength(0)
+
+    for (let index = 1; index <= 6; index += 1) {
+      const created = await page.request.post('/api/conversations', {
+        headers,
+        data: { knowledge_base_id: kb!.id, title: `侧栏会话 ${index}` },
+      })
+      expect(created.status()).toBe(201)
+    }
+    await page.reload()
+    const project = page.locator('.project-item').filter({ has: page.getByRole('link', { name: kbName, exact: true }) })
+    await expect(project.locator('.conversation-row')).toHaveCount(5)
+    await project.getByRole('button', { name: '展开显示（6）' }).click()
+    await expect(project.locator('.conversation-row')).toHaveCount(6)
+
+    const target = project.locator('.conversation-row').filter({ hasText: '侧栏会话 6' })
+    await target.hover()
+    await target.getByRole('button', { name: '重命名 侧栏会话 6' }).click()
+    const renameDialog = page.getByRole('dialog', { name: '重命名会话' })
+    await renameDialog.getByLabel('名称').fill('已重命名会话')
+    await renameDialog.getByRole('button', { name: '保存' }).click()
+    await expect(project.locator('.conversation-row').first()).toContainText('已重命名会话')
+
+    await project.getByRole('link', { name: '已重命名会话' }).click()
+    await expect(page).toHaveURL(/\/chat\/[^/]+$/)
+    const renamed = project.locator('.conversation-row').filter({ hasText: '已重命名会话' })
+    await renamed.hover()
+    await renamed.getByRole('button', { name: '删除 已重命名会话' }).click()
+    await page.getByRole('dialog', { name: '删除会话' }).getByRole('button', { name: '确认删除' }).click()
+    await expect(page).toHaveURL(`/kb/${kb!.id}/chat`)
+    await expect(project.getByRole('link', { name: '已重命名会话' })).toHaveCount(0)
+    expect(await (await page.request.get(`/api/conversations?knowledge_base_id=${kb!.id}`)).json()).toHaveLength(5)
+
+    await project.getByRole('link', { name: kbName, exact: true }).click()
+    await expect(page).toHaveURL(`/kb/${kb!.id}/documents`)
+    await page.goto('/')
+    const tempCard = page.locator('.kb-card').filter({ hasText: kbName })
+    await tempCard.getByRole('button', { name: '删除知识库' }).click()
+    await page.getByRole('dialog', { name: '删除知识库' }).getByRole('button', { name: '确认删除' }).click()
+    await expect(tempCard).toHaveCount(0)
+    kb = undefined
+  } finally {
+    if (kb) {
+      const removed = await page.request.delete(`/api/knowledge-bases/${kb.id}`, { headers })
+      expect(removed.status()).toBe(204)
+    }
+  }
 })
 
 test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
@@ -182,12 +260,22 @@ test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
     await expect(page.locator('.trace-section').filter({ hasText: '实际入模证据' })).toContainText(/[1-9] 项/, { timeout: 240_000 })
     await expect(page.getByText('启动手册.md').first()).toBeVisible()
 
+    const conversationsBefore = await page.request.get(`/api/conversations?knowledge_base_id=${kb.id}`)
+    expect((await conversationsBefore.json())).toHaveLength(0)
     await page.goto(`/kb/${kb.id}/chat`)
+    await expect(page).toHaveURL(new RegExp(`/kb/${kb.id}/chat$`))
+    const stillEmpty = await page.request.get(`/api/conversations?knowledge_base_id=${kb.id}`)
+    expect((await stillEmpty.json())).toHaveLength(0)
     const composer = page.getByPlaceholder(/输入问题/)
     await composer.fill('@验收资料')
     await page.getByRole('option', { name: '@验收资料 3', exact: true }).click()
     await composer.pressSequentially('安全启动命令是什么？')
     await page.locator('.send-button').click()
+    await expect(page).toHaveURL(new RegExp(`/kb/${kb.id}/chat/[^/]+$`), { timeout: 15_000 })
+    await expect.poll(async () => {
+      const response = await page.request.get(`/api/conversations?knowledge_base_id=${kb.id}`)
+      return (await response.json()).length
+    }).toBe(1)
     await expect(page.locator('.message.assistant .citation-chips a').first()).toBeVisible({ timeout: 120_000 })
     await expect(page.locator('.message.assistant .message-model').last()).not.toBeEmpty()
     await expect(page.getByText(/范围：@验收资料/)).toBeVisible({ timeout: 15_000 })
@@ -212,7 +300,7 @@ test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
     })
     const evaluationCase = await caseResponse.json()
     await page.goto('/evaluations')
-    await page.getByLabel('知识库').selectOption(kb.id)
+    await page.getByLabel('知识库', { exact: true }).selectOption(kb.id)
     await page.getByLabel('当前评测集').selectOption(dataset.id)
     await expect(page.getByText('安全启动命令是什么？').first()).toBeVisible()
     await page.getByRole('button', { name: '审核通过' }).click()

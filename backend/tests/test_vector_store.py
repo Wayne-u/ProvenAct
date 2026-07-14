@@ -1,5 +1,12 @@
 from app.chunking import ParsedBlock, build_chunk_tree
+import jieba
+
+from app.config import get_settings
 from app.vector_store import VectorStore
+
+
+def test_jieba_cache_stays_in_project_model_cache():
+    assert jieba.dt.tmp_dir == str(get_settings().jieba_cache_dir)
 
 
 def test_vector_and_chinese_fts_search(tmp_path):

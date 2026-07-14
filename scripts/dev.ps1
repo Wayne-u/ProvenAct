@@ -14,7 +14,8 @@ Start-ManagedService `
     -FilePath $Python `
     -ArgumentList @("-m", "uvicorn", "app.main:app", "--reload", "--host", "127.0.0.1", "--port", "8000") `
     -WorkingDirectory (Join-Path $Root "backend") `
-    -Port 8000 | Out-Null
+    -Port 8000 `
+    -StartupTimeoutSeconds 180 | Out-Null
 
 Start-ManagedService `
     -Name "frontend-dev" `

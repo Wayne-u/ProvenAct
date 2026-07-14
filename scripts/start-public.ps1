@@ -34,7 +34,8 @@ Start-ManagedService `
     -FilePath $Python `
     -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1") `
     -WorkingDirectory (Join-Path $Root "backend") `
-    -Port 8000 | Out-Null
+    -Port 8000 `
+    -StartupTimeoutSeconds 180 | Out-Null
 
 try {
     for ($i = 0; $i -lt 30; $i++) {

@@ -10,6 +10,12 @@ import pyarrow as pa
 from lancedb.index import FTS
 
 from .chunking import ChildChunk, ParentChunk
+from .config import get_settings
+
+
+_jieba_cache_dir = get_settings().jieba_cache_dir
+_jieba_cache_dir.mkdir(parents=True, exist_ok=True)
+jieba.dt.tmp_dir = str(_jieba_cache_dir)
 
 
 class VectorStore:

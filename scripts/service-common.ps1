@@ -35,6 +35,13 @@ function Stop-ManagedService {
     if ($listener) {
         Stop-ProcessTree -RootProcessId $listener.OwningProcess
     }
+    $deadline = (Get-Date).AddSeconds(5)
+    while ((Get-Date) -lt $deadline) {
+        if (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) {
+            break
+        }
+        Start-Sleep -Milliseconds 100
+    }
 }
 
 function Start-ManagedService {
@@ -43,7 +50,8 @@ function Start-ManagedService {
         [string]$FilePath,
         [string[]]$ArgumentList,
         [string]$WorkingDirectory,
-        [int]$Port
+        [int]$Port,
+        [int]$StartupTimeoutSeconds = 15
     )
     New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
     Stop-ManagedService -Name $Name -Port $Port
@@ -55,12 +63,19 @@ function Start-ManagedService {
         -RedirectStandardOutput (Join-Path $LogDir "$Name.log") `
         -RedirectStandardError (Join-Path $LogDir "$Name.error.log")
     Set-Content -LiteralPath (Join-Path $LogDir "$Name.pid") -Value $process.Id
-    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    $deadline = (Get-Date).AddSeconds($StartupTimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 300
+        $process.Refresh()
+        if ($process.HasExited) {
+            Remove-Item -LiteralPath (Join-Path $LogDir "$Name.pid") -Force -ErrorAction SilentlyContinue
+            throw "$Name 进程提前退出，请检查 logs\$Name.error.log。"
+        }
         if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
             return $process
         }
     }
     Stop-ProcessTree -RootProcessId $process.Id
-    throw "$Name 启动失败，请检查 logs\$Name.error.log。"
+    Remove-Item -LiteralPath (Join-Path $LogDir "$Name.pid") -Force -ErrorAction SilentlyContinue
+    throw "$Name 未能在 $StartupTimeoutSeconds 秒内监听端口 $Port，请检查 logs\$Name.error.log。"
 }

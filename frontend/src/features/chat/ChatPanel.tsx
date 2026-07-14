@@ -1,6 +1,7 @@
-import { ArrowRight, Bot, MessageSquareText, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { ArrowRight, Bot, X } from 'lucide-react'
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ConfirmDialog, TextInputDialog } from '../../shared/Dialog'
+import { useNavigate } from 'react-router-dom'
+import { ConfirmDialog } from '../../shared/Dialog'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import { api, createRun, getRun, getRunEvents, streamRun } from '../../shared/api'
 import type {
@@ -37,8 +38,13 @@ function storedResearchPreferences(): ResearchPreferences {
   }
 }
 
-export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
-  const [conversations, setConversations] = useState<Conversation[]>([])
+export function ChatPanel({ kb, conversationId, conversations, refreshConversations, upsertConversation }: {
+  kb: KnowledgeBase
+  conversationId?: string
+  conversations: Conversation[]
+  refreshConversations: () => Promise<void>
+  upsertConversation: (conversation: Conversation) => void
+}) {
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [profiles, setProfiles] = useState<ModelProfile[]>([])
@@ -57,9 +63,7 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
   const [evaluationDatasets, setEvaluationDatasets] = useState<EvaluationDataset[]>([])
   const [evaluationDatasetId, setEvaluationDatasetId] = useState('')
   const [evaluationMessageId, setEvaluationMessageId] = useState<string | null>(null)
-  const [renameItem, setRenameItem] = useState<Conversation | null>(null)
-  const [renameTitle, setRenameTitle] = useState('')
-  const [deleteItem, setDeleteItem] = useState<Conversation | null>(null)
+  const [newConversationTitle, setNewConversationTitle] = useState('新对话')
   const [confirmClear, setConfirmClear] = useState(false)
   const requestSequence = useRef(0)
   const eventCursor = useRef<Record<string, number>>({})
@@ -68,6 +72,7 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
   const bottom = useRef<HTMLDivElement>(null)
   const chatScroll = useRef<HTMLDivElement>(null)
   const followLatest = useRef(true)
+  const navigate = useNavigate()
 
   const loadMessages = useCallback(async (conversationId: string) => {
     const request = ++requestSequence.current
@@ -85,34 +90,50 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     setEvents((current) => ({ ...current, ...Object.fromEntries(activeSnapshots.map((item) => [item.run.id, item.events])) }))
   }, [])
 
+  const indexedConversation = conversationId ? conversations.find((item) => item.id === conversationId) : undefined
+  const indexedConversationId = indexedConversation?.id
+
   useEffect(() => {
     let active = true
+    void Promise.all([
+      api<ModelProfile[]>('/model-profiles'),
+      api<DocumentFolder[]>(`/knowledge-bases/${kb.id}/folders`),
+      api<EvaluationDataset[]>(`/evaluations/datasets?knowledge_base_id=${kb.id}`),
+    ]).then(([modelProfiles, folderItems, datasets]) => {
+      if (!active) return
+      const chatProfiles = modelProfiles.filter((item) => item.kind === 'chat')
+      setProfiles(chatProfiles); setFolders(folderItems)
+      setEvaluationDatasets(datasets); setEvaluationDatasetId(datasets[0]?.id || '')
+      const fallbackProfile = chatProfiles.find((item) => item.is_default)?.id || chatProfiles[0]?.id || ''
+      setProfileId((current) => current || fallbackProfile)
+    })
+    return () => { active = false }
+  }, [kb.id])
+
+  useEffect(() => {
     requestSequence.current += 1
     eventCursor.current = {}
     loadedRunEvents.current.clear()
     refreshedTerminalRuns.current.clear()
-    setConversation(null); setMessages([]); setRuns({}); setEvents({})
-    void Promise.all([
-      api<Conversation[]>(`/conversations?knowledge_base_id=${kb.id}`),
-      api<ModelProfile[]>('/model-profiles'),
-      api<DocumentFolder[]>(`/knowledge-bases/${kb.id}/folders`),
-      api<EvaluationDataset[]>(`/evaluations/datasets?knowledge_base_id=${kb.id}`),
-    ]).then(async ([items, modelProfiles, folderItems, datasets]) => {
-      if (!active) return
-      const chatProfiles = modelProfiles.filter((item) => item.kind === 'chat')
-      setConversations(items); setProfiles(chatProfiles); setFolders(folderItems)
-      setEvaluationDatasets(datasets); setEvaluationDatasetId(datasets[0]?.id || '')
-      const fallbackProfile = chatProfiles.find((item) => item.is_default)?.id || chatProfiles[0]?.id || ''
-      setProfileId(fallbackProfile)
-      if (!items[0]) return
-      const latest = items[0]
-      setConversation(latest)
-      setProfileId(latest.chat_profile_id || fallbackProfile)
-      setThinking(latest.thinking_enabled ? latest.thinking_effort : 'off')
-      await loadMessages(latest.id)
-    })
-    return () => { active = false; requestSequence.current += 1 }
-  }, [kb.id, loadMessages])
+    setMessages([]); setRuns({}); setEvents({})
+    if (!indexedConversationId) { setConversation(null); return }
+    followLatest.current = true
+    void loadMessages(indexedConversationId)
+    return () => { requestSequence.current += 1 }
+  }, [indexedConversationId, kb.id, loadMessages])
+
+  useEffect(() => {
+    if (indexedConversation) {
+      setConversation(indexedConversation)
+      setProfileId(indexedConversation.chat_profile_id || profiles.find((item) => item.is_default)?.id || profiles[0]?.id || '')
+      setThinking(indexedConversation.thinking_enabled ? indexedConversation.thinking_effort : 'off')
+      return
+    }
+    if (!conversationId) {
+      setProfileId(profiles.find((item) => item.is_default)?.id || profiles[0]?.id || '')
+      setThinking('off')
+    }
+  }, [conversationId, indexedConversation, profiles])
 
   useEffect(() => {
     localStorage.setItem('research-preferences', JSON.stringify(preferences))
@@ -122,8 +143,6 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
   const runByMessage = useMemo(() => Object.fromEntries(Object.values(runs).map((run) => [run.assistant_message_id, run])), [runs])
   const activeRun = Object.values(runs).find((run) => run.conversation_id === conversation?.id && activeStatuses.has(run.status))
   const activeRunId = activeRun?.id
-  const conversationIsRunning = (conversationId: string) => Object.values(runs).some((run) => run.conversation_id === conversationId && activeStatuses.has(run.status))
-
   useEffect(() => {
     if (!activeRunId) return
     const controller = new AbortController()
@@ -185,25 +204,13 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     return () => { controller.abort(); window.clearTimeout(snapshotTimer) }
   }, [activeRunId, loadMessages])
 
-  const refreshConversations = async (selectedId?: string) => {
-    const items = await api<Conversation[]>(`/conversations?knowledge_base_id=${kb.id}`)
-    setConversations(items)
-    const id = selectedId || conversation?.id
-    if (id) setConversation(items.find((item) => item.id === id) || null)
-  }
-  const openConversation = async (item: Conversation) => {
-    followLatest.current = true
-    setConversation(item); setMessages([])
-    setProfileId(item.chat_profile_id || profiles.find((profile) => profile.is_default)?.id || '')
-    setThinking(item.thinking_enabled ? item.thinking_effort : 'off')
-    await loadMessages(item.id)
-  }
-  const createConversation = async (title = '新对话') => {
+  const createConversation = async (title = newConversationTitle) => {
     const created = await api<Conversation>('/conversations', {
       method: 'POST',
       body: JSON.stringify({ knowledge_base_id: kb.id, title, chat_profile_id: profileId || null, thinking_enabled: thinking !== 'off', thinking_effort: thinking === 'off' ? 'medium' : thinking }),
     })
-    setConversation(created); setMessages([]); setConversations((current) => [created, ...current])
+    setConversation(created); setMessages([]); upsertConversation(created); setNewConversationTitle('新对话')
+    navigate(`/kb/${kb.id}/chat/${created.id}`, { replace: true })
     return created
   }
   const ensureConversation = () => conversation ? Promise.resolve(conversation) : createConversation()
@@ -211,7 +218,7 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     if (!conversation) return
     const updated = await api<Conversation>(`/conversations/${conversation.id}`, { method: 'PATCH', body: JSON.stringify(changes) })
     setConversation(updated)
-    setConversations((current) => current.map((item) => item.id === updated.id ? updated : item))
+    upsertConversation(updated)
   }
   const dropConversationRuns = (conversationId: string) => {
     const ids = Object.values(runs).filter((run) => run.conversation_id === conversationId).map((run) => run.id)
@@ -248,7 +255,7 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
       refreshedTerminalRuns.current.delete(accepted.run.id)
       setInput('')
       if (mode === 'deep_research') { setDeepResearch(false); setSettingsOpen(false) }
-      await Promise.all([loadMessages(target.id), refreshConversations(target.id)])
+      await Promise.all([loadMessages(target.id), refreshConversations()])
     } catch (error) {
       setCommandFeedback(`创建运行失败：${(error as Error).message}`)
     } finally {
@@ -264,7 +271,11 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     if (!slash) { await startRun(value, deepResearch ? 'deep_research' : 'chat'); return }
     try {
       if (slash.name === '/clear') { setConfirmClear(true); return }
-      if (slash.name === '/new') { setInput(''); await createConversation(slash.argument || '新对话'); return }
+      if (slash.name === '/new') {
+        setInput(''); setNewConversationTitle(slash.argument || '新对话')
+        setConversation(null); setMessages([]); setRuns({}); setEvents({})
+        navigate(`/kb/${kb.id}/chat`); return
+      }
       if (slash.name === '/rename') {
         if (!conversation || !slash.argument) throw new Error('用法：/rename <名称>')
         setInput(''); await patchConversation({ title: slash.argument }); return
@@ -291,32 +302,15 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
     }
   }
 
-  const renameConversation = async () => {
-    if (!renameItem || !renameTitle.trim()) return
-    const updated = await api<Conversation>(`/conversations/${renameItem.id}`, { method: 'PATCH', body: JSON.stringify({ title: renameTitle.trim() }) })
-    setConversations((current) => current.map((item) => item.id === updated.id ? updated : item))
-    if (conversation?.id === updated.id) setConversation(updated)
-    setRenameItem(null)
-  }
   const clearConversation = async () => {
     if (!conversation) return
     await api(`/conversations/${conversation.id}/messages`, { method: 'DELETE' })
-    dropConversationRuns(conversation.id); setMessages([]); setConfirmClear(false); await refreshConversations(conversation.id)
-  }
-  const removeConversation = async (item: Conversation) => {
-    await api(`/conversations/${item.id}`, { method: 'DELETE' })
-    dropConversationRuns(item.id)
-    const remaining = conversations.filter((current) => current.id !== item.id)
-    setConversations(remaining); setDeleteItem(null)
-    if (conversation?.id === item.id) {
-      if (remaining[0]) await openConversation(remaining[0])
-      else { setConversation(null); setMessages([]) }
-    }
+    dropConversationRuns(conversation.id); setMessages([]); setConfirmClear(false); await refreshConversations()
   }
   const resetScope = async () => {
     if (!conversation) return
     const updated = await api<Conversation>(`/conversations/${conversation.id}/retrieval-scope/reset`, { method: 'POST' })
-    setConversation(updated); setConversations((current) => current.map((item) => item.id === updated.id ? updated : item))
+    setConversation(updated); upsertConversation(updated)
   }
   const cancelRun = async (run: ConversationRun) => {
     const updated = await api<ConversationRun>(`/runs/${run.id}/cancel`, { method: 'POST' })
@@ -351,11 +345,6 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
 
   return (
     <div className="chat-layout">
-      <aside className="session-panel">
-        <div className="session-heading"><div><span className="eyebrow">SESSIONS</span><h3>会话</h3></div><button title="新会话" onClick={() => void createConversation()}><Plus size={15} /></button></div>
-        <div className="session-list">{conversations.map((item) => <div className={`session-item ${item.id === conversation?.id ? 'active' : ''}`} key={item.id}><button className="session-open" onClick={() => void openConversation(item)}><MessageSquareText size={14} /><span><strong>{item.title}</strong><small>{new Date(item.updated_at).toLocaleString()}</small></span></button><div className="session-actions"><button title="重命名" onClick={() => { setRenameItem(item); setRenameTitle(item.title) }}><Pencil size={12} /></button><button title="删除会话" disabled={conversationIsRunning(item.id)} onClick={() => setDeleteItem(item)}><Trash2 size={12} /></button></div></div>)}</div>
-        {!conversations.length && <div className="session-empty">暂无会话</div>}
-      </aside>
       <section className="chat-main">
         <div className="chat-view-toolbar"><span>{conversation?.active_retrieval_folder_ids.length ? `范围：${conversation.active_retrieval_folder_ids.map((id) => folders.find((item) => item.id === id)).filter(Boolean).map((item) => `@${folderPath(item!, folders)}`).join('、')}` : '范围：全部资料'}</span><div>{Boolean(conversation?.active_retrieval_folder_ids.length) && <button onClick={() => void resetScope()} disabled={Boolean(activeRun)}>清除范围</button>}<button onClick={() => setRenderMarkdown((value) => !value)}>{renderMarkdown ? 'Markdown' : '纯文本'}</button><button onClick={() => setConfirmClear(true)} disabled={Boolean(activeRun)}>清空</button></div></div>
         {commandFeedback && <div className="command-feedback"><MarkdownContent enabled text={commandFeedback} /><button type="button" aria-label="关闭命令提示" onClick={() => setCommandFeedback('')}><X size={14} /></button></div>}
@@ -369,8 +358,6 @@ export function ChatPanel({ kb }: { kb: KnowledgeBase }) {
         </div>
         <ChatComposer input={input} onInput={setInput} onSubmit={(event) => void submit(event)} disabled={submitting || Boolean(activeRun)} profiles={profiles} profileId={profileId} onProfile={(value) => { setProfileId(value); void patchConversation({ chat_profile_id: value }) }} thinking={thinking} onThinking={(value) => { setThinking(value); void patchConversation({ thinking_enabled: value !== 'off', ...(value === 'off' ? {} : { thinking_effort: value }) }) }} folders={folders} deepResearch={deepResearch} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} />
       </section>
-      {renameItem && <TextInputDialog title="重命名会话" value={renameTitle} onChange={setRenameTitle} onClose={() => setRenameItem(null)} onConfirm={() => void renameConversation()} />}
-      {deleteItem && <ConfirmDialog title="删除会话" description={`确定删除“${deleteItem.title}”及其聊天记录？`} onClose={() => setDeleteItem(null)} onConfirm={() => void removeConversation(deleteItem)} />}
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" onClose={() => setConfirmClear(false)} onConfirm={() => void clearConversation()} />}
       {evaluationMessageId && <Modal title="加入评测集" onClose={() => setEvaluationMessageId(null)}><label>评测集<select value={evaluationDatasetId} onChange={(event) => setEvaluationDatasetId(event.target.value)}>{evaluationDatasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><p>将保存该轮实际检索文件夹范围，并以草稿状态等待审核。</p><button className="primary wide" onClick={() => void addMessageToEvaluation()}>加入评测</button></Modal>}
     </div>

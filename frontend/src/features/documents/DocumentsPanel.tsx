@@ -102,6 +102,7 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
   const [folders, setFolders] = useState<DocumentFolder[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null)
+  const [folderPanelOpen, setFolderPanelOpen] = useState(false)
   const [selectedDocs, setSelectedDocs] = useState<string[]>([])
   const [newFolderName, setNewFolderName] = useState<string | null>(null)
   const [renameFolderName, setRenameFolderName] = useState<string | null>(null)
@@ -427,12 +428,12 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
     })
 
   return (
-    <div className={`documents-layout ${trashView ? 'trash-view' : ''}`}>
+    <div className={`documents-layout ${trashView ? 'trash-view' : ''} ${folderPanelOpen ? 'folder-panel-open' : ''}`}>
       <aside className="folder-panel">
         <div className="folder-heading"><div><span className="eyebrow">FOLDERS</span><h3>资料文件夹</h3></div>{!trashView && <button aria-label="新建文件夹" onClick={() => setNewFolderName('')}><FolderPlus size={16} /></button>}</div>
         <div className="folder-root-entries">
-          <button className={`folder-row trash-entry ${trashView ? 'active' : ''}`} onClick={() => { setTrashView(true); setSelectedFolder(null) }}><Trash2 size={14} /><span>回收站</span></button>
-          <button className={`folder-row all-entry ${!selectedFolder && !trashView ? 'active' : ''}`} onClick={() => { setTrashView(false); setSelectedFolder(null) }}><Database size={14} /><span>全部资料</span></button>
+          <button className={`folder-row trash-entry ${trashView ? 'active' : ''}`} onClick={() => { setTrashView(true); setSelectedFolder(null); setFolderPanelOpen(false) }}><Trash2 size={14} /><span>回收站</span></button>
+          <button className={`folder-row all-entry ${!selectedFolder && !trashView ? 'active' : ''}`} onClick={() => { setTrashView(false); setSelectedFolder(null); setFolderPanelOpen(false) }}><Database size={14} /><span>全部资料</span></button>
         </div>
         {!trashView && (() => {
           const render = (parentId: string | null, depth: number): ReactNode => folderChildren(folders, parentId).map((folder) => {
@@ -459,7 +460,7 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
                   >
                     {hasChildren ? (isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />) : <span className="folder-toggle-spacer" />}
                   </button>
-                  <button type="button" className="folder-select" onClick={() => { setSelectedFolder(folder.id); setFolderMenuId(null) }}>
+                  <button type="button" className="folder-select" onClick={() => { setSelectedFolder(folder.id); setFolderMenuId(null); setFolderPanelOpen(false) }}>
                     <Folder size={14} /><span>{folder.name}</span><small>{folder.total_document_count}</small>
                   </button>
                   {!folder.is_system && (
@@ -491,7 +492,7 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
         })()}
       </aside>
       <section className="document-main">
-        <div className="panel-heading"><div><span className="eyebrow">SOURCES</span><h2>{trashView ? '回收站' : selectedFolder ? folderPath(folders.find((item) => item.id === selectedFolder)!, folders) : '全部资料'}</h2><p>{trashView ? '资料保留 30 天，可恢复或永久删除。' : activeTagId ? `正在按标签“${tags.find((tag) => tag.id === activeTagId)?.name || ''}”筛选，与当前文件夹取交集。` : '文件夹决定资料位置；标签用于跨文件夹的附加分类。'}</p></div>{!trashView && <div className="button-row"><button disabled={uploading} onClick={() => directoryInput.current?.click()}><FolderUp size={16} />同步目录</button><button className="primary" disabled={uploading && !uploadJobIds.length} onClick={() => uploading ? void cancelUpload() : fileInput.current?.click()}>{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}{uploading ? '停止上传' : '上传文件'}</button></div>}</div>
+        <div className="panel-heading"><div><span className="eyebrow">SOURCES</span><h2>{trashView ? '回收站' : selectedFolder ? folderPath(folders.find((item) => item.id === selectedFolder)!, folders) : '全部资料'}</h2><p>{trashView ? '资料保留 30 天，可恢复或永久删除。' : activeTagId ? `正在按标签“${tags.find((tag) => tag.id === activeTagId)?.name || ''}”筛选，与当前文件夹取交集。` : '文件夹决定资料位置；标签用于跨文件夹的附加分类。'}</p></div><div className="button-row"><button className="mobile-folder-button" aria-expanded={folderPanelOpen} onClick={() => setFolderPanelOpen((value) => !value)}><Folder size={15} />文件夹</button>{!trashView && <><button disabled={uploading} onClick={() => directoryInput.current?.click()}><FolderUp size={16} />同步目录</button><button className="primary" disabled={uploading && !uploadJobIds.length} onClick={() => uploading ? void cancelUpload() : fileInput.current?.click()}>{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}{uploading ? '停止上传' : '上传文件'}</button></>}</div></div>
         <div className="document-filters"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索资料名称" /><span>{documentTotal} 项</span></div>
         {!trashView && activeTagId && <div className="active-tag-filter"><span>标签：{tags.find((tag) => tag.id === activeTagId)?.name}</span><button onClick={() => setActiveTagId(null)}><X size={13} />清除筛选</button></div>}
         <input hidden multiple ref={fileInput} type="file" onChange={(e) => void upload(e.target.files)} />
