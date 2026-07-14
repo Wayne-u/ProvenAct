@@ -55,6 +55,18 @@ describe('RunDisclosure', () => {
     expect(screen.queryByText('并行执行 3 个 Agent 动作')).not.toBeInTheDocument()
   })
 
+  it('shows step dependencies without nesting them', () => {
+    const dependentRun = {
+      ...run,
+      steps: [
+        run.steps[0],
+        { ...run.steps[0], id: 'step-2', key: 'step_2', title: '综合流程', position: 1, depends_on: ['step_1'] },
+      ],
+    }
+    render(<RunDisclosure run={dependentRun} events={[]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    expect(screen.getByText(/依赖步骤 1/)).toBeInTheDocument()
+  })
+
   it('collapses research reports to a preview together with citations', () => {
     const message: Message = {
       role: 'assistant',

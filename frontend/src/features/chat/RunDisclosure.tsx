@@ -47,13 +47,13 @@ function EventRow({ event }: { event: RunEvent }) {
   )
 }
 
-function StepDisclosure({ step, events }: { step: ResearchStep; events: RunEvent[] }) {
+function StepDisclosure({ step, events, dependencies }: { step: ResearchStep; events: RunEvent[]; dependencies: number[] }) {
   const [open, setOpen] = useState(['running', 'reviewing_active'].includes(step.status))
   return (
     <details className={`research-step ${step.status}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         <ChevronRight size={14} />
-        <span><strong>{step.title}{step.supplemental ? ' · 补证' : ''}</strong><small>{step.current_activity || step.status} · 证据 {step.evidence_count}</small></span>
+        <span><strong>{step.title}{step.supplemental ? ' · 补证' : ''}</strong><small>{step.current_activity || step.status} · 证据 {step.evidence_count}{dependencies.length > 0 ? ` · 依赖步骤 ${dependencies.join('、')}` : ''}</small></span>
       </summary>
       <div className="research-step-body">
         <p><b>验收条件：</b>{step.acceptance_criteria}</p>
@@ -85,13 +85,19 @@ export function RunDisclosure({
   const displayedGlobalEvents = run.mode === 'chat'
     ? visibleEvents(globalEvents).filter((event) => Boolean(event.tool))
     : visibleEvents(globalEvents).filter((event) => !event.title.startsWith('并行执行'))
+  const stepNumbers = new Map(run.steps.map((step, index) => [step.key, index + 1]))
   return (
     <details className={`run-disclosure ${run.mode} ${run.status}`} onToggle={(event) => { if (event.currentTarget.open) onLoadEvents() }}>
       <summary><ChevronRight size={14} /><span>{compactStatus(run, events, citationCount)}</span></summary>
       <div className="run-disclosure-body">
         {run.mode === 'deep_research' && run.steps.length > 0
           ? <div className="research-steps">{run.steps.map((step) => (
-            <StepDisclosure key={step.id} step={step} events={events.filter((event) => event.step_id === step.id)} />
+            <StepDisclosure
+              key={step.id}
+              step={step}
+              events={events.filter((event) => event.step_id === step.id)}
+              dependencies={step.depends_on.flatMap((key) => stepNumbers.has(key) ? [stepNumbers.get(key)!] : [])}
+            />
           ))}</div>
           : null}
         {displayedGlobalEvents.map((event) => <EventRow key={event.id} event={event} />)}
