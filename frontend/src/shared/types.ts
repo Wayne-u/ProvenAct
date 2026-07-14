@@ -201,6 +201,7 @@ export interface ModelProfile {
   dimensions: number | null
   context_window: number | null
   max_output_tokens: number | null
+  is_enabled: boolean
   is_default: boolean
   has_api_key: boolean
   is_local: boolean

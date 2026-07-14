@@ -21,7 +21,11 @@ ACTIVE_RUN_STATUSES = {"queued", "running", "canceling"}
 
 def _default_chat_profile(session: Session) -> ModelProfile:
     return session.scalar(
-        select(ModelProfile).where(ModelProfile.kind == "chat", ModelProfile.is_default.is_(True))
+        select(ModelProfile).where(
+            ModelProfile.kind == "chat",
+            ModelProfile.is_enabled.is_(True),
+            ModelProfile.is_default.is_(True),
+        )
     )
 
 
@@ -45,7 +49,7 @@ def create_conversation(body: ConversationCreate, session: Session = Depends(get
         if body.chat_profile_id
         else _default_chat_profile(session)
     )
-    if not profile or profile.kind != "chat":
+    if not profile or profile.kind != "chat" or not profile.is_enabled:
         raise HTTPException(422, "对话模型配置无效")
     conversation = Conversation(**body.model_dump(exclude={"chat_profile_id"}))
     conversation.chat_profile_id = profile.id
@@ -76,7 +80,7 @@ def update_conversation(
     changes = body.model_dump(exclude_unset=True)
     if "chat_profile_id" in changes:
         profile = session.get(ModelProfile, changes["chat_profile_id"])
-        if not profile or profile.kind != "chat":
+        if not profile or profile.kind != "chat" or not profile.is_enabled:
             raise HTTPException(422, "对话模型配置无效")
     for key, value in changes.items():
         setattr(conversation, key, value)

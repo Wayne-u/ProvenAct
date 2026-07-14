@@ -21,7 +21,6 @@ export function MessageCard({
   run,
   events,
   folders,
-  renderMarkdown,
   canEvaluate,
   onEvaluate,
   onCancel,
@@ -32,7 +31,6 @@ export function MessageCard({
   run?: ConversationRun
   events: RunEvent[]
   folders: DocumentFolder[]
-  renderMarkdown: boolean
   canEvaluate: boolean
   onEvaluate: () => void
   onCancel: () => void
@@ -61,11 +59,11 @@ export function MessageCard({
               <span>{fullReport ? '收起完整报告' : '展开完整报告'}</span>
             </button>
             <div className={`report-content ${fullReport ? '' : 'collapsed'}`}>
-              <MarkdownContent enabled={renderMarkdown} text={reportText(message.content)} />
+              <MarkdownContent enabled text={reportText(message.content)} />
             </div>
             {fullReport && citations}
           </section>
-        ) : text && <MarkdownContent enabled={message.role === 'assistant' && renderMarkdown} text={text} />}
+        ) : text && <MarkdownContent enabled={message.role === 'assistant'} text={text} />}
         {message.role === 'user' && message.retrieval_folder_ids?.length ? (
           <small className="message-scope">
             {message.scope_source === 'inherited' ? '沿用 ' : ''}

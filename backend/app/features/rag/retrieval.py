@@ -210,7 +210,11 @@ reranker = LocalReranker(
 
 def _default_chat(session: Session) -> ModelProfile | None:
     return session.scalar(
-        select(ModelProfile).where(ModelProfile.kind == "chat", ModelProfile.is_default.is_(True))
+        select(ModelProfile).where(
+            ModelProfile.kind == "chat",
+            ModelProfile.is_enabled.is_(True),
+            ModelProfile.is_default.is_(True),
+        )
     )
 
 
@@ -294,7 +298,7 @@ async def _plan_query(
         if planner_profile_id
         else selected_profile or _default_chat(session)
     )
-    if not profile or profile.kind != "chat":
+    if not profile or profile.kind != "chat" or not profile.is_enabled:
         raise ValueError("知识库没有有效的查询规划模型")
     prompt = (
         "把当前问题改写成脱离聊天记录也能理解的独立检索问题。"
@@ -522,7 +526,11 @@ async def retrieve(
     if not kb:
         raise ValueError("知识库不存在")
     embedding_profile = session.get(ModelProfile, kb.embedding_profile_id)
-    if not embedding_profile or embedding_profile.kind != "embedding":
+    if (
+        not embedding_profile
+        or embedding_profile.kind != "embedding"
+        or not embedding_profile.is_enabled
+    ):
         raise ValueError("知识库没有有效的 Embedding 配置")
     chat_profile = (
         session.get(ModelProfile, chat_profile_id) if chat_profile_id else _default_chat(session)

@@ -27,7 +27,7 @@ export function ToolExecutionDetails({ tool }: { tool: ToolExecution }) {
     <details className={`tool-execution ${tool.status}`}>
       <summary>
         {running ? <LoaderCircle className="spin" size={14} /> : failed ? <CircleAlert size={14} /> : <CheckCircle2 size={14} />}
-        <strong>{tool.display_name}</strong>
+        <div className="tool-execution-title"><strong>{tool.display_name}</strong>{tool.summary && <small>{tool.summary}</small>}</div>
         <span>{failed ? '失败' : running ? '执行中' : '完成'}{tool.elapsed_ms ? ` · ${(tool.elapsed_ms / 1000).toFixed(1)} 秒` : ''}</span>
       </summary>
       <div className="tool-execution-body">

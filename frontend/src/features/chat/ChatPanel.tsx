@@ -3,7 +3,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../../shared/Dialog'
 import { MarkdownContent } from '../../shared/MarkdownContent'
-import { api, createRun, getRun, getRunEvents, streamRun } from '../../shared/api'
+import { api, createRun, getModelProfiles, getRun, getRunEvents, streamRun } from '../../shared/api'
 import type {
   Conversation,
   ConversationRun,
@@ -58,7 +58,6 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [preferences, setPreferences] = useState(storedResearchPreferences)
   const [submitting, setSubmitting] = useState(false)
-  const [renderMarkdown, setRenderMarkdown] = useState(true)
   const [commandFeedback, setCommandFeedback] = useState('')
   const [evaluationDatasets, setEvaluationDatasets] = useState<EvaluationDataset[]>([])
   const [evaluationDatasetId, setEvaluationDatasetId] = useState('')
@@ -95,17 +94,19 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
 
   useEffect(() => {
     let active = true
+    void getModelProfiles().then((modelProfiles) => {
+      if (!active) return
+      const chatProfiles = modelProfiles.filter((item) => item.kind === 'chat' && item.is_enabled)
+      setProfiles(chatProfiles)
+      setProfileId((current) => current || chatProfiles.find((item) => item.is_default)?.id || chatProfiles[0]?.id || '')
+    })
     void Promise.all([
-      api<ModelProfile[]>('/model-profiles'),
       api<DocumentFolder[]>(`/knowledge-bases/${kb.id}/folders`),
       api<EvaluationDataset[]>(`/evaluations/datasets?knowledge_base_id=${kb.id}`),
-    ]).then(([modelProfiles, folderItems, datasets]) => {
+    ]).then(([folderItems, datasets]) => {
       if (!active) return
-      const chatProfiles = modelProfiles.filter((item) => item.kind === 'chat')
-      setProfiles(chatProfiles); setFolders(folderItems)
+      setFolders(folderItems)
       setEvaluationDatasets(datasets); setEvaluationDatasetId(datasets[0]?.id || '')
-      const fallbackProfile = chatProfiles.find((item) => item.is_default)?.id || chatProfiles[0]?.id || ''
-      setProfileId((current) => current || fallbackProfile)
     })
     return () => { active = false }
   }, [kb.id])
@@ -125,7 +126,8 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
   useEffect(() => {
     if (indexedConversation) {
       setConversation(indexedConversation)
-      setProfileId(indexedConversation.chat_profile_id || profiles.find((item) => item.is_default)?.id || profiles[0]?.id || '')
+      const savedProfile = profiles.find((item) => item.id === indexedConversation.chat_profile_id)
+      setProfileId(savedProfile?.id || profiles.find((item) => item.is_default)?.id || profiles[0]?.id || '')
       setThinking(indexedConversation.thinking_enabled ? indexedConversation.thinking_effort : 'off')
       return
     }
@@ -229,6 +231,7 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
   }
 
   const startRun = async (raw: string, mode: RunMode, overrides?: Partial<ResearchPreferences>) => {
+    if (!profileId) { setCommandFeedback('请先在模型设置中启用对话模型。'); return }
     const resetScope = resetScopePattern.test(raw)
     const explicitIds = mentionedFolderIds(raw, folders)
     const scopeAction = resetScope ? 'reset' : explicitIds.length ? 'set' : 'inherit'
@@ -346,13 +349,13 @@ export function ChatPanel({ kb, conversationId, conversations, refreshConversati
   return (
     <div className="chat-layout">
       <section className="chat-main">
-        <div className="chat-view-toolbar"><span>{conversation?.active_retrieval_folder_ids.length ? `范围：${conversation.active_retrieval_folder_ids.map((id) => folders.find((item) => item.id === id)).filter(Boolean).map((item) => `@${folderPath(item!, folders)}`).join('、')}` : '范围：全部资料'}</span><div>{Boolean(conversation?.active_retrieval_folder_ids.length) && <button onClick={() => void resetScope()} disabled={Boolean(activeRun)}>清除范围</button>}<button onClick={() => setRenderMarkdown((value) => !value)}>{renderMarkdown ? 'Markdown' : '纯文本'}</button><button onClick={() => setConfirmClear(true)} disabled={Boolean(activeRun)}>清空</button></div></div>
+        {Boolean(conversation?.active_retrieval_folder_ids.length) && <div className="chat-view-toolbar"><span>{`范围：${conversation!.active_retrieval_folder_ids.map((id) => folders.find((item) => item.id === id)).filter(Boolean).map((item) => `@${folderPath(item!, folders)}`).join('、')}`}</span><button onClick={() => void resetScope()} disabled={Boolean(activeRun)}>清除范围</button></div>}
         {commandFeedback && <div className="command-feedback"><MarkdownContent enabled text={commandFeedback} /><button type="button" aria-label="关闭命令提示" onClick={() => setCommandFeedback('')}><X size={14} /></button></div>}
         <div className="chat-scroll" ref={chatScroll} onScroll={() => { const element = chatScroll.current; if (element) followLatest.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80 }}>
           {!messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>从知识库开始提问</h2><p>普通问题由助手按需调用工具；复杂任务可开启深度研究。</p><div className="prompt-suggestions">{['总结这批资料的核心内容', '有哪些值得注意的关键结论？', '比较不同文档中的相关观点'].map((text) => <button key={text} onClick={() => setInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
           {messages.map((message, index) => {
             const run = message.id ? runByMessage[message.id] : undefined
-            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} folders={folders} renderMarkdown={renderMarkdown} canEvaluate={evaluationDatasets.length > 0} onEvaluate={() => setEvaluationMessageId(message.id || null)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} />
+            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} folders={folders} canEvaluate={evaluationDatasets.length > 0} onEvaluate={() => setEvaluationMessageId(message.id || null)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} />
           })}
           <div ref={bottom} />
         </div>

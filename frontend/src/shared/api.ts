@@ -1,4 +1,7 @@
-import type { ConversationRun, RunAccepted, RunCreateInput, RunEvent } from './types'
+import type { ConversationRun, ModelProfile, RunAccepted, RunCreateInput, RunEvent } from './types'
+
+let modelProfilesCache: ModelProfile[] | null = null
+let modelProfilesRequest: Promise<ModelProfile[]> | null = null
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
@@ -25,6 +28,20 @@ export class ApiError extends Error {
   constructor(message: string, public status: number, public detail?: unknown) {
     super(message)
   }
+}
+
+export function getModelProfiles(refresh = false): Promise<ModelProfile[]> {
+  if (refresh) modelProfilesCache = null
+  if (modelProfilesCache) return Promise.resolve(modelProfilesCache)
+  if (!modelProfilesRequest) {
+    modelProfilesRequest = api<ModelProfile[]>('/model-profiles')
+      .then((profiles) => {
+        modelProfilesCache = profiles
+        return profiles
+      })
+      .finally(() => { modelProfilesRequest = null })
+  }
+  return modelProfilesRequest
 }
 
 export function createRun(conversationId: string, input: RunCreateInput): Promise<RunAccepted> {

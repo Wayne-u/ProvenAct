@@ -167,7 +167,11 @@ async def _download_public_page(url: str) -> tuple[bytes, str, str]:
 
 def _default_profile(session: Session, kind: str) -> ModelProfile:
     profile = session.scalar(
-        select(ModelProfile).where(ModelProfile.kind == kind, ModelProfile.is_default.is_(True))
+        select(ModelProfile).where(
+            ModelProfile.kind == kind,
+            ModelProfile.is_enabled.is_(True),
+            ModelProfile.is_default.is_(True),
+        )
     )
     if not profile:
         raise HTTPException(409, f"尚未配置默认 {kind} 模型")
@@ -177,11 +181,25 @@ def _default_profile(session: Session, kind: str) -> ModelProfile:
 @router.get("/health", response_model=HealthRead)
 async def health(session: Session = Depends(get_session)) -> HealthRead:
     database_ok = bool(session.scalar(text("SELECT 1")))
-    chat = _default_profile(session, "chat")
-    embedding = _default_profile(session, "embedding")
+    chat = session.scalar(
+        select(ModelProfile).where(
+            ModelProfile.kind == "chat",
+            ModelProfile.is_enabled.is_(True),
+            ModelProfile.is_default.is_(True),
+        )
+    )
+    embedding = session.scalar(
+        select(ModelProfile).where(
+            ModelProfile.kind == "embedding",
+            ModelProfile.is_enabled.is_(True),
+            ModelProfile.is_default.is_(True),
+        )
+    )
     local_chat = session.scalar(
         select(ModelProfile).where(
-            ModelProfile.kind == "chat", ModelProfile.base_url.contains(":11434")
+            ModelProfile.kind == "chat",
+            ModelProfile.is_enabled.is_(True),
+            ModelProfile.base_url.contains(":11434"),
         )
     )
     ollama_ok = False
@@ -196,8 +214,9 @@ async def health(session: Session = Depends(get_session)) -> HealthRead:
         status="ok" if database_ok else "error",
         database=database_ok,
         ollama=ollama_ok,
-        chat_model=chat.model,
-        embedding_model=embedding.model,
+        ollama_enabled=bool(local_chat),
+        chat_model=chat.model if chat else "",
+        embedding_model=embedding.model if embedding else "",
     )
 
 
@@ -234,9 +253,12 @@ def create_profile(body: ModelProfileCreate, session: Session = Depends(get_sess
     values = body.model_dump(exclude={"api_key"})
     if body.kind == "chat" and not values.get("context_window"):
         values["context_window"] = 12000 if body.provider == "ollama" else 200000
-    values["base_url"] = provider_adapter(body.provider, body.base_url).normalize_base_url(
-        body.base_url
-    )
+    adapter = provider_adapter(body.provider, body.base_url)
+    values["base_url"] = adapter.normalize_base_url(body.base_url)
+    if "is_enabled" not in body.model_fields_set and adapter.is_local:
+        values["is_enabled"] = False
+    if values["is_default"] and not values["is_enabled"]:
+        raise HTTPException(422, "禁用的模型不能设为默认")
     profile = ModelProfile(**values)
     session.add(profile)
     session.flush()
@@ -269,6 +291,8 @@ def update_profile(
     changes["base_url"] = provider_adapter(provider, base_url).normalize_base_url(base_url)
     for key, value in changes.items():
         setattr(profile, key, value)
+    if not profile.is_enabled:
+        profile.is_default = False
     if body.api_key is not None and body.api_key.strip():
         profile.api_key_ref = profile.id
         save_api_key(profile.id, body.api_key.strip())
@@ -281,6 +305,8 @@ def set_default_profile(profile_id: str, session: Session = Depends(get_session)
     profile = session.get(ModelProfile, profile_id)
     if not profile:
         raise HTTPException(404, "模型配置不存在")
+    if not profile.is_enabled:
+        raise HTTPException(409, "请先启用该模型")
     session.execute(
         update(ModelProfile).where(ModelProfile.kind == profile.kind).values(is_default=False)
     )
@@ -369,7 +395,7 @@ def create_knowledge_base(body: KnowledgeBaseCreate, session: Session = Depends(
         if body.embedding_profile_id
         else _default_profile(session, "embedding")
     )
-    if not profile or profile.kind != "embedding":
+    if not profile or profile.kind != "embedding" or not profile.is_enabled:
         raise HTTPException(422, "Embedding 配置无效")
     kb = KnowledgeBase(
         name=body.name,

@@ -479,12 +479,30 @@ def test_model_profile_can_be_edited_and_keeps_provider_contract():
         assert profile["base_url"] == "https://api.deepseek.com"
         assert profile["context_window"] == 200000
         assert profile["has_api_key"] is True
+        assert profile["is_enabled"] is True
         updated = client.patch(
             f"/api/model-profiles/{profile['id']}",
             json={"name": "DeepSeek updated", "api_key": "sk-replaced-key"},
         )
         assert updated.status_code == 200
         assert updated.json()["name"] == "DeepSeek updated"
+        disabled = client.patch(
+            f"/api/model-profiles/{profile['id']}", json={"is_enabled": False}
+        )
+        assert disabled.json()["is_enabled"] is False
+        assert client.post(f"/api/model-profiles/{profile['id']}/default").status_code == 409
+        kb = client.post(
+            "/api/knowledge-bases", json={"name": f"禁用模型测试-{profile['id']}"}
+        ).json()
+        rejected = client.post(
+            "/api/conversations",
+            json={"knowledge_base_id": kb["id"], "chat_profile_id": profile["id"]},
+        )
+        assert rejected.status_code == 422
+        assert client.patch(
+            f"/api/model-profiles/{profile['id']}", json={"is_enabled": True}
+        ).status_code == 200
+        assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
         assert client.delete(f"/api/model-profiles/{profile['id']}").status_code == 204
 
         go = client.post(
@@ -502,6 +520,20 @@ def test_model_profile_can_be_edited_and_keeps_provider_contract():
         assert go.json()["base_url"] == "https://opencode.ai/zen/go/v1"
         assert go.json()["context_window"] == 200000
         assert client.delete(f"/api/model-profiles/{go.json()['id']}").status_code == 204
+
+        local = client.post(
+            "/api/model-profiles",
+            json={
+                "name": "Local disabled",
+                "kind": "chat",
+                "provider": "ollama",
+                "base_url": "http://localhost:11434/v1",
+                "model": "qwen-test",
+            },
+        )
+        assert local.status_code == 201
+        assert local.json()["is_enabled"] is False
+        assert client.delete(f"/api/model-profiles/{local.json()['id']}").status_code == 204
 
 
 def test_restart_deep_research_clears_all_run_state():

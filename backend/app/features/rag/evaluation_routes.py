@@ -279,9 +279,18 @@ def start_run(
     planner = (
         session.get(ModelProfile, body.planner_profile_id) if body.planner_profile_id else None
     )
-    if not answer or answer.kind != "chat" or not judge or judge.kind != "chat":
+    if (
+        not answer
+        or answer.kind != "chat"
+        or not answer.is_enabled
+        or not judge
+        or judge.kind != "chat"
+        or not judge.is_enabled
+    ):
         raise HTTPException(422, "被测模型或裁判模型无效")
-    if body.planner_profile_id and (not planner or planner.kind != "chat"):
+    if body.planner_profile_id and (
+        not planner or planner.kind != "chat" or not planner.is_enabled
+    ):
         raise HTTPException(422, "规划模型无效")
     embedding = session.get(ModelProfile, kb.embedding_profile_id) if kb else None
     run = EvaluationRun(

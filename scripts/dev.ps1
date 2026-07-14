@@ -5,7 +5,6 @@ if (-not (Test-Path $Python)) {
     throw "环境尚未安装，请先运行 scripts\setup.ps1。"
 }
 
-. (Join-Path $PSScriptRoot "ensure-ollama.ps1")
 Stop-ManagedService -Name "backend" -Port 8000
 Stop-ManagedService -Name "backend-public" -Port 8000
 

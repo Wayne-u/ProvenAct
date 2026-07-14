@@ -20,9 +20,9 @@
 - Windows 10/11
 - Python 3.12+
 - Node.js 20+
-- [Ollama](https://ollama.com/download)
+- [Ollama](https://ollama.com/download)（仅使用本地模型时需要）
 
-首次安装会下载 Python 依赖、Docling 组件和本地模型，耗时取决于网络速度。
+首次安装会下载 Python 与前端依赖，耗时取决于网络速度。本地模型不会自动安装或启动。
 
 ## 首次安装
 
@@ -33,10 +33,10 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\setup.ps1
 ```
 
-已有兼容模型服务、不需要下载 Ollama 模型时：
+需要同时安装默认 Ollama 模型时：
 
 ```powershell
-.\scripts\setup.ps1 -SkipModels
+.\scripts\setup.ps1 -InstallModels
 ```
 
 ## 启动方式
@@ -49,7 +49,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\dev.ps1
 ```
 
-脚本会先停止本项目遗留的前后端进程，再以单实例后台启动。访问 `http://127.0.0.1:5173`；日志和 PID 都保存在 `logs` 目录。
+脚本会先停止本项目遗留的前后端进程，再以单实例后台启动，不要求 Ollama 正在运行。访问 `http://127.0.0.1:5173`；日志和 PID 都保存在 `logs` 目录。
 
 ### 生产模式
 
@@ -82,7 +82,9 @@ Get-NetTCPConnection -LocalPort 8000,5173 -State Listen -ErrorAction SilentlyCon
 
 - 对话：`qwen3.5:4b-rag`，共享 `qwen3.5:4b` 权重，当前上下文为 12000
 - Embedding：`qwen3-embedding:0.6b-rag`，1024 维，2048 上下文
-- Reranker：`Qwen/Qwen3-Reranker-0.6B`，首次启动时下载并预热
+- Reranker：`Qwen/Qwen3-Reranker-0.6B`，首次执行检索时按需加载
+
+内置的 Ollama 对话与 Embedding 配置默认禁用；需要使用时在“模型设置”中启用并设为默认。禁用的对话模型不会出现在聊天模型列表中。
 
 RAG 模型配置位于 `scripts/qwen3.5-rag.Modelfile`。修改 `num_ctx` 后需要重新创建模型并停止旧实例：
 
@@ -98,7 +100,7 @@ ollama ps
 .\scripts\check-models.ps1
 ```
 
-8GB 显存默认按阶段使用：Embedding 和 Reranker 在 GPU 运行，Reranker 在服务启动时预热并为远程聊天保持常驻；切换到本地生成模型前会主动卸载 Reranker，避免与 Ollama 争用显存。`RAG_RERANKER_PRELOAD` 控制启动预热，`RAG_RERANKER_IDLE_TIMEOUT_SECONDS=0` 表示不按空闲时间卸载。Windows 的 GPU 分配同样占用系统提交额度，建议启用系统管理的页文件或至少预留 8GB；修改页文件后需要重启系统才会生效。
+8GB 显存默认按阶段使用：Embedding 和 Reranker 在 GPU 运行；切换到本地生成模型前会主动卸载 Reranker，避免与 Ollama 争用显存。`RAG_RERANKER_PRELOAD=true` 可选择在启动时预热，`RAG_RERANKER_IDLE_TIMEOUT_SECONDS=0` 表示加载后不按空闲时间卸载。Windows 的 GPU 分配同样占用系统提交额度，建议启用系统管理的页文件或至少预留 8GB；修改页文件后需要重启系统才会生效。
 
 ## Zotero
 

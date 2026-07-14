@@ -49,7 +49,7 @@ import { ChatPanel } from '../features/chat/ChatPanel'
 import { folderPath } from '../features/chat/mentions'
 import { DocumentsPanel } from '../features/documents/DocumentsPanel'
 import { ErrorNote, Loading, Modal, PageHeader, StatusBadge } from './AppPrimitives'
-import { api } from '../shared/api'
+import { api, getModelProfiles } from '../shared/api'
 import type {
   DocumentFolder,
   DocumentTag,
@@ -66,6 +66,7 @@ interface Health {
   status: string
   database: boolean
   ollama: boolean
+  ollama_enabled: boolean
   chat_model: string
   embedding_model: string
 }
@@ -330,7 +331,7 @@ function HomePage() {
         <div className="health-card">
           <div className="card-heading"><span>运行状态</span><Activity size={18} /></div>
           <StatusRow label="元数据库" value={health?.database ? '正常' : '异常'} ok={!!health?.database} />
-          <StatusRow label="Ollama" value={health?.ollama ? '已连接' : '未连接'} ok={!!health?.ollama} />
+          <StatusRow label="Ollama" value={health?.ollama ? '已连接' : health?.ollama_enabled ? '连接失败' : '未启用'} ok={!!health && (health.ollama || !health.ollama_enabled)} />
           <StatusRow label="对话模型" value={health?.chat_model || '—'} ok={!!health} />
           <StatusRow label="Embedding" value={health?.embedding_model || '—'} ok={!!health} />
         </div>
@@ -456,7 +457,7 @@ function EvaluationPage() {
   const [caseStatus, setCaseStatus] = useState<'draft' | 'approved'>('draft')
   const importInput = useRef<HTMLInputElement>(null)
   useEffect(() => { if (!kbId && knowledgeBases[0]) setKbId(knowledgeBases[0].id) }, [kbId, knowledgeBases])
-  useEffect(() => { void api<ModelProfile[]>('/model-profiles').then((items) => { const chat = items.filter((item) => item.kind === 'chat'); setProfiles(chat); const preferred = chat.find((item) => item.is_default)?.id || chat[0]?.id || ''; setAnswerProfileId(preferred); setJudgeProfileId(preferred); setPlannerProfileId(preferred) }) }, [])
+  useEffect(() => { void getModelProfiles().then((items) => { const chat = items.filter((item) => item.kind === 'chat' && item.is_enabled); setProfiles(chat); const preferred = chat.find((item) => item.is_default)?.id || chat[0]?.id || ''; setAnswerProfileId(preferred); setJudgeProfileId(preferred); setPlannerProfileId(preferred) }) }, [])
   useEffect(() => { setFolderIds([]); if (!kbId) { setFolders([]); return }; void api<DocumentFolder[]>(`/knowledge-bases/${kbId}/folders`).then(setFolders) }, [kbId])
   const refresh = useCallback(async () => {
     const [data, runData, caseData] = await Promise.all([
@@ -493,7 +494,6 @@ const openCodeGoModels = [
 
 function SettingsPage() {
   const [profiles, setProfiles] = useState<ModelProfile[]>([])
-  const [localModels, setLocalModels] = useState<string[]>([])
   const emptyForm = { name: '', kind: 'chat', provider: 'ollama', base_url: 'http://localhost:11434/v1', model: '', dimensions: '', context_window: '12000', max_output_tokens: '4096', api_key: '' }
   const [form, setForm] = useState(emptyForm)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -502,15 +502,14 @@ function SettingsPage() {
   const [showApiKey, setShowApiKey] = useState(false)
   const editRequest = useRef(0)
   const providerUrls: Record<string, string> = { ollama: 'http://localhost:11434/v1', openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com', siliconflow: 'https://api.siliconflow.cn/v1', opencode_go: 'https://opencode.ai/zen/go/v1', openai_compatible: '' }
-  const refresh = useCallback(async () => setProfiles(await api<ModelProfile[]>('/model-profiles')), [])
+  const refresh = useCallback(async (force = false) => setProfiles(await getModelProfiles(force)), [])
   useEffect(() => { void refresh() }, [refresh])
-  useEffect(() => { void api<string[]>('/local-models').then(setLocalModels) }, [])
   const save = async (e: FormEvent) => {
     e.preventDefault(); setMessage('')
     const payload = { ...form, dimensions: form.kind === 'embedding' ? Number(form.dimensions) : null, context_window: form.kind === 'chat' ? Number(form.context_window) : null, max_output_tokens: form.kind === 'chat' ? Number(form.max_output_tokens) : null, api_key: form.api_key || null }
     try {
       await api(editingId ? `/model-profiles/${editingId}` : '/model-profiles', { method: editingId ? 'PATCH' : 'POST', body: JSON.stringify(payload) })
-      setEditingId(null); setForm(emptyForm); setShowApiKey(false); await refresh()
+      setEditingId(null); setForm(emptyForm); setShowApiKey(false); await refresh(true)
     } catch (value) { setMessage((value as Error).message) }
   }
   const edit = async (profile: ModelProfile) => {
@@ -528,9 +527,10 @@ function SettingsPage() {
   }
   const cancelEdit = () => { editRequest.current += 1; setEditingId(null); setForm(emptyForm); setShowApiKey(false) }
   const test = async (id: string) => { try { const result = await api<{ ok: boolean; tools_supported?: boolean }>(`/model-profiles/${id}/test`, { method: 'POST' }); setMessage(result.ok ? `连接测试成功${result.tools_supported === false ? '，但该模型不支持 Agent Tool Call' : ''}` : '连接失败') } catch (value) { setMessage((value as Error).message) } }
-  const makeDefault = async (id: string) => { await api(`/model-profiles/${id}/default`, { method: 'POST' }); await refresh() }
-  const remove = async (profile: ModelProfile) => { try { await api(`/model-profiles/${profile.id}`, { method: 'DELETE' }); setDeleteProfile(null); await refresh() } catch (value) { setMessage((value as Error).message) } }
-  const modelList = form.provider === 'ollama' ? 'local-models' : form.provider === 'opencode_go' ? 'opencode-go-models' : undefined
+  const makeDefault = async (id: string) => { await api(`/model-profiles/${id}/default`, { method: 'POST' }); await refresh(true) }
+  const toggle = async (profile: ModelProfile) => { await api(`/model-profiles/${profile.id}`, { method: 'PATCH', body: JSON.stringify({ is_enabled: !profile.is_enabled }) }); await refresh(true) }
+  const remove = async (profile: ModelProfile) => { try { await api(`/model-profiles/${profile.id}`, { method: 'DELETE' }); setDeleteProfile(null); await refresh(true) } catch (value) { setMessage((value as Error).message) } }
+  const modelList = form.provider === 'opencode_go' ? 'opencode-go-models' : undefined
   const lockedBaseUrl = ['deepseek', 'opencode_go'].includes(form.provider)
   return (
     <div className="page">
@@ -540,10 +540,10 @@ function SettingsPage() {
           <div className="panel-heading column-heading"><div><span className="eyebrow">PROFILES</span><h2>已配置模型</h2><p>查看连接信息，设置默认模型并执行测试。</p></div></div>
           <div className="profile-list">
             {profiles.map((profile) => (
-              <article key={profile.id} className={`profile-card ${editingId === profile.id ? 'editing' : ''}`}>
+              <article key={profile.id} className={`profile-card ${editingId === profile.id ? 'editing' : ''} ${profile.is_enabled ? '' : 'disabled'}`}>
                 <span className="profile-icon">{profile.kind === 'chat' ? <Bot size={20} /> : <Database size={20} />}</span>
-                <div className="profile-details"><strong>{profile.name}{profile.is_default && <em>默认</em>}</strong><p>{profile.model}</p><small>{profile.provider} · {profile.base_url}{profile.dimensions ? ` · ${profile.dimensions} 维` : ''}{profile.context_window ? ` · ${profile.context_window.toLocaleString()} ctx` : ''}{profile.has_api_key ? ' · 已保存密钥' : ''}</small></div>
-                <div className="profile-actions"><button onClick={() => void edit(profile)}><Pencil size={12} />编辑</button><button onClick={() => void test(profile.id)}>测试</button>{!profile.is_default && <button onClick={() => void makeDefault(profile.id)}>设为默认</button>}{!profile.is_default && <button className="danger" onClick={() => setDeleteProfile(profile)}><Trash2 size={13} /></button>}</div>
+                <div className="profile-details"><strong>{profile.name}{profile.is_default && <em>默认</em>}{!profile.is_enabled && <em>已禁用</em>}</strong><p>{profile.model}</p><small>{profile.provider} · {profile.base_url}{profile.dimensions ? ` · ${profile.dimensions} 维` : ''}{profile.context_window ? ` · ${profile.context_window.toLocaleString()} ctx` : ''}{profile.has_api_key ? ' · 已保存密钥' : ''}</small></div>
+                <div className="profile-actions"><button onClick={() => void edit(profile)}><Pencil size={12} />编辑</button><button onClick={() => void test(profile.id)}>测试</button><button onClick={() => void toggle(profile)}>{profile.is_enabled ? '禁用' : '启用'}</button>{profile.is_enabled && !profile.is_default && <button onClick={() => void makeDefault(profile.id)}>设为默认</button>}{!profile.is_default && <button className="danger" onClick={() => setDeleteProfile(profile)}><Trash2 size={13} /></button>}</div>
               </article>
             ))}
           </div>
@@ -556,7 +556,7 @@ function SettingsPage() {
             <label>显示名称<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
             <label>用途<select disabled={!!editingId} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}><option value="chat">对话生成</option><option value="embedding">Embedding</option></select></label>
             <label>Base URL<input value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} disabled={lockedBaseUrl} required /></label>
-            <label>模型名称<input list={modelList} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder={form.provider === 'opencode_go' || form.provider === 'deepseek' ? 'deepseek-v4-flash' : 'qwen3.5:4b-rag'} required /><datalist id="local-models">{localModels.map((model) => <option value={model} key={model} />)}</datalist><datalist id="opencode-go-models">{openCodeGoModels.map((model) => <option value={model} key={model} />)}</datalist></label>
+            <label>模型名称<input list={modelList} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder={form.provider === 'opencode_go' || form.provider === 'deepseek' ? 'deepseek-v4-flash' : 'qwen3.5:4b-rag'} required /><datalist id="opencode-go-models">{openCodeGoModels.map((model) => <option value={model} key={model} />)}</datalist></label>
             {form.kind === 'embedding' && <label>向量维度<input type="number" value={form.dimensions} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} required /></label>}
             {form.kind === 'chat' && <label>上下文窗口<input type="number" min="4096" max="2000000" value={form.context_window} onChange={(e) => setForm({ ...form, context_window: e.target.value })} required /><small>Ollama 默认 12000；DeepSeek、OpenCode 与远程 API 默认 200000，可按模型实际能力修改。</small></label>}
             {form.kind === 'chat' && <label>最大输出 Token<input type="number" min="512" max="200000" value={form.max_output_tokens} onChange={(e) => setForm({ ...form, max_output_tokens: e.target.value })} required /><small>作为回答与思考预算的模型能力上限，实际运行可提前结束。</small></label>}

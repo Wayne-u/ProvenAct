@@ -1,5 +1,5 @@
 param(
-    [switch]$SkipModels
+    [switch]$InstallModels
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,9 +27,9 @@ finally {
     Pop-Location
 }
 
-if (-not $SkipModels) {
+if ($InstallModels) {
     if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
-        throw "尚未安装 Ollama。请从 https://ollama.com/download 安装后重新运行，或使用 -SkipModels 跳过模型下载。"
+        throw "尚未安装 Ollama。请从 https://ollama.com/download 安装后重新运行。"
     }
     ollama pull qwen3.5:4b
     ollama pull qwen3-embedding:0.6b

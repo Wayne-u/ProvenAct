@@ -67,6 +67,7 @@ def migrate_database() -> None:
         "model_profiles": {
             "context_window": "INTEGER",
             "max_output_tokens": "INTEGER",
+            "is_enabled": "BOOLEAN NOT NULL DEFAULT 1",
         },
         "documents": {
             "primary_folder_id": "VARCHAR(36)",
@@ -226,6 +227,23 @@ def migrate_database() -> None:
                 "INSERT INTO schema_migrations (version) VALUES (?)",
                 (remote_context_migration,),
             )
+        local_models_disabled_migration = "20260714_local_models_disabled_by_default"
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (local_models_disabled_migration,),
+        ).first()
+        if not migrated:
+            if not settings.local_models_enabled:
+                connection.exec_driver_sql(
+                    "UPDATE model_profiles SET is_enabled = 0, is_default = 0 "
+                    "WHERE provider = 'ollama' OR lower(base_url) LIKE '%localhost%' "
+                    "OR lower(base_url) LIKE '%127.0.0.1%' "
+                    "OR lower(base_url) LIKE '%:11434%'"
+                )
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (local_models_disabled_migration,),
+            )
         connection.exec_driver_sql(
             "UPDATE model_profiles SET max_output_tokens = "
             "CASE WHEN lower(base_url) LIKE '%localhost%' OR lower(base_url) LIKE '%127.0.0.1%' "
@@ -251,21 +269,23 @@ def seed_model_profiles() -> None:
                 ModelProfile(
                     name="Ollama Chat",
                     kind="chat",
-                    provider="openai_compatible",
+                    provider="ollama",
                     base_url=settings.ollama_base_url,
                     model=settings.chat_model,
                     context_window=12000,
                     max_output_tokens=4096,
-                    is_default=True,
+                    is_enabled=settings.local_models_enabled,
+                    is_default=settings.local_models_enabled,
                 ),
                 ModelProfile(
                     name="Ollama Embedding",
                     kind="embedding",
-                    provider="openai_compatible",
+                    provider="ollama",
                     base_url=settings.ollama_base_url,
                     model=settings.embedding_model,
                     dimensions=settings.embedding_dimensions,
-                    is_default=True,
+                    is_enabled=settings.local_models_enabled,
+                    is_default=settings.local_models_enabled,
                 ),
             ]
         )

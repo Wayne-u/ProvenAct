@@ -22,7 +22,6 @@ $env:RAG_SECURE_COOKIES = "true"
 $env:RAG_PUBLIC_HTTPS = "true"
 $env:RAG_ALLOWED_HOSTS = "localhost,127.0.0.1,$PublicHost"
 
-. (Join-Path $PSScriptRoot "ensure-ollama.ps1")
 Stop-ManagedService -Name "backend-dev" -Port 8000
 Stop-ManagedService -Name "backend" -Port 8000
 

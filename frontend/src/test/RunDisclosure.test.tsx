@@ -22,6 +22,7 @@ const events: RunEvent[] = [{
 describe('RunDisclosure', () => {
   it('renders readable nested tool details without raw JSON', () => {
     render(<RunDisclosure run={run} events={events} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    expect(document.querySelector('.tool-execution > summary')).toHaveTextContent('找到 1 条证据')
     fireEvent.click(screen.getByText(/研究完成/))
     fireEvent.click(screen.getByText('查找证据'))
     fireEvent.click(screen.getByText('搜索知识库'))
@@ -79,7 +80,6 @@ describe('RunDisclosure', () => {
         run={run}
         events={[]}
         folders={[]}
-        renderMarkdown
         canEvaluate={false}
         onEvaluate={vi.fn()}
         onCancel={vi.fn()}
@@ -106,7 +106,6 @@ describe('RunDisclosure', () => {
         run={{ ...run, mode: 'chat' }}
         events={[]}
         folders={[]}
-        renderMarkdown
         canEvaluate={false}
         onEvaluate={vi.fn()}
         onCancel={vi.fn()}

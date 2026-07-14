@@ -1,5 +1,5 @@
 import { ChevronDown, Folder, Search, Send } from 'lucide-react'
-import { type FormEvent, useEffect, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import type { DocumentFolder, ModelProfile } from '../../shared/types'
 import { CommandMenu } from './CommandMenu'
 import { matchingCommands } from './commands'
@@ -7,6 +7,43 @@ import { folderPath, mentionSearchTerm, replaceActiveMention } from './mentions'
 import { ResearchSettingsPopover, type ResearchPreferences } from './ResearchSettingsPopover'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
+
+function ComposerSelect({ label, value, options, onChange, disabled, active = false, className }: {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (value: string) => void
+  disabled: boolean
+  active?: boolean
+  className: string
+}) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const selected = options.find((option) => option.value === value)
+
+  useEffect(() => {
+    if (!open) return
+    const closeOutside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [open])
+
+  return (
+    <div ref={root} className={`composer-select ${className}${active ? ' active' : ''}${open ? ' open' : ''}`}>
+      <button type="button" className="composer-select-trigger" aria-label={label} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((value) => !value)} disabled={disabled || !options.length}>
+        <span title={selected?.label}>{selected?.label || '未选择'}</span><ChevronDown size={13} />
+      </button>
+      {open && <div className="composer-select-menu" role="listbox" aria-label={`${label}选项`}>{options.map((option) => (
+        <button type="button" role="option" aria-selected={option.value === value} className={option.value === value ? 'selected' : ''} key={option.value} onClick={() => { onChange(option.value); setOpen(false) }} title={option.label}>{option.label}</button>
+      ))}</div>}
+    </div>
+  )
+}
 
 export function ChatComposer({
   input,
@@ -93,25 +130,21 @@ export function ChatComposer({
         onKeyDown={onKeyDown}
         placeholder={disabled ? '当前会话正在运行，请等待完成或取消' : '输入问题；用 @ 限定文件夹，用 /agent 启动深度研究'}
         disabled={disabled}
-        rows={3}
+        rows={1}
       />
       <div className="composer-footer">
         <div className="model-controls">
-          <select aria-label="模型" value={profileId} onChange={(event) => onProfile(event.target.value)} disabled={disabled}>
-            {profiles.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}
-          </select>
-          <select aria-label="Thinking" className="thinking-select" value={thinking} onChange={(event) => onThinking(event.target.value as ThinkingEffort)} disabled={disabled}>
-            <option value="off">Thinking 关闭</option><option value="low">Thinking 低</option><option value="medium">Thinking 中</option><option value="high">Thinking 高</option><option value="xhigh">Thinking 极高</option>
-          </select>
-          <div className="research-control">
-            <button type="button" className={deepResearch ? 'research-toggle active' : 'research-toggle'} aria-pressed={deepResearch} onClick={() => onDeepResearch(!deepResearch)} disabled={disabled}>
+          <ComposerSelect label="模型" className="model-select" value={profileId} options={profiles.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` }))} onChange={onProfile} disabled={disabled} />
+          <ComposerSelect label="Thinking" className="thinking-select" value={thinking} options={[{ value: 'off', label: 'Thinking 关' }, { value: 'low', label: 'Thinking 低' }, { value: 'medium', label: 'Thinking 中' }, { value: 'high', label: 'Thinking 高' }, { value: 'xhigh', label: 'Thinking 极高' }]} onChange={(value) => onThinking(value as ThinkingEffort)} disabled={disabled} active={thinking !== 'off'} />
+          <div className={deepResearch ? 'research-control active' : 'research-control'}>
+            <button type="button" className="research-toggle" aria-pressed={deepResearch} onClick={() => onDeepResearch(!deepResearch)} disabled={disabled}>
               <Search size={14} />深度研究
             </button>
             <button type="button" className="research-settings-toggle" aria-label="深度研究设置" aria-expanded={settingsOpen} onClick={() => onSettingsOpen(!settingsOpen)} disabled={disabled}><ChevronDown size={14} /></button>
             <ResearchSettingsPopover open={settingsOpen} profile={profile} value={researchPreferences} onChange={onResearchPreferences} />
           </div>
         </div>
-        <button className="send-button" type="submit" disabled={disabled || !input.trim()}><Send size={16} />发送</button>
+        <button className="send-button" type="submit" aria-label="发送" disabled={disabled || !profileId || !input.trim()}><Send size={16} />发送</button>
       </div>
     </form>
   )

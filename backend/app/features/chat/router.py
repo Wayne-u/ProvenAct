@@ -165,7 +165,7 @@ def create_run(
         if body.chat_profile_id
         else session.get(ModelProfile, conversation.chat_profile_id)
     )
-    if not profile or profile.kind != "chat":
+    if not profile or profile.kind != "chat" or not profile.is_enabled:
         raise HTTPException(422, "对话模型配置无效")
     folder_ids, scope_source = _scope(session, conversation, body)
     user_message = Message(

@@ -27,7 +27,7 @@ test('validates folders, chat scope controls and model routing', async ({ page }
   await expect(page.getByRole('button', { name: '选择并同步' })).toBeVisible()
 
   await page.goto(`/kb/${knowledgeBase.id}/chat`)
-  await expect(page.getByText('范围：全部资料')).toBeVisible()
+  await expect(page.getByText('范围：全部资料')).toHaveCount(0)
   const composer = page.getByPlaceholder(/输入问题/)
   await composer.fill('@')
   await expect(page.locator('.mention-menu')).toBeVisible()
@@ -72,6 +72,21 @@ test('keeps primary pages usable in a portrait viewport', async ({ page }) => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow, `${path} has horizontal overflow`).toBeLessThanOrEqual(1)
   }
+  await page.goto(`/kb/${knowledgeBase.id}/documents`)
+  const documentMain = page.locator('.document-main')
+  const mainTop = (await documentMain.boundingBox())!.y
+  const tableScroll = await page.locator('.document-table').evaluate((element) => {
+    element.scrollLeft = element.scrollWidth
+    return { clientWidth: element.clientWidth, scrollWidth: element.scrollWidth, scrollLeft: element.scrollLeft }
+  })
+  expect(tableScroll.scrollWidth).toBeGreaterThan(tableScroll.clientWidth)
+  expect(tableScroll.scrollLeft).toBeGreaterThan(0)
+  await page.getByRole('button', { name: '文件夹', exact: true }).click()
+  await expect(page.locator('.folder-panel')).toBeVisible()
+  expect(await page.locator('.folder-panel').evaluate((element) => getComputedStyle(element).position)).toBe('fixed')
+  expect((await documentMain.boundingBox())!.y).toBe(mainTop)
+  await page.locator('.folder-panel-close').click()
+  await expect(page.locator('.folder-panel')).toBeHidden()
   await page.goto('/agents')
   await expect(page.getByText('研究 Agent')).toHaveCount(0)
 })
@@ -280,7 +295,7 @@ test('runs a scoped mixed-document workflow end to end', async ({ page }) => {
     await expect(page.locator('.message.assistant .message-model').last()).not.toBeEmpty()
     await expect(page.getByText(/范围：@验收资料/)).toBeVisible({ timeout: 15_000 })
     await page.getByRole('button', { name: '清除范围' }).click()
-    await expect(page.getByText('范围：全部资料')).toBeVisible()
+    await expect(page.getByText('范围：全部资料')).toHaveCount(0)
 
     const datasetResponse = await page.request.post('/api/evaluations/datasets', {
       headers,

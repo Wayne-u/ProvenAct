@@ -102,8 +102,15 @@ async def process_evaluation_run(run_id: str) -> None:
         config = json.loads(run.config_json)
         answer_profile = session.get(ModelProfile, config["answer_profile_id"])
         judge_profile = session.get(ModelProfile, config["judge_profile_id"])
-        if not dataset or not answer_profile or not judge_profile:
+        if not dataset:
             raise ValueError("评测配置引用的数据不存在")
+        if (
+            not answer_profile
+            or not answer_profile.is_enabled
+            or not judge_profile
+            or not judge_profile.is_enabled
+        ):
+            raise ValueError("评测配置引用的模型已失效或禁用")
         run.status = "running"
         session.execute(delete(EvaluationResult).where(EvaluationResult.run_id == run.id))
         session.commit()

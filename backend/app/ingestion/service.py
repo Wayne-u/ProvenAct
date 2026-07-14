@@ -191,8 +191,8 @@ async def process_ingestion_job(job_id: str, refresh_fts: bool = True) -> None:
         if not document or not kb:
             raise ValueError("导入任务关联的数据不存在")
         profile = session.get(ModelProfile, kb.embedding_profile_id)
-        if not profile or not profile.dimensions:
-            raise ValueError("Embedding 配置缺少向量维度")
+        if not profile or not profile.is_enabled or not profile.dimensions:
+            raise ValueError("Embedding 配置已禁用或缺少向量维度")
         payload = json.loads(job.payload_json or "{}")
         version = (
             session.get(DocumentVersion, payload.get("version_id"))

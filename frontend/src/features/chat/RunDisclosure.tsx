@@ -40,7 +40,7 @@ function EventRow({ event }: { event: RunEvent }) {
   if (event.tool) return <ToolExecutionDetails tool={event.tool} />
   return (
     <div className={`run-event ${event.status}`}>
-      <span>{event.status === 'running' ? <LoaderCircle className="spin" size={13} /> : event.status === 'failed' ? <CircleAlert size={13} /> : '·'}</span>
+      <span className="run-event-marker">{event.status === 'running' ? <LoaderCircle className="spin" size={13} /> : event.status === 'failed' ? <CircleAlert size={13} /> : <i />}</span>
       <div><strong>{event.title}</strong>{event.detail && <small>{event.detail}</small>}</div>
       <time>{new Date(event.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
     </div>

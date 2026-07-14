@@ -389,6 +389,9 @@ async def process_conversation_run(run_id: str) -> None:
     try:
         with SessionLocal() as session:
             run = session.get(ConversationRun, run_id)
+            profile = session.get(ModelProfile, run.model_profile_id) if run else None
+            if run and (not profile or not profile.is_enabled):
+                raise RuntimeError("运行使用的模型已禁用")
             mode = run.mode if run else None
         if mode == "chat":
             await process_chat_run(run_id)

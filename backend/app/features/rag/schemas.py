@@ -131,5 +131,6 @@ class HealthRead(BaseModel):
     status: str
     database: bool
     ollama: bool
+    ollama_enabled: bool
     chat_model: str
     embedding_model: str

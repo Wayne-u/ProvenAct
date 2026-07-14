@@ -5,7 +5,6 @@ if (-not (Test-Path $Python)) {
     throw "环境尚未安装，请先运行 scripts\setup.ps1。"
 }
 
-. (Join-Path $PSScriptRoot "ensure-ollama.ps1")
 Stop-ManagedService -Name "frontend-dev" -Port 5173
 Stop-ManagedService -Name "backend-dev" -Port 8000
 Stop-ManagedService -Name "backend-public" -Port 8000
@@ -33,7 +32,7 @@ while ((Get-Date) -lt $deadline) {
 }
 if (-not $ready) {
     Stop-ManagedService -Name "backend" -Port 8000
-    throw "后端与 reranker 预热未能在 180 秒内完成，请检查 logs\backend.error.log。"
+    throw "后端未能在 180 秒内完成启动，请检查 logs\backend.error.log。"
 }
 
 Write-Host "Local RAG 已启动：http://127.0.0.1:8000" -ForegroundColor Green

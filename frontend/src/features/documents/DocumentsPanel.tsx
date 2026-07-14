@@ -484,8 +484,9 @@ export function DocumentsPanel({ kb }: { kb: KnowledgeBase }) {
 
   return (
     <div className={`documents-layout ${trashView ? 'trash-view' : ''} ${folderPanelOpen ? 'folder-panel-open' : ''}`}>
+      {folderPanelOpen && <button className="folder-panel-backdrop" aria-label="关闭资料文件夹" onClick={() => setFolderPanelOpen(false)} />}
       <aside className="folder-panel">
-        <div className="panel-heading column-heading"><div><span className="eyebrow">FOLDERS</span><h2>资料文件夹</h2><p>按目录组织与定位资料。</p></div>{!trashView && <button className="icon-button" aria-label="新建文件夹" onClick={() => setNewFolderName('')}><FolderPlus size={16} /></button>}</div>
+        <div className="panel-heading column-heading"><div><span className="eyebrow">FOLDERS</span><h2>资料文件夹</h2><p>按目录组织与定位资料。</p></div><div className="folder-panel-actions">{!trashView && <button className="icon-button" aria-label="新建文件夹" onClick={() => setNewFolderName('')}><FolderPlus size={16} /></button>}<button className="icon-button folder-panel-close" aria-label="关闭资料文件夹" onClick={() => setFolderPanelOpen(false)}><X size={16} /></button></div></div>
         <div className="folder-browser">
           <div className="folder-root-entries">
             <button className={`folder-row trash-entry ${trashView ? 'active' : ''}`} onClick={() => { setTrashView(true); setSelectedFolder(null); setFolderPanelOpen(false) }}><Trash2 size={14} /><span>回收站</span></button>

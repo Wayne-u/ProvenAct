@@ -16,7 +16,7 @@ describe('App', () => {
       const data = url.includes('/auth/me')
         ? { username: 'admin', is_admin: true, must_change_password: false }
         : url.includes('/health')
-          ? { status: 'ok', database: true, ollama: false, chat_model: 'qwen3.5:4b', embedding_model: 'qwen3-embedding:0.6b-rag' }
+          ? { status: 'ok', database: true, ollama: false, ollama_enabled: false, chat_model: 'qwen3.5:4b', embedding_model: 'qwen3-embedding:0.6b-rag' }
           : url.endsWith('/knowledge-bases')
             ? knowledgeBases
             : url.endsWith('/conversations')

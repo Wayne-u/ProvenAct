@@ -91,11 +91,13 @@ async def answer_from_trace(
         if profile_id
         else session.scalar(
             select(ModelProfile).where(
-                ModelProfile.kind == "chat", ModelProfile.is_default.is_(True)
+                ModelProfile.kind == "chat",
+                ModelProfile.is_enabled.is_(True),
+                ModelProfile.is_default.is_(True),
             )
         )
     )
-    if not profile:
+    if not profile or not profile.is_enabled:
         raise ValueError("尚未配置默认对话模型")
     messages = build_grounded_messages(question, citations)
     budget = context_limits(profile, trace.intent, "off", serialized_tokens(messages))
