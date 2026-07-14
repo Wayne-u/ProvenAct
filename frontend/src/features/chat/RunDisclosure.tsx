@@ -82,6 +82,9 @@ export function RunDisclosure({
 }) {
   const active = !terminal.has(run.status)
   const globalEvents = events.filter((event) => !event.step_id)
+  const displayedGlobalEvents = run.mode === 'chat'
+    ? visibleEvents(globalEvents).filter((event) => Boolean(event.tool))
+    : visibleEvents(globalEvents).filter((event) => !event.title.startsWith('并行执行'))
   return (
     <details className={`run-disclosure ${run.mode} ${run.status}`} onToggle={(event) => { if (event.currentTarget.open) onLoadEvents() }}>
       <summary><ChevronRight size={14} /><span>{compactStatus(run, events, citationCount)}</span></summary>
@@ -91,7 +94,7 @@ export function RunDisclosure({
             <StepDisclosure key={step.id} step={step} events={events.filter((event) => event.step_id === step.id)} />
           ))}</div>
           : null}
-        {visibleEvents(globalEvents).map((event) => <EventRow key={event.id} event={event} />)}
+        {displayedGlobalEvents.map((event) => <EventRow key={event.id} event={event} />)}
         <div className="run-actions">
           {active && <button type="button" onClick={onCancel}>取消{run.mode === 'deep_research' ? '研究' : '回答'}</button>}
           {!active && <button type="button" onClick={onRestart}>重新{run.mode === 'deep_research' ? '研究' : '回答'}</button>}

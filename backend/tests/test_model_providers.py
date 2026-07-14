@@ -33,6 +33,34 @@ def test_opencode_go_adapter_uses_go_openai_endpoint():
     assert deepseek_thinking["extra_body"]["thinking"]["type"] == "enabled"
 
 
+def test_opencode_go_normalizes_deepseek_dsml_tool_calls():
+    adapter = provider_adapter("opencode_go", "https://example.com")
+    decision = adapter.normalize_tool_decision(
+        {
+            "role": "assistant",
+            "content": (
+                "<｜｜DSML｜｜tool_calls>\n"
+                '<｜｜DSML｜｜invoke name="read_document_section">\n'
+                '<｜｜DSML｜｜parameter name="document_id" string="true">'
+                "doc-1</｜｜DSML｜｜parameter>\n"
+                '<｜｜DSML｜｜parameter name="page" string="false">'
+                "8</｜｜DSML｜｜parameter>\n"
+                "</｜｜DSML｜｜invoke>\n"
+                "</｜｜DSML｜｜tool_calls>"
+            ),
+        }
+    )
+
+    assert decision["content"] == ""
+    assert len(decision["tool_calls"]) == 1
+    call = decision["tool_calls"][0]
+    assert call["function"]["name"] == "read_document_section"
+    assert json.loads(call["function"]["arguments"]) == {
+        "document_id": "doc-1",
+        "page": 8,
+    }
+
+
 def _profile(context_window: int) -> ModelProfile:
     return ModelProfile(
         name="预算测试",

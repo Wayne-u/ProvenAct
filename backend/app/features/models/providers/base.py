@@ -21,3 +21,6 @@ class ProviderAdapter:
         effort: str,
     ) -> dict[str, Any]:
         return self.thinking_options(enabled, effort)
+
+    def normalize_tool_decision(self, decision: dict[str, Any]) -> dict[str, Any]:
+        return decision

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { MessageCard } from '../features/chat/MessageCard'
 import { RunDisclosure } from '../features/chat/RunDisclosure'
-import type { ConversationRun, RunEvent } from '../shared/types'
+import type { ConversationRun, Message, RunEvent } from '../shared/types'
 
 const run: ConversationRun = {
   id: 'run-1', conversation_id: 'conversation-1', user_message_id: 'user-1', assistant_message_id: 'assistant-1',
@@ -28,5 +29,81 @@ describe('RunDisclosure', () => {
     expect(screen.getByText('论文 A')).toBeInTheDocument()
     expect(document.querySelector('pre')).toBeNull()
     expect(document.body.textContent).not.toContain('{"')
+  })
+
+  it('hides chat lifecycle noise and keeps tool executions', () => {
+    const chatRun = { ...run, mode: 'chat' as const }
+    const lifecycle: RunEvent[] = [
+      { id: 2, event_type: 'accepted', status: 'queued', title: '运行已创建', detail: '', step_id: null, fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:00Z' },
+      { id: 3, event_type: 'answer', status: 'succeeded', title: '回答已生成', detail: '', step_id: null, fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:02Z' },
+      { ...events[0], id: 4, step_id: null },
+    ]
+    render(<RunDisclosure run={chatRun} events={lifecycle} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    fireEvent.click(screen.getByText(/调用 1 个工具/))
+    expect(screen.getByText('搜索知识库')).toBeInTheDocument()
+    expect(screen.queryByText('运行已创建')).not.toBeInTheDocument()
+    expect(screen.queryByText('回答已生成')).not.toBeInTheDocument()
+  })
+
+  it('keeps parallel progress in the research header only', () => {
+    const parallelEvent: RunEvent = {
+      id: 5, event_type: 'stage', status: 'running', title: '并行执行 3 个 Agent 动作', detail: '', step_id: null,
+      fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:01Z',
+    }
+    render(<RunDisclosure run={{ ...run, status: 'running', active_agent_count: 3 }} events={[parallelEvent]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    expect(screen.getByText(/并行 3\/3/)).toBeInTheDocument()
+    expect(screen.queryByText('并行执行 3 个 Agent 动作')).not.toBeInTheDocument()
+  })
+
+  it('collapses research reports to a preview together with citations', () => {
+    const message: Message = {
+      role: 'assistant',
+      content: '# 综合报告\n\n第一段。\n\n第二段。\n\n第三段。\n\n第四段。\n\n第五段。\n\n第六段。\n\n## 引用清单\n\n[1] 文档 A',
+      citations: [{ index: 1, chunk_id: 'chunk-1', document_id: 'document-1', document_name: '文档 A', section: null, page: 3, locator: null, excerpt: '证据', score: 1 }],
+    }
+    const { container } = render(
+      <MessageCard
+        message={message}
+        run={run}
+        events={[]}
+        folders={[]}
+        renderMarkdown
+        canEvaluate={false}
+        onEvaluate={vi.fn()}
+        onCancel={vi.fn()}
+        onRestart={vi.fn()}
+        onLoadEvents={vi.fn()}
+      />,
+    )
+    const toggle = screen.getByRole('button', { name: '展开完整报告' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(container.querySelector('.report-content')).toHaveClass('collapsed')
+    expect(screen.queryByText(/文档 A/)).not.toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: '收起完整报告' })).toHaveAttribute('aria-expanded', 'true')
+    expect(container.querySelector('.report-content')).not.toHaveClass('collapsed')
+    expect(screen.getByText(/文档 A/)).toBeInTheDocument()
+  })
+
+  it('places the execution disclosure after the answer', () => {
+    const message: Message = { role: 'assistant', content: '这是最终回答。', citations: [] }
+    const { container } = render(
+      <MessageCard
+        message={message}
+        run={{ ...run, mode: 'chat' }}
+        events={[]}
+        folders={[]}
+        renderMarkdown
+        canEvaluate={false}
+        onEvaluate={vi.fn()}
+        onCancel={vi.fn()}
+        onRestart={vi.fn()}
+        onLoadEvents={vi.fn()}
+      />,
+    )
+    const answer = screen.getByText('这是最终回答。')
+    const disclosure = container.querySelector('.run-disclosure')
+    expect(answer.compareDocumentPosition(disclosure!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })

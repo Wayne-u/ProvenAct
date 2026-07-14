@@ -31,7 +31,7 @@ GLOBAL_REVIEW_PROMPT = """你是研究团队的 Global Reviewer，检查全部�
 class StepReview(BaseModel):
     verdict: str = Field(pattern=r"^(pass|needs_more_evidence)$")
     summary: str = Field(min_length=2, max_length=3000)
-    missing_evidence: list[str] = Field(default_factory=list, max_length=5)
+    missing_evidence: list[str] = Field(default_factory=list)
 
 
 class EvidenceGap(BaseModel):

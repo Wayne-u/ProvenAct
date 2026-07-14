@@ -1,4 +1,4 @@
-import { Bot, FlaskConical, UserRound } from 'lucide-react'
+import { Bot, ChevronRight, FlaskConical, UserRound } from 'lucide-react'
 import { useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, DocumentFolder, Message, RunEvent } from '../../shared/types'
@@ -10,6 +10,10 @@ function messageText(message: Message, run?: ConversationRun) {
   if (message.status === 'failed' || run?.status === 'failed') return `生成失败：${message.error || run?.error || '未知错误'}`
   if (message.status === 'canceled' || run?.status === 'canceled') return '任务已取消，未生成正式答案。'
   return ''
+}
+
+function reportText(text: string) {
+  return text.split(/\n#{1,3}\s*(?:引用清单|参考文献|References)\s*\n/i, 1)[0].trim()
 }
 
 export function MessageCard({
@@ -35,23 +39,33 @@ export function MessageCard({
   onRestart: () => void
   onLoadEvents: () => void
 }) {
-  const [fullReport, setFullReport] = useState(true)
-  const report = run?.mode === 'deep_research' && message.content
-  const text = report && !fullReport ? message.report_summary || run?.report_summary || message.content : messageText(message, run)
+  const [fullReport, setFullReport] = useState(false)
+  const text = messageText(message, run)
+  const report = run?.mode === 'deep_research' && Boolean(message.content)
+  const citations = message.citations.length > 0 && (
+    <div className="citation-chips">{message.citations.map((citation) => (
+      <a key={`${citation.chunk_id}-${citation.index}`} href={`/api/documents/${citation.document_id}/source${citation.page ? `#page=${citation.page}` : ''}`} target="_blank" rel="noreferrer">
+        <span>{citation.index}</span>{citation.document_name}{citation.page ? ` · 第 ${citation.page} 页` : ''}
+      </a>
+    ))}</div>
+  )
   return (
     <article className={`message ${message.role} ${run?.mode || ''}`}>
       <span className="message-avatar">{message.role === 'user' ? <UserRound size={16} /> : <Bot size={17} />}</span>
       <div className="message-body">
         <div className="message-label">{message.role === 'user' ? '你' : run?.mode === 'deep_research' ? '深度研究' : '智能助手'}</div>
-        {message.role === 'assistant' && run && (
-          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onLoadEvents={onLoadEvents} />
-        )}
-        {report && (
-          <button className="report-toggle" type="button" onClick={() => setFullReport((value) => !value)}>
-            {fullReport ? '收起为执行摘要' : '展开完整报告'}
-          </button>
-        )}
-        {text && <MarkdownContent enabled={message.role === 'assistant' && renderMarkdown} text={text} />}
+        {report ? (
+          <section className={`report-disclosure ${fullReport ? 'open' : ''}`}>
+            <button className="report-disclosure-toggle" type="button" aria-expanded={fullReport} onClick={() => setFullReport((value) => !value)}>
+              <ChevronRight size={14} />
+              <span>{fullReport ? '收起完整报告' : '展开完整报告'}</span>
+            </button>
+            <div className={`report-content ${fullReport ? '' : 'collapsed'}`}>
+              <MarkdownContent enabled={renderMarkdown} text={reportText(message.content)} />
+            </div>
+            {fullReport && citations}
+          </section>
+        ) : text && <MarkdownContent enabled={message.role === 'assistant' && renderMarkdown} text={text} />}
         {message.role === 'user' && message.retrieval_folder_ids?.length ? (
           <small className="message-scope">
             {message.scope_source === 'inherited' ? '沿用 ' : ''}
@@ -61,12 +75,9 @@ export function MessageCard({
         {message.role === 'user' && message.id && canEvaluate && (
           <button className="message-evaluation" type="button" onClick={onEvaluate}><FlaskConical size={13} />加入评测</button>
         )}
-        {message.citations.length > 0 && (
-          <div className="citation-chips">{message.citations.map((citation) => (
-            <a key={`${citation.chunk_id}-${citation.index}`} href={`/api/documents/${citation.document_id}/source${citation.page ? `#page=${citation.page}` : ''}`} target="_blank" rel="noreferrer">
-              <span>{citation.index}</span>{citation.document_name}{citation.page ? ` · 第 ${citation.page} 页` : ''}
-            </a>
-          ))}</div>
+        {!report && citations}
+        {message.role === 'assistant' && run && (
+          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onLoadEvents={onLoadEvents} />
         )}
         {message.role === 'assistant' && message.model_label && <small className="message-model">{message.model_label}</small>}
       </div>

@@ -96,13 +96,6 @@ def finalize_citations(
         return f"[{', '.join(map(str, rendered))}]" if rendered else ""
 
     body = re.sub(r"\[([\d\s,，、;；]+)\]", replace, body).strip()
-    if citations:
-        references = "\n".join(
-            f"[{item['index']}] {item.get('document_name')}"
-            + (f"，第 {item['page']} 页" if item.get("page") else "")
-            for item in citations
-        )
-        body += "\n\n## 引用清单\n\n" + references
     return body, citations
 
 

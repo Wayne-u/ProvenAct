@@ -8,6 +8,7 @@ from sqlalchemy import delete, select
 from app.database import SessionLocal, init_database
 from app.features.chat.models import ConversationRun, ResearchStep, RunEvent, ToolExecution
 from app.features.research.researcher import research_registry
+from app.features.research.reviewer import StepReview
 from app.features.research.scheduler import cancel_research_action, process_research_run
 from app.models import Conversation, KnowledgeBase, Message, ModelProfile
 from app.runtime.tool_loop import ToolLoopResult
@@ -22,6 +23,19 @@ def test_research_budget_exhaustion_only_exposes_submit_action():
     }
 
     assert names == {"submit_research_step"}
+
+
+def test_step_review_accepts_all_specific_evidence_gaps():
+    gaps = [f"第 {index} 项具体证据" for index in range(1, 10)]
+    review = StepReview.model_validate(
+        {
+            "verdict": "needs_more_evidence",
+            "summary": "当前证据尚未覆盖全部验收条件",
+            "missing_evidence": gaps,
+        }
+    )
+
+    assert review.missing_evidence == gaps
 
 
 @pytest.mark.asyncio
@@ -184,6 +198,7 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
         assert any("工具或轮次边界" in summary for summary in summaries)
         assert all("DSML" not in summary for summary in summaries)
         assert "# 综合报告" in assistant.content
+        assert "## 引用清单" not in assistant.content
         citations = json.loads(assistant.citations_json)
         assert len(citations) == 1
         assert citations[0]["index"] == 1

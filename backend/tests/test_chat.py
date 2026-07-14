@@ -80,6 +80,7 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
 
     class Client:
         final_messages = []
+        final_kwargs = {}
 
         @staticmethod
         async def tool_decision_with_usage(*_args, **_kwargs):
@@ -101,6 +102,9 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
 
         async def complete_with_usage(self, messages, **_kwargs):
             self.final_messages = messages
+            self.final_kwargs = _kwargs
+            if any(message.get("role") == "tool" or message.get("tool_calls") for message in messages):
+                return "<｜｜DSML｜｜tool_calls>不应成为最终答案</｜｜DSML｜｜tool_calls>", {}
             return "基于已有证据作答 [E1]。", {"input_tokens": 8, "output_tokens": 4}
 
     activities = []
@@ -125,7 +129,11 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
     assert result.tool_calls_used == 1
     assert result.content == "基于已有证据作答 [E1]。"
     assert activities == ["started", "finished"]
-    assert "E1" in client.final_messages[-2]["content"]
+    assert "E1" in client.final_messages[-1]["content"]
+    assert {message["role"] for message in client.final_messages} == {"system", "user"}
+    assert all("tool_calls" not in message for message in client.final_messages)
+    assert client.final_kwargs["thinking_enabled"] is False
+    assert client.final_kwargs["thinking_effort"] == "off"
 
 
 @pytest.mark.asyncio
