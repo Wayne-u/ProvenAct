@@ -479,31 +479,56 @@ def process_storage_operation(session: Session, operation: StorageOperation) -> 
                     )
                 )
             )
+            import_session_ids = set(
+                session.scalars(
+                    select(DocumentImportSession.id).where(
+                        DocumentImportSession.folder_id.in_(folder_ids)
+                    )
+                )
+            )
             if source_ids:
-                import_session_ids = list(
+                import_session_ids.update(
                     session.scalars(
                         select(DocumentImportSession.id).where(
                             DocumentImportSession.source_id.in_(source_ids)
                         )
                     )
                 )
-                if import_session_ids:
-                    session.execute(
-                        delete(DocumentImportEntry).where(
-                            DocumentImportEntry.session_id.in_(import_session_ids)
-                        )
+            if import_session_ids:
+                session.execute(
+                    delete(DocumentImportEntry).where(
+                        DocumentImportEntry.session_id.in_(import_session_ids)
                     )
-                    session.execute(
-                        delete(DocumentImportSession).where(
-                            DocumentImportSession.id.in_(import_session_ids)
-                        )
+                )
+                session.execute(
+                    delete(DocumentImportSession).where(
+                        DocumentImportSession.id.in_(import_session_ids)
                     )
+                )
+            if source_ids:
                 session.execute(
                     delete(DocumentImportSource).where(
                         DocumentImportSource.id.in_(source_ids)
                     )
                 )
-            session.execute(delete(DocumentFolder).where(DocumentFolder.id.in_(folder_ids)))
+            folders = {
+                folder.id: folder
+                for folder in session.scalars(
+                    select(DocumentFolder).where(DocumentFolder.id.in_(folder_ids))
+                )
+            }
+
+            def folder_depth(folder: DocumentFolder) -> int:
+                depth = 0
+                parent_id = folder.parent_id
+                while parent_id in folders:
+                    depth += 1
+                    parent_id = folders[parent_id].parent_id
+                return depth
+
+            for folder in sorted(folders.values(), key=folder_depth, reverse=True):
+                session.delete(folder)
+                session.flush()
         operation.status = "succeeded"
         operation.error = None
         operation.finished_at = utcnow()

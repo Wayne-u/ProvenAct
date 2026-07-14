@@ -8,6 +8,8 @@ import mimetypes
 import re
 import shutil
 import socket
+import subprocess
+import sys
 import uuid
 from pathlib import Path, PurePosixPath
 from urllib.parse import urljoin, urlparse
@@ -937,6 +939,23 @@ def document_source(document_id: str, session: Session = Depends(get_session)):
         filename=document.name,
         content_disposition_type="inline",
     )
+
+
+@router.post("/documents/{document_id}/reveal", status_code=204)
+def reveal_document(document_id: str, session: Session = Depends(get_session)):
+    document = session.get(Document, document_id)
+    if not document:
+        raise HTTPException(404, "文档不存在")
+    path = Path(document.stored_path).resolve()
+    if not path.is_file():
+        raise HTTPException(410, "原始资料文件不存在")
+    if sys.platform == "win32":
+        subprocess.Popen(["explorer.exe", f"/select,{path}"])
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path.parent)])
+    return Response(status_code=204)
 
 
 @router.get("/jobs", response_model=list[JobRead])

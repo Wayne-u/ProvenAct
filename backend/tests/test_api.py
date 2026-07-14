@@ -10,8 +10,8 @@ from app.main import app
 from app.config import get_settings
 from app.database import SessionLocal
 from app.features.chat.models import ConversationRun, ResearchStep, ToolExecution
-from app.models import Conversation
-from app.features.files.service import safe_relative_path
+from app.models import Conversation, DocumentFolder, DocumentImportSession, StorageOperation
+from app.features.files.service import process_storage_operation, safe_relative_path
 from app.features.rag.router import _assert_public_web_url
 
 
@@ -154,6 +154,67 @@ def test_folder_crud_cycle_protection_and_path_safety():
         with pytest.raises(ValueError):
             safe_relative_path(value)
     assert safe_relative_path("docs/manual/start.md").as_posix() == "docs/manual/start.md"
+
+
+def test_purge_folder_cleans_canceled_directory_preview():
+    with TestClient(app) as client:
+        authenticate(client)
+        kb = client.post("/api/knowledge-bases", json={"name": "回收站清理测试"}).json()
+        folder = client.post(
+            f"/api/knowledge-bases/{kb['id']}/folders",
+            json={"name": "test", "parent_id": None},
+        ).json()
+        preview = client.post(
+            f"/api/knowledge-bases/{kb['id']}/directory-imports/preview",
+            data={"folder_id": folder["id"], "relative_paths": "资料/说明.md"},
+            files={"files": ("说明.md", b"# preview", "text/markdown")},
+        ).json()
+        assert client.delete(f"/api/directory-imports/{preview['id']}").status_code == 204
+        assert client.post(
+            "/api/trash",
+            json={"document_ids": [], "folder_ids": [folder["id"]]},
+        ).status_code == 204
+        assert client.post(
+            "/api/trash/purge",
+            json={"document_ids": [], "folder_ids": [folder["id"]]},
+        ).status_code == 202
+
+        with SessionLocal() as session:
+            operation = session.scalar(
+                select(StorageOperation).where(
+                    StorageOperation.operation == "purge_folder",
+                    StorageOperation.status == "queued",
+                    StorageOperation.payload_json.contains(folder["id"]),
+                )
+            )
+            assert operation
+            process_storage_operation(session, operation)
+            assert session.get(DocumentFolder, folder["id"]) is None
+            assert session.get(DocumentImportSession, preview["id"]) is None
+
+        assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
+
+
+def test_document_source_and_reveal(monkeypatch):
+    opened: list[list[str]] = []
+    monkeypatch.setattr(
+        "app.features.rag.router.subprocess.Popen",
+        lambda args: opened.append(args),
+    )
+    with TestClient(app) as client:
+        authenticate(client)
+        kb = client.post("/api/knowledge-bases", json={"name": "资料打开测试"}).json()
+        assert client.post(
+            f"/api/knowledge-bases/{kb['id']}/documents",
+            files={"files": ("说明.md", b"# open", "text/markdown")},
+        ).status_code == 202
+        document = client.get(f"/api/knowledge-bases/{kb['id']}/documents").json()["items"][0]
+        source = client.get(f"/api/documents/{document['id']}/source")
+        assert source.status_code == 200
+        assert source.content == b"# open"
+        assert client.post(f"/api/documents/{document['id']}/reveal").status_code == 204
+        assert opened
+        assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
 
 
 def test_file_management_tags_versions_trash_and_directory_preview():

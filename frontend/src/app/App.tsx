@@ -536,22 +536,22 @@ function SettingsPage() {
     <div className="page">
       <PageHeader eyebrow="MODEL PROFILES" title="模型设置" description="统一管理本地 Ollama 与 OpenAI 兼容供应商；API Key 会保存在本机密钥存储中。" />
       <div className="settings-grid">
-        <section>
-          <div className="panel-heading"><div><h2>已配置模型</h2><p>对话模型可在每个会话和深度研究中独立选择。</p></div></div>
+        <section className="settings-column">
+          <div className="panel-heading column-heading"><div><span className="eyebrow">PROFILES</span><h2>已配置模型</h2><p>查看连接信息，设置默认模型并执行测试。</p></div></div>
           <div className="profile-list">
             {profiles.map((profile) => (
               <article key={profile.id} className={`profile-card ${editingId === profile.id ? 'editing' : ''}`}>
                 <span className="profile-icon">{profile.kind === 'chat' ? <Bot size={20} /> : <Database size={20} />}</span>
-                <div><strong>{profile.name}{profile.is_default && <em>默认</em>}</strong><p>{profile.model}</p><small>{profile.provider} · {profile.base_url}{profile.dimensions ? ` · ${profile.dimensions} 维` : ''}{profile.context_window ? ` · ${profile.context_window.toLocaleString()} ctx` : ''}{profile.has_api_key ? ' · 已保存密钥' : ''}</small></div>
+                <div className="profile-details"><strong>{profile.name}{profile.is_default && <em>默认</em>}</strong><p>{profile.model}</p><small>{profile.provider} · {profile.base_url}{profile.dimensions ? ` · ${profile.dimensions} 维` : ''}{profile.context_window ? ` · ${profile.context_window.toLocaleString()} ctx` : ''}{profile.has_api_key ? ' · 已保存密钥' : ''}</small></div>
                 <div className="profile-actions"><button onClick={() => void edit(profile)}><Pencil size={12} />编辑</button><button onClick={() => void test(profile.id)}>测试</button>{!profile.is_default && <button onClick={() => void makeDefault(profile.id)}>设为默认</button>}{!profile.is_default && <button className="danger" onClick={() => setDeleteProfile(profile)}><Trash2 size={13} /></button>}</div>
               </article>
             ))}
           </div>
           {message && <div className="toast-note">{message}<button onClick={() => setMessage('')}><X size={14} /></button></div>}
         </section>
-        <aside className="settings-form">
-          <h3>{editingId ? '编辑模型配置' : '添加供应商 / 模型'}</h3>
-          <form className="form-stack" onSubmit={save}>
+        <aside className="settings-column">
+          <div className="panel-heading column-heading"><div><span className="eyebrow">CONFIGURATION</span><h2>{editingId ? '编辑模型配置' : '添加模型'}</h2><p>{editingId ? '修改当前配置与密钥。' : '连接本地或 OpenAI 兼容服务。'}</p></div></div>
+          <form className="settings-form form-stack" onSubmit={save}>
             <label>供应商<select value={form.provider} onChange={(e) => { const provider = e.target.value; setForm({ ...form, provider, base_url: providerUrls[provider], model: provider === 'opencode_go' ? 'deepseek-v4-flash' : form.model, context_window: provider === 'ollama' ? '12000' : '200000', max_output_tokens: provider === 'ollama' ? '4096' : '16000' }) }}><option value="ollama">Ollama（本地）</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="siliconflow">SiliconFlow</option><option value="opencode_go">OpenCode Go</option><option value="openai_compatible">其他 OpenAI 兼容服务</option></select></label>
             <label>显示名称<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
             <label>用途<select disabled={!!editingId} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}><option value="chat">对话生成</option><option value="embedding">Embedding</option></select></label>
