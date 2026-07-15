@@ -10,14 +10,24 @@ from ...ingestion.chunking import token_count, truncate_tokens
 from ...persistence.database import SessionLocal
 from ...persistence.models import Conversation, Message, ModelProfile
 from ...runtime.context import context_limits, serialized_tokens
-from ...runtime.tool_loop import ToolLoopResult, run_tool_loop
+from ...runtime.tool_artifacts import artifact_writer
+from ...runtime.tool_contracts import (
+    DisplayField,
+    InvokedTool,
+    ToolContext,
+    ToolRegistry,
+    ToolResult,
+    ToolSpec,
+)
+from ...runtime.tool_loop import run_tool_loop
+from ...runtime.tool_runtime import ToolRuntime
+from ...runtime.tool_state import ToolLoopOutcome, ToolLoopState
 from ...runtime.usage import add_model_usage, add_usage_totals
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event, tool_observer
 from ..models.client import ModelClient
-from ..tools.base import DisplayField, ToolContext, ToolInvoker, ToolResult, ToolSpec
-from ..tools.knowledge import knowledge_registry
-from .evidence import deduplicate_evidence
+from ..tools.knowledge import knowledge_tools
+from .evidence import deduplicate_evidence, evidence_key
 from .planner import parse_json_model
 from .protocol import contains_internal_tool_protocol
 
@@ -45,7 +55,7 @@ class ResearchSummary(BaseModel):
 
 async def _research_summary(
     client: ModelClient,
-    result: ToolLoopResult,
+    result: ToolLoopOutcome,
     max_tokens: int,
     step_title: str,
     acceptance_criteria: str,
@@ -96,13 +106,13 @@ async def _research_summary(
         response_format={"type": "json_object"},
     )
     summary = parse_json_model(raw, ResearchSummary, "Researcher 未返回有效步骤摘要", usage)
-    add_model_usage(result, usage)
+    add_model_usage(result.state, usage)
     if contains_internal_tool_protocol(summary.summary):
         raise RuntimeError("Researcher 步骤摘要包含内部工具协议")
     return summary.summary.strip()
 
 
-async def submit_step(_session, _context, value: BaseModel) -> ToolResult:
+async def submit_step(_context: ToolContext, value: BaseModel) -> ToolResult:
     params = SubmitStepInput.model_validate(value)
     label = "提交评审" if params.outcome == "completed" else "提交证据缺口"
     return ToolResult(
@@ -132,15 +142,38 @@ def research_registry():
         input_model=SubmitStepInput,
         handler=submit_step,
         format_parameters=_submit_fields,
-        parallel_safe=True,
-        counts_toward_budget=False,
-        side_effect="write",
+        result_kind="control",
+        budget_cost=0,
     )
-    return knowledge_registry([submit])
+    return ToolRegistry([*knowledge_tools(), submit])
+
+
+class EvidenceStallPolicy:
+    def __init__(self, runtime: ToolRuntime, limit: int) -> None:
+        self.runtime = runtime
+        self.limit = limit
+        self.seen: set[tuple[str, str, str]] = set()
+        self.count = 0
+
+    def after_tool(self, invoked: InvokedTool, _state: ToolLoopState) -> str | None:
+        if self.runtime.registry.get(invoked.name).result_kind != "evidence":
+            return None
+        current = {evidence_key(item) for item in invoked.result.citations}
+        if current - self.seen:
+            self.seen.update(current)
+            self.count = 0
+        else:
+            self.count += 1
+        return "evidence_stalled" if self.count >= self.limit else None
 
 
 async def research_step(step_id: str, tool_allowance: int) -> None:
     registry = research_registry()
+    runtime = ToolRuntime(
+        registry,
+        artifact_writer=artifact_writer(get_settings().chat_tool_result_max_tokens),
+    )
+    stall_policy = EvidenceStallPolicy(runtime, 2)
     with SessionLocal() as session:
         step = session.get(ResearchStep, step_id)
         run = session.get(ConversationRun, step.run_id) if step else None
@@ -194,8 +227,8 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
 
     result = await run_tool_loop(
         client,
-        messages,
-        ToolInvoker(registry),
+        ToolLoopState(messages),
+        runtime,
         context,
         max_rounds=min(12, tool_allowance + 2),
         max_tool_calls=tool_allowance,
@@ -219,10 +252,8 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
         observer=tool_observer(run.id, registry, step_id),
         tool_choice="auto",
         tool_policy="required",
-        max_no_new_evidence_calls=2,
         max_calls_per_round=1,
-        finalize_on_budget_exhaustion=True,
-        finalize_with_model=False,
+        after_tool=stall_policy.after_tool,
     )
 
     with SessionLocal() as session:
@@ -241,7 +272,7 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
         )
         termination_reason = {
             "budget_exhausted": "达到步骤知识工具预算",
-            "evidence_stalled": "连续检索未获得新证据",
+            "policy_stop": "连续检索未获得新证据",
             "completed": "自然完成检索",
             "round_limit": "达到步骤轮次上限",
         }.get(result.stop_reason, "自然完成检索")
@@ -258,7 +289,7 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
         )
         step.input_tokens += result.input_tokens
         step.output_tokens += result.output_tokens
-        step.no_new_evidence_count = result.no_new_evidence_count
+        step.no_new_evidence_count = stall_policy.count
         step.status = "reviewing"
         step.current_activity = "已提交评审"
         add_usage_totals(run, result)

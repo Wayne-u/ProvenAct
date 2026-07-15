@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -9,13 +10,21 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
+from ...persistence.database import SessionLocal
 from ...persistence.models import Document, KnowledgeBase
 from ...persistence.vector_store import VectorStore
 from ...runtime.rag_runtime import RagUnavailable, rag_runtime
+from ...runtime.tool_contracts import (
+    DisplayField,
+    ToolContext,
+    ToolInputError,
+    ToolRegistry,
+    ToolResult,
+    ToolSpec,
+)
 from ..rag.capabilities import retrieval_capability
 from ..rag.folders import scoped_document_ids
 from ..rag.retrieval import retrieve
-from .base import DisplayField, ToolContext, ToolInputError, ToolRegistry, ToolResult, ToolSpec
 
 
 class ListDocumentsInput(BaseModel):
@@ -291,17 +300,26 @@ def _fields(*names: tuple[str, str]):
     return formatter
 
 
-def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistry:
-    return ToolRegistry(
-        [
+SessionToolHandler = Callable[[Session, ToolContext, BaseModel], Awaitable[ToolResult]]
+
+
+def _session_handler(handler: SessionToolHandler):
+    async def invoke(context: ToolContext, value: BaseModel) -> ToolResult:
+        with SessionLocal() as session:
+            return await handler(session, context, value)
+
+    return invoke
+
+
+def knowledge_tools() -> list[ToolSpec]:
+    return [
             ToolSpec(
                 "list_documents",
                 "列出文档",
                 "需要确认当前范围有哪些文档或按名称、来源筛选文档时使用；不返回正文证据。",
                 ListDocumentsInput,
-                list_documents,
+                _session_handler(list_documents),
                 _fields(("name_contains", "名称包含"), ("source_type", "资料类型")),
-                True,
                 cache_scope="run",
             ),
             ToolSpec(
@@ -309,9 +327,9 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                 "搜索知识库",
                 "问题依赖知识库事实但尚未锁定文档时使用，返回可引用的候选证据。",
                 SearchKnowledgeInput,
-                search_knowledge,
+                _session_handler(search_knowledge),
                 _fields(("query", "检索词"), ("document_ids", "限定文档")),
-                produces_evidence=True,
+                result_kind="evidence",
                 cache_scope="run",
             ),
             ToolSpec(
@@ -319,9 +337,8 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                 "查看文档章节",
                 "已知文档且需要定位可读取的章节或页码时使用；不返回正文证据。",
                 DocumentInput,
-                list_sections,
+                _session_handler(list_sections),
                 _fields(("document_id", "文档 ID")),
-                True,
                 cache_scope="run",
             ),
             ToolSpec(
@@ -329,13 +346,13 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                 "搜索指定文档",
                 "已锁定一篇或多篇文档，需要在其中精确匹配或语义检索证据时使用。",
                 SearchDocumentInput,
-                search_document,
+                _session_handler(search_document),
                 _fields(
                     ("query", "检索词"),
                     ("mode", "检索方式"),
                     ("document_ids", "文档 ID"),
                 ),
-                produces_evidence=True,
+                result_kind="evidence",
                 cache_scope="run",
             ),
             ToolSpec(
@@ -343,16 +360,17 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                 "读取文档章节",
                 "已知文档和页码或章节，需要读取该位置的连续正文证据时使用。",
                 ReadSectionInput,
-                read_section,
+                _session_handler(read_section),
                 _fields(
                     ("document_id", "文档 ID"),
                     ("page", "页码"),
                     ("section", "章节"),
                 ),
-                True,
-                produces_evidence=True,
+                result_kind="evidence",
                 cache_scope="run",
             ),
-            *(extra_specs or []),
-        ]
-    )
+    ]
+
+
+def knowledge_registry() -> ToolRegistry:
+    return ToolRegistry(knowledge_tools())

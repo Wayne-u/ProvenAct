@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..features.tools.base import InvokedTool, ToolContext, ToolSpec
+from .tool_contracts import InvokedTool, ToolContext, ToolSpec
 
 
 @dataclass
@@ -18,7 +18,7 @@ class RunToolMemo:
         spec: ToolSpec,
         arguments: dict[str, Any],
     ) -> str | None:
-        if spec.side_effect != "read" or spec.cache_scope != "run":
+        if spec.effect != "read_only" or spec.cache_scope != "run":
             return None
         normalized = spec.validate(arguments).model_dump(mode="json")
         payload = json.dumps(
@@ -41,5 +41,5 @@ class RunToolMemo:
             self.entries[key] = copy.deepcopy(invoked)
 
     def invalidate_after(self, spec: ToolSpec) -> None:
-        if spec.side_effect in {"write", "execute"}:
+        if spec.effect == "mutating":
             self.entries.clear()

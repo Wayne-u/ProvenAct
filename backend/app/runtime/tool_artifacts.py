@@ -5,12 +5,12 @@ import hashlib
 import json
 import re
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from ..core.config import get_settings
 from ..ingestion.chunking import token_count
-from .tool_context import ToolGroupKind
 
 
 def _safe_segment(value: str) -> str:
@@ -54,61 +54,24 @@ def persist_large_tool_output(
     return path.relative_to(get_settings().data_dir).as_posix()
 
 
+def artifact_writer(threshold_tokens: int) -> Callable[[str, str, dict[str, Any]], str]:
+    def write(run_id: str, call_id: str, payload: dict[str, Any]) -> str:
+        return persist_large_tool_output(
+            run_id,
+            call_id,
+            payload,
+            threshold_tokens=threshold_tokens,
+        )
+
+    return write
+
+
 def delete_run_artifacts(run_ids: list[str]) -> None:
     root = get_settings().artifact_dir / "runs"
     for run_id in run_ids:
         directory = root / _safe_segment(run_id)
         if directory.parent == root and directory.is_dir():
             shutil.rmtree(directory)
-
-
-def _text_edges(value: Any, edge_chars: int = 2_000) -> tuple[str, str]:
-    text = str(value or "")
-    if len(text) <= edge_chars * 2:
-        return text, ""
-    return text[:edge_chars], text[-edge_chars:]
-
-
-def _projection(
-    payload: dict[str, Any],
-    kind: ToolGroupKind,
-    summary: str,
-    artifact_path: str,
-) -> dict[str, Any]:
-    projected: dict[str, Any] = {"kind": kind, "summary": summary}
-    if artifact_path:
-        projected["artifact_path"] = artifact_path
-    if kind == "execute":
-        for key in ("command", "exit_code", "status", "elapsed_ms"):
-            if key in payload:
-                projected[key] = payload[key]
-        for key in ("stdout", "stderr"):
-            head, tail = _text_edges(payload.get(key))
-            if head:
-                projected[f"{key}_head"] = head
-            if tail:
-                projected[f"{key}_tail"] = tail
-        return projected
-    if kind == "write":
-        for key in ("path", "target", "size", "bytes", "status"):
-            if key in payload:
-                projected[key] = payload[key]
-        return projected
-    if kind == "evidence":
-        for key in ("query", "mode", "document_id", "document_name", "evidence"):
-            if key in payload:
-                projected[key] = payload[key]
-        return projected
-
-    for key, value in payload.items():
-        if key == "text":
-            head, tail = _text_edges(value)
-            projected["text_head"] = head
-            if tail:
-                projected["text_tail"] = tail
-        elif key not in {"stdout", "stderr"}:
-            projected[key] = value
-    return projected
 
 
 def _bounded_json(payload: dict[str, Any], max_tokens: int) -> str:
@@ -135,7 +98,7 @@ def _bounded_json(payload: dict[str, Any], max_tokens: int) -> str:
             (key, value)
             for key, value in candidate.items()
             if isinstance(value, str)
-            and key not in {"kind", "summary", "artifact_path"}
+            and key not in {"summary", "artifact_path"}
             and len(value) > 80
         ]
         if strings:
@@ -147,7 +110,7 @@ def _bounded_json(payload: dict[str, Any], max_tokens: int) -> str:
             continue
         minimal = {
             key: candidate[key]
-            for key in ("kind", "summary", "artifact_path", "truncated")
+            for key in ("summary", "artifact_path", "truncated")
             if key in candidate
         }
         content = json.dumps(minimal, ensure_ascii=False, separators=(",", ":"))
@@ -155,15 +118,14 @@ def _bounded_json(payload: dict[str, Any], max_tokens: int) -> str:
     return content
 
 
-def project_tool_output(
+def render_tool_payload(
     payload: dict[str, Any],
     *,
-    kind: ToolGroupKind,
     summary: str,
     artifact_path: str,
     max_tokens: int,
 ) -> str:
-    return _bounded_json(
-        _projection(payload, kind, summary, artifact_path),
-        max_tokens,
-    )
+    visible = {"summary": summary, **payload}
+    if artifact_path:
+        visible["artifact_path"] = artifact_path
+    return _bounded_json(visible, max_tokens)

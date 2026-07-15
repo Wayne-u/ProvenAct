@@ -37,16 +37,17 @@ from app.features.research.writer import WRITER_PROMPT, _evidence_context
 from app.features.research.scheduler import cancel_research_action, process_research_run
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
-from app.runtime.tool_loop import ToolLoopResult
+from app.runtime.tool_contracts import ToolContext
+from app.runtime.tool_state import ToolLoopOutcome, ToolLoopState
 
 
 def test_submit_action_does_not_consume_the_knowledge_budget():
     registry = research_registry()
 
-    names = {item["function"]["name"] for item in registry.definitions(budget_exhausted=True)}
+    names = {item["function"]["name"] for item in registry.definitions(remaining_budget=0)}
 
-    assert names == registry.names
-    assert registry.get("submit_research_step").counts_toward_budget is False
+    assert names == {"submit_research_step"}
+    assert registry.get("submit_research_step").budget_cost == 0
     assert all(
         registry.get(name).cache_scope == "run"
         for name in names - {"submit_research_step"}
@@ -162,7 +163,10 @@ async def test_submit_step_separates_status_from_research_content():
     spec = research_registry().get("submit_research_step")
     params = spec.validate({"outcome": "completed", "summary": "## 研究结论\n\n完整的证据分析。"})
 
-    result = await spec.handler(None, None, params)
+    result = await spec.handler(
+        ToolContext("run", "kb", [], "model", "deep_research"),
+        params,
+    )
 
     assert result.summary == "提交评审"
     assert spec.display_name == "提前结束检索并提交评审"
@@ -284,9 +288,11 @@ async def test_researcher_builds_one_clean_structured_summary_after_retrieval():
                 "output_tokens": 8,
             }
 
-    result = ToolLoopResult(
-        content='<tool_calls><invoke name="read"></invoke></tool_calls>',
-        messages=[{"role": "user", "content": "研究任务"}],
+    state = ToolLoopState([{"role": "user", "content": "研究任务"}])
+    result = ToolLoopOutcome(
+        state,
+        '<tool_calls><invoke name="read"></invoke></tool_calls>',
+        state.initial_messages,
     )
     client = Client()
 
@@ -427,7 +433,7 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
     async def fake_outcome_merge(*_args, **_kwargs):
         return MemoryMaintenanceResult("not_needed", {}, None)
 
-    async def fake_tool_loop(_client, _messages, _invoker, context, **_kwargs):
+    async def fake_tool_loop(_client, state, _runtime, context, **_kwargs):
         nonlocal active, maximum_active, research_calls
         active += 1
         maximum_active = max(maximum_active, active)
@@ -447,14 +453,16 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
             "page": 2,
             "excerpt": "直接证据内容",
         }
-        return ToolLoopResult(
-            content=("步骤研究完成" if terminated_by_tool else "工具轮次结束后的步骤摘要"),
-            messages=[],
-            citations=[citation],
-            input_tokens=15,
-            output_tokens=5,
-            tool_calls_used=1,
+        state.citations = [citation]
+        state.input_tokens = 15
+        state.output_tokens = 5
+        state.tool_calls_used = 1
+        return ToolLoopOutcome(
+            state,
+            "步骤研究完成" if terminated_by_tool else "",
+            [],
             terminated_by_tool=terminated_by_tool,
+            stop_reason="terminal_tool" if terminated_by_tool else "budget_exhausted",
         )
 
     for module in (

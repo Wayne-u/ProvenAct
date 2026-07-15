@@ -17,7 +17,7 @@ from ...persistence.models import (
     ModelProfile,
 )
 from ...runtime.context import ContextLimits, context_limits, pack_history, serialized_tokens
-from ..tools.base import ToolRegistry
+from ...runtime.tool_contracts import ToolRegistry
 from ..tools.knowledge import knowledge_registry
 from .capabilities import ChatCapability, resolve_chat_capability
 from .memory import complete_turns, messages_after_boundary

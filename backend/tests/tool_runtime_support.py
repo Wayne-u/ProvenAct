@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+from app.runtime.tool_contracts import ToolContext
+from app.runtime.tool_runtime import PreparedToolCall
+
+
+def fake_spec(
+    *,
+    budget_cost: int = 1,
+    result_kind: str = "text",
+    effect: str = "read_only",
+    cache_scope: str = "none",
+):
+    return type(
+        "Spec",
+        (),
+        {
+            "budget_cost": budget_cost,
+            "result_kind": result_kind,
+            "effect": effect,
+            "cache_scope": cache_scope,
+        },
+    )()
+
+
+class FakeRuntime:
+    def __init__(self, invoker):
+        self.invoker = invoker
+        self.registry = invoker.registry
+
+    def definitions(self, remaining_budget=None):
+        return self.registry.definitions(remaining_budget=remaining_budget)
+
+    def prepare(self, name, arguments):
+        spec = self.registry.get(name)
+        if not hasattr(spec, "name"):
+            spec.name = name
+        return PreparedToolCall(spec, arguments)
+
+    async def invoke(self, context, prepared, *, artifact_call_id):
+        del artifact_call_id
+        return (
+            await self.invoker.invoke_many(
+                None,
+                context,
+                [(prepared.spec.name, prepared.arguments)],
+            )
+        )[0]
+
+
+def tool_context() -> ToolContext:
+    return ToolContext("test-run", "kb", [], "model", "chat")

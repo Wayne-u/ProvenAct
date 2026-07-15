@@ -5,15 +5,16 @@ import pytest
 from pydantic import BaseModel
 
 from app.core.config import get_settings
-from app.features.tools.base import (
+from app.runtime.tool_contracts import (
     ToolContext,
-    ToolInvoker,
     ToolRegistry,
     ToolResult,
     ToolSpec,
 )
+from app.runtime.tool_artifacts import artifact_writer, delete_run_artifacts
 from app.runtime.tool_loop import run_tool_loop
-from app.runtime.tool_artifacts import delete_run_artifacts
+from app.runtime.tool_runtime import ToolRuntime
+from app.runtime.tool_state import ToolLoopState
 
 
 class MemoInput(BaseModel):
@@ -38,7 +39,7 @@ def tool_context(run_id: str) -> ToolContext:
 async def test_run_read_cache_hit_does_not_consume_tool_budget():
     invocations = 0
 
-    async def read(_session, _context, value):
+    async def read(_context, value):
         nonlocal invocations
         invocations += 1
         return ToolResult(
@@ -86,11 +87,11 @@ async def test_run_read_cache_hit_does_not_consume_tool_budget():
 
     result = await run_tool_loop(
         Client(),
-        [{"role": "user", "content": "重复读取"}],
-        ToolInvoker(registry),
+        ToolLoopState([{"role": "user", "content": "重复读取"}]),
+        ToolRuntime(registry),
         tool_context("memo-run"),
         max_rounds=3,
-        max_tool_calls=1,
+        max_tool_calls=2,
         max_output_tokens=1_000,
         max_tool_result_tokens=1_000,
         max_context_tokens=100_000,
@@ -113,12 +114,12 @@ async def test_write_invalidates_run_read_cache_before_same_group_read():
     read_invocations = 0
     write_invocations = 0
 
-    async def read(_session, _context, value):
+    async def read(_context, value):
         nonlocal read_invocations
         read_invocations += 1
         return ToolResult({"value": value.value}, "读取完成")
 
-    async def write(_session, _context, value):
+    async def write(_context, value):
         nonlocal write_invocations
         write_invocations += 1
         return ToolResult({"value": value.value}, "写入完成")
@@ -141,7 +142,8 @@ async def test_write_invalidates_run_read_cache_before_same_group_read():
                 MemoInput,
                 write,
                 lambda _value: [],
-                side_effect="write",
+                effect="mutating",
+                result_kind="file_change",
             ),
         ]
     )
@@ -172,8 +174,8 @@ async def test_write_invalidates_run_read_cache_before_same_group_read():
 
     result = await run_tool_loop(
         Client(),
-        [{"role": "user", "content": "读写后再读"}],
-        ToolInvoker(registry),
+        ToolLoopState([{"role": "user", "content": "读写后再读"}]),
+        ToolRuntime(registry),
         tool_context("invalidate-run"),
         max_rounds=4,
         max_tool_calls=4,
@@ -195,7 +197,7 @@ async def test_cache_hit_reuses_the_original_large_output_artifact():
     run_id = f"memo-artifact-{uuid4()}"
     invocations = 0
 
-    async def read(_session, _context, value):
+    async def read(_context, value):
         nonlocal invocations
         invocations += 1
         return ToolResult(
@@ -238,11 +240,16 @@ async def test_cache_hit_reuses_the_original_large_output_artifact():
     try:
         await run_tool_loop(
             Client(),
-            [{"role": "user", "content": "重复读取大结果"}],
-            ToolInvoker(registry),
+            ToolLoopState([{"role": "user", "content": "重复读取大结果"}]),
+            ToolRuntime(
+                registry,
+                artifact_writer=artifact_writer(
+                    get_settings().chat_tool_result_max_tokens
+                ),
+            ),
             tool_context(run_id),
             max_rounds=3,
-            max_tool_calls=1,
+                max_tool_calls=2,
             max_output_tokens=1_000,
             max_tool_result_tokens=10_000,
             max_context_tokens=100_000,

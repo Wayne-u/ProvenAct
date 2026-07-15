@@ -1,0 +1,281 @@
+import json
+
+import pytest
+
+from app.features.chat.tool_finalizer import finalize_chat_answer
+from app.runtime.tool_artifacts import render_tool_payload
+from app.runtime.tool_contracts import DisplayField, InvokedTool, ToolResult
+from app.runtime.tool_loop import run_tool_loop
+from app.runtime.tool_state import ToolLoopState
+from tests.tool_runtime_support import FakeRuntime, fake_spec, tool_context
+
+
+def test_tool_payload_truncation_keeps_valid_complete_entries():
+    content = render_tool_payload(
+        {
+            "evidence": [
+                {"evidence_id": "E1", "excerpt": "第一条完整证据"},
+                {"evidence_id": "E2", "excerpt": "第二条完整证据"},
+            ],
+        },
+        summary="证据投影",
+        artifact_path="",
+        max_tokens=50,
+    )
+    payload = json.loads(content)
+    assert all(set(item) == {"evidence_id", "excerpt"} for item in payload["evidence"])
+
+
+@pytest.mark.asyncio
+async def test_tool_result_budget_reserves_visible_space_for_later_calls():
+    class Registry:
+        has_budget_exempt_tools = False
+
+        @staticmethod
+        def definitions(**_kwargs):
+            return [{"type": "function", "function": {"name": "search"}}]
+
+        @staticmethod
+        def get(_name):
+            return fake_spec()
+
+    class Invoker:
+        registry = Registry()
+
+        @staticmethod
+        async def invoke_many(_session_factory, _context, calls):
+            marker = calls[0][1]["marker"]
+            return [
+                InvokedTool(
+                    "search",
+                    "搜索知识库",
+                    [],
+                    ToolResult({"values": [marker] * 40}, "返回长结果"),
+                )
+            ]
+
+    class Client:
+        calls = 0
+        final_messages = []
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            self.calls += 1
+            marker = f"result-{self.calls}"
+            return (
+                {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": f"call-{self.calls}",
+                            "function": {
+                                "name": "search",
+                                "arguments": json.dumps({"marker": marker}),
+                            },
+                        }
+                    ],
+                },
+                {},
+            )
+
+        async def complete_with_usage(self, messages, **_kwargs):
+            self.final_messages = messages
+            return "完成", {}
+
+    async def observe(_activity):
+        return None
+
+    client = Client()
+    outcome = await run_tool_loop(
+        client,
+        ToolLoopState([{"role": "user", "content": "连续检索"}]),
+        FakeRuntime(Invoker()),
+        tool_context(),
+        max_rounds=4,
+        max_tool_calls=4,
+        max_output_tokens=1000,
+        max_tool_result_tokens=100,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    final_context = json.dumps(outcome.messages, ensure_ascii=False)
+    assert all(f"result-{index}" in final_context for index in range(1, 5))
+
+
+@pytest.mark.asyncio
+async def test_tool_loop_can_limit_each_model_round_to_one_call():
+    executed = []
+
+    class Registry:
+        has_budget_exempt_tools = False
+
+        @staticmethod
+        def definitions(**_kwargs):
+            return [{"type": "function", "function": {"name": "search"}}]
+
+        @staticmethod
+        def get(_name):
+            return fake_spec()
+
+    class Invoker:
+        registry = Registry()
+
+        @staticmethod
+        async def invoke_many(_session_factory, _context, calls):
+            query = calls[0][1]["query"]
+            executed.append(query)
+            return [InvokedTool("search", "搜索知识库", [], ToolResult({}, query))]
+
+    class Client:
+        @staticmethod
+        async def tool_decision_with_usage(*_args, **_kwargs):
+            return (
+                {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "function": {
+                                "name": "search",
+                                "arguments": json.dumps({"query": "first"}),
+                            },
+                        },
+                        {
+                            "id": "call-2",
+                            "function": {
+                                "name": "search",
+                                "arguments": json.dumps({"query": "second"}),
+                            },
+                        },
+                    ],
+                },
+                {},
+            )
+
+        @staticmethod
+        async def complete_with_usage(_messages, **_kwargs):
+            return "完成", {}
+
+    async def observe(_activity):
+        return None
+
+    result = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "按顺序检索"}]),
+        FakeRuntime(Invoker()),
+        tool_context(),
+        max_rounds=1,
+        max_tool_calls=2,
+        max_output_tokens=1000,
+        max_tool_result_tokens=100,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+        max_calls_per_round=1,
+    )
+
+    assert executed == ["first"]
+    assert result.tool_calls_used == 1
+    assert result.tool_current_tokens > 0
+    assistant_call = next(message for message in result.messages if message["role"] == "assistant")
+    assert [call["id"] for call in assistant_call["tool_calls"]] == ["call-1"]
+
+
+@pytest.mark.asyncio
+async def test_tool_limit_forces_final_answer_with_existing_evidence():
+    class Registry:
+        @staticmethod
+        def definitions(**_kwargs):
+            return [{"type": "function", "function": {"name": "search"}}]
+
+        @staticmethod
+        def get(_name):
+            return fake_spec()
+
+        has_budget_exempt_tools = False
+
+    class Invoker:
+        registry = Registry()
+
+        @staticmethod
+        async def invoke_many(_session_factory, _context, _calls):
+            citation = {
+                "document_id": "doc-1",
+                "document_name": "资料.pdf",
+                "chunk_id": "chunk-1",
+                "page": 3,
+            }
+            return [
+                InvokedTool(
+                    "search",
+                    "搜索知识库",
+                    [DisplayField("检索词", "测试")],
+                    ToolResult({"results": [citation]}, "找到 1 条证据", citations=[citation]),
+                )
+            ]
+
+    class Client:
+        final_messages = []
+        final_kwargs = {}
+
+        @staticmethod
+        async def tool_decision_with_usage(*_args, **_kwargs):
+            return (
+                {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "function": {
+                                "name": "search",
+                                "arguments": json.dumps({"query": "测试"}),
+                            },
+                        }
+                    ],
+                },
+                {"input_tokens": 10, "output_tokens": 5},
+            )
+
+        async def complete_with_usage(self, messages, **_kwargs):
+            self.final_messages = messages
+            self.final_kwargs = _kwargs
+            return "基于已有证据作答 [E1]。", {"input_tokens": 8, "output_tokens": 4}
+
+    activities = []
+
+    async def observe(activity):
+        activities.append(activity.phase)
+
+    client = Client()
+    result = await run_tool_loop(
+        client,
+        ToolLoopState([{"role": "user", "content": "测试"}]),
+        FakeRuntime(Invoker()),
+        tool_context(),
+        max_rounds=4,
+        max_tool_calls=1,
+        max_output_tokens=1000,
+        max_tool_result_tokens=1000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert result.tool_calls_used == 1
+    assert result.stop_reason == "budget_exhausted"
+    assert result.content == ""
+    result = await finalize_chat_answer(client, result, 1000)
+    assert result.content == "基于已有证据作答 [E1]。"
+    assert activities == ["started", "finished"]
+    assert "E1" in json.dumps(client.final_messages, ensure_ascii=False)
+    assert {message["role"] for message in client.final_messages} == {
+        "system",
+        "user",
+        "assistant",
+        "tool",
+    }
+    assert client.final_messages[-1]["role"] == "system"
+    assert "不再提供工具" in client.final_messages[-1]["content"]
+    assert client.final_kwargs["thinking_enabled"] is False
+    assert client.final_kwargs["thinking_effort"] == "off"

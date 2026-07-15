@@ -17,15 +17,18 @@ from ...persistence.models import (
     ModelProfile,
     utcnow,
 )
-from ...runtime.tool_artifacts import delete_run_artifacts
-from ...runtime.tool_loop import ToolActivity, run_tool_loop
+from ...runtime.tool_artifacts import artifact_writer, delete_run_artifacts
+from ...runtime.tool_contracts import DisplayField, ToolContext
+from ...runtime.tool_loop import run_tool_loop
+from ...runtime.tool_runtime import ToolRuntime
+from ...runtime.tool_state import ToolActivity, ToolLoopState
 from ...runtime.usage import add_model_usage, add_usage_totals
 from ..models.client import ModelClient
-from ..tools.base import DisplayField, ToolContext, ToolInvoker
 from .capabilities import require_deep_research
 from .context_budget import prepare_chat_context
 from .memory import MemoryMaintenanceResult, maintain_conversation_memory
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
+from .tool_finalizer import finalize_chat_answer
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +139,7 @@ def tool_observer(run_id: str, registry, step_id: str | None = None):
 
     def counts_toward_budget(tool_name: str) -> bool:
         try:
-            return registry.get(tool_name).counts_toward_budget
+            return registry.get(tool_name).budget_cost > 0
         except ValueError:
             return True
 
@@ -342,10 +345,15 @@ async def process_chat_run(run_id: str) -> None:
         add_event(session, run.id, "stage", "开始智能聊天", status="running")
         session.commit()
 
+    client = ModelClient(profile)
+    runtime = ToolRuntime(
+        registry,
+        artifact_writer=artifact_writer(get_settings().chat_tool_result_max_tokens),
+    )
     loop = await run_tool_loop(
-        ModelClient(profile),
-        prepared.messages,
-        ToolInvoker(registry),
+        client,
+        ToolLoopState(prepared.messages),
+        runtime,
         context,
         max_rounds=get_settings().chat_tool_max_rounds,
         max_tool_calls=get_settings().chat_tool_max_calls,
@@ -356,6 +364,8 @@ async def process_chat_run(run_id: str) -> None:
         observer=tool_observer(run_id, registry),
         tool_policy=prepared.capability.tool_policy,
     )
+    if loop.stop_reason not in {"completed", "terminal_tool"}:
+        loop = await finalize_chat_answer(client, loop, prepared.limits.output_tokens)
     answer, citations = _used_citations(loop.content, loop.citations)
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)

@@ -160,7 +160,7 @@ def test_tool_context_rejects_incomplete_multi_call_group():
             assistant,
             [{"role": "tool", "tool_call_id": "call-1", "content": "partial"}],
             context_keys=set(),
-            kind="read",
+            kind="text",
         )
 
 
@@ -183,7 +183,7 @@ def test_tool_context_reclaims_old_history_but_protects_two_recent_turns():
     protected = [*messages[:1], *messages[5:]]
     buffer.max_context_tokens = serialized_tokens([*protected, assistant, *results])
 
-    buffer.add_group(assistant, results, context_keys=set(), kind="read")
+    buffer.add_group(assistant, results, context_keys=set(), kind="text")
 
     assert len(buffer.history) == 2
     assert [message["tool_call_id"] for message in buffer.messages if message["role"] == "tool"] == [
@@ -201,8 +201,8 @@ def test_tool_context_drops_superseded_results_as_atomic_groups():
     first = _tool_group("call-1", content)
     second = _tool_group("call-2", content)
 
-    buffer.add_group(*first, context_keys={"document:one"}, kind="read")
-    buffer.add_group(*second, context_keys={"document:one"}, kind="read")
+    buffer.add_group(*first, context_keys={"document:one"}, kind="text")
+    buffer.add_group(*second, context_keys={"document:one"}, kind="text")
 
     assert len(buffer.groups) == 1
     assert buffer.groups[0].messages[0]["tool_calls"][0]["id"] == "call-2"
@@ -217,7 +217,7 @@ def test_tool_context_evicts_non_evidence_before_old_evidence():
         max_tool_tokens=per_group * 2,
     )
     buffer.add_group(*_tool_group("call-1", content), context_keys=set(), kind="evidence")
-    buffer.add_group(*_tool_group("call-2", content), context_keys=set(), kind="read")
+    buffer.add_group(*_tool_group("call-2", content), context_keys=set(), kind="text")
     buffer.add_group(*_tool_group("call-3", content), context_keys=set(), kind="evidence")
 
     call_ids = [group.messages[0]["tool_calls"][0]["id"] for group in buffer.groups]

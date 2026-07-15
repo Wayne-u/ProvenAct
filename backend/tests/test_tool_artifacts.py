@@ -5,7 +5,7 @@ from app.core.config import get_settings
 from app.runtime.tool_artifacts import (
     delete_run_artifacts,
     persist_large_tool_output,
-    project_tool_output,
+    render_tool_payload,
 )
 
 
@@ -26,17 +26,16 @@ def test_large_tool_output_is_persisted_and_read_projection_keeps_edges():
         assert stored.is_file()
         assert json.loads(stored.read_text(encoding="utf-8")) == payload
         projection = json.loads(
-            project_tool_output(
-                payload,
-                kind="read",
+            render_tool_payload(
+                {"path": payload["path"], "text": payload["text"]},
                 summary="读取大文件",
                 artifact_path=artifact_path,
                 max_tokens=2_000,
             )
         )
         assert projection["artifact_path"] == artifact_path
-        assert projection["text_head"].startswith("start-marker")
-        assert projection["text_tail"].endswith("end-marker")
+        assert projection["text"].startswith("start-marker")
+        assert projection["truncated"] is True
     finally:
         delete_run_artifacts([run_id])
 
@@ -54,39 +53,33 @@ def test_small_output_stays_inline_without_artifact():
     assert not (get_settings().artifact_dir / "runs" / run_id).exists()
 
 
-def test_execute_write_and_evidence_projections_expose_only_relevant_fields():
+def test_renderer_only_exposes_the_payload_selected_by_the_tool():
     execute = json.loads(
-        project_tool_output(
+        render_tool_payload(
             {
                 "command": "pytest",
                 "exit_code": 1,
-                "stdout": "output",
-                "stderr": "failure",
-                "unrelated": "hidden",
+                "stdout_tail": "output",
             },
-            kind="execute",
             summary="执行失败",
             artifact_path="artifacts/runs/run/tools/call.json",
             max_tokens=500,
         )
     )
     write = json.loads(
-        project_tool_output(
-            {"target": "app.py", "bytes": 120, "status": "succeeded", "text": "hidden"},
-            kind="write",
+        render_tool_payload(
+            {"target": "app.py", "bytes": 120, "status": "succeeded"},
             summary="写入完成",
             artifact_path="",
             max_tokens=500,
         )
     )
     evidence = json.loads(
-        project_tool_output(
+        render_tool_payload(
             {
                 "query": "上下文",
                 "evidence": [{"evidence_id": "E1", "excerpt": "关键证据"}],
-                "text": "hidden",
             },
-            kind="evidence",
             summary="检索完成",
             artifact_path="",
             max_tokens=500,
@@ -94,14 +87,12 @@ def test_execute_write_and_evidence_projections_expose_only_relevant_fields():
     )
 
     assert execute["exit_code"] == 1
-    assert execute["stderr_head"] == "failure"
-    assert "unrelated" not in execute
+    assert execute["stdout_tail"] == "output"
     assert write == {
-        "kind": "write",
         "summary": "写入完成",
         "target": "app.py",
         "bytes": 120,
         "status": "succeeded",
     }
     assert evidence["evidence"][0]["evidence_id"] == "E1"
-    assert "text" not in evidence
+    assert evidence["summary"] == "检索完成"

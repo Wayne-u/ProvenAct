@@ -1,16 +1,29 @@
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy.orm import Session
+
+
+ToolEffect = Literal["read_only", "mutating"]
+ToolResultKind = Literal["text", "evidence", "file_change", "execution", "control"]
+ToolCapability = Literal["workspace_read", "workspace_write", "process_execute"]
+ToolConcurrency = Literal["parallel", "run", "workspace"]
+ToolCacheScope = Literal["none", "run"]
+ToolStopReason = Literal[
+    "completed",
+    "terminal_tool",
+    "budget_exhausted",
+    "round_limit",
+    "policy_stop",
+    "approval_required",
+]
 
 
 class ToolInputError(ValueError):
-    """A tool request the model can correct within the current run."""
+    """A model-correctable tool request error."""
 
 
 @dataclass(frozen=True)
@@ -21,6 +34,7 @@ class ToolContext:
     model_profile_id: str
     mode: str
     step_id: str | None = None
+    workspace_root: str | None = None
 
 
 @dataclass(frozen=True)
@@ -35,14 +49,21 @@ class ToolResult:
     summary: str
     fields: list[DisplayField] = field(default_factory=list)
     citations: list[dict[str, Any]] = field(default_factory=list)
+    model_payload: dict[str, Any] | None = None
     terminal_content: str = ""
     terminal: bool = False
     context_key: str = ""
     artifact_path: str = ""
     model_usages: list[dict[str, Any]] = field(default_factory=list)
 
+    def visible_payload(self) -> dict[str, Any]:
+        payload = dict(self.model_payload if self.model_payload is not None else self.data)
+        if self.citations:
+            payload["evidence"] = self.citations
+        return payload
 
-ToolHandler = Callable[[Session, ToolContext, BaseModel], Awaitable[ToolResult]]
+
+ToolHandler = Callable[[ToolContext, BaseModel], Awaitable[ToolResult]]
 FieldFormatter = Callable[[BaseModel], list[DisplayField]]
 
 
@@ -54,11 +75,18 @@ class ToolSpec:
     input_model: type[BaseModel]
     handler: ToolHandler
     format_parameters: FieldFormatter
-    parallel_safe: bool = False
-    counts_toward_budget: bool = True
-    produces_evidence: bool = False
-    side_effect: Literal["read", "write", "execute"] = "read"
-    cache_scope: Literal["none", "run"] = "none"
+    effect: ToolEffect = "read_only"
+    result_kind: ToolResultKind = "text"
+    capabilities: frozenset[ToolCapability] = frozenset()
+    concurrency: ToolConcurrency = "parallel"
+    budget_cost: int = 1
+    cache_scope: ToolCacheScope = "none"
+
+    def __post_init__(self) -> None:
+        if self.budget_cost < 0:
+            raise ValueError("工具预算成本不能为负数")
+        if self.effect == "mutating" and self.cache_scope != "none":
+            raise ValueError("修改型工具不能启用运行内缓存")
 
     def definition(self) -> dict[str, Any]:
         return {
@@ -82,6 +110,9 @@ class ToolSpec:
 
 class ToolRegistry:
     def __init__(self, specs: list[ToolSpec]):
+        names = [spec.name for spec in specs]
+        if len(names) != len(set(names)):
+            raise ValueError("工具注册表包含重复名称")
         self._specs = {spec.name: spec for spec in specs}
 
     def get(self, name: str) -> ToolSpec:
@@ -90,24 +121,16 @@ class ToolRegistry:
             raise ToolInputError("工具不在当前运行白名单中")
         return spec
 
-    def definitions(self, *, budget_exhausted: bool = False) -> list[dict[str, Any]]:
+    def definitions(self, remaining_budget: int | None = None) -> list[dict[str, Any]]:
         return [
             spec.definition()
             for spec in sorted(self._specs.values(), key=lambda item: item.name)
-            if (
-                not budget_exhausted
-                or not spec.counts_toward_budget
-                or spec.cache_scope == "run"
-            )
+            if remaining_budget is None or spec.budget_cost <= remaining_budget
         ]
 
     @property
     def names(self) -> set[str]:
         return set(self._specs)
-
-    @property
-    def has_budget_exempt_tools(self) -> bool:
-        return any(not spec.counts_toward_budget for spec in self._specs.values())
 
 
 @dataclass(frozen=True)
@@ -118,44 +141,10 @@ class InvokedTool:
     result: ToolResult
 
 
-class ToolInvoker:
-    def __init__(self, registry: ToolRegistry):
-        self.registry = registry
-
-    async def invoke(
+class ToolDecisionClient(Protocol):
+    async def tool_decision_with_usage(
         self,
-        session: Session,
-        context: ToolContext,
-        name: str,
-        arguments: dict[str, Any],
-    ) -> InvokedTool:
-        spec = self.registry.get(name)
-        params = spec.validate(arguments)
-        result = await spec.handler(session, context, params)
-        if result.terminal and not result.terminal_content.strip():
-            raise RuntimeError(f"终止工具 {name} 未提供最终内容")
-        return InvokedTool(
-            name=spec.name,
-            display_name=spec.display_name,
-            parameters=spec.format_parameters(params),
-            result=result,
-        )
-
-    async def invoke_many(
-        self,
-        session_factory: Callable[[], Session],
-        context: ToolContext,
-        calls: list[tuple[str, dict[str, Any]]],
-    ) -> list[InvokedTool]:
-        async def invoke_one(name: str, arguments: dict[str, Any]) -> InvokedTool:
-            with session_factory() as session:
-                return await self.invoke(session, context, name, arguments)
-
-        if all(self.registry.get(name).parallel_safe for name, _arguments in calls):
-            return list(
-                await asyncio.gather(*(invoke_one(name, arguments) for name, arguments in calls))
-            )
-        results = []
-        for name, arguments in calls:
-            results.append(await invoke_one(name, arguments))
-        return results
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> tuple[dict[str, Any], dict[str, Any]]: ...

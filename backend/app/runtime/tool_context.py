@@ -1,19 +1,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 from ..ingestion.chunking import token_count
 from .context import serialized_tokens
 
-ToolGroupKind = Literal["read", "write", "execute", "evidence"]
+from .tool_contracts import ToolResultKind
 
 
 @dataclass(frozen=True)
 class ToolMessageGroup:
     messages: list[dict[str, Any]]
     context_keys: frozenset[str]
-    kind: ToolGroupKind
+    kind: ToolResultKind
 
 
 class ToolContextBuffer:
@@ -75,7 +75,7 @@ class ToolContextBuffer:
         results: list[dict[str, Any]],
         *,
         context_keys: set[str],
-        kind: ToolGroupKind,
+        kind: ToolResultKind,
     ) -> None:
         expected = {
             str(call.get("id") or "") for call in assistant.get("tool_calls") or []
@@ -120,7 +120,13 @@ class ToolContextBuffer:
             newest_keys.update(keys)
         if superseded:
             return min(superseded)
-        priorities = {"write": 0, "execute": 0, "read": 1, "evidence": 2}
+        priorities = {
+            "file_change": 0,
+            "execution": 0,
+            "control": 1,
+            "text": 1,
+            "evidence": 2,
+        }
         return min(
             range(len(self.groups) - 1),
             key=lambda index: (priorities[self.groups[index].kind], index),
