@@ -32,7 +32,7 @@ from .schemas import (
     ToolExecutionRead,
 )
 from .service import add_event
-from ..tools.code_read import code_read_tools
+from ..tools.workspace_tools import chat_workspace_tools
 
 router = APIRouter(tags=["conversation-runs"])
 TERMINAL_STATUSES = {"canceled", "succeeded", "failed"}
@@ -217,7 +217,7 @@ def create_run(conversation_id: str, body: RunCreate, session: Session = Depends
                 thinking_effort=body.thinking_effort,
                 folder_ids=folder_ids,
                 require_tools_available=False,
-                extra_tools=tuple(code_read_tools()) if workspace_root else (),
+                extra_tools=tuple(chat_workspace_tools()) if workspace_root else (),
             )
         else:
             input_limit = context_limits(

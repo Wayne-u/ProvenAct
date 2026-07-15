@@ -8,6 +8,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..workspace.locks import workspace_lock
+
 
 @dataclass(frozen=True)
 class CommandRequest:
@@ -15,14 +17,18 @@ class CommandRequest:
     cwd: Path
     timeout_seconds: float = 30
     max_output_bytes: int = 2 * 1024 * 1024
+    exclusive: bool = False
+    lock_root: Path | None = None
 
     def __post_init__(self) -> None:
         if not self.argv or not self.argv[0].strip():
             raise ValueError("命令 argv 不能为空")
-        if not 1 <= self.timeout_seconds <= 600:
-            raise ValueError("命令超时必须在 1 至 600 秒之间")
+        if not 0 < self.timeout_seconds <= 600:
+            raise ValueError("命令超时必须大于 0 且不超过 600 秒")
         if self.max_output_bytes < 1024:
             raise ValueError("命令输出上限过小")
+        if any("\x00" in value for value in self.argv):
+            raise ValueError("命令 argv 包含空字符")
 
 
 @dataclass(frozen=True)
@@ -53,22 +59,31 @@ def _clean_environment() -> dict[str, str]:
     return environment
 
 
+class _OutputBudget:
+    def __init__(self, limit: int) -> None:
+        self.remaining = limit
+        self.lock = asyncio.Lock()
+
+    async def take(self, chunk: bytes) -> tuple[bytes, bool]:
+        async with self.lock:
+            kept = chunk[: self.remaining]
+            self.remaining -= len(kept)
+            return kept, len(kept) < len(chunk)
+
+
 async def _read_stream(
     stream: asyncio.StreamReader | None,
-    limit: int,
+    budget: _OutputBudget,
 ) -> tuple[bytes, bool]:
     if stream is None:
         return b"", False
     chunks: list[bytes] = []
-    size = 0
     truncated = False
     while chunk := await stream.read(64 * 1024):
-        remaining = limit - size
-        if remaining > 0:
-            kept = chunk[:remaining]
+        kept, chunk_truncated = await budget.take(chunk)
+        if kept:
             chunks.append(kept)
-            size += len(kept)
-        truncated = truncated or len(chunk) > max(0, remaining)
+        truncated = truncated or chunk_truncated
     return b"".join(chunks), truncated
 
 
@@ -103,6 +118,12 @@ class CommandExecutor:
         cwd = request.cwd.resolve(strict=True)
         if not cwd.is_dir():
             raise ValueError("命令工作目录不存在")
+        if request.exclusive:
+            async with workspace_lock(request.lock_root or cwd):
+                return await self._run(request, cwd)
+        return await self._run(request, cwd)
+
+    async def _run(self, request: CommandRequest, cwd: Path) -> CommandResult:
         options = {
             "cwd": cwd,
             "env": _clean_environment(),
@@ -115,8 +136,9 @@ class CommandExecutor:
             options["start_new_session"] = True
         started = time.perf_counter()
         process = await asyncio.create_subprocess_exec(*request.argv, **options)
-        stdout_task = asyncio.create_task(_read_stream(process.stdout, request.max_output_bytes))
-        stderr_task = asyncio.create_task(_read_stream(process.stderr, request.max_output_bytes))
+        output_budget = _OutputBudget(request.max_output_bytes)
+        stdout_task = asyncio.create_task(_read_stream(process.stdout, output_budget))
+        stderr_task = asyncio.create_task(_read_stream(process.stderr, output_budget))
         timed_out = False
         try:
             await asyncio.wait_for(process.wait(), timeout=request.timeout_seconds)

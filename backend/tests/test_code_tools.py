@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from app.features.tools.code_read import code_read_tools
+from app.features.tools.workspace_tools import chat_workspace_tools
 from app.runtime.tool_contracts import ToolContext, ToolRegistry
 from app.runtime.tool_runtime import ToolRuntime
 
@@ -32,3 +33,19 @@ def test_code_registry_is_read_only_and_has_expected_tools():
     }
     assert all(spec.effect == "read_only" for spec in specs)
     assert all(spec.capabilities == frozenset({"workspace_read"}) for spec in specs)
+
+
+def test_chat_workspace_registry_adds_transactional_patch_and_test_runner():
+    specs = {spec.name: spec for spec in chat_workspace_tools()}
+
+    assert set(specs) == {
+        "inspect_repository",
+        "search_code",
+        "read_file",
+        "git_diff",
+        "apply_patch",
+        "run_tests",
+    }
+    assert specs["apply_patch"].capabilities == frozenset({"workspace_write"})
+    assert specs["run_tests"].capabilities == frozenset({"process_execute"})
+    assert specs["apply_patch"].concurrency == specs["run_tests"].concurrency == "workspace"

@@ -132,3 +132,12 @@ def read_text_file(path: Path) -> tuple[str, str]:
     except UnicodeDecodeError as exc:
         raise WorkspacePathError("文件不是 UTF-8 文本") from exc
     return text, hashlib.sha256(content).hexdigest()
+
+
+def validate_text_content(text: str) -> bytes:
+    content = text.encode("utf-8")
+    if len(content) > MAX_TEXT_FILE_BYTES:
+        raise WorkspacePathError("文件超过 2 MiB 上限")
+    if b"PRIVATE KEY-----" in content[:16_384]:
+        raise WorkspacePathError("私钥内容不可写入")
+    return content

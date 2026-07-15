@@ -153,13 +153,20 @@ def _context_parts(
         folder_names=_folder_names(session, folder_ids),
     )
     if extra_tools:
+        can_change = any(tool.effect == "mutating" for tool in extra_tools)
         system_messages.append(
             {
                 "role": "system",
                 "content": (
-                    "本轮已提供只读代码工作区工具。代码事实只能来自工具返回的代码证据；"
+                    "本轮已提供代码工作区工具。代码事实只能来自工具返回的代码证据；"
                     "引用仍使用实际 evidence_id。先 inspect_repository，再按需 search_code、"
-                    "read_file 或 git_diff。不得声称修改或执行了代码。"
+                    "read_file 或 git_diff。"
+                    + (
+                        "需要修改时使用 apply_patch，修改后先用 git_diff 审查，再用 run_tests 验证；"
+                        "存在多个测试候选时必须明确 candidate_id。"
+                        if can_change
+                        else "不得声称修改或执行了代码。"
+                    )
                 ),
             }
         )

@@ -20,7 +20,7 @@ from ..chat.context_budget import (
     preview_deep_research_context,
 )
 from ..research.tools import research_registry
-from ..tools.code_read import code_read_tools
+from ..tools.workspace_tools import chat_workspace_tools
 from ..chat.memory import (
     MemoryConflictError,
     MemoryMaintenanceError,
@@ -144,7 +144,7 @@ def get_context_preview(
                 profile=profile,
                 thinking_effort=thinking_effort,
                 folder_ids=folder_ids,
-                extra_tools=tuple(code_read_tools()) if code_tools_enabled else (),
+                extra_tools=tuple(chat_workspace_tools()) if code_tools_enabled else (),
             )
         )
     except (RuntimeError, ValueError) as exc:
