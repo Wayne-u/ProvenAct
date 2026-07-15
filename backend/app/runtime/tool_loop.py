@@ -10,6 +10,7 @@ from ..features.models.client import ModelClient
 from ..features.tools.base import InvokedTool, ToolContext, ToolInputError, ToolInvoker
 from ..ingestion.chunking import token_count
 from ..persistence.database import SessionLocal
+from .tool_artifacts import persist_large_tool_output, project_tool_output
 from .tool_context import ToolContextBuffer, ToolGroupKind
 from .tool_memo import RunToolMemo
 
@@ -140,32 +141,6 @@ def _merge_citations(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         seen.add(key)
         merged.append(item)
     return merged
-
-
-def _bounded_tool_payload(payload: dict[str, Any], max_tokens: int) -> str:
-    if max_tokens <= 0:
-        return ""
-    candidate = {
-        key: list(value) if isinstance(value, list) else value for key, value in payload.items()
-    }
-
-    def serialize() -> str:
-        return json.dumps(candidate, ensure_ascii=False, default=str)
-
-    content = serialize()
-    if token_count(content) <= max_tokens:
-        return content
-    candidate.pop("text", None)
-    candidate["truncated"] = True
-    content = serialize()
-    while token_count(content) > max_tokens:
-        lists = [value for value in candidate.values() if isinstance(value, list) and value]
-        if not lists:
-            minimal = json.dumps({"truncated": True}, ensure_ascii=False)
-            return minimal if token_count(minimal) <= max_tokens else ""
-        max(lists, key=len).pop()
-        content = serialize()
-    return content
 
 
 async def run_tool_loop(
@@ -342,9 +317,6 @@ async def run_tool_loop(
                         )
                     )
                     raise
-                memo.store(plan.cache_key, invoked)
-                if plan.spec:
-                    memo.invalidate_after(plan.spec)
             previous_evidence_count = len(evidence_ids)
             for citation in invoked.result.citations:
                 key = (
@@ -361,7 +333,9 @@ async def run_tool_loop(
                     evidence_ids[key] = f"E{len(evidence_ids) + 1}"
                 citation["evidence_id"] = evidence_ids[key]
             spec = plan.spec or invoker.registry.get(plan.name)
+            call_kind: ToolGroupKind = spec.side_effect
             if spec.produces_evidence:
+                call_kind = "evidence"
                 group_kind = "evidence"
                 if len(evidence_ids) > previous_evidence_count:
                     result.no_new_evidence_count = 0
@@ -373,6 +347,27 @@ async def run_tool_loop(
                 )
             elif spec.side_effect in {"write", "execute"}:
                 group_kind = spec.side_effect
+            all_citations.extend(invoked.result.citations)
+            if invoked.result.context_key:
+                context_keys.add(invoked.result.context_key)
+            payload = dict(invoked.result.data)
+            if invoked.result.citations:
+                payload["evidence"] = invoked.result.citations
+            if not cache_hit:
+                memo.invalidate_after(spec)
+                if not invoked.result.artifact_path:
+                    artifact_call_id = (
+                        f"{context.step_id}-{plan.call_id}"
+                        if context.step_id
+                        else plan.call_id
+                    )
+                    invoked.result.artifact_path = persist_large_tool_output(
+                        context.run_id,
+                        artifact_call_id,
+                        payload,
+                        threshold_tokens=settings.chat_tool_result_max_tokens,
+                    )
+                memo.store(plan.cache_key, invoked)
             await observer(
                 ToolActivity(
                     "finished",
@@ -383,12 +378,6 @@ async def run_tool_loop(
                     cached=cache_hit,
                 )
             )
-            all_citations.extend(invoked.result.citations)
-            if invoked.result.context_key:
-                context_keys.add(invoked.result.context_key)
-            payload = dict(invoked.result.data)
-            if invoked.result.citations:
-                payload["evidence"] = invoked.result.citations
             pending_tokens = sum(
                 token_count(str(message.get("content") or ""))
                 for message in tool_messages
@@ -399,9 +388,12 @@ async def run_tool_loop(
             )
             remaining_call_slots = max(1, max_tool_calls - result.tool_calls_used + 1)
             reserved_share = remaining_tokens // remaining_call_slots
-            tool_content = _bounded_tool_payload(
+            tool_content = project_tool_output(
                 payload,
-                min(settings.chat_tool_result_max_tokens, reserved_share),
+                kind=call_kind,
+                summary=invoked.result.summary,
+                artifact_path=invoked.result.artifact_path,
+                max_tokens=min(settings.chat_tool_result_max_tokens, reserved_share),
             )
             tool_messages.append(
                 {

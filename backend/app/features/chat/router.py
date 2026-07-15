@@ -13,6 +13,7 @@ from ...core.config import get_settings
 from ...persistence.database import SessionLocal, get_session
 from ...persistence.models import Conversation, KnowledgeBase, Message, ModelProfile, utcnow
 from ...runtime.context import context_limits, serialized_tokens
+from ...runtime.tool_artifacts import delete_run_artifacts
 from ..rag.folders import descendant_folder_ids
 from .context_budget import prepare_chat_context
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
@@ -351,6 +352,7 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
         raise HTTPException(404, "运行不存在")
     if run.status not in TERMINAL_STATUSES:
         raise HTTPException(409, "运行中的任务不能重新开始")
+    delete_run_artifacts([run.id])
     session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
     session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
     session.execute(delete(ResearchStep).where(ResearchStep.run_id == run.id))

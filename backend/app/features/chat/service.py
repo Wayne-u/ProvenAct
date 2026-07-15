@@ -17,6 +17,7 @@ from ...persistence.models import (
     ModelProfile,
     utcnow,
 )
+from ...runtime.tool_artifacts import delete_run_artifacts
 from ...runtime.tool_loop import ToolActivity, run_tool_loop
 from ..models.client import ModelClient
 from ..tools.base import DisplayField, ToolContext, ToolInvoker
@@ -99,6 +100,7 @@ def delete_conversation_runs(session, conversation_ids: list[str]) -> None:
     )
     if not run_ids:
         return
+    delete_run_artifacts(run_ids)
     session.execute(delete(RunEvent).where(RunEvent.run_id.in_(run_ids)))
     session.execute(delete(ToolExecution).where(ToolExecution.run_id.in_(run_ids)))
     session.execute(delete(ResearchStep).where(ResearchStep.run_id.in_(run_ids)))
@@ -197,6 +199,7 @@ def tool_observer(run_id: str, registry, step_id: str | None = None):
                         "summary": activity.invoked.result.summary,
                         "fields": fields,
                         "cache_hit": activity.cached,
+                        "artifact_path": activity.invoked.result.artifact_path,
                     },
                     ensure_ascii=False,
                 )

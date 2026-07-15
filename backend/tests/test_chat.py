@@ -11,12 +11,14 @@ from app.features.chat.service import _used_citations, process_chat_run
 from app.features.tools.base import (
     DisplayField,
     InvokedTool,
+    ToolContext,
     ToolResult,
 )
 from app.persistence.database import SessionLocal, engine, init_database
 from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
 from app.runtime.rag_runtime import rag_runtime
-from app.runtime.tool_loop import _bounded_tool_payload, run_tool_loop
+from app.runtime.tool_artifacts import project_tool_output
+from app.runtime.tool_loop import run_tool_loop
 
 
 def _fake_spec(
@@ -36,6 +38,10 @@ def _fake_spec(
             "cache_scope": cache_scope,
         },
     )()
+
+
+def _test_tool_context() -> ToolContext:
+    return ToolContext("test-run", "kb", [], "model", "chat")
 
 
 def test_only_citations_used_in_answer_are_persisted():
@@ -118,7 +124,7 @@ def test_chat_prompt_separates_memory_from_knowledge_evidence(monkeypatch):
 
 
 def test_tool_payload_truncation_keeps_valid_complete_entries():
-    content = _bounded_tool_payload(
+    content = project_tool_output(
         {
             "text": "冗长正文" * 1000,
             "evidence": [
@@ -126,7 +132,10 @@ def test_tool_payload_truncation_keeps_valid_complete_entries():
                 {"evidence_id": "E2", "excerpt": "第二条完整证据"},
             ],
         },
-        50,
+        kind="evidence",
+        summary="证据投影",
+        artifact_path="",
+        max_tokens=50,
     )
     payload = json.loads(content)
     assert "text" not in payload
@@ -196,7 +205,7 @@ async def test_tool_result_budget_reserves_visible_space_for_later_calls():
         client,
         [{"role": "user", "content": "连续检索"}],
         Invoker(),
-        object(),
+        _test_tool_context(),
         max_rounds=4,
         max_tool_calls=4,
         max_output_tokens=1000,
@@ -271,7 +280,7 @@ async def test_tool_loop_can_limit_each_model_round_to_one_call():
         Client(),
         [{"role": "user", "content": "按顺序检索"}],
         Invoker(),
-        object(),
+        _test_tool_context(),
         max_rounds=1,
         max_tool_calls=2,
         max_output_tokens=1000,
@@ -358,7 +367,7 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
         client,
         [{"role": "user", "content": "测试"}],
         Invoker(),
-        object(),
+        _test_tool_context(),
         max_rounds=4,
         max_tool_calls=1,
         max_output_tokens=1000,
@@ -447,7 +456,7 @@ async def test_research_loop_stops_after_repeated_evidence_calls_add_nothing_new
         client,
         [{"role": "user", "content": "研究问题"}],
         Invoker(),
-        object(),
+        _test_tool_context(),
         max_rounds=8,
         max_tool_calls=8,
         max_output_tokens=1000,
@@ -519,7 +528,7 @@ async def test_terminal_tool_returns_content_separately_from_its_status():
         Client(),
         [{"role": "user", "content": "完成研究"}],
         Invoker(),
-        object(),
+        _test_tool_context(),
         max_rounds=1,
         max_tool_calls=0,
         max_output_tokens=1000,
@@ -594,7 +603,7 @@ async def test_budget_finalization_does_not_force_a_budget_exempt_submit_call():
         client,
         [{"role": "user", "content": "研究问题"}],
         Invoker(),
-        object(),
+        _test_tool_context(),
         max_rounds=3,
         max_tool_calls=1,
         max_output_tokens=1000,
@@ -636,7 +645,7 @@ async def test_required_policy_rejects_a_first_response_without_tool_call():
             Client(),
             [{"role": "user", "content": "限定范围问题"}],
             Invoker(),
-            object(),
+            _test_tool_context(),
             max_rounds=2,
             max_tool_calls=2,
             max_output_tokens=1000,
@@ -673,7 +682,7 @@ async def test_auto_policy_accepts_a_direct_answer_with_available_tools():
         Client(),
         [{"role": "user", "content": "请把上文改写得更简短"}],
         Invoker(),
-        object(),
+        _test_tool_context(),
         max_rounds=2,
         max_tool_calls=2,
         max_output_tokens=1000,

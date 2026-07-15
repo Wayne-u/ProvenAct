@@ -20,6 +20,7 @@ from app.persistence.models import (
     DocumentImportSession,
     StorageOperation,
 )
+from app.runtime.tool_artifacts import persist_large_tool_output
 
 TEST_PASSWORD = "TestAdminPassword!2026"
 
@@ -738,6 +739,13 @@ def test_restart_deep_research_clears_all_run_state():
                 )
             )
             session.commit()
+        artifact_path = persist_large_tool_output(
+            run["id"],
+            "old-call",
+            {"text": "旧工具输出" * 100},
+            threshold_tokens=1,
+        )
+        assert (get_settings().data_dir / artifact_path).is_file()
 
         regenerated = client.post(f"/api/runs/{run['id']}/restart")
         assert regenerated.status_code == 200
@@ -748,6 +756,7 @@ def test_restart_deep_research_clears_all_run_state():
         assert body["steps"] == []
         assert body["stage"] == "queued"
         assert body["report_summary"] == ""
+        assert not (get_settings().data_dir / artifact_path).exists()
         events = client.get(f"/api/runs/{run['id']}/events").json()
         assert len(events) == 1
         with SessionLocal() as session:

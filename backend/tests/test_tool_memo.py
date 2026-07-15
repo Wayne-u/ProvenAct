@@ -1,8 +1,10 @@
 import json
+from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel
 
+from app.core.config import get_settings
 from app.features.tools.base import (
     ToolContext,
     ToolInvoker,
@@ -11,6 +13,7 @@ from app.features.tools.base import (
     ToolSpec,
 )
 from app.runtime.tool_loop import run_tool_loop
+from app.runtime.tool_artifacts import delete_run_artifacts
 
 
 class MemoInput(BaseModel):
@@ -171,3 +174,73 @@ async def test_write_invalidates_run_read_cache_before_same_group_read():
     assert write_invocations == 1
     assert result.tool_calls_used == 3
     assert cached == [False, True, False, False]
+
+
+@pytest.mark.asyncio
+async def test_cache_hit_reuses_the_original_large_output_artifact():
+    run_id = f"memo-artifact-{uuid4()}"
+    invocations = 0
+
+    async def read(_session, _context, value):
+        nonlocal invocations
+        invocations += 1
+        return ToolResult(
+            {"value": value.value, "text": "large-output" * 5_000},
+            "读取大结果",
+        )
+
+    registry = ToolRegistry(
+        [
+            ToolSpec(
+                "read",
+                "读取",
+                "读取数据",
+                MemoInput,
+                read,
+                lambda _value: [],
+                cache_scope="run",
+            )
+        ]
+    )
+
+    class Client:
+        decisions = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            self.decisions += 1
+            if self.decisions <= 2:
+                return {
+                    "content": "",
+                    "tool_calls": [tool_call(f"call-{self.decisions}", "read", "same")],
+                }, {}
+            return {"content": "完成", "tool_calls": []}, {}
+
+    artifact_paths = []
+
+    async def observe(activity):
+        if activity.phase == "finished":
+            artifact_paths.append(activity.invoked.result.artifact_path)
+
+    try:
+        await run_tool_loop(
+            Client(),
+            [{"role": "user", "content": "重复读取大结果"}],
+            ToolInvoker(registry),
+            tool_context(run_id),
+            max_rounds=3,
+            max_tool_calls=1,
+            max_output_tokens=1_000,
+            max_tool_result_tokens=10_000,
+            max_context_tokens=100_000,
+            thinking_effort="off",
+            observer=observe,
+        )
+
+        artifact_files = list(
+            (get_settings().artifact_dir / "runs" / run_id / "tools").glob("*.json")
+        )
+        assert invocations == 1
+        assert artifact_paths[0] == artifact_paths[1]
+        assert len(artifact_files) == 1
+    finally:
+        delete_run_artifacts([run_id])

@@ -38,6 +38,7 @@ class ToolResult:
     terminal_content: str = ""
     terminal: bool = False
     context_key: str = ""
+    artifact_path: str = ""
 
 
 ToolHandler = Callable[[Session, ToolContext, BaseModel], Awaitable[ToolResult]]
