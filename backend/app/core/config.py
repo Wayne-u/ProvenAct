@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     secure_cookies: bool = False
     allowed_hosts: str = "localhost,127.0.0.1,10.61.64.60,testserver"
     public_https: bool = False
+    origin_token: str = ""
     run_background_worker: bool = True
 
     @property

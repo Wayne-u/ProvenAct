@@ -6,6 +6,13 @@ Stop-ManagedService -Name "backend-dev" -Port 8000
 Stop-ManagedService -Name "backend" -Port 8000
 Stop-ManagedService -Name "backend-public" -Port 8000
 
+$tunnelPidFile = Join-Path $LogDir "cloudflared.pid"
+if (Test-Path $tunnelPidFile) {
+    $tunnelPid = [int](Get-Content $tunnelPidFile -Raw)
+    Stop-ProcessTree -RootProcessId $tunnelPid
+    Remove-Item -LiteralPath $tunnelPidFile -Force
+}
+
 $rerankerPidFile = Join-Path $LogDir "reranker-worker.pid"
 if (Test-Path $rerankerPidFile) {
     $rerankerPid = [int](Get-Content $rerankerPidFile -Raw)

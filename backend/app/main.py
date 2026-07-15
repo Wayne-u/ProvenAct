@@ -85,6 +85,10 @@ async def internal_error(request: Request, exc: Exception):
 @app.middleware("http")
 async def security_middleware(request, call_next):
     request.state.request_id = uuid.uuid4().hex
+    if settings.origin_token and not hmac.compare_digest(
+        request.headers.get("X-Origin-Token", ""), settings.origin_token
+    ):
+        return _error("入口验证失败", 403, "invalid_origin", request.state.request_id)
     path = request.url.path
     public = path in {"/api/health", "/api/auth/login"} or not path.startswith("/api/")
     authenticated = None if public else authenticate_request(request)

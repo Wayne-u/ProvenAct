@@ -17,4 +17,7 @@ data/
 frontend/playwright-report/
 frontend/test-results/
 logs/
+hosting/public/index.html
+hosting/public/assets/
+hosting/.wrangler/
 .codex-remote-attachments/
