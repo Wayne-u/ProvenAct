@@ -11,6 +11,7 @@ from ...ingestion.chunking import truncate_tokens
 from ...persistence.database import SessionLocal
 from ...persistence.models import Message, ModelProfile, utcnow
 from ...runtime.context import context_limits, serialized_tokens
+from ...runtime.usage import add_model_usage
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event
 from ..models.client import ModelClient
@@ -131,9 +132,7 @@ async def review_step(step_id: str) -> None:
         step.status = "completed" if review.verdict == "pass" else "insufficient"
         step.current_activity = "已通过评审" if review.verdict == "pass" else "评审发现证据缺口"
         step.finished_at = utcnow()
-        run.input_tokens += usage.get("input_tokens", 0)
-        run.output_tokens += usage.get("output_tokens", 0)
-        run.reasoning_tokens += usage.get("reasoning_tokens", 0)
+        add_model_usage(run, usage)
         run.current_activity = f"{step.title} 评审完成"
         add_event(
             session,
@@ -276,9 +275,7 @@ async def global_review(run_id: str) -> None:
         run.report_summary = review.summary
         run.global_review_json = review.model_dump_json()
         run.has_evidence_gaps = review.verdict == "needs_more_evidence"
-        run.input_tokens += usage.get("input_tokens", 0)
-        run.output_tokens += usage.get("output_tokens", 0)
-        run.reasoning_tokens += usage.get("reasoning_tokens", 0)
+        add_model_usage(run, usage)
         run.status = "queued"
         add_event(
             session,

@@ -19,6 +19,7 @@ from ...persistence.models import (
 )
 from ...runtime.tool_artifacts import delete_run_artifacts
 from ...runtime.tool_loop import ToolActivity, run_tool_loop
+from ...runtime.usage import add_model_usage, add_usage_totals
 from ..models.client import ModelClient
 from ..tools.base import DisplayField, ToolContext, ToolInvoker
 from .capabilities import require_deep_research
@@ -72,9 +73,8 @@ def record_memory_maintenance(
         run = session.get(ConversationRun, run_id)
         if not run:
             return
-        run.input_tokens += usage.get("input_tokens", 0)
-        run.output_tokens += usage.get("output_tokens", 0)
-        run.reasoning_tokens += usage.get("reasoning_tokens", 0)
+        if usage:
+            add_model_usage(run, usage)
         if error:
             add_event(
                 session,
@@ -376,9 +376,7 @@ async def process_chat_run(run_id: str) -> None:
         run.status = "succeeded"
         run.stage = "done"
         run.current_activity = "回答完成"
-        run.input_tokens += loop.input_tokens
-        run.output_tokens += loop.output_tokens
-        run.reasoning_tokens += loop.reasoning_tokens
+        add_usage_totals(run, loop)
         run.tool_calls_used = max(run.tool_calls_used, loop.tool_calls_used)
         run.finished_at = utcnow()
         assistant.content = answer

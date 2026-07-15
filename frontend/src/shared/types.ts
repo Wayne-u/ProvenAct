@@ -311,6 +311,9 @@ export interface ConversationRun {
   input_tokens: number
   output_tokens: number
   reasoning_tokens: number
+  cached_input_tokens: number
+  model_calls: number
+  peak_input_tokens: number
   error: string | null
   active_agent_count: number
   steps: ResearchStep[]

@@ -125,6 +125,9 @@ def migrate_database() -> None:
         },
         "conversation_runs": {
             "global_review_json": "TEXT NOT NULL DEFAULT '{}'",
+            "cached_input_tokens": "INTEGER NOT NULL DEFAULT 0",
+            "model_calls": "INTEGER NOT NULL DEFAULT 0",
+            "peak_input_tokens": "INTEGER NOT NULL DEFAULT 0",
         },
     }
     with engine.begin() as connection:

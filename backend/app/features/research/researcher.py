@@ -11,6 +11,7 @@ from ...persistence.database import SessionLocal
 from ...persistence.models import Conversation, Message, ModelProfile
 from ...runtime.context import context_limits, serialized_tokens
 from ...runtime.tool_loop import run_tool_loop
+from ...runtime.usage import add_usage_totals
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event, tool_observer
 from ..models.client import ModelClient
@@ -191,9 +192,7 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
         step.no_new_evidence_count = result.no_new_evidence_count
         step.status = "reviewing"
         step.current_activity = "已提交评审"
-        run.input_tokens += result.input_tokens
-        run.output_tokens += result.output_tokens
-        run.reasoning_tokens += result.reasoning_tokens
+        add_usage_totals(run, result)
         run.current_activity = f"{step.title} 已提交评审"
         add_event(
             session,

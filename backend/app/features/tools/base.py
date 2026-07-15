@@ -39,6 +39,7 @@ class ToolResult:
     terminal: bool = False
     context_key: str = ""
     artifact_path: str = ""
+    model_usages: list[dict[str, Any]] = field(default_factory=list)
 
 
 ToolHandler = Callable[[Session, ToolContext, BaseModel], Awaitable[ToolResult]]

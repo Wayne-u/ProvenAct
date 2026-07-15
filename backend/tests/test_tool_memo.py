@@ -41,7 +41,17 @@ async def test_run_read_cache_hit_does_not_consume_tool_budget():
     async def read(_session, _context, value):
         nonlocal invocations
         invocations += 1
-        return ToolResult({"value": value.value}, "读取完成")
+        return ToolResult(
+            {"value": value.value},
+            "读取完成",
+            model_usages=[
+                {
+                    "input_tokens": 30,
+                    "output_tokens": 2,
+                    "cached_input_tokens": 10,
+                }
+            ],
+        )
 
     registry = ToolRegistry(
         [
@@ -92,6 +102,10 @@ async def test_run_read_cache_hit_does_not_consume_tool_budget():
     assert invocations == 1
     assert result.tool_calls_used == 1
     assert [activity.cached for activity in finished] == [False, True]
+    assert result.model_calls == 4
+    assert result.input_tokens == 30
+    assert result.cached_input_tokens == 10
+    assert result.peak_input_tokens == 30
 
 
 @pytest.mark.asyncio

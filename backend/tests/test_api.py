@@ -419,6 +419,9 @@ def test_conversation_management():
         run_id = accepted.json()["run"]["id"]
         user_message_id = accepted.json()["user_message_id"]
         assert accepted.json()["run"]["max_tool_calls"] == 8
+        assert accepted.json()["run"]["cached_input_tokens"] == 0
+        assert accepted.json()["run"]["model_calls"] == 0
+        assert accepted.json()["run"]["peak_input_tokens"] == 0
         with SessionLocal() as session:
             stored = session.get(Conversation, conversation["id"])
             stored.memory_json = json.dumps(
@@ -718,6 +721,9 @@ def test_restart_deep_research_clears_all_run_state():
             stored.tool_calls_used = 10
             stored.input_tokens = 1200
             stored.output_tokens = 300
+            stored.cached_input_tokens = 800
+            stored.model_calls = 5
+            stored.peak_input_tokens = 600
             stored.report_summary = "旧摘要"
             step = ResearchStep(
                 run_id=stored.id,
@@ -753,6 +759,9 @@ def test_restart_deep_research_clears_all_run_state():
         assert body["tool_calls_used"] == 0
         assert body["input_tokens"] == 0
         assert body["output_tokens"] == 0
+        assert body["cached_input_tokens"] == 0
+        assert body["model_calls"] == 0
+        assert body["peak_input_tokens"] == 0
         assert body["steps"] == []
         assert body["stage"] == "queued"
         assert body["report_summary"] == ""

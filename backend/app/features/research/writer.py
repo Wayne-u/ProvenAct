@@ -12,6 +12,7 @@ from ...ingestion.chunking import token_count, truncate_tokens
 from ...persistence.database import SessionLocal
 from ...persistence.models import Message, ModelProfile, utcnow
 from ...runtime.context import context_limits, serialized_tokens
+from ...runtime.usage import add_model_usage
 from ..chat.memory import merge_research_outcome
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event, record_memory_maintenance
@@ -186,9 +187,7 @@ async def write_report(run_id: str) -> None:
         run.stage = "done"
         run.current_activity = "研究报告已完成"
         run.report_summary = summary
-        run.input_tokens += usage.get("input_tokens", 0)
-        run.output_tokens += usage.get("output_tokens", 0)
-        run.reasoning_tokens += usage.get("reasoning_tokens", 0)
+        add_model_usage(run, usage)
         run.finished_at = utcnow()
         assistant.content = report
         assistant.report_summary = summary

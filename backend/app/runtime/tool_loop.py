@@ -13,6 +13,7 @@ from ..persistence.database import SessionLocal
 from .tool_artifacts import persist_large_tool_output, project_tool_output
 from .tool_context import ToolContextBuffer, ToolGroupKind
 from .tool_memo import RunToolMemo
+from .usage import add_model_usage
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,9 @@ class ToolLoopResult:
     input_tokens: int = 0
     output_tokens: int = 0
     reasoning_tokens: int = 0
+    cached_input_tokens: int = 0
+    model_calls: int = 0
+    peak_input_tokens: int = 0
     tool_calls_used: int = 0
     no_new_evidence_count: int = 0
     finish_reason: str = ""
@@ -191,9 +195,7 @@ async def run_tool_loop(
             tool_choice=current_tool_choice,
             max_tokens=max_output_tokens,
         )
-        result.input_tokens += usage.get("input_tokens", 0)
-        result.output_tokens += usage.get("output_tokens", 0)
-        result.reasoning_tokens += usage.get("reasoning_tokens", 0)
+        add_model_usage(result, usage)
         result.finish_reason = usage.get("finish_reason", "")
         calls = decision.get("tool_calls") or []
         if tool_policy == "disabled" and calls:
@@ -354,6 +356,8 @@ async def run_tool_loop(
             if invoked.result.citations:
                 payload["evidence"] = invoked.result.citations
             if not cache_hit:
+                for model_usage in invoked.result.model_usages:
+                    add_model_usage(result, model_usage)
                 memo.invalidate_after(spec)
                 if not invoked.result.artifact_path:
                     artifact_call_id = (
@@ -450,8 +454,6 @@ async def run_tool_loop(
     result.content = content.strip()
     result.messages = buffer.messages
     result.citations = _merge_citations(all_citations)
-    result.input_tokens += usage.get("input_tokens", 0)
-    result.output_tokens += usage.get("output_tokens", 0)
-    result.reasoning_tokens += usage.get("reasoning_tokens", 0)
+    add_model_usage(result, usage)
     result.finish_reason = usage.get("finish_reason", "")
     return result

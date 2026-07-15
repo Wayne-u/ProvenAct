@@ -4,8 +4,52 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.features.models.client import ModelClient
+from app.features.models.client import ModelClient, normalize_model_usage
 from app.persistence.models import ModelProfile
+
+
+def test_model_usage_normalizes_cache_details_and_provider_aliases():
+    openai_usage = SimpleNamespace(
+        prompt_tokens=100,
+        completion_tokens=20,
+        total_tokens=120,
+        prompt_tokens_details=SimpleNamespace(cached_tokens=60),
+        completion_tokens_details=SimpleNamespace(reasoning_tokens=5),
+    )
+    alias_usage = {
+        "input_tokens": 80,
+        "output_tokens": 10,
+        "prompt_cache_hit_tokens": 50,
+        "prompt_cache_miss_tokens": 30,
+    }
+    anthropic_usage = {
+        "input_tokens": 20,
+        "output_tokens": 5,
+        "cache_read_input_tokens": 40,
+        "cache_creation_input_tokens": 10,
+    }
+
+    assert normalize_model_usage(openai_usage) == {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "total_tokens": 120,
+        "reasoning_tokens": 5,
+        "cached_input_tokens": 60,
+    }
+    assert normalize_model_usage(alias_usage) == {
+        "input_tokens": 80,
+        "output_tokens": 10,
+        "total_tokens": 90,
+        "reasoning_tokens": 0,
+        "cached_input_tokens": 50,
+    }
+    assert normalize_model_usage(anthropic_usage) == {
+        "input_tokens": 70,
+        "output_tokens": 5,
+        "total_tokens": 75,
+        "reasoning_tokens": 0,
+        "cached_input_tokens": 40,
+    }
 
 
 @pytest.mark.asyncio

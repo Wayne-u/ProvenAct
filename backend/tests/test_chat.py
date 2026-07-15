@@ -77,6 +77,7 @@ def test_rebuilt_chat_schema_contains_only_new_memory_and_current_run_scope():
     assert "retrieval_folder_ids_json" in message_columns
     assert "scope_source" not in message_columns
     assert "global_review_json" in run_columns
+    assert {"cached_input_tokens", "model_calls", "peak_input_tokens"} <= run_columns
 
 
 def test_chat_tool_policy_comes_from_capability_and_current_scope(monkeypatch):
@@ -711,6 +712,7 @@ async def test_chat_run_can_answer_without_tools(monkeypatch):
                 "input_tokens": 12,
                 "output_tokens": 3,
                 "reasoning_tokens": 0,
+                "cached_input_tokens": 8,
             }
 
     monkeypatch.setattr("app.features.chat.service.ModelClient", DirectClient)
@@ -753,6 +755,10 @@ async def test_chat_run_can_answer_without_tools(monkeypatch):
         assistant = session.get(Message, ids[1])
         assert run.status == "succeeded"
         assert run.tool_calls_used == 0
+        assert run.input_tokens == 12
+        assert run.cached_input_tokens == 8
+        assert run.model_calls == 1
+        assert run.peak_input_tokens == 12
         assert assistant.content == "你好！"
         assert tool_definitions == [[]]
         assert session.scalar(

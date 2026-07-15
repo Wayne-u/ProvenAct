@@ -158,6 +158,9 @@ class ConversationRunRead(BaseModel):
     input_tokens: int
     output_tokens: int
     reasoning_tokens: int
+    cached_input_tokens: int
+    model_calls: int
+    peak_input_tokens: int
     error: str | None
     active_agent_count: int = 0
     steps: list[ResearchStepRead] = Field(default_factory=list)

@@ -10,6 +10,7 @@ from ...ingestion.chunking import truncate_tokens
 from ...persistence.database import SessionLocal
 from ...persistence.models import Message, ModelProfile
 from ...runtime.context import context_limits, serialized_tokens
+from ...runtime.usage import add_model_usage
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event
 from ..models.client import ModelClient
@@ -161,9 +162,7 @@ async def create_plan(run_id: str) -> None:
                     current_activity="等待并行研究",
                 )
             )
-        run.input_tokens += usage.get("input_tokens", 0)
-        run.output_tokens += usage.get("output_tokens", 0)
-        run.reasoning_tokens += usage.get("reasoning_tokens", 0)
+        add_model_usage(run, usage)
         run.stage = "researching"
         run.status = "queued"
         run.current_activity = "研究计划已生成"

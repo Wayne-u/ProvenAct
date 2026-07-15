@@ -175,6 +175,7 @@ async def search_knowledge(session: Session, context: ToolContext, value: BaseMo
         ],
         citations,
         context_key=_context_key("search_knowledge_base", params),
+        model_usages=trace.model_calls,
     )
 
 
@@ -242,6 +243,7 @@ async def search_document(session: Session, context: ToolContext, value: BaseMod
         ],
         citations,
         context_key=_context_key("search_document", params),
+        model_usages=trace.model_calls if params.mode == "semantic" else [],
     )
 
 

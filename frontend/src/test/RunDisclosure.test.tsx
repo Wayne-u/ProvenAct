@@ -9,6 +9,7 @@ const run: ConversationRun = {
   mode: 'deep_research', status: 'succeeded', stage: 'done', model_profile_id: 'profile-1', thinking_effort: 'high',
   retrieval_folder_ids: [], max_parallel_agents: 3, max_tool_calls: 32, tool_calls_used: 1, current_activity: '完成',
   report_summary: '摘要', has_evidence_gaps: false, input_tokens: 10, output_tokens: 20, reasoning_tokens: 5,
+  cached_input_tokens: 4, model_calls: 2, peak_input_tokens: 7,
   error: null, active_agent_count: 0, created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:02Z',
   started_at: '2026-07-14T00:00:00Z', finished_at: '2026-07-14T00:00:02Z',
   steps: [{ id: 'step-1', key: 'step_1', title: '查找证据', position: 0, depends_on: [], acceptance_criteria: '至少一条证据', status: 'completed', supplemental: false, evidence_count: 1, current_activity: '完成', result_summary: '', termination_reason: '达到步骤知识工具预算', review_summary: '通过', missing_evidence: [] }],

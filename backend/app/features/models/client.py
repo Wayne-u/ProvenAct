@@ -12,6 +12,60 @@ from .credentials import read_api_key
 from .providers import provider_adapter
 
 
+def _usage_member(source: Any, name: str) -> Any:
+    if source is None:
+        return None
+    value = source.get(name) if isinstance(source, dict) else getattr(source, name, None)
+    if value is None and not isinstance(source, dict):
+        value = (getattr(source, "model_extra", None) or {}).get(name)
+    return value
+
+
+def _usage_value(source: Any, name: str) -> int:
+    value = _usage_member(source, name)
+    return max(0, int(value or 0))
+
+
+def normalize_model_usage(usage: Any) -> dict[str, int]:
+    prompt_tokens = _usage_value(usage, "prompt_tokens")
+    raw_input_tokens = _usage_value(usage, "input_tokens")
+    prompt_cache_hit = _usage_value(usage, "prompt_cache_hit_tokens")
+    prompt_cache_miss = _usage_value(usage, "prompt_cache_miss_tokens")
+    cache_read = _usage_value(usage, "cache_read_input_tokens")
+    cache_creation = _usage_value(usage, "cache_creation_input_tokens")
+    input_tokens = max(
+        prompt_tokens,
+        raw_input_tokens + cache_read + cache_creation,
+        prompt_cache_hit + prompt_cache_miss,
+    )
+    completion_tokens = max(
+        _usage_value(usage, "completion_tokens"),
+        _usage_value(usage, "output_tokens"),
+    )
+    prompt_details = _usage_member(usage, "prompt_tokens_details")
+    input_details = _usage_member(usage, "input_tokens_details")
+    completion_details = _usage_member(usage, "completion_tokens_details")
+    cached_tokens = max(
+        _usage_value(prompt_details, "cached_tokens"),
+        _usage_value(input_details, "cached_tokens"),
+        prompt_cache_hit,
+        cache_read,
+    )
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": completion_tokens,
+        "total_tokens": max(
+            _usage_value(usage, "total_tokens"),
+            input_tokens + completion_tokens,
+        ),
+        "reasoning_tokens": max(
+            _usage_value(completion_details, "reasoning_tokens"),
+            _usage_value(usage, "reasoning_tokens"),
+        ),
+        "cached_input_tokens": min(input_tokens, cached_tokens),
+    }
+
+
 class ModelClient:
     def __init__(self, profile: ModelProfile):
         self.profile = profile
@@ -119,14 +173,10 @@ class ModelClient:
         if not reasoning_content and message.model_extra:
             reasoning_content = message.model_extra.get("reasoning_content")
         content = message.content or ""
-        details = getattr(usage, "completion_tokens_details", None) if usage else None
         return content, {
-            "input_tokens": int(usage.prompt_tokens or 0) if usage else 0,
-            "output_tokens": int(usage.completion_tokens or 0) if usage else 0,
-            "total_tokens": int(usage.total_tokens or 0) if usage else 0,
+            **normalize_model_usage(usage),
             "finish_reason": response.choices[0].finish_reason or "",
             "latency_ms": int((time.perf_counter() - started) * 1000),
-            "reasoning_tokens": int(getattr(details, "reasoning_tokens", 0) or 0),
             "content_chars": len(content),
             "reasoning_chars": len(reasoning_content or ""),
         }
@@ -183,14 +233,10 @@ class ModelClient:
             finally:
                 await self._unload()
         usage = response.usage
-        details = getattr(usage, "completion_tokens_details", None) if usage else None
         decision = self.provider.normalize_tool_decision(
             response.choices[0].message.model_dump(exclude_none=True)
         )
         return decision, {
-            "input_tokens": int(usage.prompt_tokens or 0) if usage else 0,
-            "output_tokens": int(usage.completion_tokens or 0) if usage else 0,
-            "total_tokens": int(usage.total_tokens or 0) if usage else 0,
+            **normalize_model_usage(usage),
             "finish_reason": response.choices[0].finish_reason or "",
-            "reasoning_tokens": int(getattr(details, "reasoning_tokens", 0) or 0),
         }
