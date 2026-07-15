@@ -183,16 +183,16 @@ def tool_observer(run_id: str, registry, step_id: str | None = None):
                 if activity.cached:
                     fields.insert(0, {"label": "缓存", "value": "运行内命中"})
                 execution.status = "succeeded"
-                execution.result_json = json.dumps(
-                    {
-                        "display_name": activity.invoked.display_name,
-                        "summary": activity.invoked.result.summary,
-                        "fields": fields,
-                        "cache_hit": activity.cached,
-                        "artifact_path": activity.invoked.result.artifact_path,
-                    },
-                    ensure_ascii=False,
-                )
+                persisted = {
+                    "display_name": activity.invoked.display_name,
+                    "summary": activity.invoked.result.summary,
+                    "fields": fields,
+                    "cache_hit": activity.cached,
+                    "artifact_path": activity.invoked.result.artifact_path,
+                }
+                if not activity.invoked.result.artifact_path:
+                    persisted["data"] = activity.invoked.result.data
+                execution.result_json = json.dumps(persisted, ensure_ascii=False)
                 execution.citations_json = json.dumps(
                     activity.invoked.result.citations, ensure_ascii=False
                 )

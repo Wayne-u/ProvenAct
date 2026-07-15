@@ -22,11 +22,23 @@ Every knowledge base owns a `children` table for Vector/FTS candidates and a `pa
 - `backend/app/features/chat/`: persistent conversations, runs, events, and intelligent chat.
 - `backend/app/features/research/`: planner, bounded parallel researchers, reviewers, and writer.
 - `backend/app/features/tools/` and `backend/app/runtime/`: scoped knowledge tools, context budgets,
-  shared tool execution, inference coordination and background work. Local research uses the same
-  flow with concurrency fixed to one.
+  shared tool execution, inference coordination and background work.
 - `backend/app/migrations/file_management.py`: offline, idempotent file-management migration.
 
 Product capabilities belong under `backend/app/features/<feature>/` and expose a focused router. Knowledge tools receive immutable scope identifiers and cannot read documents outside the selected scope.
+
+## Tool execution boundaries
+
+`ToolLoop` only orchestrates model decisions and serializable state. `ToolRuntime` validates and
+invokes registered tools, while `ToolPolicy` performs a side-effect-free preflight for the complete
+batch before execution. Semantic tools and `execute_command` share `CommandExecutor`; only the
+semantic tools may bypass per-call approval under their declared capability.
+
+Workspace paths are canonicalized by the backend and model tool inputs remain relative. Chat can
+receive read, transactional patch, test, and restricted command tools. Deep Research receives only
+`inspect_repository`, `search_code`, `read_file`, and `git_diff`, and treats their output as code
+evidence. Approval checkpoints and decisions are persisted, so waiting does not occupy the worker
+and execution resumes from the original tool batch after a restart or user decision.
 
 ## Frontend
 

@@ -263,6 +263,10 @@ async def test_chat_command_approval_resumes_checkpoint_without_replanning(
         assert assistant.content == "命令已完成"
         assert marker.read_text() == "done"
         assert ApprovalClient.calls == 2
+        execution = session.scalar(
+            select(ToolExecution).where(ToolExecution.run_id == run.id)
+        )
+        assert json.loads(execution.result_json)["data"]["exit_code"] == 0
         session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
         session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
         session.execute(delete(ToolApproval).where(ToolApproval.run_id == run.id))

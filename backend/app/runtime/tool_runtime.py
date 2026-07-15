@@ -83,7 +83,7 @@ class ToolRuntime:
             result.artifact_path = self.artifact_writer(
                 context.run_id,
                 artifact_call_id,
-                result.visible_payload(),
+                result.data,
             )
         return InvokedTool(
             prepared.spec.name,

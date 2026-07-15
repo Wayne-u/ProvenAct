@@ -1,12 +1,25 @@
 import json
 from uuid import uuid4
 
+import pytest
+from pydantic import BaseModel
+
 from app.core.config import get_settings
 from app.runtime.tool_artifacts import (
     delete_run_artifacts,
     persist_large_tool_output,
     render_tool_payload,
 )
+from app.runtime.tool_contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tool_runtime import ToolRuntime
+
+
+class EmptyInput(BaseModel):
+    pass
+
+
+def _fields(_value: BaseModel):
+    return []
 
 
 def test_large_tool_output_is_persisted_and_read_projection_keeps_edges():
@@ -96,3 +109,33 @@ def test_renderer_only_exposes_the_payload_selected_by_the_tool():
     }
     assert evidence["evidence"][0]["evidence_id"] == "E1"
     assert evidence["summary"] == "检索完成"
+
+
+@pytest.mark.asyncio
+async def test_runtime_persists_full_data_instead_of_model_projection():
+    persisted = []
+
+    async def handler(_context, _value):
+        return ToolResult(
+            {"full": "complete result"},
+            "done",
+            model_payload={"visible": "projection"},
+        )
+
+    def write(_run_id, _call_id, payload):
+        persisted.append(payload)
+        return "artifacts/result.json"
+
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("sample", "Sample", "", EmptyInput, handler, _fields)]),
+        artifact_writer=write,
+    )
+    prepared = runtime.prepare("sample", {})
+    invoked = await runtime.invoke(
+        ToolContext("run", "kb", [], "profile", "chat"),
+        prepared,
+        artifact_call_id="call",
+    )
+
+    assert persisted == [{"full": "complete result"}]
+    assert invoked.result.visible_payload() == {"visible": "projection"}
