@@ -1,6 +1,6 @@
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from ...persistence.models import (
     utcnow,
 )
 from ..chat.models import ConversationRun
+from ..chat.context_budget import preview_chat_context
 from ..chat.memory import (
     MemoryConflictError,
     MemoryMaintenanceError,
@@ -29,6 +30,7 @@ from ..chat.memory_schema import (
 )
 from ..chat.schemas import (
     ConversationCreate,
+    ContextBudgetRead,
     ConversationMemoryRead,
     ConversationRead,
     ConversationUpdate,
@@ -37,6 +39,7 @@ from ..chat.schemas import (
     MessageRead,
 )
 from ..chat.service import delete_conversation_runs
+from .folders import descendant_folder_ids
 
 router = APIRouter(tags=["conversations"])
 ACTIVE_RUN_STATUSES = {"queued", "running", "canceling"}
@@ -89,6 +92,66 @@ def list_conversations(
     if knowledge_base_id:
         query = query.where(Conversation.knowledge_base_id == knowledge_base_id)
     return list(session.scalars(query.order_by(Conversation.updated_at.desc())))
+
+
+@router.get(
+    "/knowledge-bases/{knowledge_base_id}/context-preview",
+    response_model=ContextBudgetRead,
+)
+def get_context_preview(
+    knowledge_base_id: str,
+    profile_id: str,
+    conversation_id: str | None = None,
+    mode: str = Query(default="chat", pattern="^(chat|deep_research)$"),
+    thinking_effort: str = Query(
+        default="off",
+        pattern="^(off|low|medium|high|xhigh)$",
+    ),
+    retrieval_folder_ids: list[str] = Query(default=[]),
+    session: Session = Depends(get_session),
+):
+    knowledge_base = session.get(KnowledgeBase, knowledge_base_id)
+    if not knowledge_base:
+        raise HTTPException(404, "知识库不存在")
+    profile = session.get(ModelProfile, profile_id)
+    if not profile or profile.kind != "chat" or not profile.is_enabled:
+        raise HTTPException(422, "对话模型配置无效")
+    conversation = session.get(Conversation, conversation_id) if conversation_id else None
+    if conversation_id and (
+        not conversation or conversation.knowledge_base_id != knowledge_base_id
+    ):
+        raise HTTPException(404, "对话不存在")
+    try:
+        folder_ids = list(dict.fromkeys(retrieval_folder_ids))
+        descendant_folder_ids(session, knowledge_base_id, folder_ids)
+        preview = preview_chat_context(
+            session,
+            knowledge_base=knowledge_base,
+            conversation=conversation,
+            profile=profile,
+            thinking_effort=thinking_effort,
+            folder_ids=folder_ids,
+            mode=mode,
+        )
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    limits = preview.limits
+    return ContextBudgetRead(
+        mode=mode,
+        context_window=limits.context_window,
+        input_limit=limits.input_tokens,
+        available_tokens=preview.available_tokens,
+        system_tokens=preview.system_tokens,
+        memory_tokens=preview.memory_tokens,
+        history_tokens=preview.history_tokens,
+        tool_schema_tokens=preview.tool_schema_tokens,
+        tool_current_tokens=preview.tool_current_tokens,
+        tool_min_tokens=limits.tool_min_tokens,
+        tool_soft_tokens=limits.tool_tokens,
+        tool_hard_tokens=preview.tool_hard_tokens,
+        output_tokens=limits.output_tokens,
+        safety_tokens=limits.safety_tokens,
+    )
 
 
 @router.get("/conversations/{conversation_id}/memory", response_model=ConversationMemoryRead)

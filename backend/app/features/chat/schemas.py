@@ -77,6 +77,23 @@ class MemoryCompactRead(BaseModel):
     boundary_message_id: str | None
 
 
+class ContextBudgetRead(BaseModel):
+    mode: Literal["chat", "deep_research"]
+    context_window: int
+    input_limit: int
+    available_tokens: int
+    system_tokens: int
+    memory_tokens: int
+    history_tokens: int
+    tool_schema_tokens: int
+    tool_current_tokens: int
+    tool_min_tokens: int
+    tool_soft_tokens: int
+    tool_hard_tokens: int
+    output_tokens: int
+    safety_tokens: int
+
+
 class RunCreate(BaseModel):
     mode: Literal["chat", "deep_research"] = "chat"
     content: str = Field(min_length=1, max_length=100_000)

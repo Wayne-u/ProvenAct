@@ -16,6 +16,10 @@ function evidenceCount(events: RunEvent[]) {
   return new Set(events.flatMap((event) => event.citations.map((citation) => citation.evidence_id || citation.chunk_id || `${citation.document_id}:${citation.page || ''}`))).size
 }
 
+function tokenLabel(value: number) {
+  return value < 1000 ? `${value}` : `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)}K`
+}
+
 function compactStatus(run: ConversationRun, events: RunEvent[], citationCount: number) {
   if (run.mode === 'chat') {
     if (!terminal.has(run.status)) return `${run.current_activity || '正在回答'} · 工具 ${run.tool_calls_used}/${run.max_tool_calls}`
@@ -99,6 +103,12 @@ export function RunDisclosure({
     <details className={`run-disclosure ${run.mode} ${run.status}`} onToggle={(event) => { if (event.currentTarget.open) onLoadEvents() }}>
       <summary><ChevronRight size={14} /><span>{compactStatus(run, events, citationCount)}</span></summary>
       <div className="run-disclosure-body">
+        <dl className="run-metrics">
+          <div><dt>总输入</dt><dd>{tokenLabel(run.input_tokens)}</dd></div>
+          <div><dt>缓存命中</dt><dd>{tokenLabel(run.cached_input_tokens)} · {run.input_tokens ? Math.round(run.cached_input_tokens / run.input_tokens * 100) : 0}%</dd></div>
+          <div><dt>模型调用</dt><dd>{run.model_calls}</dd></div>
+          <div><dt>单次输入峰值</dt><dd>{tokenLabel(run.peak_input_tokens)}</dd></div>
+        </dl>
         {run.mode === 'deep_research' && run.steps.length > 0
           ? <div className="research-steps">{run.steps.map((step) => (
             <StepDisclosure

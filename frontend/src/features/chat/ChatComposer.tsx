@@ -1,5 +1,5 @@
 import { ChevronDown, Folder, Search, Send } from 'lucide-react'
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import type { DocumentFolder, ModelProfile } from '../../shared/types'
 import { CommandMenu } from './CommandMenu'
 import { matchingCommands } from './commands'
@@ -63,6 +63,7 @@ export function ChatComposer({
   onResearchPreferences,
   settingsOpen,
   onSettingsOpen,
+  contextControl,
 }: {
   input: string
   onInput: (value: string) => void
@@ -81,6 +82,7 @@ export function ChatComposer({
   onResearchPreferences: (value: ResearchPreferences) => void
   settingsOpen: boolean
   onSettingsOpen: (value: boolean) => void
+  contextControl: ReactNode
 }) {
   const [commandIndex, setCommandIndex] = useState(0)
   const [mentionIndex, setMentionIndex] = useState(0)
@@ -143,6 +145,7 @@ export function ChatComposer({
             <button type="button" className="research-settings-toggle" aria-label="深度研究设置" aria-expanded={settingsOpen} onClick={() => onSettingsOpen(!settingsOpen)} disabled={disabled || !deepResearchAvailable}><ChevronDown size={14} /></button>
             <ResearchSettingsPopover open={settingsOpen} value={researchPreferences} onChange={onResearchPreferences} />
           </div>
+          {contextControl}
         </div>
         <button className="send-button" type="submit" aria-label="发送" disabled={disabled || !profileId || !input.trim()}><Send size={16} />发送</button>
       </div>

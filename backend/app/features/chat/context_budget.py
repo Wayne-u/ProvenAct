@@ -37,6 +37,28 @@ class PreparedChatContext:
     tool_schema_tokens: int
 
 
+@dataclass(frozen=True)
+class ContextBudgetPreview:
+    limits: ContextLimits
+    system_tokens: int
+    memory_tokens: int
+    history_tokens: int
+    tool_schema_tokens: int
+    available_tokens: int
+    tool_current_tokens: int
+    tool_hard_tokens: int
+
+
+@dataclass(frozen=True)
+class _ChatContextParts:
+    capability: ChatCapability
+    registry: ToolRegistry
+    system_messages: list[dict[str, str]]
+    system_tokens: int
+    memory_tokens: int
+    tool_schema_tokens: int
+
+
 def _previous_messages(
     session: Session,
     conversation: Conversation,
@@ -76,6 +98,113 @@ def _tool_schema_tokens(registry: ToolRegistry) -> int:
     return token_count(json.dumps(definitions, ensure_ascii=False, separators=(",", ":")))
 
 
+def _context_parts(
+    session: Session,
+    knowledge_base: KnowledgeBase,
+    conversation: Conversation | None,
+    folder_ids: list[str],
+    *,
+    require_tools_available: bool,
+) -> _ChatContextParts:
+    capability = resolve_chat_capability(
+        session,
+        knowledge_base,
+        folder_ids,
+        require_available=require_tools_available,
+    )
+    registry = knowledge_registry() if capability.tools_enabled else ToolRegistry([])
+    memory = (
+        conversation.memory_json
+        if conversation and conversation.memory_json != EMPTY_CONVERSATION_MEMORY
+        else ""
+    )
+    system_messages = build_chat_system_messages(
+        capability,
+        memory=memory,
+        folder_names=_folder_names(session, folder_ids),
+    )
+    memory_tokens = serialized_tokens(system_messages[1:2]) if memory else 0
+    return _ChatContextParts(
+        capability=capability,
+        registry=registry,
+        system_messages=system_messages,
+        system_tokens=serialized_tokens(system_messages) - memory_tokens,
+        memory_tokens=memory_tokens,
+        tool_schema_tokens=_tool_schema_tokens(registry),
+    )
+
+
+def _recent_history(
+    session: Session,
+    conversation: Conversation,
+    current_message_id: str | None,
+    limits: ContextLimits,
+) -> tuple[list[dict[str, str]], int]:
+    previous = _previous_messages(session, conversation, current_message_id)
+    pending = messages_after_boundary(previous, conversation.memory_until_message_id)
+    recent_turns = complete_turns(pending)[-get_settings().chat_recent_turns :]
+    recent = [message for turn in recent_turns for message in turn]
+    unused_soft_space = max(
+        0,
+        limits.shared_tokens - limits.history_tokens - limits.tool_tokens,
+    )
+    history_limit = min(
+        limits.shared_tokens,
+        limits.history_tokens + unused_soft_space,
+    )
+    history = pack_history(recent, history_limit)
+    return history.messages, history.token_count
+
+
+def preview_chat_context(
+    session: Session,
+    *,
+    knowledge_base: KnowledgeBase,
+    profile: ModelProfile,
+    thinking_effort: str,
+    folder_ids: list[str],
+    conversation: Conversation | None = None,
+    mode: str = "chat",
+) -> ContextBudgetPreview:
+    parts = _context_parts(
+        session,
+        knowledge_base,
+        conversation,
+        folder_ids,
+        require_tools_available=False,
+    )
+    fixed_tokens = serialized_tokens(parts.system_messages) + parts.tool_schema_tokens
+    limits = context_limits(
+        profile,
+        "deep" if mode == "deep_research" else "fact",
+        thinking_effort,
+        fixed_tokens,
+        tools_enabled=parts.capability.tools_enabled,
+    )
+
+    history_tokens = 0
+    if conversation:
+        _, history_tokens = _recent_history(session, conversation, None, limits)
+
+    used_tokens = fixed_tokens + history_tokens
+    actual_remaining = max(0, limits.input_tokens - used_tokens)
+    tool_hard_tokens = (
+        min(get_settings().chat_tool_hard_max_tokens, actual_remaining)
+        if parts.capability.tools_enabled
+        else 0
+    )
+    return ContextBudgetPreview(
+        limits=limits,
+        system_tokens=parts.system_tokens,
+        memory_tokens=parts.memory_tokens,
+        history_tokens=history_tokens,
+        tool_schema_tokens=parts.tool_schema_tokens,
+        available_tokens=max(0, actual_remaining - limits.tool_min_tokens),
+        tool_current_tokens=0,
+        tool_hard_tokens=tool_hard_tokens,
+    )
+
+
 def prepare_chat_context(
     session: Session,
     *,
@@ -88,74 +217,58 @@ def prepare_chat_context(
     current_message_id: str | None = None,
     require_tools_available: bool = True,
 ) -> PreparedChatContext:
-    capability = resolve_chat_capability(
+    parts = _context_parts(
         session,
         knowledge_base,
+        conversation,
         folder_ids,
-        require_available=require_tools_available,
-    )
-    registry = knowledge_registry() if capability.tools_enabled else ToolRegistry([])
-    memory = (
-        conversation.memory_json
-        if conversation.memory_json != EMPTY_CONVERSATION_MEMORY
-        else ""
-    )
-    system_messages = build_chat_system_messages(
-        capability,
-        memory=memory,
-        folder_names=_folder_names(session, folder_ids),
+        require_tools_available=require_tools_available,
     )
     user_message = {"role": "user", "content": current_content}
     bare_limits = context_limits(
         profile,
         "fact",
         thinking_effort,
-        tools_enabled=capability.tools_enabled,
+        tools_enabled=parts.capability.tools_enabled,
     )
     if serialized_tokens([user_message]) > bare_limits.input_tokens:
         raise ValueError("当前消息超过模型输入上限")
-    tool_schema_tokens = _tool_schema_tokens(registry)
-    fixed_tokens = serialized_tokens([*system_messages, user_message]) + tool_schema_tokens
+    fixed_tokens = (
+        serialized_tokens([*parts.system_messages, user_message])
+        + parts.tool_schema_tokens
+    )
     limits = context_limits(
         profile,
         "fact",
         thinking_effort,
         fixed_tokens,
-        tools_enabled=capability.tools_enabled,
+        tools_enabled=parts.capability.tools_enabled,
     )
     settings = get_settings()
     if fixed_tokens > limits.input_tokens:
         raise ValueError("当前消息与固定上下文超过模型输入上限")
-    if capability.tools_enabled and limits.tool_min_tokens < settings.chat_tool_min_tokens:
+    if parts.capability.tools_enabled and limits.tool_min_tokens < settings.chat_tool_min_tokens:
         raise ValueError("当前消息未给工具结果留下最小上下文空间")
 
-    previous = _previous_messages(session, conversation, current_message_id)
-    pending = messages_after_boundary(previous, conversation.memory_until_message_id)
-    recent_turns = complete_turns(pending)[-settings.chat_recent_turns :]
-    recent = [message for turn in recent_turns for message in turn]
-    unused_soft_space = max(
-        0,
-        limits.shared_tokens - limits.history_tokens - limits.tool_tokens,
+    history, history_tokens = _recent_history(
+        session,
+        conversation,
+        current_message_id,
+        limits,
     )
-    history_limit = min(
-        limits.shared_tokens,
-        limits.history_tokens + unused_soft_space,
-    )
-    history = pack_history(recent, history_limit)
-    messages = [*system_messages, *history.messages, user_message]
-    actual_input = serialized_tokens(messages) + tool_schema_tokens
+    messages = [*parts.system_messages, *history, user_message]
+    actual_input = serialized_tokens(messages) + parts.tool_schema_tokens
     if actual_input + limits.tool_min_tokens > limits.input_tokens:
         raise ValueError("对话上下文超过模型输入上限")
 
-    memory_tokens = serialized_tokens(system_messages[1:2]) if memory else 0
     return PreparedChatContext(
         messages=messages,
         limits=limits,
-        registry=registry,
-        capability=capability,
+        registry=parts.registry,
+        capability=parts.capability,
         fixed_tokens=fixed_tokens,
-        system_tokens=serialized_tokens(system_messages) - memory_tokens,
-        memory_tokens=memory_tokens,
-        history_tokens=history.token_count,
-        tool_schema_tokens=tool_schema_tokens,
+        system_tokens=parts.system_tokens,
+        memory_tokens=parts.memory_tokens,
+        history_tokens=history_tokens,
+        tool_schema_tokens=parts.tool_schema_tokens,
     )

@@ -5,7 +5,12 @@ import { ChatPanel } from '../features/chat/ChatPanel'
 import type { Conversation, KnowledgeBase, ModelProfile } from '../shared/types'
 
 vi.mock('../shared/api', () => ({
-  api: vi.fn().mockResolvedValue([]),
+  api: vi.fn((path: string) => Promise.resolve(path.includes('/context-preview') ? {
+    mode: 'chat', context_window: 128000, input_limit: 108000, available_tokens: 100000,
+    system_tokens: 1000, memory_tokens: 0, history_tokens: 0, tool_schema_tokens: 0,
+    tool_current_tokens: 0, tool_min_tokens: 0, tool_soft_tokens: 0, tool_hard_tokens: 0,
+    output_tokens: 16000, safety_tokens: 4000,
+  } : [])),
   createRun: vi.fn(),
   getRun: vi.fn(),
   getRunEvents: vi.fn().mockResolvedValue([]),

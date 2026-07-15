@@ -12,7 +12,7 @@ describe('slash command registry', () => {
   it('contains every supported command once', () => {
     const names = slashCommands.map((item) => item.name)
     expect(new Set(names).size).toBe(names.length)
-    expect(names).toEqual(['/new', '/clear', '/rename', '/agent', '/model', '/thinking', '/help'])
+    expect(names).toEqual(['/new', '/clear', '/rename', '/agent', '/model', '/thinking', '/context', '/compact', '/help'])
   })
 
   it('parses command names case-insensitively and keeps arguments', () => {

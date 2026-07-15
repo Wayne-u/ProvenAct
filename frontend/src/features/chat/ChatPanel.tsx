@@ -10,6 +10,7 @@ import type {
   DocumentFolder,
   EvaluationDataset,
   KnowledgeBase,
+  MemoryCompactResult,
   Message,
   ModelProfile,
   RunEvent,
@@ -19,6 +20,7 @@ import { Modal } from '../../app/AppPrimitives'
 import { ragUnavailableMessage } from '../rag/capability'
 import { RagStatusNotice } from '../rag/RagStatusNotice'
 import { ChatComposer } from './ChatComposer'
+import { ContextPanel } from './ContextPanel'
 import { MessageCard } from './MessageCard'
 import { parseAgentCommand, parseSlashCommand, slashCommands } from './commands'
 import { mentionedFolderIds, stripFolderMentions } from './mentions'
@@ -66,6 +68,8 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
   const [evaluationMessageId, setEvaluationMessageId] = useState<string | null>(null)
   const [newConversationTitle, setNewConversationTitle] = useState('新对话')
   const [confirmClear, setConfirmClear] = useState(false)
+  const [contextOpen, setContextOpen] = useState(false)
+  const [contextRefreshVersion, setContextRefreshVersion] = useState(0)
   const requestSequence = useRef(0)
   const eventCursor = useRef<Record<string, number>>({})
   const loadedRunEvents = useRef(new Set<string>())
@@ -161,6 +165,7 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
       if (!activeStatuses.has(run.status) && !refreshedTerminalRuns.current.has(run.id)) {
         refreshedTerminalRuns.current.add(run.id)
         await loadMessages(run.conversation_id)
+        setContextRefreshVersion((value) => value + 1)
       }
     }
     const updateEvent = (event: RunEvent) => {
@@ -271,6 +276,13 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
     }
   }
 
+  const compactMemory = async () => {
+    if (!conversation) throw new Error('当前还没有可更新的会话')
+    const result = await api<MemoryCompactResult>(`/conversations/${conversation.id}/compact`, { method: 'POST' })
+    setContextRefreshVersion((value) => value + 1)
+    return result
+  }
+
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     const value = input.trim()
@@ -295,6 +307,13 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
         setInput(''); setThinking(level)
         await patchConversation({ thinking_enabled: level !== 'off', ...(level === 'off' ? {} : { thinking_effort: level }) }); return
       }
+      if (slash.name === '/context') { setInput(''); setContextOpen(true); return }
+      if (slash.name === '/compact') {
+        setInput('')
+        const result = await compactMemory()
+        const labels = { compacted: '记忆已更新，旧历史已压缩。', refreshed: '记忆已刷新。', not_needed: '当前没有需要更新的内容。' }
+        setCommandFeedback(labels[result.status]); return
+      }
       if (slash.name === '/help') { setCommandFeedback(slashCommands.map((item) => `- \`${item.usage}\` — ${item.description}`).join('\n')); return }
       if (slash.name === '/agent') {
         const command = parseAgentCommand(slash.argument)
@@ -313,7 +332,9 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
   const clearConversation = async () => {
     if (!conversation) return
     await api(`/conversations/${conversation.id}/messages`, { method: 'DELETE' })
-    dropConversationRuns(conversation.id); setMessages([]); setConfirmClear(false); await refreshConversations()
+    dropConversationRuns(conversation.id); setMessages([]); setConfirmClear(false)
+    setContextRefreshVersion((value) => value + 1)
+    await refreshConversations()
   }
   const cancelRun = async (run: ConversationRun) => {
     const updated = await api<ConversationRun>(`/runs/${run.id}/cancel`, { method: 'POST' })
@@ -345,6 +366,7 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
     await api(`/evaluations/datasets/${evaluationDatasetId}/cases/from-message/${evaluationMessageId}`, { method: 'POST' })
     setEvaluationMessageId(null)
   }
+  const contextScopeIds = useMemo(() => mentionedFolderIds(input, folders), [folders, input])
 
   return (
     <div className="chat-layout">
@@ -359,7 +381,7 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
           })}
           <div ref={bottom} />
         </div>
-        <ChatComposer input={input} onInput={setInput} onSubmit={(event) => void submit(event)} disabled={submitting || Boolean(activeRun)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); setProfileId(value); void patchConversation({ chat_profile_id: value }) }} thinking={thinking} onThinking={(value) => { setThinking(value); void patchConversation({ thinking_enabled: value !== 'off', ...(value === 'off' ? {} : { thinking_effort: value }) }) }} folders={folders} deepResearch={deepResearch} deepResearchAvailable={kb.retrieval_available} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} />
+        <ChatComposer input={input} onInput={setInput} onSubmit={(event) => void submit(event)} disabled={submitting || Boolean(activeRun)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); setProfileId(value); void patchConversation({ chat_profile_id: value }) }} thinking={thinking} onThinking={(value) => { setThinking(value); void patchConversation({ thinking_enabled: value !== 'off', ...(value === 'off' ? {} : { thinking_effort: value }) }) }} folders={folders} deepResearch={deepResearch} deepResearchAvailable={kb.retrieval_available} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} contextControl={<ContextPanel knowledgeBaseId={kb.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} mode={deepResearch ? 'deep_research' : 'chat'} folderIds={contextScopeIds} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} onCompact={compactMemory} />} />
       </section>
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" onClose={() => setConfirmClear(false)} onConfirm={() => void clearConversation()} />}
       {evaluationMessageId && <Modal title="加入评测集" onClose={() => setEvaluationMessageId(null)}><label>评测集<select value={evaluationDatasetId} onChange={(event) => setEvaluationDatasetId(event.target.value)}>{evaluationDatasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><p>将保存该轮实际检索文件夹范围，并以草稿状态等待审核。</p><button className="primary wide" onClick={() => void addMessageToEvaluation()}>加入评测</button></Modal>}

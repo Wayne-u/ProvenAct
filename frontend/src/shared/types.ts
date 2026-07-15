@@ -167,6 +167,50 @@ export interface Conversation {
   updated_at: string
 }
 
+export interface ContextBudget {
+  mode: RunMode
+  context_window: number
+  input_limit: number
+  available_tokens: number
+  system_tokens: number
+  memory_tokens: number
+  history_tokens: number
+  tool_schema_tokens: number
+  tool_current_tokens: number
+  tool_min_tokens: number
+  tool_soft_tokens: number
+  tool_hard_tokens: number
+  output_tokens: number
+  safety_tokens: number
+}
+
+export interface MemoryItem {
+  text: string
+  source_message_id: string
+  source_role: 'user' | 'assistant'
+  source_created_at: string
+}
+
+export interface ConversationMemory {
+  version: 2
+  token_count: number
+  token_limit: number
+  boundary_message_id: string | null
+  goals: MemoryItem[]
+  preferences: MemoryItem[]
+  constraints: MemoryItem[]
+  decisions: MemoryItem[]
+  facts: MemoryItem[]
+  entities: MemoryItem[]
+  open_items: MemoryItem[]
+  outcomes: MemoryItem[]
+}
+
+export interface MemoryCompactResult {
+  status: 'compacted' | 'refreshed' | 'not_needed'
+  boundary_message_id: string | null
+}
+
 interface RetrievalHit {
   chunk_id: string
   document_id: string

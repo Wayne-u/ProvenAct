@@ -69,6 +69,7 @@ def test_context_limits_use_the_same_workflow_for_large_context_profiles():
     assert limits_128k.tool_tokens == limits_200k.tool_tokens == 32_000
     assert limits_128k.tool_min_tokens == limits_200k.tool_min_tokens == 2_000
     assert limits_128k.tool_hard_tokens == limits_200k.tool_hard_tokens == 48_000
+    assert context_limits(profile(128_000, 16_000), "deep").output_tokens == 8_000
     no_rag = context_limits(
         profile(128_000, 16_000),
         "comparison",

@@ -397,6 +397,29 @@ def test_conversation_management():
         assert created.status_code == 201
         conversation = created.json()
         assert conversation["chat_profile_id"]
+        preview = client.get(
+            f"/api/knowledge-bases/{kb['id']}/context-preview",
+            params={
+                "profile_id": conversation["chat_profile_id"],
+                "conversation_id": conversation["id"],
+                "mode": "chat",
+                "thinking_effort": "off",
+            },
+        )
+        assert preview.status_code == 200
+        budget = preview.json()
+        assert budget["context_window"] > budget["input_limit"]
+        assert budget["available_tokens"] <= budget["input_limit"]
+        assert budget["tool_current_tokens"] == 0
+        assert "goals" not in budget
+        invalid_scope = client.get(
+            f"/api/knowledge-bases/{kb['id']}/context-preview",
+            params={
+                "profile_id": conversation["chat_profile_id"],
+                "retrieval_folder_ids": "not-this-kb",
+            },
+        )
+        assert invalid_scope.status_code == 422
         compact = client.post(f"/api/conversations/{conversation['id']}/compact")
         assert compact.status_code == 200
         assert compact.json() == {"status": "not_needed", "boundary_message_id": None}

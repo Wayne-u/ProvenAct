@@ -11,6 +11,8 @@ from ..persistence.models import ModelProfile
 
 INTENT_BUCKETS = {
     "fact": "fact",
+    "standard": "standard",
+    "deep": "deep",
     "summary": "standard",
     "procedural": "standard",
     "code": "standard",
