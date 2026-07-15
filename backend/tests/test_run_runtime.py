@@ -100,6 +100,20 @@ def test_history_packing_drops_a_turn_instead_of_truncating_it():
     assert packed.dropped_groups == 2
 
 
+def test_history_packing_ignores_incomplete_and_failed_turns():
+    messages = [
+        {"role": "user", "content": "kept", "status": "succeeded"},
+        {"role": "assistant", "content": "answer", "status": "succeeded"},
+        {"role": "user", "content": "failed", "status": "succeeded"},
+        {"role": "assistant", "content": "error", "status": "failed"},
+        {"role": "user", "content": "pending", "status": "succeeded"},
+    ]
+
+    packed = pack_history(messages, 1_000)
+
+    assert [item["content"] for item in packed.messages] == ["kept", "answer"]
+
+
 def test_tool_history_never_splits_call_and_result():
     group = [
         {
@@ -114,3 +128,19 @@ def test_tool_history_never_splits_call_and_result():
     packed = pack_tool_history(group, 1_000)
     assert packed.messages == group
     assert pack_tool_history(group, 1).messages == []
+
+
+def test_tool_history_drops_incomplete_multi_call_group():
+    group = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"id": "call-1", "type": "function", "function": {"name": "search"}},
+                {"id": "call-2", "type": "function", "function": {"name": "search"}},
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call-1", "content": "partial"},
+    ]
+
+    assert pack_tool_history(group, 1_000).messages == []
