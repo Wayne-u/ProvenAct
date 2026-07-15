@@ -9,6 +9,8 @@ Stop-ManagedService -Name "frontend-dev" -Port 5173
 Stop-ManagedService -Name "backend-dev" -Port 8000
 Stop-ManagedService -Name "backend-public" -Port 8000
 
+& (Join-Path $PSScriptRoot "ensure-ollama.ps1")
+
 Push-Location (Join-Path $Root "frontend")
 try { npm run build } finally { Pop-Location }
 
@@ -20,20 +22,33 @@ Start-ManagedService `
     -Port 8000 `
     -StartupTimeoutSeconds 180 | Out-Null
 
-$ready = $false
+$health = $null
 $deadline = (Get-Date).AddSeconds(180)
 while ((Get-Date) -lt $deadline) {
     try {
-        $response = Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/health" -UseBasicParsing -TimeoutSec 2
-        if ($response.StatusCode -eq 200) { $ready = $true; break }
+        $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/health" -TimeoutSec 2
+        if ($health.status -eq "ok") { break }
     } catch {
         Start-Sleep -Milliseconds 300
     }
 }
-if (-not $ready) {
+if (-not $health) {
     Stop-ManagedService -Name "backend" -Port 8000
     throw "后端未能在 180 秒内完成启动，请检查 logs\backend.error.log。"
 }
 
-Write-Host "Local RAG 已启动：http://127.0.0.1:8000" -ForegroundColor Green
+$deadline = (Get-Date).AddSeconds(180)
+while (
+    $health.rag_state -in @("starting", "warming_embedding", "warming_reranker") -and
+    (Get-Date) -lt $deadline
+) {
+    Start-Sleep -Milliseconds 500
+    $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/health" -TimeoutSec 2
+}
+
+if ($health.rag_state -eq "ready") {
+    Write-Host "Local RAG 已启动：http://127.0.0.1:8000" -ForegroundColor Green
+} else {
+    Write-Warning "服务已启动，但 RAG 未就绪：$($health.rag_error)"
+}
 Write-Host "运行 .\scripts\stop.ps1 可完整停止服务。" -ForegroundColor DarkGray

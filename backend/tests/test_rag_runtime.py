@@ -14,10 +14,11 @@ async def test_rag_runtime_warms_in_background_and_stays_ready(monkeypatch):
     monkeypatch.setattr(get_settings(), "rag_preload_enabled", True)
     embedding_started = asyncio.Event()
     release_embedding = asyncio.Event()
-    reranker_warmups: list[bool] = []
+    warmup_order: list[str] = []
 
     async def embeddings(_client, _texts, *, unload_local=True):
         assert unload_local is False
+        warmup_order.append("embedding")
         embedding_started.set()
         await release_embedding.wait()
         return [[0.0]]
@@ -29,7 +30,7 @@ async def test_rag_runtime_warms_in_background_and_stays_ready(monkeypatch):
     monkeypatch.setattr(ModelClient, "unload", unload)
     monkeypatch.setattr(
         "app.runtime.rag_runtime.reranker.warmup",
-        lambda: reranker_warmups.append(True),
+        lambda: warmup_order.append("reranker"),
     )
     monkeypatch.setattr("app.runtime.rag_runtime.reranker.unload", lambda: None)
 
@@ -46,7 +47,7 @@ async def test_rag_runtime_warms_in_background_and_stays_ready(monkeypatch):
     assert runtime.status.state == "ready"
     assert runtime.status.embedding_ready is True
     assert runtime.status.reranker_ready is True
-    assert reranker_warmups == [True]
+    assert warmup_order == ["reranker", "embedding"]
     await runtime.stop()
 
 
@@ -54,15 +55,28 @@ async def test_rag_runtime_warms_in_background_and_stays_ready(monkeypatch):
 async def test_rag_runtime_failure_does_not_raise_from_background_start(monkeypatch):
     init_database()
     monkeypatch.setattr(get_settings(), "rag_preload_enabled", True)
+    unloaded: list[str] = []
 
     async def fail(_client, _texts, *, unload_local=True):
         del unload_local
         raise RuntimeError("embedding offline")
 
+    async def unload(_client):
+        unloaded.append("embedding")
+
     monkeypatch.setattr(ModelClient, "embeddings", fail)
+    monkeypatch.setattr(ModelClient, "unload", unload)
+    monkeypatch.setattr("app.runtime.rag_runtime.reranker.warmup", lambda: None)
+    monkeypatch.setattr(
+        "app.runtime.rag_runtime.reranker.unload",
+        lambda: unloaded.append("reranker"),
+    )
     runtime = RagRuntime()
     runtime.start_background()
 
     with pytest.raises(RagUnavailable, match="embedding offline"):
         await runtime.wait_ready()
     assert runtime.status.state == "failed"
+    assert runtime.status.embedding_ready is False
+    assert runtime.status.reranker_ready is False
+    assert unloaded == ["embedding", "reranker"]

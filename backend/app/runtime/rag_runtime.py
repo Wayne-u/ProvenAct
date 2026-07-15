@@ -95,21 +95,23 @@ class RagRuntime:
                     return
                 session.expunge(profile)
 
+            self._state = "warming_reranker"
+            await asyncio.to_thread(reranker.warmup)
+            self._reranker_ready = True
+
             self._embedding_profile_id = profile.id
             self._state = "warming_embedding"
             await ModelClient(profile).embeddings(["RAG 预热"], unload_local=False)
             self._embedding_ready = True
-
-            self._state = "warming_reranker"
-            await asyncio.to_thread(reranker.warmup)
-            self._reranker_ready = True
             self._state = "ready"
             self._error = ""
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            error = str(exc)[:500]
+            await self._unload_components()
             self._state = "failed"
-            self._error = str(exc)[:500]
+            self._error = error
             logger.exception("RAG runtime failed to start")
 
     async def wait_ready(self) -> None:
@@ -119,16 +121,7 @@ class RagRuntime:
         if self._state != "ready":
             raise RagUnavailable(self._error or "RAG 当前不可用")
 
-    async def _stop_components(self) -> None:
-        self._state = "stopping"
-        task = self._task
-        self._task = None
-        if task and not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+    async def _unload_components(self) -> None:
         if self._embedding_profile_id:
             with SessionLocal() as session:
                 profile = session.get(ModelProfile, self._embedding_profile_id)
@@ -141,6 +134,18 @@ class RagRuntime:
         self._embedding_profile_id = None
         self._embedding_ready = False
         self._reranker_ready = False
+
+    async def _stop_components(self) -> None:
+        self._state = "stopping"
+        task = self._task
+        self._task = None
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        await self._unload_components()
         self._state = "unavailable"
 
     async def stop(self) -> None:
