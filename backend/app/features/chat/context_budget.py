@@ -164,6 +164,8 @@ def _context_parts(
                     + (
                         "需要修改时使用 apply_patch，修改后先用 git_diff 审查，再用 run_tests 验证；"
                         "存在多个测试候选时必须明确 candidate_id。"
+                        "execute_command 只能在这些语义工具无法完成任务时使用，"
+                        "高风险调用会暂停等待用户批准。"
                         if can_change
                         else "不得声称修改或执行了代码。"
                     )

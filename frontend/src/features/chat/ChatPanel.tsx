@@ -28,7 +28,7 @@ import type { ResearchPreferences } from './ResearchSettingsPopover'
 import { WorkspacePicker } from './WorkspacePicker'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
-const activeStatuses = new Set(['queued', 'running', 'canceling'])
+const activeStatuses = new Set(['queued', 'running', 'awaiting_approval', 'canceling'])
 const disabledProfileMessage = '当前会话使用的模型已被禁用，请重新选择模型。'
 
 function storedResearchPreferences(): ResearchPreferences {
@@ -373,6 +373,10 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
     await api(`/evaluations/datasets/${evaluationDatasetId}/cases/from-message/${evaluationMessageId}`, { method: 'POST' })
     setEvaluationMessageId(null)
   }
+  const decideApproval = async (run: ConversationRun, approvalId: string, decision: 'approve' | 'reject') => {
+    const updated = await api<ConversationRun>(`/runs/${run.id}/approvals/${approvalId}`, { method: 'POST', body: JSON.stringify({ decision }) })
+    setRuns((current) => ({ ...current, [updated.id]: updated }))
+  }
   const contextScopeIds = useMemo(() => mentionedFolderIds(input, folders), [folders, input])
 
   return (
@@ -384,7 +388,7 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
           {!messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>从知识库开始提问</h2><p>普通问题由助手按需调用工具；复杂任务可开启深度研究。</p><div className="prompt-suggestions">{['总结这批资料的核心内容', '有哪些值得注意的关键结论？', '比较不同文档中的相关观点'].map((text) => <button key={text} onClick={() => setInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
           {messages.map((message, index) => {
             const run = message.id ? runByMessage[message.id] : undefined
-            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} folders={folders} canEvaluate={evaluationDatasets.length > 0} onEvaluate={() => setEvaluationMessageId(message.id || null)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} />
+            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} folders={folders} canEvaluate={evaluationDatasets.length > 0} onEvaluate={() => setEvaluationMessageId(message.id || null)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} onApproval={(approvalId, decision) => run ? decideApproval(run, approvalId, decision) : Promise.resolve()} />
           })}
           <div ref={bottom} />
         </div>

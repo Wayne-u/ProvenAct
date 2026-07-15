@@ -7,7 +7,7 @@ import logging
 from sqlalchemy import case, delete, func, select, update
 
 from ..features.chat.models import ConversationRun, ResearchStep, RunEvent, ToolExecution
-from ..features.chat.service import process_conversation_run
+from ..features.chat.run_dispatcher import process_conversation_run
 from ..features.files.service import (
     cancel_document_ingestion,
     cleanup_expired_import_sessions,
@@ -51,13 +51,40 @@ class JobWorker:
                 )
             )
             for run in interrupted_chat_runs:
-                session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
-                session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
+                has_checkpoint = bool(json.loads(run.tool_checkpoint_json or "{}"))
+                if has_checkpoint:
+                    running_execution_ids = list(
+                        session.scalars(
+                            select(ToolExecution.id).where(
+                                ToolExecution.run_id == run.id,
+                                ToolExecution.status == "running",
+                            )
+                        )
+                    )
+                    if running_execution_ids:
+                        session.execute(
+                            delete(RunEvent).where(
+                                RunEvent.tool_execution_id.in_(running_execution_ids)
+                            )
+                        )
+                        session.execute(
+                            delete(ToolExecution).where(
+                                ToolExecution.id.in_(running_execution_ids)
+                            )
+                        )
+                else:
+                    session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
+                    session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
+                    run.tool_calls_used = 0
                 run.status = "queued"
                 run.stage = "queued"
-                run.tool_calls_used = 0
-                run.current_activity = "服务重启后重新执行"
-                run.started_at = None
+                run.current_activity = (
+                    "服务重启后从审批检查点恢复"
+                    if has_checkpoint
+                    else "服务重启后重新执行"
+                )
+                if not has_checkpoint:
+                    run.started_at = None
                 assistant = session.get(Message, run.assistant_message_id)
                 if assistant:
                     assistant.status = "queued"

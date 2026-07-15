@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, ResearchStep, RunEvent } from '../../shared/types'
 import { ToolExecutionDetails } from './ToolExecutionDetails'
+import { ApprovalCard } from './ApprovalCard'
 import { citationKey } from './citations'
 
 const terminal = new Set(['canceled', 'succeeded', 'failed'])
@@ -22,6 +23,7 @@ function tokenLabel(value: number) {
 }
 
 function compactStatus(run: ConversationRun, events: RunEvent[], citationCount: number) {
+  if (run.status === 'awaiting_approval') return `等待批准 · ${run.pending_approvals.length} 个命令`
   if (run.mode === 'chat') {
     if (!terminal.has(run.status)) return `${run.current_activity || '正在回答'} · 工具 ${run.tool_calls_used}/${run.max_tool_calls}`
     if (run.status === 'failed') return `回答失败 · ${run.error || '运行异常'}`
@@ -86,6 +88,7 @@ export function RunDisclosure({
   onRestart,
   onLoadEvents,
   citationCount,
+  onApproval,
 }: {
   run: ConversationRun
   events: RunEvent[]
@@ -93,6 +96,7 @@ export function RunDisclosure({
   onRestart: () => void
   onLoadEvents: () => void
   citationCount: number
+  onApproval: (approvalId: string, decision: 'approve' | 'reject') => Promise<void>
 }) {
   const active = !terminal.has(run.status)
   const globalEvents = events.filter((event) => !event.step_id)
@@ -110,6 +114,7 @@ export function RunDisclosure({
           <div><dt>模型调用</dt><dd>{run.model_calls}</dd></div>
           <div><dt>单次输入峰值</dt><dd>{tokenLabel(run.peak_input_tokens)}</dd></div>
         </dl>
+        {run.pending_approvals.map((approval) => <ApprovalCard key={approval.id} approval={approval} onDecision={(decision) => onApproval(approval.id, decision)} />)}
         {run.mode === 'deep_research' && run.steps.length > 0
           ? <div className="research-steps">{run.steps.map((step) => (
             <StepDisclosure

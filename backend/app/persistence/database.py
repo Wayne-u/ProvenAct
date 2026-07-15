@@ -131,6 +131,7 @@ def migrate_database() -> None:
             "tool_current_tokens": "INTEGER NOT NULL DEFAULT 0",
             "code_tools_enabled": "BOOLEAN NOT NULL DEFAULT 0",
             "workspace_root": "TEXT",
+            "tool_checkpoint_json": "TEXT NOT NULL DEFAULT '{}'",
         },
     }
     with engine.begin() as connection:
@@ -208,6 +209,22 @@ def migrate_database() -> None:
             connection.exec_driver_sql(
                 "INSERT INTO schema_migrations (version) VALUES (?)",
                 (remove_agents_migration,),
+            )
+        approval_index_migration = "20260716_active_run_includes_approval"
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (approval_index_migration,),
+        ).first()
+        if not migrated and "conversation_runs" in inspect(connection).get_table_names():
+            connection.exec_driver_sql("DROP INDEX IF EXISTS uq_active_conversation_run")
+            connection.exec_driver_sql(
+                "CREATE UNIQUE INDEX uq_active_conversation_run ON conversation_runs "
+                "(conversation_id) WHERE status IN "
+                "('queued', 'running', 'canceling', 'awaiting_approval')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (approval_index_migration,),
             )
         for table, additions in table_additions.items():
             if table not in inspector.get_table_names():

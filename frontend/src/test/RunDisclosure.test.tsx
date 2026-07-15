@@ -10,7 +10,7 @@ const run: ConversationRun = {
   retrieval_folder_ids: [], code_tools_enabled: false, workspace_root: null, max_parallel_agents: 3, max_tool_calls: 32, tool_calls_used: 1, current_activity: '完成',
   report_summary: '摘要', has_evidence_gaps: false, input_tokens: 10, output_tokens: 20, reasoning_tokens: 5,
   cached_input_tokens: 4, model_calls: 2, peak_input_tokens: 7,
-  error: null, active_agent_count: 0, created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:02Z',
+  error: null, active_agent_count: 0, pending_approvals: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:02Z',
   started_at: '2026-07-14T00:00:00Z', finished_at: '2026-07-14T00:00:02Z',
   steps: [{ id: 'step-1', key: 'step_1', title: '查找证据', position: 0, depends_on: [], acceptance_criteria: '至少一条证据', status: 'completed', supplemental: false, evidence_count: 1, current_activity: '完成', result_summary: '', termination_reason: '达到步骤知识工具预算', review_summary: '通过', missing_evidence: [] }],
 }
@@ -21,6 +21,34 @@ const events: RunEvent[] = [{
 }]
 
 describe('RunDisclosure', () => {
+  it('shows exact command approval scope and submits the decision', () => {
+    const onApproval = vi.fn().mockResolvedValue(undefined)
+    const approvalRun: ConversationRun = {
+      ...run,
+      mode: 'chat',
+      status: 'awaiting_approval',
+      pending_approvals: [{
+        id: 'approval-1',
+        call_id: 'call-1',
+        tool_name: 'execute_command',
+        status: 'pending',
+        reason: '命令需要用户批准',
+        risk_types: ['network', 'outside_workspace'],
+        targets: ['C:/outside'],
+        argv: ['custom-tool', '--send'],
+        cwd: '.',
+        rule_scope: '本次运行内相同风险、程序与目标范围',
+      }],
+    }
+    render(<RunDisclosure run={approvalRun} events={[]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={onApproval} />)
+
+    fireEvent.click(screen.getByText(/等待批准/))
+    expect(screen.getByText('["custom-tool","--send"]')).toBeInTheDocument()
+    expect(screen.getByText('联网、工作区外路径')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '批准本次规则' }))
+    expect(onApproval).toHaveBeenCalledWith('approval-1', 'approve')
+  })
+
   it('renders code citations as relative paths without document links', () => {
     const codeMessage: Message = {
       role: 'assistant',
@@ -36,14 +64,14 @@ describe('RunDisclosure', () => {
         content_hash: 'abc123',
       }],
     }
-    const { container } = render(<MessageCard message={codeMessage} events={[]} folders={[]} canEvaluate={false} onEvaluate={vi.fn()} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    const { container } = render(<MessageCard message={codeMessage} events={[]} folders={[]} canEvaluate={false} onEvaluate={vi.fn()} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />)
 
     expect(screen.getByText(/src\/service.py · L4-L6/)).toBeInTheDocument()
     expect(container.querySelector('.citation-chips a')).toBeNull()
   })
 
   it('renders readable nested tool details without raw JSON', () => {
-    render(<RunDisclosure run={run} events={events} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<RunDisclosure run={run} events={events} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />)
     expect(document.querySelector('.tool-execution > summary')).toHaveTextContent('找到 1 条证据')
     fireEvent.click(screen.getByText(/研究完成/))
     expect(screen.getByText('总输入').parentElement).toHaveTextContent('10')
@@ -66,7 +94,7 @@ describe('RunDisclosure', () => {
       { id: 3, event_type: 'answer', status: 'succeeded', title: '回答已生成', detail: '', step_id: null, fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:02Z' },
       { ...events[0], id: 4, step_id: null },
     ]
-    render(<RunDisclosure run={chatRun} events={lifecycle} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<RunDisclosure run={chatRun} events={lifecycle} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />)
     fireEvent.click(screen.getByText(/调用 1 个工具/))
     expect(screen.getByText('搜索知识库')).toBeInTheDocument()
     expect(screen.queryByText('运行已创建')).not.toBeInTheDocument()
@@ -86,6 +114,7 @@ describe('RunDisclosure', () => {
         onCancel={vi.fn()}
         onRestart={vi.fn()}
         onLoadEvents={vi.fn()}
+        onApproval={vi.fn()}
       />,
     )
 
@@ -110,7 +139,7 @@ describe('RunDisclosure', () => {
       },
     }
     const { container } = render(
-      <RunDisclosure run={run} events={[citationEvent]} citationCount={2} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />,
+      <RunDisclosure run={run} events={[citationEvent]} citationCount={2} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />,
     )
 
     fireEvent.click(screen.getByText(/研究完成/))
@@ -128,7 +157,7 @@ describe('RunDisclosure', () => {
       tool: { ...events[0].tool!, status: 'running', summary: '', elapsed_ms: 0 },
     }
     const view = render(
-      <RunDisclosure run={run} events={[runningEvent]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />,
+      <RunDisclosure run={run} events={[runningEvent]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />,
     )
 
     fireEvent.click(screen.getByText(/研究完成/))
@@ -138,7 +167,7 @@ describe('RunDisclosure', () => {
     expect(runningRow).toHaveAttribute('open')
 
     view.rerender(
-      <RunDisclosure run={run} events={[{ ...events[0], id: 2 }]} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />,
+      <RunDisclosure run={run} events={[{ ...events[0], id: 2 }]} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />,
     )
 
     const finishedRow = view.container.querySelector('.tool-execution')
@@ -151,7 +180,7 @@ describe('RunDisclosure', () => {
       id: 5, event_type: 'stage', status: 'running', title: '并行执行 3 个 Agent 动作', detail: '', step_id: null,
       fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:01Z',
     }
-    render(<RunDisclosure run={{ ...run, status: 'running', active_agent_count: 3 }} events={[parallelEvent]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<RunDisclosure run={{ ...run, status: 'running', active_agent_count: 3 }} events={[parallelEvent]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />)
     expect(screen.getByText(/并行 3\/3/)).toBeInTheDocument()
     expect(screen.queryByText('并行执行 3 个 Agent 动作')).not.toBeInTheDocument()
   })
@@ -164,7 +193,7 @@ describe('RunDisclosure', () => {
         { ...run.steps[0], id: 'step-2', key: 'step_2', title: '综合流程', position: 1, depends_on: ['step_1'] },
       ],
     }
-    render(<RunDisclosure run={dependentRun} events={[]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<RunDisclosure run={dependentRun} events={[]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />)
     expect(screen.getByText(/依赖步骤 1/)).toBeInTheDocument()
   })
 
@@ -184,7 +213,7 @@ describe('RunDisclosure', () => {
         },
       ],
     }
-    render(<RunDisclosure run={supplementalRun} events={[]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<RunDisclosure run={supplementalRun} events={[]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />)
 
     expect(screen.getByText('补充实际应用条件的直接证据 · 补证')).toBeInTheDocument()
     expect(screen.getByText(/依赖步骤 1/)).toBeInTheDocument()
@@ -208,6 +237,7 @@ describe('RunDisclosure', () => {
         onCancel={vi.fn()}
         onRestart={vi.fn()}
         onLoadEvents={vi.fn()}
+        onApproval={vi.fn()}
       />,
     )
     const toggle = screen.getByRole('button', { name: '展开完整报告' })
@@ -234,6 +264,7 @@ describe('RunDisclosure', () => {
         onCancel={vi.fn()}
         onRestart={vi.fn()}
         onLoadEvents={vi.fn()}
+        onApproval={vi.fn()}
       />,
     )
     const answer = screen.getByText('这是最终回答。')

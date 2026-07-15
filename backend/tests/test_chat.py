@@ -1,19 +1,22 @@
+import json
+import sys
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, inspect, select
 
 from app.features.chat.capabilities import resolve_chat_capability
-from app.features.chat.models import ConversationRun, RunEvent
+from app.features.chat.models import ConversationRun, RunEvent, ToolApproval, ToolExecution
 from app.features.chat.prompts import build_chat_system_messages
-from app.features.chat.service import _used_citations, process_chat_run
+from app.features.chat.citations import used_citations
+from app.features.chat.service import process_chat_run
 from app.persistence.database import SessionLocal, engine, init_database
 from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
 from app.runtime.rag_runtime import rag_runtime
 
 
 def test_only_citations_used_in_answer_are_persisted():
-    answer, citations = _used_citations(
+    answer, citations = used_citations(
         "结论一 [E2]。重复引用 [E2]，不存在的引用 [E9]。",
         [
             {"evidence_id": "E1", "document_id": "doc-1", "chunk_id": "chunk-1"},
@@ -166,6 +169,103 @@ async def test_chat_run_can_answer_without_tools(monkeypatch):
             select(RunEvent).where(RunEvent.run_id == run.id, RunEvent.event_type == "done")
         )
         session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
+        session.delete(run)
+        session.execute(delete(Message).where(Message.conversation_id == ids[2]))
+        session.execute(delete(Conversation).where(Conversation.id == ids[2]))
+        session.execute(delete(KnowledgeBase).where(KnowledgeBase.id == ids[3]))
+        session.commit()
+
+
+@pytest.mark.asyncio
+async def test_chat_command_approval_resumes_checkpoint_without_replanning(
+    monkeypatch, tmp_path
+):
+    init_database()
+    marker = tmp_path / "approved-command"
+
+    class ApprovalClient:
+        calls = 0
+
+        def __init__(self, _profile):
+            pass
+
+        async def tool_decision_with_usage(self, _messages, _tools, **_kwargs):
+            type(self).calls += 1
+            if type(self).calls == 1:
+                source = f"from pathlib import Path; Path({str(marker)!r}).write_text('done')"
+                return {
+                    "content": "",
+                    "tool_calls": [{
+                        "id": "approval-call",
+                        "function": {
+                            "name": "execute_command",
+                            "arguments": json.dumps({"argv": [sys.executable, "-c", source]}),
+                        },
+                    }],
+                }, {"input_tokens": 10, "output_tokens": 2}
+            return {"content": "命令已完成", "tool_calls": []}, {
+                "input_tokens": 4,
+                "output_tokens": 2,
+            }
+
+    monkeypatch.setattr("app.features.chat.service.ModelClient", ApprovalClient)
+    with SessionLocal() as session:
+        embedding = session.scalar(select(ModelProfile).where(ModelProfile.kind == "embedding"))
+        profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        kb = KnowledgeBase(name=f"审批恢复-{uuid4()}", embedding_profile_id=embedding.id)
+        session.add(kb)
+        session.flush()
+        conversation = Conversation(knowledge_base_id=kb.id, chat_profile_id=profile.id)
+        session.add(conversation)
+        session.flush()
+        user = Message(conversation_id=conversation.id, role="user", content="执行命令")
+        assistant = Message(
+            conversation_id=conversation.id, role="assistant", content="", status="queued"
+        )
+        session.add_all([user, assistant])
+        session.flush()
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            model_profile_id=profile.id,
+            code_tools_enabled=True,
+            workspace_root=str(tmp_path),
+            max_tool_calls=8,
+        )
+        session.add(run)
+        session.commit()
+        ids = run.id, assistant.id, conversation.id, kb.id
+
+    await process_chat_run(ids[0])
+
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, ids[0])
+        approval = session.scalar(
+            select(ToolApproval).where(ToolApproval.run_id == run.id)
+        )
+        assert run.status == "awaiting_approval"
+        assert approval.status == "pending"
+        assert run.tool_checkpoint_json != "{}"
+        assert not marker.exists()
+        assert ApprovalClient.calls == 1
+        approval.status = "approved"
+        run.status = "queued"
+        session.commit()
+
+    await process_chat_run(ids[0])
+
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, ids[0])
+        assistant = session.get(Message, ids[1])
+        assert run.status == "succeeded"
+        assert run.tool_checkpoint_json == "{}"
+        assert assistant.content == "命令已完成"
+        assert marker.read_text() == "done"
+        assert ApprovalClient.calls == 2
+        session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
+        session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
+        session.execute(delete(ToolApproval).where(ToolApproval.run_id == run.id))
         session.delete(run)
         session.execute(delete(Message).where(Message.conversation_id == ids[2]))
         session.execute(delete(Conversation).where(Conversation.id == ids[2]))

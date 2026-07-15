@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.runtime.tool_contracts import ToolContext
 from app.runtime.tool_runtime import PreparedToolCall
+from app.runtime.tool_policy import PolicyDecision
 
 
 def fake_spec(
@@ -36,6 +37,9 @@ class FakeRuntime:
         if not hasattr(spec, "name"):
             spec.name = name
         return PreparedToolCall(spec, arguments)
+
+    def preflight(self, _context, calls, **_kwargs):
+        return {call_id: PolicyDecision("allow") for call_id, _prepared in calls}
 
     async def invoke(self, context, prepared, *, artifact_call_id):
         del artifact_call_id

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 from typing import Any
 
@@ -22,16 +21,26 @@ from ...runtime.tool_contracts import DisplayField, ToolContext
 from ...runtime.tool_loop import run_tool_loop
 from ...runtime.tool_runtime import ToolRuntime
 from ...runtime.tool_state import ToolActivity, ToolLoopState
-from ...runtime.usage import add_model_usage, add_usage_totals
+from ...runtime.usage import add_model_usage
 from ..models.client import ModelClient
+from ..tools.command_policy import CommandToolPolicy
 from ..tools.workspace_tools import chat_workspace_tools
-from .capabilities import require_deep_research
+from .citations import used_citations
 from .context_budget import prepare_chat_context
 from .memory import MemoryMaintenanceResult, maintain_conversation_memory
-from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
+from .models import ConversationRun, ResearchStep, RunEvent, ToolApproval, ToolExecution
 from .tool_finalizer import finalize_chat_answer
 
 logger = logging.getLogger(__name__)
+
+
+def _set_loop_usage(run: ConversationRun, state: ToolLoopState) -> None:
+    run.input_tokens = state.input_tokens
+    run.output_tokens = state.output_tokens
+    run.reasoning_tokens = state.reasoning_tokens
+    run.cached_input_tokens = state.cached_input_tokens
+    run.model_calls = state.model_calls
+    run.peak_input_tokens = state.peak_input_tokens
 
 
 def _field_dicts(fields: list[DisplayField]) -> list[dict[str, Any]]:
@@ -107,32 +116,9 @@ def delete_conversation_runs(session, conversation_ids: list[str]) -> None:
     delete_run_artifacts(run_ids)
     session.execute(delete(RunEvent).where(RunEvent.run_id.in_(run_ids)))
     session.execute(delete(ToolExecution).where(ToolExecution.run_id.in_(run_ids)))
+    session.execute(delete(ToolApproval).where(ToolApproval.run_id.in_(run_ids)))
     session.execute(delete(ResearchStep).where(ResearchStep.run_id.in_(run_ids)))
     session.execute(delete(ConversationRun).where(ConversationRun.id.in_(run_ids)))
-
-
-def _used_citations(
-    answer: str, citations: list[dict[str, Any]]
-) -> tuple[str, list[dict[str, Any]]]:
-    by_id = {item.get("evidence_id"): item for item in citations if item.get("evidence_id")}
-    order: list[str] = []
-    for match in re.finditer(r"\[E(\d+)\]", answer):
-        evidence_id = f"E{match.group(1)}"
-        if evidence_id in by_id and evidence_id not in order:
-            order.append(evidence_id)
-    indexes = {evidence_id: index for index, evidence_id in enumerate(order, 1)}
-
-    def replace(match: re.Match[str]) -> str:
-        evidence_id = f"E{match.group(1)}"
-        return f"[{indexes[evidence_id]}]" if evidence_id in indexes else ""
-
-    rendered = re.sub(r"\[E(\d+)\]", replace, answer)
-    selected = []
-    for evidence_id in order:
-        citation = dict(by_id[evidence_id])
-        citation["index"] = indexes[evidence_id]
-        selected.append(citation)
-    return rendered.strip(), selected
 
 
 def tool_observer(run_id: str, registry, step_id: str | None = None):
@@ -288,6 +274,21 @@ def tool_observer(run_id: str, registry, step_id: str | None = None):
     return observe
 
 
+def _finish_chat_cancellation(session, run: ConversationRun, assistant: Message) -> None:
+    run.status = "canceled"
+    run.stage = "canceled"
+    run.current_activity = "已取消"
+    run.finished_at = utcnow()
+    run.tool_checkpoint_json = "{}"
+    assistant.status = "canceled"
+    session.execute(
+        update(ToolApproval)
+        .where(ToolApproval.run_id == run.id, ToolApproval.status == "pending")
+        .values(status="canceled", decided_at=utcnow())
+    )
+    add_event(session, run.id, "done", "运行已取消", status="canceled")
+
+
 async def process_chat_run(run_id: str) -> None:
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
@@ -328,6 +329,21 @@ async def process_chat_run(run_id: str) -> None:
             extra_tools=tuple(chat_workspace_tools()) if run.code_tools_enabled else (),
         )
         registry = prepared.registry
+        checkpoint = json.loads(run.tool_checkpoint_json or "{}")
+        loop_state = (
+            ToolLoopState.from_dict(checkpoint)
+            if checkpoint
+            else ToolLoopState(prepared.messages)
+        )
+        approvals = list(
+            session.scalars(select(ToolApproval).where(ToolApproval.run_id == run.id))
+        )
+        approved_rules = frozenset(
+            item.rule_key for item in approvals if item.status == "approved"
+        )
+        rejected_call_ids = frozenset(
+            item.call_id for item in approvals if item.status == "rejected"
+        )
         context = ToolContext(
             run_id=run.id,
             knowledge_base_id=knowledge_base_id,
@@ -345,17 +361,24 @@ async def process_chat_run(run_id: str) -> None:
             else "模型正在回答"
         )
         assistant.status = "running"
-        add_event(session, run.id, "stage", "开始智能聊天", status="running")
+        add_event(
+            session,
+            run.id,
+            "stage",
+            "审批后继续执行" if checkpoint else "开始智能聊天",
+            status="running",
+        )
         session.commit()
 
     client = ModelClient(profile)
     runtime = ToolRuntime(
         registry,
         artifact_writer=artifact_writer(get_settings().chat_tool_result_max_tokens),
+        policy=CommandToolPolicy(),
     )
     loop = await run_tool_loop(
         client,
-        ToolLoopState(prepared.messages),
+        loop_state,
         runtime,
         context,
         max_rounds=get_settings().chat_tool_max_rounds,
@@ -366,22 +389,68 @@ async def process_chat_run(run_id: str) -> None:
         thinking_effort=thinking_effort,
         observer=tool_observer(run_id, registry),
         tool_policy=prepared.capability.tool_policy,
+        approved_rules=approved_rules,
+        rejected_call_ids=rejected_call_ids,
     )
+    if loop.stop_reason == "approval_required":
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, run_id)
+            assistant = session.get(Message, run.assistant_message_id) if run else None
+            if not run or not assistant:
+                return
+            if run.status == "canceling":
+                _finish_chat_cancellation(session, run, assistant)
+                session.commit()
+                return
+            if run.status == "canceled":
+                return
+            existing = set(
+                session.scalars(
+                    select(ToolApproval.call_id).where(ToolApproval.run_id == run.id)
+                )
+            )
+            for item in loop.state.pending_approvals:
+                if item["call_id"] in existing:
+                    continue
+                session.add(
+                    ToolApproval(
+                        run_id=run.id,
+                        call_id=item["call_id"],
+                        tool_name=item["tool_name"],
+                        rule_key=item["rule_key"],
+                        reason=item["reason"],
+                        risk_types_json=json.dumps(item["risk_types"], ensure_ascii=False),
+                        targets_json=json.dumps(item["targets"], ensure_ascii=False),
+                        details_json=json.dumps(item["details"], ensure_ascii=False),
+                    )
+                )
+            run.status = "awaiting_approval"
+            run.stage = "awaiting_approval"
+            run.current_activity = "等待用户批准命令"
+            run.tool_checkpoint_json = json.dumps(loop.state.to_dict(), ensure_ascii=False)
+            run.tool_current_tokens = loop.tool_current_tokens
+            _set_loop_usage(run, loop.state)
+            assistant.status = "running"
+            add_event(
+                session,
+                run.id,
+                "awaiting_approval",
+                "命令正在等待批准",
+                status="running",
+                detail="批准或拒绝后将从当前工具批次继续，不会重新请求模型。",
+            )
+            session.commit()
+        return
     if loop.stop_reason not in {"completed", "terminal_tool"}:
         loop = await finalize_chat_answer(client, loop, prepared.limits.output_tokens)
-    answer, citations = _used_citations(loop.content, loop.citations)
+    answer, citations = used_citations(loop.content, loop.citations)
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
         assistant = session.get(Message, run.assistant_message_id) if run else None
         if not run or not assistant:
             return
         if run.status == "canceling":
-            run.status = "canceled"
-            run.stage = "canceled"
-            run.current_activity = "已取消"
-            run.finished_at = utcnow()
-            assistant.status = "canceled"
-            add_event(session, run.id, "done", "运行已取消", status="canceled")
+            _finish_chat_cancellation(session, run, assistant)
             session.commit()
             return
         if run.status == "canceled":
@@ -389,9 +458,10 @@ async def process_chat_run(run_id: str) -> None:
         run.status = "succeeded"
         run.stage = "done"
         run.current_activity = "回答完成"
-        add_usage_totals(run, loop)
+        _set_loop_usage(run, loop.state)
         run.tool_calls_used = max(run.tool_calls_used, loop.tool_calls_used)
         run.tool_current_tokens = loop.tool_current_tokens
+        run.tool_checkpoint_json = "{}"
         run.finished_at = utcnow()
         assistant.content = answer
         assistant.citations_json = json.dumps(citations, ensure_ascii=False)
@@ -408,89 +478,3 @@ async def process_chat_run(run_id: str) -> None:
         record_memory_maintenance(run_id, error=exc)
     else:
         record_memory_maintenance(run_id, result=memory_result)
-
-
-async def process_conversation_run(run_id: str) -> None:
-    try:
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            profile = session.get(ModelProfile, run.model_profile_id) if run else None
-            if run and (not profile or not profile.is_enabled):
-                raise RuntimeError("运行使用的模型已禁用")
-            mode = run.mode if run else None
-        if mode == "chat":
-            await process_chat_run(run_id)
-        elif mode == "deep_research":
-            with SessionLocal() as session:
-                run = session.get(ConversationRun, run_id)
-                conversation = (
-                    session.get(Conversation, run.conversation_id) if run else None
-                )
-                knowledge_base = (
-                    session.get(KnowledgeBase, conversation.knowledge_base_id)
-                    if conversation
-                    else None
-                )
-                if not knowledge_base:
-                    raise RuntimeError("Deep Research 运行缺少知识库")
-                await require_deep_research(session, knowledge_base)
-            from ..research.scheduler import process_research_run
-
-            await process_research_run(run_id)
-        else:
-            return
-    except Exception as exc:
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            assistant = session.get(Message, run.assistant_message_id) if run else None
-            if not run or run.status == "canceled":
-                return
-            if run.status == "canceling":
-                run.status = "canceled"
-                run.stage = "canceled"
-                run.current_activity = "已取消"
-                run.finished_at = utcnow()
-                if assistant:
-                    assistant.status = "canceled"
-                add_event(session, run.id, "done", "运行已取消", status="canceled")
-                session.commit()
-                return
-            run.status = "failed"
-            run.stage = "failed"
-            run.current_activity = "运行失败"
-            run.error = str(exc)
-            run.finished_at = utcnow()
-            if run.mode == "deep_research":
-                session.execute(
-                    update(ResearchStep)
-                    .where(
-                        ResearchStep.run_id == run.id,
-                        ResearchStep.status.in_({"running", "reviewing_active"}),
-                    )
-                    .values(
-                        status="failed",
-                        current_activity="运行失败",
-                        error=str(exc),
-                        finished_at=utcnow(),
-                    )
-                )
-                session.execute(
-                    update(ToolExecution)
-                    .where(
-                        ToolExecution.run_id == run.id,
-                        ToolExecution.status == "running",
-                    )
-                    .values(status="failed", error=str(exc), finished_at=utcnow())
-                )
-            if assistant:
-                assistant.status = "failed"
-                assistant.error = str(exc)
-            add_event(
-                session,
-                run.id,
-                "error",
-                "运行失败",
-                status="failed",
-                detail=str(exc),
-            )
-            session.commit()

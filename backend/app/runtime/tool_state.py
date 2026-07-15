@@ -32,6 +32,10 @@ class ToolLoopState:
     peak_input_tokens: int = 0
     tool_calls_used: int = 0
     round_index: int = 0
+    pending_assistant: dict[str, Any] | None = None
+    pending_calls: list[dict[str, Any]] = field(default_factory=list)
+    pending_approvals: list[dict[str, Any]] = field(default_factory=list)
+    pending_finish_reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -7,7 +7,7 @@ from sqlalchemy import delete, select
 
 from app.features.chat.memory import MemoryMaintenanceResult
 from app.features.chat.models import ConversationRun, ResearchStep, RunEvent, ToolExecution
-from app.features.chat.router import _run_read, _tool_read
+from app.features.chat.router import _tool_read, run_read
 from app.features.research.planner import (
     ResearchPlan,
     _generate_plan,
@@ -563,7 +563,7 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
         assert "工具轮次结束后的步骤摘要" not in writer_prompts[-1]
         assert "证据直接覆盖验收条件" in writer_prompts[-1]
         assert "报告需说明资料范围限制" in writer_prompts[-1]
-        read = _run_read(session, run)
+        read = run_read(session, run)
         assert {step.result_summary for step in read.steps} == set(summaries)
         assert "# 综合报告" in assistant.content
         assert "## 引用清单" not in assistant.content

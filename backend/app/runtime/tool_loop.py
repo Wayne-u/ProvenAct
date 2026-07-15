@@ -186,6 +186,8 @@ async def run_tool_loop(
     tool_policy: ToolPolicy = "auto",
     max_calls_per_round: int | None = None,
     after_tool: AfterTool | None = None,
+    approved_rules: frozenset[str] = frozenset(),
+    rejected_call_ids: frozenset[str] = frozenset(),
 ) -> ToolLoopOutcome:
     buffer = _build_buffer(
         state,
@@ -203,16 +205,21 @@ async def run_tool_loop(
         current_choice = (
             "required" if tool_policy == "required" and state.round_index == 0 else tool_choice
         )
-        decision, usage = await client.tool_decision_with_usage(
-            buffer.messages,
-            definitions,
-            thinking_effort=thinking_effort,
-            tool_choice=current_choice,
-            max_tokens=max_output_tokens,
-        )
-        add_model_usage(state, usage)
-        finish_reason = usage.get("finish_reason", "")
-        calls = decision.get("tool_calls") or []
+        if state.pending_calls:
+            decision = state.pending_assistant or {"role": "assistant", "content": ""}
+            calls = state.pending_calls
+            finish_reason = state.pending_finish_reason
+        else:
+            decision, usage = await client.tool_decision_with_usage(
+                buffer.messages,
+                definitions,
+                thinking_effort=thinking_effort,
+                tool_choice=current_choice,
+                max_tokens=max_output_tokens,
+            )
+            add_model_usage(state, usage)
+            finish_reason = usage.get("finish_reason", "")
+            calls = decision.get("tool_calls") or []
         if tool_policy == "disabled" and calls:
             raise RuntimeError("模型调用了本轮未提供的工具")
         if not calls:
@@ -253,6 +260,41 @@ async def run_tool_loop(
             )
 
         assistant_message = _assistant_tool_message(decision, allowed)
+        policy_decisions = runtime.preflight(
+            context,
+            [
+                (plan.call_id, plan.prepared)
+                for plan in allowed
+                if plan.prepared and not plan.error
+            ],
+            approved_rules=approved_rules,
+            rejected_call_ids=rejected_call_ids,
+        )
+        approvals = [
+            {
+                "call_id": plan.call_id,
+                "tool_name": plan.name,
+                **policy_decisions[plan.call_id].to_dict(),
+            }
+            for plan in allowed
+            if plan.call_id in policy_decisions
+            and policy_decisions[plan.call_id].action == "approval"
+        ]
+        if approvals:
+            state.pending_assistant = assistant_message
+            state.pending_calls = [plan.raw for plan in allowed]
+            state.pending_approvals = approvals
+            state.pending_finish_reason = finish_reason
+            return _outcome(
+                state,
+                buffer,
+                finish_reason=finish_reason,
+                stop_reason="approval_required",
+            )
+        state.pending_assistant = None
+        state.pending_calls = []
+        state.pending_approvals = []
+        state.pending_finish_reason = ""
         tool_messages: list[dict[str, Any]] = []
         context_keys: set[str] = set()
         kind: ToolResultKind = "text"
@@ -263,6 +305,25 @@ async def run_tool_loop(
 
         for plan in allowed:
             cost = plan.spec.budget_cost if plan.spec else 1
+            policy_decision = policy_decisions.get(plan.call_id)
+            if policy_decision and policy_decision.action == "deny":
+                error = policy_decision.reason or "工具策略拒绝了本次调用"
+                await observer(
+                    ToolActivity("failed", plan.call_id, plan.name, plan.arguments, error=error)
+                )
+                tool_messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": plan.call_id,
+                        "content": json.dumps(
+                            {"status": "denied", "reason": error},
+                            ensure_ascii=False,
+                        ),
+                    }
+                )
+                state.tool_calls_used += cost
+                charged = charged or cost > 0
+                continue
             if plan.error or not plan.prepared:
                 await observer(
                     ToolActivity("failed", plan.call_id, plan.name, plan.arguments, error=plan.error)

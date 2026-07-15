@@ -38,6 +38,7 @@ class ConversationRun(Base, TimestampMixin):
     model_calls: Mapped[int] = mapped_column(Integer, default=0)
     peak_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     tool_current_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    tool_checkpoint_json: Mapped[str] = mapped_column(Text, default="{}")
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -47,8 +48,28 @@ Index(
     "uq_active_conversation_run",
     ConversationRun.conversation_id,
     unique=True,
-    sqlite_where=ConversationRun.status.in_(("queued", "running", "canceling")),
+    sqlite_where=ConversationRun.status.in_(
+        ("queued", "running", "canceling", "awaiting_approval")
+    ),
 )
+
+
+class ToolApproval(Base):
+    __tablename__ = "tool_approvals"
+    __table_args__ = (UniqueConstraint("run_id", "call_id", name="uq_run_approval_call"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    run_id: Mapped[str] = mapped_column(ForeignKey("conversation_runs.id"), index=True)
+    call_id: Mapped[str] = mapped_column(String(160))
+    tool_name: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
+    rule_key: Mapped[str] = mapped_column(String(64), index=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    risk_types_json: Mapped[str] = mapped_column(Text, default="[]")
+    targets_json: Mapped[str] = mapped_column(Text, default="[]")
+    details_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ResearchStep(Base, TimestampMixin):

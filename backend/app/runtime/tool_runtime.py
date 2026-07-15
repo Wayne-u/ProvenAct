@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .tool_contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
+
+if TYPE_CHECKING:
+    from .tool_policy import PolicyDecision, ToolPolicy
 
 
 ArtifactWriter = Callable[[str, str, dict[str, Any]], str]
@@ -24,9 +27,15 @@ class ToolRuntime:
         registry: ToolRegistry,
         *,
         artifact_writer: ArtifactWriter | None = None,
+        policy: ToolPolicy | None = None,
     ) -> None:
         self.registry = registry
         self.artifact_writer = artifact_writer
+        if policy is None:
+            from .tool_policy import AllowAllPolicy
+
+            policy = AllowAllPolicy()
+        self.policy = policy
 
     def definitions(self, remaining_budget: int | None = None) -> list[dict[str, Any]]:
         return self.registry.definitions(remaining_budget)
@@ -35,6 +44,29 @@ class ToolRuntime:
         spec = self.registry.get(name)
         spec.validate(arguments)
         return PreparedToolCall(spec, arguments)
+
+    def preflight(
+        self,
+        context: ToolContext,
+        calls: list[tuple[str, PreparedToolCall]],
+        *,
+        approved_rules: frozenset[str] = frozenset(),
+        rejected_call_ids: frozenset[str] = frozenset(),
+    ) -> dict[str, PolicyDecision]:
+        from .tool_policy import PolicyDecision
+
+        decisions: dict[str, PolicyDecision] = {}
+        for call_id, prepared in calls:
+            if call_id in rejected_call_ids:
+                decisions[call_id] = PolicyDecision(
+                    "deny", "用户拒绝了本次工具调用"
+                )
+                continue
+            decision = self.policy.evaluate(context, prepared)
+            if decision.action == "approval" and decision.rule_key in approved_rules:
+                decision = PolicyDecision("allow")
+            decisions[call_id] = decision
+        return decisions
 
     async def invoke(
         self,

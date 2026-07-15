@@ -35,7 +35,7 @@ def test_code_registry_is_read_only_and_has_expected_tools():
     assert all(spec.capabilities == frozenset({"workspace_read"}) for spec in specs)
 
 
-def test_chat_workspace_registry_adds_transactional_patch_and_test_runner():
+def test_chat_workspace_registry_adds_mutation_test_and_command_tools():
     specs = {spec.name: spec for spec in chat_workspace_tools()}
 
     assert set(specs) == {
@@ -45,7 +45,12 @@ def test_chat_workspace_registry_adds_transactional_patch_and_test_runner():
         "git_diff",
         "apply_patch",
         "run_tests",
+        "execute_command",
     }
     assert specs["apply_patch"].capabilities == frozenset({"workspace_write"})
     assert specs["run_tests"].capabilities == frozenset({"process_execute"})
-    assert specs["apply_patch"].concurrency == specs["run_tests"].concurrency == "workspace"
+    assert specs["execute_command"].capabilities == frozenset({"process_execute"})
+    assert {
+        specs[name].concurrency
+        for name in ("apply_patch", "run_tests", "execute_command")
+    } == {"workspace"}

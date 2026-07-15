@@ -297,7 +297,20 @@ export interface EvaluationCase {
 }
 
 export type RunMode = 'chat' | 'deep_research'
-type RunStatus = 'queued' | 'running' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
+type RunStatus = 'queued' | 'running' | 'awaiting_approval' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
+
+export interface ToolApproval {
+  id: string
+  call_id: string
+  tool_name: string
+  status: string
+  reason: string
+  risk_types: string[]
+  targets: string[]
+  argv: string[]
+  cwd: string
+  rule_scope: string
+}
 
 export interface DisplayField {
   label: string
@@ -362,6 +375,7 @@ export interface ConversationRun {
   peak_input_tokens: number
   error: string | null
   active_agent_count: number
+  pending_approvals: ToolApproval[]
   steps: ResearchStep[]
   created_at: string
   updated_at: string

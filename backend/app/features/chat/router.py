@@ -5,7 +5,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,7 +21,7 @@ from .memory_schema import (
     ConversationMemoryV2,
     remove_memory_sources,
 )
-from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
+from .models import ConversationRun, ResearchStep, RunEvent, ToolApproval, ToolExecution
 from .schemas import (
     ConversationRunRead,
     DisplayFieldRead,
@@ -30,6 +30,7 @@ from .schemas import (
     RunCreate,
     RunEventRead,
     ToolExecutionRead,
+    ToolApprovalRead,
 )
 from .service import add_event
 from ..tools.workspace_tools import chat_workspace_tools
@@ -111,7 +112,23 @@ def _event_read(session: Session, event: RunEvent) -> RunEventRead:
     )
 
 
-def _run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
+def _approval_read(approval: ToolApproval) -> ToolApprovalRead:
+    details = _json(approval.details_json, {})
+    return ToolApprovalRead(
+        id=approval.id,
+        call_id=approval.call_id,
+        tool_name=approval.tool_name,
+        status=approval.status,
+        reason=approval.reason,
+        risk_types=_json(approval.risk_types_json, []),
+        targets=_json(approval.targets_json, []),
+        argv=details.get("argv", []),
+        cwd=details.get("cwd", "."),
+        rule_scope=details.get("rule_scope", ""),
+    )
+
+
+def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
     steps = list(
         session.scalars(
             select(ResearchStep)
@@ -125,6 +142,13 @@ def _run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         .where(
             ResearchStep.run_id == run.id,
             ResearchStep.status.in_({"running", "reviewing_active"}),
+        )
+    )
+    pending_approvals = list(
+        session.scalars(
+            select(ToolApproval)
+            .where(ToolApproval.run_id == run.id, ToolApproval.status == "pending")
+            .order_by(ToolApproval.created_at)
         )
     )
     return ConversationRunRead(
@@ -154,6 +178,7 @@ def _run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         peak_input_tokens=run.peak_input_tokens,
         error=run.error,
         active_agent_count=active_agents or 0,
+        pending_approvals=[_approval_read(item) for item in pending_approvals],
         steps=[
             ResearchStepRead(
                 id=step.id,
@@ -279,7 +304,7 @@ def create_run(conversation_id: str, body: RunCreate, session: Session = Depends
         raise HTTPException(409, "当前会话已有运行中的任务") from exc
     session.refresh(run)
     return RunAccepted(
-        run=_run_read(session, run),
+        run=run_read(session, run),
         user_message_id=user_message.id,
         assistant_message_id=assistant.id,
     )
@@ -290,7 +315,7 @@ def get_run(run_id: str, session: Session = Depends(get_session)):
     run = session.get(ConversationRun, run_id)
     if not run:
         raise HTTPException(404, "运行不存在")
-    return _run_read(session, run)
+    return run_read(session, run)
 
 
 @router.get("/runs/{run_id}/events", response_model=list[RunEventRead])
@@ -353,7 +378,7 @@ def cancel_run(run_id: str, session: Session = Depends(get_session)):
     if not run:
         raise HTTPException(404, "运行不存在")
     if run.status in TERMINAL_STATUSES:
-        return _run_read(session, run)
+        return run_read(session, run)
     run.status = "canceling" if run.status == "running" else "canceled"
     run.current_activity = "正在取消" if run.status == "canceling" else "已取消"
     if run.status == "canceled":
@@ -361,12 +386,18 @@ def cancel_run(run_id: str, session: Session = Depends(get_session)):
         assistant = session.get(Message, run.assistant_message_id)
         if assistant:
             assistant.status = "canceled"
+        session.execute(
+            update(ToolApproval)
+            .where(ToolApproval.run_id == run.id, ToolApproval.status == "pending")
+            .values(status="canceled", decided_at=utcnow())
+        )
+        run.tool_checkpoint_json = "{}"
     session.commit()
     if run.mode == "deep_research" and run.status == "canceling":
         from ..research.scheduler import cancel_research_action
 
         cancel_research_action(run.id)
-    return _run_read(session, run)
+    return run_read(session, run)
 
 
 @router.post("/runs/{run_id}/restart", response_model=ConversationRunRead)
@@ -379,6 +410,7 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
     delete_run_artifacts([run.id])
     session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
     session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
+    session.execute(delete(ToolApproval).where(ToolApproval.run_id == run.id))
     session.execute(delete(ResearchStep).where(ResearchStep.run_id == run.id))
     assistant = session.get(Message, run.assistant_message_id)
     if assistant:
@@ -407,9 +439,10 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
     run.model_calls = 0
     run.peak_input_tokens = 0
     run.tool_current_tokens = 0
+    run.tool_checkpoint_json = "{}"
     run.error = None
     run.started_at = None
     run.finished_at = None
     add_event(session, run.id, "accepted", "运行已重新创建", status="queued")
     session.commit()
-    return _run_read(session, run)
+    return run_read(session, run)

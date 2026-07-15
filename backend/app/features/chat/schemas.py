@@ -155,6 +155,23 @@ class RunEventRead(BaseModel):
     created_at: datetime
 
 
+class ToolApprovalRead(BaseModel):
+    id: str
+    call_id: str
+    tool_name: str
+    status: str
+    reason: str
+    risk_types: list[str] = Field(default_factory=list)
+    targets: list[str] = Field(default_factory=list)
+    argv: list[str] = Field(default_factory=list)
+    cwd: str = "."
+    rule_scope: str = ""
+
+
+class ToolApprovalDecision(BaseModel):
+    decision: Literal["approve", "reject"]
+
+
 class ConversationRunRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -184,6 +201,7 @@ class ConversationRunRead(BaseModel):
     peak_input_tokens: int
     error: str | None
     active_agent_count: int = 0
+    pending_approvals: list[ToolApprovalRead] = Field(default_factory=list)
     steps: list[ResearchStepRead] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime

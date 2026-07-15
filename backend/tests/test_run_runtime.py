@@ -27,7 +27,13 @@ def profile(context_window: int, max_output_tokens: int) -> ModelProfile:
 def test_conversation_run_schema_is_created():
     init_database()
     names = set(inspect(engine).get_table_names())
-    assert {"conversation_runs", "research_steps", "tool_executions", "run_events"} <= names
+    assert {
+        "conversation_runs",
+        "research_steps",
+        "tool_executions",
+        "tool_approvals",
+        "run_events",
+    } <= names
     assert not {"agent_tasks", "agent_research_subtasks", "agent_tool_executions"} & names
     knowledge_columns = {item["name"] for item in inspect(engine).get_columns("knowledge_bases")}
     assert "planner_profile_id" not in knowledge_columns
@@ -39,7 +45,7 @@ def test_conversation_run_schema_is_created():
     )
     assert embedding_column["nullable"] is True
     run_columns = {item["name"] for item in inspect(engine).get_columns("conversation_runs")}
-    assert {"code_tools_enabled", "workspace_root"} <= run_columns
+    assert {"code_tools_enabled", "workspace_root", "tool_checkpoint_json"} <= run_columns
 
 
 def test_migration_drops_multiple_obsolete_columns_in_one_transaction():
