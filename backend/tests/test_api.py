@@ -413,7 +413,38 @@ def test_conversation_management():
         )
         assert accepted.status_code == 202
         run_id = accepted.json()["run"]["id"]
+        user_message_id = accepted.json()["user_message_id"]
         assert accepted.json()["run"]["max_tool_calls"] == 8
+        with SessionLocal() as session:
+            stored = session.get(Conversation, conversation["id"])
+            stored.memory_json = json.dumps(
+                {
+                    "version": 2,
+                    "goals": [
+                        {
+                            "text": "完成上下文改造",
+                            "source_message_id": user_message_id,
+                        }
+                    ],
+                    "preferences": [],
+                    "constraints": [],
+                    "decisions": [],
+                    "facts": [],
+                    "entities": [],
+                    "open_items": [],
+                    "outcomes": [],
+                },
+                ensure_ascii=False,
+            )
+            session.commit()
+        memory = client.get(f"/api/conversations/{conversation['id']}/memory")
+        assert memory.status_code == 200
+        goal = memory.json()["goals"][0]
+        assert goal["text"] == "完成上下文改造"
+        assert goal["source_message_id"] == user_message_id
+        assert goal["source_role"] == "user"
+        assert goal["source_created_at"]
+        assert 4_096 <= memory.json()["token_limit"] <= 8_192
         messages = client.get(f"/api/conversations/{conversation['id']}/messages").json()
         assistant = next(item for item in messages if item["role"] == "assistant")
         assert assistant["run_id"] == run_id

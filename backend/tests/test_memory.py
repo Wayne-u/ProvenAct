@@ -5,7 +5,8 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.features.chat.context_budget import prepare_chat_context
-from app.features.chat.memory import complete_turns, update_conversation_memory
+from app.features.chat.memory import complete_turns, memory_token_limit, update_conversation_memory
+from app.features.chat.memory_schema import ConversationMemoryV2, validate_memory
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import (
     EMPTY_CONVERSATION_MEMORY,
@@ -30,17 +31,18 @@ def _conversation_with_turns(turn_count: int):
         )
         session.add(conversation)
         session.flush()
+        user_ids = []
         assistant_ids = []
         for index in range(turn_count):
-            session.add(
-                Message(
-                    conversation_id=conversation.id,
-                    role="user",
-                    content=f"用户问题 {index + 1}",
-                    status="succeeded",
-                )
+            user = Message(
+                conversation_id=conversation.id,
+                role="user",
+                content=f"用户问题 {index + 1}",
+                status="succeeded",
             )
+            session.add(user)
             session.flush()
+            user_ids.append(user.id)
             assistant = Message(
                 conversation_id=conversation.id,
                 role="assistant",
@@ -52,7 +54,7 @@ def _conversation_with_turns(turn_count: int):
             assistant_ids.append(assistant.id)
         session.commit()
         session.expunge(profile)
-        return conversation.id, kb.id, profile, assistant_ids
+        return conversation.id, kb.id, profile, user_ids, assistant_ids
 
 
 def _delete_conversation(conversation_id: str, kb_id: str) -> None:
@@ -69,7 +71,7 @@ def _delete_conversation(conversation_id: str, kb_id: str) -> None:
 
 @pytest.mark.asyncio
 async def test_memory_update_keeps_six_recent_complete_turns(monkeypatch):
-    conversation_id, kb_id, profile, assistant_ids = _conversation_with_turns(8)
+    conversation_id, kb_id, profile, user_ids, assistant_ids = _conversation_with_turns(8)
     calls = []
 
     class MemoryClient:
@@ -81,14 +83,25 @@ async def test_memory_update_keeps_six_recent_complete_turns(monkeypatch):
             calls.append((messages, kwargs))
             return json.dumps(
                 {
-                    "version": 1,
-                    "goals": ["完成部署"],
-                    "preferences": ["使用中文"],
-                    "decisions": [],
-                    "constraints": ["保持兼容"],
-                    "open_items": ["确认端口"],
-                    "entities": ["服务 A"],
-                    "context_notes": [],
+                        "version": 2,
+                        "goals": [
+                            {"text": "完成部署", "source_message_id": user_ids[0]}
+                        ],
+                        "preferences": [
+                            {"text": "使用中文", "source_message_id": user_ids[1]}
+                        ],
+                        "constraints": [
+                            {"text": "保持兼容", "source_message_id": user_ids[0]}
+                        ],
+                        "decisions": [],
+                        "facts": [],
+                        "entities": [
+                            {"text": "服务 A", "source_message_id": user_ids[0]}
+                        ],
+                        "open_items": [
+                            {"text": "确认端口", "source_message_id": user_ids[1]}
+                        ],
+                        "outcomes": [],
                 },
                 ensure_ascii=False,
             ), {"input_tokens": 120, "output_tokens": 40, "reasoning_tokens": 0}
@@ -105,7 +118,7 @@ async def test_memory_update_keeps_six_recent_complete_turns(monkeypatch):
         with SessionLocal() as session:
             conversation = session.get(Conversation, conversation_id)
             assert conversation.memory_until_message_id == assistant_ids[1]
-            assert json.loads(conversation.memory_json)["goals"] == ["完成部署"]
+            assert json.loads(conversation.memory_json)["goals"][0]["text"] == "完成部署"
             current = Message(
                 conversation_id=conversation_id,
                 role="user",
@@ -152,7 +165,7 @@ async def test_memory_update_keeps_six_recent_complete_turns(monkeypatch):
 async def test_invalid_memory_json_does_not_advance_boundary(
     monkeypatch, invalid_content
 ):
-    conversation_id, kb_id, profile, _assistant_ids = _conversation_with_turns(7)
+    conversation_id, kb_id, profile, _user_ids, _assistant_ids = _conversation_with_turns(7)
 
     class InvalidMemoryClient:
         def __init__(self, _profile):
@@ -190,3 +203,34 @@ def test_failed_canceled_and_empty_messages_do_not_enter_memory():
     assert [[message.content for message in turn] for turn in turns] == [
         ["有效问题", "有效回答"]
     ]
+
+
+def test_memory_budget_scales_from_64k_and_caps_at_8k():
+    profile_64k = ModelProfile(context_window=64_000, max_output_tokens=16_000)
+    profile_128k = ModelProfile(context_window=128_000, max_output_tokens=16_000)
+
+    assert 4_096 <= memory_token_limit(profile_64k) < 5_000
+    assert memory_token_limit(profile_128k) == 8_192
+
+
+def test_memory_rejects_items_with_unknown_sources():
+    memory = ConversationMemoryV2.model_validate(
+        {
+            "version": 2,
+            "goals": [{"text": "新增目标", "source_message_id": "missing"}],
+            "preferences": [],
+            "constraints": [],
+            "decisions": [],
+            "facts": [],
+            "entities": [],
+            "open_items": [],
+            "outcomes": [],
+        }
+    )
+
+    with pytest.raises(ValueError, match="当前会话之外"):
+        validate_memory(
+            memory,
+            source_roles={},
+            token_limit=4_096,
+        )

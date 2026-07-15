@@ -50,6 +50,28 @@ class MessageRead(ORMModel):
     created_at: datetime
 
 
+class MemoryItemRead(BaseModel):
+    text: str
+    source_message_id: str
+    source_role: str
+    source_created_at: datetime
+
+
+class ConversationMemoryRead(BaseModel):
+    version: Literal[2]
+    token_count: int
+    token_limit: int
+    boundary_message_id: str | None
+    goals: list[MemoryItemRead]
+    preferences: list[MemoryItemRead]
+    constraints: list[MemoryItemRead]
+    decisions: list[MemoryItemRead]
+    facts: list[MemoryItemRead]
+    entities: list[MemoryItemRead]
+    open_items: list[MemoryItemRead]
+    outcomes: list[MemoryItemRead]
+
+
 class RunCreate(BaseModel):
     mode: Literal["chat", "deep_research"] = "chat"
     content: str = Field(min_length=1, max_length=100_000)

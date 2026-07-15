@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from ...ingestion.chunking import token_count
 from ...persistence.database import get_session
 from ...persistence.models import (
     EMPTY_CONVERSATION_MEMORY,
@@ -14,10 +15,19 @@ from ...persistence.models import (
     utcnow,
 )
 from ..chat.models import ConversationRun
+from ..chat.memory import memory_token_limit
+from ..chat.memory_schema import (
+    MEMORY_CATEGORIES,
+    ConversationMemoryV2,
+    canonical_memory_json,
+    validate_memory,
+)
 from ..chat.schemas import (
     ConversationCreate,
+    ConversationMemoryRead,
     ConversationRead,
     ConversationUpdate,
+    MemoryItemRead,
     MessageRead,
 )
 from ..chat.service import delete_conversation_runs
@@ -73,6 +83,64 @@ def list_conversations(
     if knowledge_base_id:
         query = query.where(Conversation.knowledge_base_id == knowledge_base_id)
     return list(session.scalars(query.order_by(Conversation.updated_at.desc())))
+
+
+@router.get("/conversations/{conversation_id}/memory", response_model=ConversationMemoryRead)
+def get_conversation_memory(
+    conversation_id: str,
+    session: Session = Depends(get_session),
+):
+    conversation = session.get(Conversation, conversation_id)
+    if not conversation:
+        raise HTTPException(404, "对话不存在")
+    profile = session.get(ModelProfile, conversation.chat_profile_id)
+    if not profile or profile.kind != "chat" or not profile.is_enabled:
+        raise HTTPException(422, "对话模型配置无效")
+    token_limit = memory_token_limit(profile)
+    memory = ConversationMemoryV2.model_validate_json(conversation.memory_json)
+    source_ids = {
+        item.source_message_id
+        for category in MEMORY_CATEGORIES
+        for item in getattr(memory, category)
+    }
+    sources = {
+        message.id: message
+        for message in session.scalars(
+            select(Message).where(
+                Message.conversation_id == conversation_id,
+                Message.id.in_(source_ids),
+                Message.status == "succeeded",
+                Message.role.in_(("user", "assistant")),
+            )
+        )
+    } if source_ids else {}
+    memory = validate_memory(
+        memory,
+        source_roles={source_id: source.role for source_id, source in sources.items()},
+        token_limit=token_limit,
+    )
+
+    def item_read(item) -> MemoryItemRead:
+        source = sources[item.source_message_id]
+        return MemoryItemRead(
+            text=item.text,
+            source_message_id=item.source_message_id,
+            source_role=source.role,
+            source_created_at=source.created_at,
+        )
+
+    values = {
+        category: [item_read(item) for item in getattr(memory, category)]
+        for category in MEMORY_CATEGORIES
+    }
+    content = canonical_memory_json(memory)
+    return ConversationMemoryRead(
+        version=2,
+        token_count=token_count(content),
+        token_limit=token_limit,
+        boundary_message_id=conversation.memory_until_message_id,
+        **values,
+    )
 
 
 @router.patch("/conversations/{conversation_id}", response_model=ConversationRead)

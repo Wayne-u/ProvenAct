@@ -168,6 +168,24 @@ def migrate_database() -> None:
                 "INSERT INTO schema_migrations (version) VALUES (?)",
                 (chat_schema_version,),
             )
+        memory_v2_reset = "20260715_conversation_memory_v2_reset"
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (memory_v2_reset,),
+        ).first()
+        if not migrated:
+            from .models import EMPTY_CONVERSATION_MEMORY
+
+            if "conversations" in inspect(connection).get_table_names():
+                connection.exec_driver_sql(
+                    "UPDATE conversations SET memory_json = ?, "
+                    "memory_until_message_id = NULL",
+                    (EMPTY_CONVERSATION_MEMORY,),
+                )
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (memory_v2_reset,),
+            )
         remove_agents_migration = "20260714_remove_legacy_agents"
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",

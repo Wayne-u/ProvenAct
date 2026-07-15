@@ -18,8 +18,8 @@ def utcnow() -> datetime:
 
 
 EMPTY_CONVERSATION_MEMORY = (
-    '{"version":1,"goals":[],"preferences":[],"decisions":[],"constraints":[],'
-    '"open_items":[],"entities":[],"context_notes":[]}'
+    '{"version":2,"goals":[],"preferences":[],"constraints":[],"decisions":[],'
+    '"facts":[],"entities":[],"open_items":[],"outcomes":[]}'
 )
 
 
