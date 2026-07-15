@@ -25,9 +25,13 @@ class ContextLimits:
     safety_tokens: int
     output_tokens: int
     input_tokens: int
+    fixed_tokens: int
+    shared_tokens: int
     evidence_tokens: int
     history_tokens: int
     tool_tokens: int
+    tool_min_tokens: int
+    tool_hard_tokens: int
 
 
 @dataclass(frozen=True)
@@ -66,12 +70,19 @@ def context_limits(
     if input_tokens <= 0:
         raise ValueError("Chat 模型的上下文窗口不足以容纳输出和安全预算")
     usable = max(0, input_tokens - fixed_tokens)
-    history_tokens = min(settings.chat_history_budgets[bucket], usable // 4)
-    evidence_tokens = (
-        min(settings.chat_evidence_budgets[bucket], usable) if tools_enabled else 0
-    )
+    tool_min_tokens = min(settings.chat_tool_min_tokens, usable) if tools_enabled else 0
+    shared_tokens = max(0, usable - tool_min_tokens)
+    history_tokens = min(settings.chat_history_soft_max_tokens, int(shared_tokens * 0.35))
     tool_tokens = (
-        min(settings.chat_tool_total_max_tokens, int(usable * 0.55))
+        min(settings.chat_tool_soft_max_tokens, int(shared_tokens * 0.45))
+        if tools_enabled
+        else 0
+    )
+    tool_hard_tokens = (
+        min(settings.chat_tool_hard_max_tokens, shared_tokens) if tools_enabled else 0
+    )
+    evidence_tokens = (
+        min(settings.chat_evidence_budgets[bucket], tool_hard_tokens)
         if tools_enabled
         else 0
     )
@@ -80,9 +91,13 @@ def context_limits(
         safety_tokens=safety_tokens,
         output_tokens=output_tokens,
         input_tokens=input_tokens,
+        fixed_tokens=fixed_tokens,
+        shared_tokens=shared_tokens,
         evidence_tokens=evidence_tokens,
         history_tokens=history_tokens,
         tool_tokens=tool_tokens,
+        tool_min_tokens=tool_min_tokens,
+        tool_hard_tokens=tool_hard_tokens,
     )
 
 

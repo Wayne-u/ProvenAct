@@ -11,9 +11,10 @@ from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
 from ...persistence.database import SessionLocal, get_session
-from ...persistence.models import Conversation, Message, ModelProfile, utcnow
+from ...persistence.models import Conversation, KnowledgeBase, Message, ModelProfile, utcnow
 from ...runtime.context import context_limits, serialized_tokens
 from ..rag.folders import descendant_folder_ids
+from .context_budget import prepare_chat_context
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
 from .schemas import (
     ConversationRunRead,
@@ -179,18 +180,33 @@ def create_run(conversation_id: str, body: RunCreate, session: Session = Depends
     )
     if not profile or profile.kind != "chat" or not profile.is_enabled:
         raise HTTPException(422, "对话模型配置无效")
-    try:
-        input_limit = context_limits(
-            profile,
-            "deep" if body.mode == "deep_research" else "fact",
-            body.thinking_effort,
-            tools_enabled=False,
-        ).input_tokens
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    if serialized_tokens([{"role": "user", "content": body.content}]) > input_limit:
-        raise HTTPException(422, "当前消息超过模型输入上限")
     folder_ids = _folder_ids(session, conversation, body.retrieval_folder_ids)
+    try:
+        if body.mode == "chat":
+            knowledge_base = session.get(KnowledgeBase, conversation.knowledge_base_id)
+            if not knowledge_base:
+                raise ValueError("知识库不存在")
+            prepare_chat_context(
+                session,
+                knowledge_base=knowledge_base,
+                conversation=conversation,
+                profile=profile,
+                current_content=body.content,
+                thinking_effort=body.thinking_effort,
+                folder_ids=folder_ids,
+                require_tools_available=False,
+            )
+        else:
+            input_limit = context_limits(
+                profile,
+                "deep",
+                body.thinking_effort,
+                tools_enabled=False,
+            ).input_tokens
+            if serialized_tokens([{"role": "user", "content": body.content}]) > input_limit:
+                raise ValueError("当前消息超过模型输入上限")
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
     user_message = Message(
         conversation_id=conversation.id,
         role="user",

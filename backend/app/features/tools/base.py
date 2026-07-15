@@ -88,7 +88,7 @@ class ToolRegistry:
     def definitions(self, *, budget_exhausted: bool = False) -> list[dict[str, Any]]:
         return [
             spec.definition()
-            for spec in self._specs.values()
+            for spec in sorted(self._specs.values(), key=lambda item: item.name)
             if not budget_exhausted or not spec.counts_toward_budget
         ]
 

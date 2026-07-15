@@ -29,10 +29,14 @@ def resolve_chat_capability(
     session: Session,
     knowledge_base: KnowledgeBase,
     folder_ids: list[str],
+    *,
+    require_available: bool = True,
 ) -> ChatCapability:
     retrieval = retrieval_capability(session, knowledge_base)
     state = rag_runtime.status.state
-    if folder_ids and not retrieval.can_offer_tools:
+    if folder_ids and not retrieval.embedding_configured:
+        raise RuntimeError("当前文件夹范围需要已配置的知识检索")
+    if folder_ids and require_available and not retrieval.can_offer_tools:
         raise RuntimeError("当前文件夹范围需要 RAG，但知识检索当前不可用")
     if folder_ids:
         policy: ToolPolicy = "required"

@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ...core.config import get_settings
+from ...ingestion.chunking import token_count
+from ...persistence.models import (
+    EMPTY_CONVERSATION_MEMORY,
+    Conversation,
+    DocumentFolder,
+    KnowledgeBase,
+    Message,
+    ModelProfile,
+)
+from ...runtime.context import ContextLimits, context_limits, pack_history, serialized_tokens
+from ..tools.base import ToolRegistry
+from ..tools.knowledge import knowledge_registry
+from .capabilities import ChatCapability, resolve_chat_capability
+from .memory import complete_turns, messages_after_boundary
+from .prompts import build_chat_system_messages
+
+
+@dataclass(frozen=True)
+class PreparedChatContext:
+    messages: list[dict[str, str]]
+    limits: ContextLimits
+    registry: ToolRegistry
+    capability: ChatCapability
+    fixed_tokens: int
+    system_tokens: int
+    memory_tokens: int
+    history_tokens: int
+    tool_schema_tokens: int
+
+
+def _previous_messages(
+    session: Session,
+    conversation: Conversation,
+    current_message_id: str | None,
+) -> list[Message]:
+    messages = list(
+        session.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation.id)
+            .order_by(Message.created_at)
+        )
+    )
+    if not current_message_id:
+        return messages
+    for index, message in enumerate(messages):
+        if message.id == current_message_id:
+            return messages[:index]
+    raise RuntimeError("当前消息不属于该对话")
+
+
+def _folder_names(session: Session, folder_ids: list[str]) -> list[str]:
+    if not folder_ids:
+        return []
+    return list(
+        session.scalars(
+            select(DocumentFolder.name)
+            .where(DocumentFolder.id.in_(folder_ids))
+            .order_by(DocumentFolder.name)
+        )
+    )
+
+
+def _tool_schema_tokens(registry: ToolRegistry) -> int:
+    definitions = registry.definitions()
+    if not definitions:
+        return 0
+    return token_count(json.dumps(definitions, ensure_ascii=False, separators=(",", ":")))
+
+
+def prepare_chat_context(
+    session: Session,
+    *,
+    knowledge_base: KnowledgeBase,
+    conversation: Conversation,
+    profile: ModelProfile,
+    current_content: str,
+    thinking_effort: str,
+    folder_ids: list[str],
+    current_message_id: str | None = None,
+    require_tools_available: bool = True,
+) -> PreparedChatContext:
+    capability = resolve_chat_capability(
+        session,
+        knowledge_base,
+        folder_ids,
+        require_available=require_tools_available,
+    )
+    registry = knowledge_registry() if capability.tools_enabled else ToolRegistry([])
+    memory = (
+        conversation.memory_json
+        if conversation.memory_json != EMPTY_CONVERSATION_MEMORY
+        else ""
+    )
+    system_messages = build_chat_system_messages(
+        capability,
+        memory=memory,
+        folder_names=_folder_names(session, folder_ids),
+    )
+    user_message = {"role": "user", "content": current_content}
+    bare_limits = context_limits(
+        profile,
+        "fact",
+        thinking_effort,
+        tools_enabled=capability.tools_enabled,
+    )
+    if serialized_tokens([user_message]) > bare_limits.input_tokens:
+        raise ValueError("当前消息超过模型输入上限")
+    tool_schema_tokens = _tool_schema_tokens(registry)
+    fixed_tokens = serialized_tokens([*system_messages, user_message]) + tool_schema_tokens
+    limits = context_limits(
+        profile,
+        "fact",
+        thinking_effort,
+        fixed_tokens,
+        tools_enabled=capability.tools_enabled,
+    )
+    settings = get_settings()
+    if fixed_tokens > limits.input_tokens:
+        raise ValueError("当前消息与固定上下文超过模型输入上限")
+    if capability.tools_enabled and limits.tool_min_tokens < settings.chat_tool_min_tokens:
+        raise ValueError("当前消息未给工具结果留下最小上下文空间")
+
+    previous = _previous_messages(session, conversation, current_message_id)
+    pending = messages_after_boundary(previous, conversation.memory_until_message_id)
+    recent_turns = complete_turns(pending)[-settings.chat_recent_turns :]
+    recent = [message for turn in recent_turns for message in turn]
+    unused_soft_space = max(
+        0,
+        limits.shared_tokens - limits.history_tokens - limits.tool_tokens,
+    )
+    history_limit = min(
+        limits.shared_tokens,
+        limits.history_tokens + unused_soft_space,
+    )
+    history = pack_history(recent, history_limit)
+    messages = [*system_messages, *history.messages, user_message]
+    actual_input = serialized_tokens(messages) + tool_schema_tokens
+    if actual_input + limits.tool_min_tokens > limits.input_tokens:
+        raise ValueError("对话上下文超过模型输入上限")
+
+    memory_tokens = serialized_tokens(system_messages[1:2]) if memory else 0
+    return PreparedChatContext(
+        messages=messages,
+        limits=limits,
+        registry=registry,
+        capability=capability,
+        fixed_tokens=fixed_tokens,
+        system_tokens=serialized_tokens(system_messages) - memory_tokens,
+        memory_tokens=memory_tokens,
+        history_tokens=history.token_count,
+        tool_schema_tokens=tool_schema_tokens,
+    )

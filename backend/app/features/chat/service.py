@@ -11,22 +11,18 @@ from ...core.config import get_settings
 from ...persistence.database import SessionLocal
 from ...persistence.models import (
     Conversation,
-    DocumentFolder,
     KnowledgeBase,
     Message,
     ModelProfile,
     utcnow,
 )
-from ...runtime.context import context_limits, pack_history, serialized_tokens
 from ...runtime.tool_loop import ToolActivity, run_tool_loop
 from ..models.client import ModelClient
-from ..tools.base import DisplayField, ToolContext, ToolInvoker, ToolRegistry
-from ..tools.knowledge import knowledge_registry
-from .capabilities import require_deep_research, resolve_chat_capability
-from .history import prepare_conversation_history
+from ..tools.base import DisplayField, ToolContext, ToolInvoker
+from .capabilities import require_deep_research
+from .context_budget import prepare_chat_context
 from .memory import update_conversation_memory
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
-from .prompts import build_chat_system_prompt
 
 
 def _field_dicts(fields: list[DisplayField]) -> list[dict[str, Any]]:
@@ -269,56 +265,22 @@ async def process_chat_run(run_id: str) -> None:
         ):
             raise RuntimeError("聊天运行缺少必要数据")
         conversation_id = conversation.id
-        user_message_id = user_message.id
-        user_content = user_message.content
         knowledge_base_id = conversation.knowledge_base_id
         folder_ids = json.loads(run.retrieval_folder_ids_json or "[]")
         run_mode = run.mode
         thinking_effort = run.thinking_effort
         profile_id = profile.id
-        capability = resolve_chat_capability(session, knowledge_base, folder_ids)
-        folder_names = (
-            list(
-                session.scalars(
-                    select(DocumentFolder.name).where(DocumentFolder.id.in_(folder_ids))
-                )
-            )
-            if folder_ids
-            else []
+        prepared = prepare_chat_context(
+            session,
+            knowledge_base=knowledge_base,
+            conversation=conversation,
+            profile=profile,
+            current_content=user_message.content,
+            current_message_id=user_message.id,
+            thinking_effort=run.thinking_effort,
+            folder_ids=folder_ids,
         )
-    registry = knowledge_registry() if capability.tools_enabled else ToolRegistry([])
-    previous, memory = prepare_conversation_history(conversation_id, user_message_id)
-    with SessionLocal() as session:
-        run = session.get(ConversationRun, run_id)
-        assistant = session.get(Message, run.assistant_message_id) if run else None
-        if not run or not assistant or run.status != "queued":
-            return
-        system_prompt = build_chat_system_prompt(
-            capability,
-            memory=memory,
-            folder_names=folder_names,
-        )
-        fixed = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_content},
-        ]
-        tool_definitions = registry.definitions()
-        limits = context_limits(
-            profile,
-            "fact",
-            run.thinking_effort,
-            serialized_tokens(
-                fixed
-                + (
-                    [{"role": "system", "content": json.dumps(tool_definitions)}]
-                    if tool_definitions
-                    else []
-                )
-            ),
-            tools_enabled=capability.tools_enabled,
-        )
-        history = pack_history(previous, limits.history_tokens).messages
-        messages = [fixed[0], *history, fixed[1]]
+        registry = prepared.registry
         context = ToolContext(
             run_id=run.id,
             knowledge_base_id=knowledge_base_id,
@@ -330,7 +292,9 @@ async def process_chat_run(run_id: str) -> None:
         run.stage = "chatting"
         run.started_at = run.started_at or utcnow()
         run.current_activity = (
-            "模型正在判断是否需要工具" if capability.tools_enabled else "模型正在回答"
+            "模型正在判断是否需要工具"
+            if prepared.capability.tools_enabled
+            else "模型正在回答"
         )
         assistant.status = "running"
         add_event(session, run.id, "stage", "开始智能聊天", status="running")
@@ -338,16 +302,16 @@ async def process_chat_run(run_id: str) -> None:
 
     loop = await run_tool_loop(
         ModelClient(profile),
-        messages,
+        prepared.messages,
         ToolInvoker(registry),
         context,
         max_rounds=get_settings().chat_tool_max_rounds,
         max_tool_calls=get_settings().chat_tool_max_calls,
-        max_output_tokens=limits.output_tokens,
-        max_tool_result_tokens=limits.tool_tokens,
+        max_output_tokens=prepared.limits.output_tokens,
+        max_tool_result_tokens=prepared.limits.tool_tokens,
         thinking_effort=thinking_effort,
         observer=tool_observer(run_id, registry),
-        tool_policy=capability.tool_policy,
+        tool_policy=prepared.capability.tool_policy,
     )
     answer, citations = _used_citations(loop.content, loop.citations)
     with SessionLocal() as session:

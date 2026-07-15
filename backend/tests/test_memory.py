@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, select
 
-from app.features.chat.history import prepare_conversation_history
+from app.features.chat.context_budget import prepare_chat_context
 from app.features.chat.memory import complete_turns, update_conversation_memory
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import (
@@ -116,11 +116,33 @@ async def test_memory_update_keeps_six_recent_complete_turns(monkeypatch):
             session.commit()
             current_id = current.id
 
-        recent, memory = prepare_conversation_history(conversation_id, current_id)
-        assert len(recent) == 12
-        assert recent[0].content == "用户问题 3"
-        assert recent[-1].content == "助手回答 8"
-        assert json.loads(memory)["preferences"] == ["使用中文"]
+        with SessionLocal() as session:
+            conversation = session.get(Conversation, conversation_id)
+            knowledge_base = session.get(KnowledgeBase, kb_id)
+            assert conversation and knowledge_base
+            prepared = prepare_chat_context(
+                session,
+                knowledge_base=knowledge_base,
+                conversation=conversation,
+                profile=profile,
+                current_content="当前问题",
+                current_message_id=current_id,
+                thinking_effort="off",
+                folder_ids=[],
+            )
+        dialogue = [
+            message
+            for message in prepared.messages
+            if message["role"] in {"user", "assistant"}
+        ][:-1]
+        assert len(dialogue) == 12
+        assert dialogue[0]["content"] == "用户问题 3"
+        assert dialogue[-1]["content"] == "助手回答 8"
+        assert any(
+            '"preferences"' in message["content"] and "使用中文" in message["content"]
+            for message in prepared.messages
+            if message["role"] == "system"
+        )
     finally:
         _delete_conversation(conversation_id, kb_id)
 
