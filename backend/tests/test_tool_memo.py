@@ -1,0 +1,173 @@
+import json
+
+import pytest
+from pydantic import BaseModel
+
+from app.features.tools.base import (
+    ToolContext,
+    ToolInvoker,
+    ToolRegistry,
+    ToolResult,
+    ToolSpec,
+)
+from app.runtime.tool_loop import run_tool_loop
+
+
+class MemoInput(BaseModel):
+    value: str
+
+
+def tool_call(call_id: str, name: str, value: str) -> dict:
+    return {
+        "id": call_id,
+        "function": {
+            "name": name,
+            "arguments": json.dumps({"value": value}),
+        },
+    }
+
+
+def tool_context(run_id: str) -> ToolContext:
+    return ToolContext(run_id, "kb", [], "model", "chat")
+
+
+@pytest.mark.asyncio
+async def test_run_read_cache_hit_does_not_consume_tool_budget():
+    invocations = 0
+
+    async def read(_session, _context, value):
+        nonlocal invocations
+        invocations += 1
+        return ToolResult({"value": value.value}, "读取完成")
+
+    registry = ToolRegistry(
+        [
+            ToolSpec(
+                "read",
+                "读取",
+                "读取数据",
+                MemoInput,
+                read,
+                lambda _value: [],
+                cache_scope="run",
+            )
+        ]
+    )
+
+    class Client:
+        decisions = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            self.decisions += 1
+            if self.decisions <= 2:
+                return {
+                    "content": "",
+                    "tool_calls": [tool_call(f"call-{self.decisions}", "read", "same")],
+                }, {}
+            return {"content": "完成", "tool_calls": []}, {}
+
+    activities = []
+
+    async def observe(activity):
+        activities.append(activity)
+
+    result = await run_tool_loop(
+        Client(),
+        [{"role": "user", "content": "重复读取"}],
+        ToolInvoker(registry),
+        tool_context("memo-run"),
+        max_rounds=3,
+        max_tool_calls=1,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    finished = [activity for activity in activities if activity.phase == "finished"]
+    assert invocations == 1
+    assert result.tool_calls_used == 1
+    assert [activity.cached for activity in finished] == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_write_invalidates_run_read_cache_before_same_group_read():
+    read_invocations = 0
+    write_invocations = 0
+
+    async def read(_session, _context, value):
+        nonlocal read_invocations
+        read_invocations += 1
+        return ToolResult({"value": value.value}, "读取完成")
+
+    async def write(_session, _context, value):
+        nonlocal write_invocations
+        write_invocations += 1
+        return ToolResult({"value": value.value}, "写入完成")
+
+    registry = ToolRegistry(
+        [
+            ToolSpec(
+                "read",
+                "读取",
+                "读取数据",
+                MemoInput,
+                read,
+                lambda _value: [],
+                cache_scope="run",
+            ),
+            ToolSpec(
+                "write",
+                "写入",
+                "写入数据",
+                MemoInput,
+                write,
+                lambda _value: [],
+                side_effect="write",
+            ),
+        ]
+    )
+    rounds = [
+        [tool_call("call-1", "read", "same")],
+        [tool_call("call-2", "read", "same")],
+        [
+            tool_call("call-3", "write", "change"),
+            tool_call("call-4", "read", "same"),
+        ],
+    ]
+
+    class Client:
+        decisions = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            if self.decisions < len(rounds):
+                calls = rounds[self.decisions]
+                self.decisions += 1
+                return {"content": "", "tool_calls": calls}, {}
+            return {"content": "完成", "tool_calls": []}, {}
+
+    cached = []
+
+    async def observe(activity):
+        if activity.phase == "finished":
+            cached.append(activity.cached)
+
+    result = await run_tool_loop(
+        Client(),
+        [{"role": "user", "content": "读写后再读"}],
+        ToolInvoker(registry),
+        tool_context("invalidate-run"),
+        max_rounds=4,
+        max_tool_calls=4,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=2_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert read_invocations == 2
+    assert write_invocations == 1
+    assert result.tool_calls_used == 3
+    assert cached == [False, True, False, False]

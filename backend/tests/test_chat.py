@@ -8,11 +8,34 @@ from app.features.chat.capabilities import resolve_chat_capability
 from app.features.chat.models import ConversationRun, RunEvent
 from app.features.chat.prompts import build_chat_system_messages
 from app.features.chat.service import _used_citations, process_chat_run
-from app.features.tools.base import DisplayField, InvokedTool, ToolResult
+from app.features.tools.base import (
+    DisplayField,
+    InvokedTool,
+    ToolResult,
+)
 from app.persistence.database import SessionLocal, engine, init_database
 from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
 from app.runtime.rag_runtime import rag_runtime
 from app.runtime.tool_loop import _bounded_tool_payload, run_tool_loop
+
+
+def _fake_spec(
+    *,
+    counts_toward_budget: bool = True,
+    produces_evidence: bool = False,
+    side_effect: str = "read",
+    cache_scope: str = "none",
+):
+    return type(
+        "Spec",
+        (),
+        {
+            "counts_toward_budget": counts_toward_budget,
+            "produces_evidence": produces_evidence,
+            "side_effect": side_effect,
+            "cache_scope": cache_scope,
+        },
+    )()
 
 
 def test_only_citations_used_in_answer_are_persisted():
@@ -121,11 +144,7 @@ async def test_tool_result_budget_reserves_visible_space_for_later_calls():
 
         @staticmethod
         def get(_name):
-            return type(
-                "Spec",
-                (),
-                {"counts_toward_budget": True, "produces_evidence": False},
-            )()
+            return _fake_spec()
 
     class Invoker:
         registry = Registry()
@@ -204,11 +223,7 @@ async def test_tool_loop_can_limit_each_model_round_to_one_call():
 
         @staticmethod
         def get(_name):
-            return type(
-                "Spec",
-                (),
-                {"counts_toward_budget": True, "produces_evidence": False},
-            )()
+            return _fake_spec()
 
     class Invoker:
         registry = Registry()
@@ -282,7 +297,7 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
 
         @staticmethod
         def get(_name):
-            return type("Spec", (), {"counts_toward_budget": True})()
+            return _fake_spec()
 
         has_budget_exempt_tools = False
 
@@ -387,11 +402,7 @@ async def test_research_loop_stops_after_repeated_evidence_calls_add_nothing_new
 
         @staticmethod
         def get(_name):
-            return type(
-                "Spec",
-                (),
-                {"counts_toward_budget": True, "produces_evidence": True},
-            )()
+            return _fake_spec(produces_evidence=True)
 
     class Invoker:
         registry = Registry()
@@ -464,7 +475,7 @@ async def test_terminal_tool_returns_content_separately_from_its_status():
 
         @staticmethod
         def get(_name):
-            return type("Spec", (), {"counts_toward_budget": False})()
+            return _fake_spec(counts_toward_budget=False, side_effect="write")
 
     class Invoker:
         registry = Registry()
@@ -539,11 +550,10 @@ async def test_budget_finalization_does_not_force_a_budget_exempt_submit_call():
 
         @staticmethod
         def get(name):
-            return type(
-                "Spec",
-                (),
-                {"counts_toward_budget": name == "search", "produces_evidence": False},
-            )()
+            return _fake_spec(
+                counts_toward_budget=name == "search",
+                side_effect="read" if name == "search" else "write",
+            )
 
     class Invoker:
         registry = Registry()

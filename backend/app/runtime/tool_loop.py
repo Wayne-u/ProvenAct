@@ -11,6 +11,7 @@ from ..features.tools.base import InvokedTool, ToolContext, ToolInputError, Tool
 from ..ingestion.chunking import token_count
 from ..persistence.database import SessionLocal
 from .tool_context import ToolContextBuffer, ToolGroupKind
+from .tool_memo import RunToolMemo
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class ToolActivity:
     arguments: dict[str, Any]
     invoked: InvokedTool | None = None
     error: str = ""
+    cached: bool = False
 
 
 @dataclass
@@ -40,6 +42,60 @@ class ToolLoopResult:
 
 ToolObserver = Callable[[ToolActivity], Awaitable[None]]
 ToolPolicy = Literal["disabled", "auto", "required"]
+
+
+@dataclass(frozen=True)
+class _ToolCallPlan:
+    raw: dict[str, Any]
+    call_id: str
+    name: str
+    arguments: dict[str, Any]
+    error: str
+    spec: Any | None
+    cache_key: str | None
+    cached: bool
+
+
+def _plan_tool_call(
+    call: dict[str, Any],
+    invoker: ToolInvoker,
+    context: ToolContext,
+    memo: RunToolMemo,
+) -> _ToolCallPlan:
+    call_id = str(call.get("id") or "")
+    function = call.get("function") or {}
+    name = str(function.get("name") or "")
+    if not call_id or not name:
+        raise RuntimeError("模型返回了不完整的工具调用")
+    error = ""
+    try:
+        parsed = json.loads(function.get("arguments") or "{}")
+        if not isinstance(parsed, dict):
+            error = "工具参数必须是 JSON 对象"
+            parsed = {}
+    except (json.JSONDecodeError, TypeError):
+        parsed = {}
+        error = "工具参数不是有效 JSON"
+    try:
+        spec = invoker.registry.get(name)
+    except ToolInputError:
+        spec = None
+    cache_key = None
+    if spec and not error:
+        try:
+            cache_key = memo.key(context, spec, parsed)
+        except ToolInputError:
+            pass
+    return _ToolCallPlan(
+        raw=call,
+        call_id=call_id,
+        name=name,
+        arguments=parsed,
+        error=error,
+        spec=spec,
+        cache_key=cache_key,
+        cached=memo.contains(cache_key),
+    )
 
 
 def _finalization_messages(
@@ -138,6 +194,7 @@ async def run_tool_loop(
         max_context_tokens=max_context_tokens,
         max_tool_tokens=max_tool_result_tokens,
     )
+    memo = RunToolMemo()
     result = ToolLoopResult(content="", messages=buffer.messages)
     all_citations: list[dict[str, Any]] = []
     evidence_ids: dict[tuple[str, str, str], str] = {}
@@ -181,72 +238,113 @@ async def run_tool_loop(
         if max_calls_per_round is not None:
             calls = calls[:max_calls_per_round]
 
+        plans = [_plan_tool_call(call, invoker, context, memo) for call in calls]
+        contains_mutation = any(
+            plan.spec and plan.spec.side_effect in {"write", "execute"}
+            for plan in plans
+        )
         remaining = max_tool_calls - result.tool_calls_used
-        allowed_calls = []
-        for call in calls:
-            name = str((call.get("function") or {}).get("name") or "")
-            try:
-                counts_toward_budget = invoker.registry.get(name).counts_toward_budget
-            except ToolInputError:
-                counts_toward_budget = True
-            if counts_toward_budget and remaining <= 0:
+        allowed: list[_ToolCallPlan] = []
+        for plan in plans:
+            counts_toward_budget = (
+                plan.spec.counts_toward_budget if plan.spec else True
+            )
+            cache_available = plan.cached and not contains_mutation
+            if counts_toward_budget and not cache_available and remaining <= 0:
                 continue
-            allowed_calls.append(call)
-            if counts_toward_budget:
+            allowed.append(plan)
+            if counts_toward_budget and not cache_available:
                 remaining -= 1
-        if not allowed_calls:
+        if not allowed:
             break
-        calls = allowed_calls
-        assistant_message = _assistant_tool_message({**decision, "tool_calls": calls})
+        assistant_message = _assistant_tool_message(
+            {**decision, "tool_calls": [plan.raw for plan in allowed]}
+        )
         tool_messages: list[dict[str, Any]] = []
         context_keys: set[str] = set()
         group_kind: ToolGroupKind = "read"
         terminal_content = ""
         terminal_tool = ""
+        round_used_budget = False
 
-        parsed: list[tuple[str, str, dict[str, Any]]] = []
-        for call in calls:
-            call_id = str(call.get("id") or "")
-            function = call.get("function") or {}
-            name = str(function.get("name") or "")
-            if not call_id or not name:
-                raise RuntimeError("模型返回了不完整的工具调用")
-            try:
-                arguments = json.loads(function.get("arguments") or "{}")
-            except json.JSONDecodeError:
-                arguments = {}
-                error = "工具参数不是有效 JSON"
-                await observer(ToolActivity("failed", call_id, name, arguments, error=error))
-                tool_messages.append(
-                    {"role": "tool", "tool_call_id": call_id, "content": error}
+        for plan in allowed:
+            counts_toward_budget = (
+                plan.spec.counts_toward_budget if plan.spec else True
+            )
+            if plan.error:
+                await observer(
+                    ToolActivity(
+                        "failed",
+                        plan.call_id,
+                        plan.name,
+                        plan.arguments,
+                        error=plan.error,
+                    )
                 )
-                try:
-                    counts_toward_budget = invoker.registry.get(name).counts_toward_budget
-                except ToolInputError:
-                    counts_toward_budget = True
+                tool_messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": plan.call_id,
+                        "content": plan.error,
+                    }
+                )
                 result.tool_calls_used += int(counts_toward_budget)
+                round_used_budget = round_used_budget or counts_toward_budget
                 continue
-            parsed.append((call_id, name, arguments))
-            await observer(ToolActivity("started", call_id, name, arguments))
-
-        for call_id, name, arguments in parsed:
-            try:
-                counts_toward_budget = invoker.registry.get(name).counts_toward_budget
-            except ToolInputError:
-                counts_toward_budget = True
-            result.tool_calls_used += int(counts_toward_budget)
-            try:
-                invoked = (await invoker.invoke_many(SessionLocal, context, [(name, arguments)]))[0]
-            except ToolInputError as exc:
-                error = str(exc)
-                await observer(ToolActivity("failed", call_id, name, arguments, error=error))
-                tool_messages.append(
-                    {"role": "tool", "tool_call_id": call_id, "content": error}
+            await observer(
+                ToolActivity(
+                    "started",
+                    plan.call_id,
+                    plan.name,
+                    plan.arguments,
                 )
-                continue
-            except Exception as exc:
-                await observer(ToolActivity("failed", call_id, name, arguments, error=str(exc)))
-                raise
+            )
+            invoked = memo.get(plan.cache_key)
+            cache_hit = invoked is not None
+            if not invoked:
+                result.tool_calls_used += int(counts_toward_budget)
+                round_used_budget = round_used_budget or counts_toward_budget
+                try:
+                    invoked = (
+                        await invoker.invoke_many(
+                            SessionLocal,
+                            context,
+                            [(plan.name, plan.arguments)],
+                        )
+                    )[0]
+                except ToolInputError as exc:
+                    error = str(exc)
+                    await observer(
+                        ToolActivity(
+                            "failed",
+                            plan.call_id,
+                            plan.name,
+                            plan.arguments,
+                            error=error,
+                        )
+                    )
+                    tool_messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": plan.call_id,
+                            "content": error,
+                        }
+                    )
+                    continue
+                except Exception as exc:
+                    await observer(
+                        ToolActivity(
+                            "failed",
+                            plan.call_id,
+                            plan.name,
+                            plan.arguments,
+                            error=str(exc),
+                        )
+                    )
+                    raise
+                memo.store(plan.cache_key, invoked)
+                if plan.spec:
+                    memo.invalidate_after(plan.spec)
             previous_evidence_count = len(evidence_ids)
             for citation in invoked.result.citations:
                 key = (
@@ -262,8 +360,8 @@ async def run_tool_loop(
                 if key not in evidence_ids:
                     evidence_ids[key] = f"E{len(evidence_ids) + 1}"
                 citation["evidence_id"] = evidence_ids[key]
-            spec = invoker.registry.get(name)
-            if getattr(spec, "produces_evidence", False):
+            spec = plan.spec or invoker.registry.get(plan.name)
+            if spec.produces_evidence:
                 group_kind = "evidence"
                 if len(evidence_ids) > previous_evidence_count:
                     result.no_new_evidence_count = 0
@@ -273,7 +371,18 @@ async def run_tool_loop(
                     max_no_new_evidence_calls
                     and result.no_new_evidence_count >= max_no_new_evidence_calls
                 )
-            await observer(ToolActivity("finished", call_id, name, arguments, invoked=invoked))
+            elif spec.side_effect in {"write", "execute"}:
+                group_kind = spec.side_effect
+            await observer(
+                ToolActivity(
+                    "finished",
+                    plan.call_id,
+                    plan.name,
+                    plan.arguments,
+                    invoked=invoked,
+                    cached=cache_hit,
+                )
+            )
             all_citations.extend(invoked.result.citations)
             if invoked.result.context_key:
                 context_keys.add(invoked.result.context_key)
@@ -295,7 +404,11 @@ async def run_tool_loop(
                 min(settings.chat_tool_result_max_tokens, reserved_share),
             )
             tool_messages.append(
-                {"role": "tool", "tool_call_id": call_id, "content": tool_content}
+                {
+                    "role": "tool",
+                    "tool_call_id": plan.call_id,
+                    "content": tool_content,
+                }
             )
             if invoked.result.terminal:
                 terminal_content = invoked.result.terminal_content
@@ -316,8 +429,14 @@ async def run_tool_loop(
         if stop_for_no_new_evidence:
             result.stop_reason = "evidence_stalled"
             break
-        if result.tool_calls_used >= max_tool_calls and (
-            finalize_on_budget_exhaustion or not invoker.registry.has_budget_exempt_tools
+        if (
+            result.tool_calls_used >= max_tool_calls
+            and (
+                finalize_on_budget_exhaustion
+                or not invoker.registry.has_budget_exempt_tools
+            )
+            and round_used_budget
+            and not memo.entries
         ):
             result.stop_reason = "budget_exhausted"
             break

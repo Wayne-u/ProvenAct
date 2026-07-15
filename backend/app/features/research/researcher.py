@@ -68,6 +68,7 @@ def research_registry():
         format_parameters=_submit_fields,
         parallel_safe=True,
         counts_toward_budget=False,
+        side_effect="write",
     )
     return knowledge_registry([submit])
 

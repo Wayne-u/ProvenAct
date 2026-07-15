@@ -188,12 +188,15 @@ def tool_observer(run_id: str, registry, step_id: str | None = None):
                     return
                 elapsed = int((time.perf_counter() - started) * 1000)
                 fields = _field_dicts(activity.invoked.result.fields)
+                if activity.cached:
+                    fields.insert(0, {"label": "缓存", "value": "运行内命中"})
                 execution.status = "succeeded"
                 execution.result_json = json.dumps(
                     {
                         "display_name": activity.invoked.display_name,
                         "summary": activity.invoked.result.summary,
                         "fields": fields,
+                        "cache_hit": activity.cached,
                     },
                     ensure_ascii=False,
                 )
@@ -203,7 +206,7 @@ def tool_observer(run_id: str, registry, step_id: str | None = None):
                 execution.elapsed_ms = elapsed
                 execution.finished_at = utcnow()
                 run.current_activity = activity.invoked.result.summary
-                if counts_toward_budget(activity.tool_name):
+                if counts_toward_budget(activity.tool_name) and not activity.cached:
                     session.execute(
                         update(ConversationRun)
                         .where(ConversationRun.id == run_id)
@@ -220,7 +223,11 @@ def tool_observer(run_id: str, registry, step_id: str | None = None):
                     run_id,
                     "tool_finished",
                     activity.invoked.display_name,
-                    detail=activity.invoked.result.summary,
+                    detail=(
+                        f"{activity.invoked.result.summary}（缓存命中）"
+                        if activity.cached
+                        else activity.invoked.result.summary
+                    ),
                     step_id=step_id,
                     tool_execution_id=execution.id,
                     fields=fields,

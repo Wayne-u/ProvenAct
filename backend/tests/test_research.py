@@ -34,7 +34,12 @@ def test_submit_action_does_not_consume_the_knowledge_budget():
 
     names = {item["function"]["name"] for item in registry.definitions(budget_exhausted=True)}
 
-    assert names == {"submit_research_step"}
+    assert names == registry.names
+    assert registry.get("submit_research_step").counts_toward_budget is False
+    assert all(
+        registry.get(name).cache_scope == "run"
+        for name in names - {"submit_research_step"}
+    )
 
 
 def test_planner_requests_minimal_independent_evidence_steps():

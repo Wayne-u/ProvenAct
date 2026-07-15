@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
@@ -55,6 +55,8 @@ class ToolSpec:
     parallel_safe: bool = False
     counts_toward_budget: bool = True
     produces_evidence: bool = False
+    side_effect: Literal["read", "write", "execute"] = "read"
+    cache_scope: Literal["none", "run"] = "none"
 
     def definition(self) -> dict[str, Any]:
         return {
@@ -90,7 +92,11 @@ class ToolRegistry:
         return [
             spec.definition()
             for spec in sorted(self._specs.values(), key=lambda item: item.name)
-            if not budget_exhausted or not spec.counts_toward_budget
+            if (
+                not budget_exhausted
+                or not spec.counts_toward_budget
+                or spec.cache_scope == "run"
+            )
         ]
 
     @property

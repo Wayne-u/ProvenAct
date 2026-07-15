@@ -300,6 +300,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                 list_documents,
                 _fields(("name_contains", "名称包含"), ("source_type", "资料类型")),
                 True,
+                cache_scope="run",
             ),
             ToolSpec(
                 "search_knowledge_base",
@@ -309,6 +310,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                 search_knowledge,
                 _fields(("query", "检索词"), ("document_ids", "限定文档")),
                 produces_evidence=True,
+                cache_scope="run",
             ),
             ToolSpec(
                 "list_document_sections",
@@ -318,6 +320,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                 list_sections,
                 _fields(("document_id", "文档 ID")),
                 True,
+                cache_scope="run",
             ),
             ToolSpec(
                 "search_document",
@@ -331,6 +334,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                     ("document_ids", "文档 ID"),
                 ),
                 produces_evidence=True,
+                cache_scope="run",
             ),
             ToolSpec(
                 "read_document_section",
@@ -345,6 +349,7 @@ def knowledge_registry(extra_specs: list[ToolSpec] | None = None) -> ToolRegistr
                 ),
                 True,
                 produces_evidence=True,
+                cache_scope="run",
             ),
             *(extra_specs or []),
         ]
