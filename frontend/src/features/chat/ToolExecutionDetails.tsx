@@ -1,11 +1,11 @@
 import { CheckCircle2, CircleAlert, LoaderCircle } from 'lucide-react'
 import type { DisplayField, ToolExecution } from '../../shared/types'
+import { citationGroupKey, citationHref, citationKey, citationLabel } from './citations'
 
 function groupedCitations(citations: ToolExecution['citations']) {
   const groups = new Map<string, { citation: ToolExecution['citations'][number]; count: number }>()
   for (const citation of citations) {
-    const location = citation.page ?? citation.section ?? citation.locator ?? citation.chunk_id
-    const key = `${citation.document_id}:${location}`
+    const key = citationGroupKey(citation)
     const group = groups.get(key)
     if (group) group.count += 1
     else groups.set(key, { citation, count: 1 })
@@ -49,16 +49,13 @@ export function ToolExecutionDetails({ tool }: { tool: ToolExecution }) {
         {tool.citations.length > 0 && (
           <section className="tool-field-section">
             <h5>引用证据</h5>
-            <div className="tool-citations">{groupedCitations(tool.citations).map(({ citation, count }) => (
-              <a
-                key={`${citation.document_id}-${citation.page ?? citation.section ?? citation.locator ?? citation.chunk_id}`}
-                href={`/api/documents/${citation.document_id}/source${citation.page ? `#page=${citation.page}` : ''}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {citation.document_name}{citation.page ? ` · 第 ${citation.page} 页` : ''}{count > 1 ? ` · ${count} 个片段` : ''}
-              </a>
-            ))}</div>
+            <div className="tool-citations">{groupedCitations(tool.citations).map(({ citation, count }) => {
+              const label = `${citationLabel(citation)}${count > 1 ? ` · ${count} 个片段` : ''}`
+              const href = citationHref(citation)
+              return href
+                ? <a key={citationKey(citation)} href={href} target="_blank" rel="noreferrer">{label}</a>
+                : <span key={citationKey(citation)}>{label}</span>
+            })}</div>
           </section>
         )}
       </div>

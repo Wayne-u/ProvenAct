@@ -25,6 +25,7 @@ import { MessageCard } from './MessageCard'
 import { parseAgentCommand, parseSlashCommand, slashCommands } from './commands'
 import { mentionedFolderIds, stripFolderMentions } from './mentions'
 import type { ResearchPreferences } from './ResearchSettingsPopover'
+import { WorkspacePicker } from './WorkspacePicker'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
 const activeStatuses = new Set(['queued', 'running', 'canceling'])
@@ -70,6 +71,7 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
   const [confirmClear, setConfirmClear] = useState(false)
   const [contextOpen, setContextOpen] = useState(false)
   const [contextRefreshVersion, setContextRefreshVersion] = useState(0)
+  const [workspaceRoot, setWorkspaceRoot] = useState<string | null>(() => localStorage.getItem('code-workspace-root'))
   const requestSequence = useRef(0)
   const eventCursor = useRef<Record<string, number>>({})
   const loadedRunEvents = useRef(new Set<string>())
@@ -143,6 +145,10 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
   useEffect(() => {
     localStorage.setItem('research-preferences', JSON.stringify(preferences))
   }, [preferences])
+  useEffect(() => {
+    if (workspaceRoot) localStorage.setItem('code-workspace-root', workspaceRoot)
+    else localStorage.removeItem('code-workspace-root')
+  }, [workspaceRoot])
   useEffect(() => {
     if (!kb.retrieval_available) {
       setDeepResearch(false)
@@ -260,6 +266,8 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
         chat_profile_id: profileId,
         thinking_effort: thinking,
         retrieval_folder_ids: explicitIds,
+        code_tools_enabled: Boolean(workspaceRoot),
+        workspace_root: workspaceRoot,
         max_parallel_agents: currentPreferences.parallel,
         max_tool_calls: currentPreferences.tools,
       })
@@ -380,7 +388,7 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
           })}
           <div ref={bottom} />
         </div>
-        <ChatComposer input={input} onInput={setInput} onSubmit={(event) => void submit(event)} disabled={submitting || Boolean(activeRun)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); setProfileId(value); void patchConversation({ chat_profile_id: value }) }} thinking={thinking} onThinking={(value) => { setThinking(value); void patchConversation({ thinking_enabled: value !== 'off', ...(value === 'off' ? {} : { thinking_effort: value }) }) }} folders={folders} deepResearch={deepResearch} deepResearchAvailable={kb.retrieval_available} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} contextControl={<ContextPanel knowledgeBaseId={kb.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} mode={deepResearch ? 'deep_research' : 'chat'} folderIds={contextScopeIds} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} onCompact={compactMemory} />} />
+        <ChatComposer input={input} onInput={setInput} onSubmit={(event) => void submit(event)} disabled={submitting || Boolean(activeRun)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); setProfileId(value); void patchConversation({ chat_profile_id: value }) }} thinking={thinking} onThinking={(value) => { setThinking(value); void patchConversation({ thinking_enabled: value !== 'off', ...(value === 'off' ? {} : { thinking_effort: value }) }) }} folders={folders} deepResearch={deepResearch} deepResearchAvailable={kb.retrieval_available} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} contextControl={<ContextPanel knowledgeBaseId={kb.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} mode={deepResearch ? 'deep_research' : 'chat'} folderIds={contextScopeIds} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} onCompact={compactMemory} codeToolsEnabled={Boolean(workspaceRoot)} />} workspaceControl={<WorkspacePicker value={workspaceRoot} disabled={submitting || Boolean(activeRun)} onChange={setWorkspaceRoot} />} />
       </section>
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" onClose={() => setConfirmClear(false)} onConfirm={() => void clearConversation()} />}
       {evaluationMessageId && <Modal title="加入评测集" onClose={() => setEvaluationMessageId(null)}><label>评测集<select value={evaluationDatasetId} onChange={(event) => setEvaluationDatasetId(event.target.value)}>{evaluationDatasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><p>将保存该轮实际检索文件夹范围，并以草稿状态等待审核。</p><button className="primary wide" onClick={() => void addMessageToEvaluation()}>加入评测</button></Modal>}

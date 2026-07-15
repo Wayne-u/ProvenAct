@@ -7,7 +7,7 @@ import type { ConversationRun, Message, RunEvent } from '../shared/types'
 const run: ConversationRun = {
   id: 'run-1', conversation_id: 'conversation-1', user_message_id: 'user-1', assistant_message_id: 'assistant-1',
   mode: 'deep_research', status: 'succeeded', stage: 'done', model_profile_id: 'profile-1', thinking_effort: 'high',
-  retrieval_folder_ids: [], max_parallel_agents: 3, max_tool_calls: 32, tool_calls_used: 1, current_activity: '完成',
+  retrieval_folder_ids: [], code_tools_enabled: false, workspace_root: null, max_parallel_agents: 3, max_tool_calls: 32, tool_calls_used: 1, current_activity: '完成',
   report_summary: '摘要', has_evidence_gaps: false, input_tokens: 10, output_tokens: 20, reasoning_tokens: 5,
   cached_input_tokens: 4, model_calls: 2, peak_input_tokens: 7,
   error: null, active_agent_count: 0, created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:02Z',
@@ -21,6 +21,27 @@ const events: RunEvent[] = [{
 }]
 
 describe('RunDisclosure', () => {
+  it('renders code citations as relative paths without document links', () => {
+    const codeMessage: Message = {
+      role: 'assistant',
+      content: '代码结论 [1]',
+      citations: [{
+        index: 1,
+        source_type: 'code',
+        workspace_id: 'workspace-1',
+        path: 'src/service.py',
+        start_line: 4,
+        end_line: 6,
+        locator: 'L4-L6',
+        content_hash: 'abc123',
+      }],
+    }
+    const { container } = render(<MessageCard message={codeMessage} events={[]} folders={[]} canEvaluate={false} onEvaluate={vi.fn()} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    expect(screen.getByText(/src\/service.py · L4-L6/)).toBeInTheDocument()
+    expect(container.querySelector('.citation-chips a')).toBeNull()
+  })
+
   it('renders readable nested tool details without raw JSON', () => {
     render(<RunDisclosure run={run} events={events} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
     expect(document.querySelector('.tool-execution > summary')).toHaveTextContent('找到 1 条证据')

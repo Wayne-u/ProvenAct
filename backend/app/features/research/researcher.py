@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-from typing import Literal
-
 from pydantic import BaseModel, Field
 
 from ...core.config import get_settings
@@ -12,12 +10,8 @@ from ...persistence.models import Conversation, Message, ModelProfile
 from ...runtime.context import context_limits, serialized_tokens
 from ...runtime.tool_artifacts import artifact_writer
 from ...runtime.tool_contracts import (
-    DisplayField,
     InvokedTool,
     ToolContext,
-    ToolRegistry,
-    ToolResult,
-    ToolSpec,
 )
 from ...runtime.tool_loop import run_tool_loop
 from ...runtime.tool_runtime import ToolRuntime
@@ -26,13 +20,13 @@ from ...runtime.usage import add_model_usage, add_usage_totals
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event, tool_observer
 from ..models.client import ModelClient
-from ..tools.knowledge import knowledge_tools
 from .evidence import deduplicate_evidence, evidence_key
 from .planner import parse_json_model
 from .protocol import contains_internal_tool_protocol
+from .tools import research_registry
 
 RESEARCHER_PROMPT = """你是研究团队中的 Researcher，只负责一个明确步骤。
-事实性结论只能来自当前知识库工具返回的证据，不得用记忆补充或伪造资料、位置与工具结果。
+事实性结论只能来自当前证据工具返回的知识库或代码证据，不得用记忆补充或伪造资料、位置与工具结果。
 判断优先级是：用户明确目标、已取得的直接证据、Planner 验收条件。验收条件中的“如”“例如”不是强制条件。
 不得自行展开含义不明的缩写；多条证据稳定指向同一含义或领域时，按证据修正 Planner 假设。
 先搜索定位候选资料，需要时再限定文档、查看章节或读取正文；每轮只调用一个最能增加信息的工具。
@@ -42,11 +36,6 @@ RESEARCHER_PROMPT = """你是研究团队中的 Researcher，只负责一个明�
 找到更多不同片段本身不是继续检索的理由；不要为了增加证据数量、补齐非强制示例或写得更全面而消耗工具额度。不要写最终报告。
 提交摘要只包含直接证据及 evidence_id、基于证据的综合判断、尚未覆盖的具体缺口。
 """
-
-
-class SubmitStepInput(BaseModel):
-    outcome: Literal["completed", "insufficient"]
-    summary: str = Field(min_length=4, max_length=3000)
 
 
 class ResearchSummary(BaseModel):
@@ -71,6 +60,11 @@ async def _research_summary(
                 {
                     "evidence_id": item.get("evidence_id"),
                     "document_name": item.get("document_name"),
+                    "source_type": item.get("source_type", "document"),
+                    "path": item.get("path"),
+                    "start_line": item.get("start_line"),
+                    "end_line": item.get("end_line"),
+                    "content_hash": item.get("content_hash"),
                     "page": item.get("page"),
                     "section": item.get("section"),
                     "excerpt": item.get("excerpt"),
@@ -112,47 +106,11 @@ async def _research_summary(
     return summary.summary.strip()
 
 
-async def submit_step(_context: ToolContext, value: BaseModel) -> ToolResult:
-    params = SubmitStepInput.model_validate(value)
-    label = "提交评审" if params.outcome == "completed" else "提交证据缺口"
-    return ToolResult(
-        {"outcome": params.outcome},
-        label,
-        [DisplayField("步骤结果", label)],
-        terminal_content=params.summary,
-        terminal=True,
-    )
-
-
-def _submit_fields(value: BaseModel) -> list[DisplayField]:
-    params = SubmitStepInput.model_validate(value)
-    return [
-        DisplayField("结果", "完成" if params.outcome == "completed" else "证据不足"),
-    ]
-
-
-def research_registry():
-    submit = ToolSpec(
-        name="submit_research_step",
-        display_name="提前结束检索并提交评审",
-        description=(
-            "当验收条件均有直接证据覆盖，或具体证据缺口已经确认时，"
-            "立即停止继续检索并提交当前步骤供 Reviewer 评审。"
-        ),
-        input_model=SubmitStepInput,
-        handler=submit_step,
-        format_parameters=_submit_fields,
-        result_kind="control",
-        budget_cost=0,
-    )
-    return ToolRegistry([*knowledge_tools(), submit])
-
-
 class EvidenceStallPolicy:
     def __init__(self, runtime: ToolRuntime, limit: int) -> None:
         self.runtime = runtime
         self.limit = limit
-        self.seen: set[tuple[str, str, str]] = set()
+        self.seen: set[tuple[str, ...]] = set()
         self.count = 0
 
     def after_tool(self, invoked: InvokedTool, _state: ToolLoopState) -> str | None:
@@ -168,12 +126,6 @@ class EvidenceStallPolicy:
 
 
 async def research_step(step_id: str, tool_allowance: int) -> None:
-    registry = research_registry()
-    runtime = ToolRuntime(
-        registry,
-        artifact_writer=artifact_writer(get_settings().chat_tool_result_max_tokens),
-    )
-    stall_policy = EvidenceStallPolicy(runtime, 2)
     with SessionLocal() as session:
         step = session.get(ResearchStep, step_id)
         run = session.get(ConversationRun, step.run_id) if step else None
@@ -184,6 +136,12 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
         conversation = session.get(Conversation, run.conversation_id)
         if not profile or not objective or not conversation:
             raise RuntimeError("研究步骤缺少必要数据")
+        registry = research_registry(include_code=run.code_tools_enabled)
+        runtime = ToolRuntime(
+            registry,
+            artifact_writer=artifact_writer(get_settings().chat_tool_result_max_tokens),
+        )
+        stall_policy = EvidenceStallPolicy(runtime, 2)
         thinking_effort = "off"
         fixed = [
             {"role": "system", "content": RESEARCHER_PROMPT},
@@ -191,7 +149,7 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
                 "role": "user",
                 "content": (
                     f"当前步骤：{step.title}\n验收条件：{step.acceptance_criteria}\n"
-                    f"本次最多使用 {tool_allowance} 次知识工具；工具上限是上限，不要求用完。"
+                    f"本次最多使用 {tool_allowance} 次证据工具；工具上限是上限，不要求用完。"
                 ),
             },
         ]
@@ -222,6 +180,7 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
             model_profile_id=profile.id,
             mode=run.mode,
             step_id=step.id,
+            workspace_root=run.workspace_root,
         )
         client = ModelClient(profile)
 

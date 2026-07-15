@@ -24,6 +24,7 @@ from ...runtime.tool_runtime import ToolRuntime
 from ...runtime.tool_state import ToolActivity, ToolLoopState
 from ...runtime.usage import add_model_usage, add_usage_totals
 from ..models.client import ModelClient
+from ..tools.code_read import code_read_tools
 from .capabilities import require_deep_research
 from .context_budget import prepare_chat_context
 from .memory import MemoryMaintenanceResult, maintain_conversation_memory
@@ -324,6 +325,7 @@ async def process_chat_run(run_id: str) -> None:
             current_message_id=user_message.id,
             thinking_effort=run.thinking_effort,
             folder_ids=folder_ids,
+            extra_tools=tuple(code_read_tools()) if run.code_tools_enabled else (),
         )
         registry = prepared.registry
         context = ToolContext(
@@ -332,6 +334,7 @@ async def process_chat_run(run_id: str) -> None:
             retrieval_folder_ids=folder_ids,
             model_profile_id=profile_id,
             mode=run_mode,
+            workspace_root=run.workspace_root,
         )
         run.status = "running"
         run.stage = "chatting"

@@ -421,11 +421,11 @@ def test_conversation_management():
                 "mode": "deep_research",
             },
         ).json()
-        assert deep_preview["available_tokens"] == deep_preview["input_limit"]
+        assert deep_preview["tool_schema_tokens"] > 0
+        assert deep_preview["available_tokens"] < deep_preview["input_limit"]
         assert deep_preview["memory_tokens"] == 0
         assert deep_preview["history_tokens"] == 0
-        assert deep_preview["tool_schema_tokens"] == 0
-        assert deep_preview["tool_min_tokens"] == 0
+        assert deep_preview["tool_min_tokens"] > 0
         invalid_scope = client.get(
             f"/api/knowledge-bases/{kb['id']}/context-preview",
             params={

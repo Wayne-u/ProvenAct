@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,7 +17,7 @@ from ...persistence.models import (
     ModelProfile,
 )
 from ...runtime.context import ContextLimits, context_limits, pack_history, serialized_tokens
-from ...runtime.tool_contracts import ToolRegistry
+from ...runtime.tool_contracts import ToolRegistry, ToolSpec
 from ..tools.knowledge import knowledge_registry
 from .capabilities import ChatCapability, resolve_chat_capability
 from .memory import complete_turns, messages_after_boundary
@@ -62,22 +62,25 @@ class _ChatContextParts:
 def preview_deep_research_context(
     profile: ModelProfile,
     thinking_effort: str,
+    registry: ToolRegistry,
 ) -> ContextBudgetPreview:
+    tool_schema_tokens = _tool_schema_tokens(registry)
     limits = context_limits(
         profile,
         "deep",
         thinking_effort,
-        tools_enabled=False,
+        tool_schema_tokens,
+        tools_enabled=bool(registry.names),
     )
     return ContextBudgetPreview(
         limits=limits,
         system_tokens=0,
         memory_tokens=0,
         history_tokens=0,
-        tool_schema_tokens=0,
-        available_tokens=limits.input_tokens,
+        tool_schema_tokens=tool_schema_tokens,
+        available_tokens=max(0, limits.input_tokens - tool_schema_tokens - limits.tool_min_tokens),
         tool_current_tokens=0,
-        tool_hard_tokens=0,
+        tool_hard_tokens=limits.tool_hard_tokens,
     )
 
 
@@ -127,6 +130,7 @@ def _context_parts(
     folder_ids: list[str],
     *,
     require_tools_available: bool,
+    extra_tools: tuple[ToolSpec, ...] = (),
 ) -> _ChatContextParts:
     capability = resolve_chat_capability(
         session,
@@ -134,7 +138,10 @@ def _context_parts(
         folder_ids,
         require_available=require_tools_available,
     )
-    registry = knowledge_registry() if capability.tools_enabled else ToolRegistry([])
+    knowledge_specs = knowledge_registry().specs if capability.tools_enabled else ()
+    registry = ToolRegistry([*knowledge_specs, *extra_tools])
+    if extra_tools and not capability.tools_enabled:
+        capability = replace(capability, tool_policy="auto")
     memory = (
         conversation.memory_json
         if conversation and conversation.memory_json != EMPTY_CONVERSATION_MEMORY
@@ -145,6 +152,17 @@ def _context_parts(
         memory=memory,
         folder_names=_folder_names(session, folder_ids),
     )
+    if extra_tools:
+        system_messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "本轮已提供只读代码工作区工具。代码事实只能来自工具返回的代码证据；"
+                    "引用仍使用实际 evidence_id。先 inspect_repository，再按需 search_code、"
+                    "read_file 或 git_diff。不得声称修改或执行了代码。"
+                ),
+            }
+        )
     memory_tokens = serialized_tokens(system_messages[1:2]) if memory else 0
     return _ChatContextParts(
         capability=capability,
@@ -186,6 +204,7 @@ def preview_chat_context(
     thinking_effort: str,
     folder_ids: list[str],
     conversation: Conversation | None = None,
+    extra_tools: tuple[ToolSpec, ...] = (),
 ) -> ContextBudgetPreview:
     parts = _context_parts(
         session,
@@ -193,6 +212,7 @@ def preview_chat_context(
         conversation,
         folder_ids,
         require_tools_available=False,
+        extra_tools=extra_tools,
     )
     fixed_tokens = serialized_tokens(parts.system_messages) + parts.tool_schema_tokens
     limits = context_limits(
@@ -247,6 +267,7 @@ def prepare_chat_context(
     folder_ids: list[str],
     current_message_id: str | None = None,
     require_tools_available: bool = True,
+    extra_tools: tuple[ToolSpec, ...] = (),
 ) -> PreparedChatContext:
     parts = _context_parts(
         session,
@@ -254,6 +275,7 @@ def prepare_chat_context(
         conversation,
         folder_ids,
         require_tools_available=require_tools_available,
+        extra_tools=extra_tools,
     )
     user_message = {"role": "user", "content": current_content}
     bare_limits = context_limits(

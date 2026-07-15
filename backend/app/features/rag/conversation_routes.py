@@ -19,6 +19,8 @@ from ..chat.context_budget import (
     preview_chat_context,
     preview_deep_research_context,
 )
+from ..research.tools import research_registry
+from ..tools.code_read import code_read_tools
 from ..chat.memory import (
     MemoryConflictError,
     MemoryMaintenanceError,
@@ -111,6 +113,7 @@ def get_context_preview(
         pattern="^(off|low|medium|high|xhigh)$",
     ),
     retrieval_folder_ids: list[str] = Query(default=[]),
+    code_tools_enabled: bool = False,
     session: Session = Depends(get_session),
 ):
     knowledge_base = session.get(KnowledgeBase, knowledge_base_id)
@@ -128,7 +131,11 @@ def get_context_preview(
         folder_ids = list(dict.fromkeys(retrieval_folder_ids))
         descendant_folder_ids(session, knowledge_base_id, folder_ids)
         preview = (
-            preview_deep_research_context(profile, thinking_effort)
+            preview_deep_research_context(
+                profile,
+                thinking_effort,
+                research_registry(include_code=code_tools_enabled),
+            )
             if mode == "deep_research"
             else preview_chat_context(
                 session,
@@ -137,6 +144,7 @@ def get_context_preview(
                 profile=profile,
                 thinking_effort=thinking_effort,
                 folder_ids=folder_ids,
+                extra_tools=tuple(code_read_tools()) if code_tools_enabled else (),
             )
         )
     except (RuntimeError, ValueError) as exc:

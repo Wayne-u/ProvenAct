@@ -4,8 +4,17 @@ import json
 from typing import Any, Iterable
 
 
-def evidence_key(item: dict[str, Any]) -> tuple[str, str, str]:
+def evidence_key(item: dict[str, Any]) -> tuple[str, ...]:
+    if item.get("source_type") == "code":
+        return (
+            "code",
+            str(item.get("workspace_id") or ""),
+            str(item.get("path") or ""),
+            str(item.get("locator") or ""),
+            str(item.get("content_hash") or ""),
+        )
     return (
+        "document",
         str(item.get("document_id") or ""),
         str(item.get("chunk_id") or ""),
         str(item.get("locator") or item.get("page") or item.get("section") or ""),
@@ -14,7 +23,7 @@ def evidence_key(item: dict[str, Any]) -> tuple[str, str, str]:
 
 def deduplicate_evidence(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple[str, ...]] = set()
     for item in items:
         key = evidence_key(item)
         if key in seen:

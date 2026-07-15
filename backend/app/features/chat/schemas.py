@@ -100,6 +100,8 @@ class RunCreate(BaseModel):
     chat_profile_id: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
     retrieval_folder_ids: list[str] = Field(default_factory=list, max_length=100)
+    code_tools_enabled: bool = False
+    workspace_root: str | None = Field(default=None, max_length=1000)
     max_parallel_agents: int = Field(default=3, ge=1, le=3)
     max_tool_calls: int = Field(default=24, ge=16, le=64)
 
@@ -166,6 +168,8 @@ class ConversationRunRead(BaseModel):
     model_profile_id: str
     thinking_effort: str
     retrieval_folder_ids: list[str] = Field(default_factory=list)
+    code_tools_enabled: bool
+    workspace_root: str | None
     max_parallel_agents: int
     max_tool_calls: int
     tool_calls_used: int

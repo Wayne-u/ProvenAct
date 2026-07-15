@@ -64,6 +64,7 @@ export function ChatComposer({
   settingsOpen,
   onSettingsOpen,
   contextControl,
+  workspaceControl,
 }: {
   input: string
   onInput: (value: string) => void
@@ -83,6 +84,7 @@ export function ChatComposer({
   settingsOpen: boolean
   onSettingsOpen: (value: boolean) => void
   contextControl: ReactNode
+  workspaceControl: ReactNode
 }) {
   const [commandIndex, setCommandIndex] = useState(0)
   const [mentionIndex, setMentionIndex] = useState(0)
@@ -146,6 +148,7 @@ export function ChatComposer({
             <ResearchSettingsPopover open={settingsOpen} value={researchPreferences} onChange={onResearchPreferences} />
           </div>
           {contextControl}
+          {workspaceControl}
         </div>
         <button className="send-button" type="submit" aria-label="发送" disabled={disabled || !profileId || !input.trim()}><Send size={16} />发送</button>
       </div>

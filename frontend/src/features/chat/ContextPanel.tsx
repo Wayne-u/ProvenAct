@@ -61,6 +61,7 @@ export function ContextPanel({
   refreshVersion,
   active,
   onCompact,
+  codeToolsEnabled,
 }: {
   knowledgeBaseId: string
   conversationId?: string
@@ -73,6 +74,7 @@ export function ContextPanel({
   refreshVersion: number
   active: boolean
   onCompact: () => Promise<MemoryCompactResult>
+  codeToolsEnabled: boolean
 }) {
   const [preview, setPreview] = useState<ContextBudget | null>(null)
   const [memory, setMemory] = useState<ConversationMemory | null>(null)
@@ -94,6 +96,7 @@ export function ContextPanel({
     setLoading(true)
     setError('')
     const query = new URLSearchParams({ profile_id: profileId, mode, thinking_effort: thinking })
+    query.set('code_tools_enabled', String(codeToolsEnabled))
     if (conversationId) query.set('conversation_id', conversationId)
     scope.current.forEach((id) => query.append('retrieval_folder_ids', id))
     try {
@@ -105,7 +108,7 @@ export function ContextPanel({
     } finally {
       if (currentRequest === requestId.current) setLoading(false)
     }
-  }, [conversationId, knowledgeBaseId, mode, profileId, thinking])
+  }, [codeToolsEnabled, conversationId, knowledgeBaseId, mode, profileId, thinking])
 
   const loadMemory = useCallback(async () => {
     if (!conversationId) return

@@ -34,7 +34,7 @@ const memory = {
 
 function Harness({ folderIds }: { folderIds: string[] }) {
   const [open, setOpen] = useState(false)
-  return <ContextPanel knowledgeBaseId="kb-1" conversationId="chat-1" profileId="profile-1" thinking="off" mode="chat" folderIds={folderIds} open={open} onOpen={setOpen} refreshVersion={0} active={false} onCompact={vi.fn().mockResolvedValue({ status: 'not_needed', boundary_message_id: null })} />
+  return <ContextPanel knowledgeBaseId="kb-1" conversationId="chat-1" profileId="profile-1" thinking="off" mode="chat" folderIds={folderIds} open={open} onOpen={setOpen} refreshVersion={0} active={false} onCompact={vi.fn().mockResolvedValue({ status: 'not_needed', boundary_message_id: null })} codeToolsEnabled={false} />
 }
 
 describe('ContextPanel', () => {

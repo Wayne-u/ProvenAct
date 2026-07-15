@@ -25,6 +25,7 @@ from .features.files.router import router as files_router
 from .features.rag.router import router as rag_router
 from .persistence.database import init_database
 from .runtime.rag_runtime import rag_runtime
+from .runtime.workspace.router import router as workspace_router
 from .runtime.worker import worker
 
 settings = get_settings()
@@ -139,6 +140,7 @@ app.include_router(auth_router, prefix=settings.api_prefix)
 app.include_router(rag_router, prefix=settings.api_prefix)
 app.include_router(chat_router, prefix=settings.api_prefix)
 app.include_router(files_router, prefix=settings.api_prefix)
+app.include_router(workspace_router, prefix=settings.api_prefix)
 
 
 frontend_dist = PROJECT_ROOT / "frontend" / "dist"

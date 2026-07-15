@@ -14,6 +14,7 @@ from ...persistence.database import SessionLocal, get_session
 from ...persistence.models import Conversation, KnowledgeBase, Message, ModelProfile, utcnow
 from ...runtime.context import context_limits, serialized_tokens
 from ...runtime.tool_artifacts import delete_run_artifacts
+from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from ..rag.folders import descendant_folder_ids
 from .context_budget import prepare_chat_context
 from .memory_schema import (
@@ -31,6 +32,7 @@ from .schemas import (
     ToolExecutionRead,
 )
 from .service import add_event
+from ..tools.code_read import code_read_tools
 
 router = APIRouter(tags=["conversation-runs"])
 TERMINAL_STATUSES = {"canceled", "succeeded", "failed"}
@@ -136,6 +138,8 @@ def _run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         model_profile_id=run.model_profile_id,
         thinking_effort=run.thinking_effort,
         retrieval_folder_ids=_json(run.retrieval_folder_ids_json, []),
+        code_tools_enabled=run.code_tools_enabled,
+        workspace_root=run.workspace_root,
         max_parallel_agents=run.max_parallel_agents,
         max_tool_calls=run.max_tool_calls,
         tool_calls_used=run.tool_calls_used,
@@ -189,6 +193,16 @@ def create_run(conversation_id: str, body: RunCreate, session: Session = Depends
     if not profile or profile.kind != "chat" or not profile.is_enabled:
         raise HTTPException(422, "对话模型配置无效")
     folder_ids = _folder_ids(session, conversation, body.retrieval_folder_ids)
+    workspace_root = None
+    if body.code_tools_enabled:
+        if not body.workspace_root:
+            raise HTTPException(422, "启用代码工具时必须选择工作区")
+        try:
+            workspace_root = str(Workspace.open(body.workspace_root).root)
+        except WorkspacePathError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    elif body.workspace_root:
+        raise HTTPException(422, "未启用代码工具时不能设置工作区")
     try:
         if body.mode == "chat":
             knowledge_base = session.get(KnowledgeBase, conversation.knowledge_base_id)
@@ -203,6 +217,7 @@ def create_run(conversation_id: str, body: RunCreate, session: Session = Depends
                 thinking_effort=body.thinking_effort,
                 folder_ids=folder_ids,
                 require_tools_available=False,
+                extra_tools=tuple(code_read_tools()) if workspace_root else (),
             )
         else:
             input_limit = context_limits(
@@ -239,6 +254,8 @@ def create_run(conversation_id: str, body: RunCreate, session: Session = Depends
         model_profile_id=profile.id,
         thinking_effort=body.thinking_effort,
         retrieval_folder_ids_json=json.dumps(folder_ids),
+        code_tools_enabled=body.code_tools_enabled,
+        workspace_root=workspace_root,
         max_parallel_agents=body.max_parallel_agents,
         max_tool_calls=(
             settings.chat_tool_max_calls if body.mode == "chat" else body.max_tool_calls

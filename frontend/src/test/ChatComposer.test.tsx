@@ -28,7 +28,7 @@ describe('ChatComposer', () => {
     vi.stubGlobal('fetch', fetchMock)
     const onProfile = vi.fn()
     const onThinking = vi.fn()
-    render(<ChatComposer input="" onInput={vi.fn()} onSubmit={vi.fn()} disabled={false} profiles={profiles} profileId="profile-0" onProfile={onProfile} thinking="off" onThinking={onThinking} folders={[]} deepResearch={false} deepResearchAvailable onDeepResearch={vi.fn()} researchPreferences={{ parallel: 3, tools: 32 }} onResearchPreferences={vi.fn()} settingsOpen={false} onSettingsOpen={vi.fn()} contextControl={<button type="button">上下文</button>} />)
+    render(<ChatComposer input="" onInput={vi.fn()} onSubmit={vi.fn()} disabled={false} profiles={profiles} profileId="profile-0" onProfile={onProfile} thinking="off" onThinking={onThinking} folders={[]} deepResearch={false} deepResearchAvailable onDeepResearch={vi.fn()} researchPreferences={{ parallel: 3, tools: 32 }} onResearchPreferences={vi.fn()} settingsOpen={false} onSettingsOpen={vi.fn()} contextControl={<button type="button">上下文</button>} workspaceControl={<button type="button">工作区</button>} />)
 
     expect(screen.getByPlaceholderText(/输入问题/)).toHaveAttribute('rows', '1')
     fireEvent.click(screen.getByLabelText('模型'))
@@ -44,7 +44,7 @@ describe('ChatComposer', () => {
   })
 
   it('keeps ordinary chat usable while disabling Deep Research without RAG', () => {
-    render(<ChatComposer input="普通聊天" onInput={vi.fn()} onSubmit={vi.fn()} disabled={false} profiles={profiles} profileId="profile-0" onProfile={vi.fn()} thinking="off" onThinking={vi.fn()} folders={[]} deepResearch={false} deepResearchAvailable={false} onDeepResearch={vi.fn()} researchPreferences={{ parallel: 3, tools: 32 }} onResearchPreferences={vi.fn()} settingsOpen={false} onSettingsOpen={vi.fn()} contextControl={<button type="button">上下文</button>} />)
+    render(<ChatComposer input="普通聊天" onInput={vi.fn()} onSubmit={vi.fn()} disabled={false} profiles={profiles} profileId="profile-0" onProfile={vi.fn()} thinking="off" onThinking={vi.fn()} folders={[]} deepResearch={false} deepResearchAvailable={false} onDeepResearch={vi.fn()} researchPreferences={{ parallel: 3, tools: 32 }} onResearchPreferences={vi.fn()} settingsOpen={false} onSettingsOpen={vi.fn()} contextControl={<button type="button">上下文</button>} workspaceControl={<button type="button">工作区</button>} />)
 
     expect(screen.getByPlaceholderText(/输入问题/)).toBeEnabled()
     expect(screen.getByRole('button', { name: '深度研究' })).toBeDisabled()

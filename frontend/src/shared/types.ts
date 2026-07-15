@@ -116,28 +116,28 @@ export interface ZoteroSyncResult {
   job_ids: string[]
 }
 
-interface Citation {
+interface Citation extends EvidenceReference {
   index: number
-  chunk_id: string
-  document_id: string
-  document_name: string
-  section: string | null
-  page: number | null
-  locator: string | null
-  excerpt: string
-  score: number
+  score?: number
   parent_id?: string | null
   support_text?: string
 }
 
-interface EvidenceReference {
+export interface EvidenceReference {
+  source_type?: 'document' | 'code'
   evidence_id?: string
   chunk_id?: string
-  document_id: string
-  document_name: string
+  document_id?: string
+  document_name?: string
   section?: string | null
   page?: number | null
   locator?: string | null
+  excerpt?: string
+  workspace_id?: string
+  path?: string
+  start_line?: number
+  end_line?: number
+  content_hash?: string
 }
 
 export interface Message {
@@ -346,6 +346,8 @@ export interface ConversationRun {
   model_profile_id: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
   retrieval_folder_ids: string[]
+  code_tools_enabled: boolean
+  workspace_root: string | null
   max_parallel_agents: number
   max_tool_calls: number
   tool_calls_used: number
@@ -392,6 +394,14 @@ export interface RunCreateInput {
   chat_profile_id?: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
   retrieval_folder_ids: string[]
+  code_tools_enabled: boolean
+  workspace_root?: string | null
   max_parallel_agents: number
   max_tool_calls: number
+}
+
+export interface WorkspaceBrowse {
+  path: string
+  parent: string | null
+  directories: { name: string; path: string }[]
 }

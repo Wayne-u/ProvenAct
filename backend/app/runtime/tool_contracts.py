@@ -132,6 +132,10 @@ class ToolRegistry:
     def names(self) -> set[str]:
         return set(self._specs)
 
+    @property
+    def specs(self) -> tuple[ToolSpec, ...]:
+        return tuple(self._specs.values())
+
 
 @dataclass(frozen=True)
 class InvokedTool:

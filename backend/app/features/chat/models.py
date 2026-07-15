@@ -22,6 +22,8 @@ class ConversationRun(Base, TimestampMixin):
     model_profile_id: Mapped[str] = mapped_column(ForeignKey("model_profiles.id"))
     thinking_effort: Mapped[str] = mapped_column(String(16), default="off")
     retrieval_folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    code_tools_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    workspace_root: Mapped[str | None] = mapped_column(Text)
     max_parallel_agents: Mapped[int] = mapped_column(Integer, default=1)
     max_tool_calls: Mapped[int] = mapped_column(Integer, default=8)
     tool_calls_used: Mapped[int] = mapped_column(Integer, default=0)

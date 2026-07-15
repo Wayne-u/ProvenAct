@@ -1,4 +1,4 @@
-import type { ConversationRun, ModelProfile, RunAccepted, RunCreateInput, RunEvent } from './types'
+import type { ConversationRun, ModelProfile, RunAccepted, RunCreateInput, RunEvent, WorkspaceBrowse } from './types'
 
 let modelProfilesCache: ModelProfile[] | null = null
 let modelProfilesRequest: Promise<ModelProfile[]> | null = null
@@ -57,6 +57,14 @@ export function getRun(runId: string): Promise<ConversationRun> {
 
 export function getRunEvents(runId: string, afterId = 0): Promise<RunEvent[]> {
   return api(`/runs/${runId}/events?after_id=${afterId}`)
+}
+
+export function getWorkspaceRoots(): Promise<{ roots: string[] }> {
+  return api('/workspaces/roots')
+}
+
+export function browseWorkspace(path: string): Promise<WorkspaceBrowse> {
+  return api(`/workspaces/browse?path=${encodeURIComponent(path)}`)
 }
 
 export async function streamRun(

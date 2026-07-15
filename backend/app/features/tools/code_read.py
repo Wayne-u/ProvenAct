@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+from ...runtime.tool_contracts import (
+    DisplayField,
+    ToolContext,
+    ToolInputError,
+    ToolResult,
+    ToolSpec,
+)
+from ...runtime.workspace.git_reader import GitReader
+from ...runtime.workspace.paths import Workspace, WorkspacePathError
+from ...runtime.workspace.reader import WorkspaceReader
+
+
+class InspectRepositoryInput(BaseModel):
+    include_git_status: bool = True
+
+
+class ReadFileInput(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+    start_line: int = Field(default=1, ge=1)
+    end_line: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def validate_range(self) -> "ReadFileInput":
+        if self.end_line is not None and self.end_line < self.start_line:
+            raise ValueError("end_line 不能小于 start_line")
+        if self.end_line is not None and self.end_line - self.start_line > 399:
+            raise ValueError("单次最多读取 400 行")
+        return self
+
+
+class SearchCodeInput(BaseModel):
+    query: str = Field(min_length=1, max_length=300)
+    path: str = Field(default=".", max_length=500)
+    regex: bool = False
+    glob: str = Field(default="*", min_length=1, max_length=100)
+    max_results: int = Field(default=40, ge=1, le=100)
+
+
+class GitDiffInput(BaseModel):
+    scope: Literal["working", "staged", "all"] = "all"
+    max_files: int = Field(default=30, ge=1, le=50)
+
+
+def _workspace(context: ToolContext) -> Workspace:
+    if not context.workspace_root:
+        raise ToolInputError("当前运行未配置工作区")
+    try:
+        return Workspace.open(context.workspace_root)
+    except WorkspacePathError as exc:
+        raise ToolInputError(str(exc)) from exc
+
+
+async def inspect_repository(context: ToolContext, value: BaseModel) -> ToolResult:
+    params = InspectRepositoryInput.model_validate(value)
+    workspace = _workspace(context)
+    data = WorkspaceReader(workspace).inspect()
+    if params.include_git_status and data["git_repository"]:
+        data["git_status"] = await GitReader(workspace).status()
+    return ToolResult(
+        data,
+        f"识别到 {len(data['projects'])} 个项目入口",
+        [
+            DisplayField("工作区", data["workspace"]),
+            DisplayField("项目入口", str(len(data["projects"]))),
+        ],
+        model_payload=data,
+        context_key="workspace:inspection",
+    )
+
+
+async def read_file(context: ToolContext, value: BaseModel) -> ToolResult:
+    params = ReadFileInput.model_validate(value)
+    try:
+        data = WorkspaceReader(_workspace(context)).read(
+            params.path, params.start_line, params.end_line
+        )
+    except WorkspacePathError as exc:
+        raise ToolInputError(str(exc)) from exc
+    citation = data.pop("citation")
+    return ToolResult(
+        data,
+        f"读取 {data['path']} 第 {data['start_line']}-{data['end_line']} 行",
+        [
+            DisplayField("文件", data["path"]),
+            DisplayField("行号", f"{data['start_line']}-{data['end_line']}"),
+        ],
+        [citation],
+        model_payload=data,
+        context_key=f"workspace:file:{data['path']}",
+    )
+
+
+async def search_code(context: ToolContext, value: BaseModel) -> ToolResult:
+    params = SearchCodeInput.model_validate(value)
+    try:
+        data = WorkspaceReader(_workspace(context)).search(
+            params.query,
+            params.path,
+            regex=params.regex,
+            glob=params.glob,
+            max_results=params.max_results,
+        )
+    except (WorkspacePathError, ValueError) as exc:
+        raise ToolInputError(str(exc)) from exc
+    citations = data.pop("citations")
+    return ToolResult(
+        data,
+        f"找到 {len(data['matches'])} 个代码匹配",
+        [DisplayField("匹配数量", str(len(data["matches"])))],
+        citations,
+        model_payload=data,
+        context_key=f"workspace:search:{params.path}:{params.query}",
+    )
+
+
+async def git_diff(context: ToolContext, value: BaseModel) -> ToolResult:
+    params = GitDiffInput.model_validate(value)
+    try:
+        result = await GitReader(_workspace(context)).diff(params.scope, params.max_files)
+    except ValueError as exc:
+        raise ToolInputError(str(exc)) from exc
+    data = {
+        "scope": params.scope,
+        "files": result.files,
+        "diff": result.text,
+        "truncated": result.truncated,
+    }
+    return ToolResult(
+        data,
+        f"读取 {len(result.files)} 个文件的 Git diff",
+        [DisplayField("变更文件", result.files or "无")],
+        result.citations,
+        model_payload=data,
+        context_key=f"workspace:git_diff:{params.scope}",
+    )
+
+
+def _fields(value: BaseModel) -> list[DisplayField]:
+    fields = []
+    for name, label in (("path", "路径"), ("query", "搜索词"), ("scope", "范围")):
+        current = getattr(value, name, None)
+        if current:
+            fields.append(DisplayField(label, str(current)))
+    return fields
+
+
+def code_read_tools() -> list[ToolSpec]:
+    capability = frozenset({"workspace_read"})
+    return [
+        ToolSpec(
+            "inspect_repository",
+            "检查代码仓库",
+            "开始代码任务时使用，识别目录、项目类型、清单文件和 Git 状态；不读取正文。",
+            InspectRepositoryInput,
+            inspect_repository,
+            _fields,
+            capabilities=capability,
+            cache_scope="run",
+        ),
+        ToolSpec(
+            "search_code",
+            "搜索代码",
+            "按文本或正则搜索工作区内 UTF-8 代码，返回带文件和行号的代码证据。",
+            SearchCodeInput,
+            search_code,
+            _fields,
+            result_kind="evidence",
+            capabilities=capability,
+            cache_scope="run",
+        ),
+        ToolSpec(
+            "read_file",
+            "读取代码文件",
+            "读取已定位文件的指定行，单次最多 400 行，返回可引用的代码证据。",
+            ReadFileInput,
+            read_file,
+            _fields,
+            result_kind="evidence",
+            capabilities=capability,
+            cache_scope="run",
+        ),
+        ToolSpec(
+            "git_diff",
+            "查看 Git 差异",
+            "查看非敏感文件的工作区或暂存区差异；不用于修改、提交或重写历史。",
+            GitDiffInput,
+            git_diff,
+            _fields,
+            result_kind="evidence",
+            capabilities=capability,
+            cache_scope="run",
+        ),
+    ]

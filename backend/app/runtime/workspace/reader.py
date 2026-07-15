@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from .paths import IGNORED_DIRECTORIES, Workspace, WorkspacePathError, read_text_file
+
+
+MANIFESTS = {
+    "pyproject.toml": "python",
+    "pytest.ini": "python",
+    "package.json": "node",
+    "CMakeLists.txt": "cmake",
+}
+MANIFEST_PRIORITY = {name: index for index, name in enumerate(MANIFESTS)}
+
+
+def _safe_directories(root: str, names: list[str]) -> list[str]:
+    result = []
+    for name in names:
+        path = Path(root) / name
+        if name.casefold() in IGNORED_DIRECTORIES:
+            continue
+        try:
+            if path.is_symlink() or path.is_junction():
+                continue
+        except OSError:
+            continue
+        result.append(name)
+    return result
+
+
+def _code_citation(
+    workspace: Workspace,
+    path: str,
+    start_line: int,
+    end_line: int,
+    excerpt: str,
+    content_hash: str,
+) -> dict[str, Any]:
+    return {
+        "source_type": "code",
+        "workspace_id": workspace.workspace_id,
+        "path": path,
+        "start_line": start_line,
+        "end_line": end_line,
+        "locator": f"L{start_line}-L{end_line}",
+        "excerpt": excerpt[:900],
+        "content_hash": content_hash,
+    }
+
+
+class WorkspaceReader:
+    def __init__(self, workspace: Workspace) -> None:
+        self.workspace = workspace
+
+    def inspect(self) -> dict[str, Any]:
+        top_level: list[dict[str, str]] = []
+        for item in sorted(self.workspace.root.iterdir(), key=lambda value: value.name.casefold()):
+            if Workspace.is_sensitive(item.name) or item.is_symlink() or item.is_junction():
+                continue
+            top_level.append({"name": item.name, "kind": "directory" if item.is_dir() else "file"})
+            if len(top_level) >= 120:
+                break
+        projects: dict[tuple[str, str], dict[str, str]] = {}
+        for root, directories, files in os.walk(self.workspace.root, followlinks=False):
+            relative_root = Path(root).relative_to(self.workspace.root)
+            if len(relative_root.parts) >= 4:
+                directories[:] = []
+            else:
+                directories[:] = _safe_directories(root, directories)
+            for filename in sorted(files, key=str.casefold):
+                project_type = MANIFESTS.get(filename)
+                if not project_type:
+                    continue
+                relative = relative_root.as_posix() if relative_root.parts else "."
+                candidate = {
+                    "path": relative,
+                    "type": project_type,
+                    "manifest": (relative_root / filename).as_posix(),
+                }
+                key = (relative, project_type)
+                current = projects.get(key)
+                if not current or MANIFEST_PRIORITY[filename] < MANIFEST_PRIORITY[
+                    Path(current["manifest"]).name
+                ]:
+                    projects[key] = candidate
+        return {
+            "workspace": self.workspace.root.name,
+            "workspace_id": self.workspace.workspace_id,
+            "git_repository": (self.workspace.root / ".git").is_dir(),
+            "top_level": top_level,
+            "projects": sorted(projects.values(), key=lambda item: (item["path"], item["type"])),
+        }
+
+    def read(self, relative: str, start_line: int, end_line: int | None) -> dict[str, Any]:
+        path = self.workspace.resolve(relative, require_file=True)
+        text, content_hash = read_text_file(path)
+        lines = text.splitlines()
+        if start_line > max(1, len(lines)):
+            raise WorkspacePathError("start_line 超出文件范围")
+        final_line = min(len(lines), end_line or min(start_line + 399, len(lines)))
+        if final_line < start_line:
+            raise WorkspacePathError("end_line 不能小于 start_line")
+        excerpt = "\n".join(lines[start_line - 1 : final_line])
+        citation = _code_citation(
+            self.workspace,
+            self.workspace.relative(path),
+            start_line,
+            final_line,
+            excerpt,
+            content_hash,
+        )
+        return {
+            "path": citation["path"],
+            "start_line": start_line,
+            "end_line": final_line,
+            "content": excerpt,
+            "content_hash": content_hash,
+            "citation": citation,
+        }
+
+    def search(
+        self,
+        query: str,
+        relative: str,
+        *,
+        regex: bool,
+        glob: str,
+        max_results: int,
+    ) -> dict[str, Any]:
+        base = self.workspace.resolve(relative)
+        if not base.is_dir():
+            raise WorkspacePathError("搜索路径不是目录")
+        pattern = re.compile(query if regex else re.escape(query), re.IGNORECASE)
+        matches: list[dict[str, Any]] = []
+        citations: list[dict[str, Any]] = []
+        for root, directories, files in os.walk(base, followlinks=False):
+            directories[:] = _safe_directories(root, directories)
+            for filename in files:
+                path = Path(root) / filename
+                relative_path = self.workspace.relative(path)
+                if Workspace.is_sensitive(relative_path) or not fnmatch.fnmatch(filename, glob):
+                    continue
+                try:
+                    text, content_hash = read_text_file(
+                        self.workspace.resolve(relative_path, require_file=True)
+                    )
+                except WorkspacePathError:
+                    continue
+                lines = text.splitlines()
+                for line_number, line in enumerate(lines, 1):
+                    if not pattern.search(line):
+                        continue
+                    start = max(1, line_number - 2)
+                    end = min(len(lines), line_number + 2)
+                    excerpt = "\n".join(lines[start - 1 : end])
+                    citation = _code_citation(
+                        self.workspace,
+                        relative_path,
+                        start,
+                        end,
+                        excerpt,
+                        content_hash,
+                    )
+                    matches.append(
+                        {"path": relative_path, "line": line_number, "excerpt": excerpt}
+                    )
+                    citations.append(citation)
+                    if len(matches) >= max_results:
+                        return {"query": query, "matches": matches, "citations": citations}
+        return {"query": query, "matches": matches, "citations": citations}

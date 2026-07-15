@@ -4,6 +4,7 @@ import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, DocumentFolder, Message, RunEvent } from '../../shared/types'
 import { folderPath } from './mentions'
 import { RunDisclosure } from './RunDisclosure'
+import { citationHref, citationKey, citationLabel } from './citations'
 
 function messageText(message: Message, run?: ConversationRun) {
   if (message.content) return message.content
@@ -42,9 +43,9 @@ export function MessageCard({
   const report = run?.mode === 'deep_research' && Boolean(message.content)
   const citations = message.citations.length > 0 && (
     <div className="citation-chips">{message.citations.map((citation) => (
-      <a key={`${citation.chunk_id}-${citation.index}`} href={`/api/documents/${citation.document_id}/source${citation.page ? `#page=${citation.page}` : ''}`} target="_blank" rel="noreferrer">
-        <span>{citation.index}</span>{citation.document_name}{citation.page ? ` · 第 ${citation.page} 页` : ''}
-      </a>
+      citationHref(citation)
+        ? <a key={citationKey(citation)} href={citationHref(citation)!} target="_blank" rel="noreferrer"><span>{citation.index}</span>{citationLabel(citation)}</a>
+        : <span className="citation-code" key={citationKey(citation)}><span>{citation.index}</span>{citationLabel(citation)}</span>
     ))}</div>
   )
   return (

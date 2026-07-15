@@ -23,8 +23,8 @@ from app.features.research.protocol import (
 from app.features.research.researcher import (
     RESEARCHER_PROMPT,
     _research_summary,
-    research_registry,
 )
+from app.features.research.tools import research_registry
 from app.features.research.reviewer import (
     GLOBAL_REVIEW_PROMPT,
     STEP_REVIEW_PROMPT,

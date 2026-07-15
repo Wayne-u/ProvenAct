@@ -38,6 +38,8 @@ def test_conversation_run_schema_is_created():
         if item["name"] == "embedding_profile_id"
     )
     assert embedding_column["nullable"] is True
+    run_columns = {item["name"] for item in inspect(engine).get_columns("conversation_runs")}
+    assert {"code_tools_enabled", "workspace_root"} <= run_columns
 
 
 def test_migration_drops_multiple_obsolete_columns_in_one_transaction():

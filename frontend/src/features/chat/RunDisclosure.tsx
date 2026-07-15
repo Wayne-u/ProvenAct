@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, ResearchStep, RunEvent } from '../../shared/types'
 import { ToolExecutionDetails } from './ToolExecutionDetails'
+import { citationKey } from './citations'
 
 const terminal = new Set(['canceled', 'succeeded', 'failed'])
 
@@ -13,7 +14,7 @@ function elapsed(run: ConversationRun) {
 }
 
 function evidenceCount(events: RunEvent[]) {
-  return new Set(events.flatMap((event) => event.citations.map((citation) => citation.evidence_id || citation.chunk_id || `${citation.document_id}:${citation.page || ''}`))).size
+  return new Set(events.flatMap((event) => event.citations.map((citation) => citation.evidence_id || citationKey(citation)))).size
 }
 
 function tokenLabel(value: number) {

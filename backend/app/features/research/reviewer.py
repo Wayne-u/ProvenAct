@@ -84,7 +84,7 @@ def _protocol_review(summary: str) -> StepReview | None:
 
 def _evidence_text(evidence: list[dict]) -> str:
     return "\n".join(
-        f"- {item.get('document_name')} | "
+        f"- {item.get('path') if item.get('source_type') == 'code' else item.get('document_name')} | "
         f"{item.get('page') or item.get('section') or item.get('locator')} | "
         f"{item.get('excerpt', '')}"
         for item in evidence

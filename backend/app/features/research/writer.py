@@ -40,11 +40,17 @@ def _evidence_context(evidence: list[dict], token_budget: int) -> tuple[str, lis
     used = 0
     for item in evidence:
         index = len(included) + 1
-        block = (
-            f"[{index}] {item.get('document_name')} | page={item.get('page')} | "
-            f"section={item.get('section') or item.get('locator')}\n"
-            f"{item.get('excerpt', '')}"
-        )
+        if item.get("source_type") == "code":
+            block = (
+                f"[{index}] code:{item.get('path')} | {item.get('locator')}\n"
+                f"{item.get('excerpt', '')}"
+            )
+        else:
+            block = (
+                f"[{index}] {item.get('document_name')} | page={item.get('page')} | "
+                f"section={item.get('section') or item.get('locator')}\n"
+                f"{item.get('excerpt', '')}"
+            )
         size = token_count(block)
         if used + size > token_budget:
             continue
@@ -59,7 +65,7 @@ def finalize_citations(
 ) -> tuple[str, list[dict[str, Any]]]:
     body = re.split(r"\n#{1,3}\s*(?:引用清单|参考文献|References)\s*\n", report, 1)[0]
     citations: list[dict[str, Any]] = []
-    source_numbers: dict[tuple[str, str, str], int] = {}
+    source_numbers: dict[tuple[str, ...], int] = {}
 
     def replace(match: re.Match[str]) -> str:
         rendered: list[int] = []
@@ -68,11 +74,21 @@ def finalize_citations(
             if not 0 <= index < len(evidence):
                 continue
             item = evidence[index]
-            source = (
-                str(item.get("document_id") or ""),
-                str(item.get("page") or ""),
-                str(item.get("section") or item.get("locator") or ""),
-            )
+            if item.get("source_type") == "code":
+                source = (
+                    "code",
+                    str(item.get("workspace_id") or ""),
+                    str(item.get("path") or ""),
+                    str(item.get("locator") or ""),
+                    str(item.get("content_hash") or ""),
+                )
+            else:
+                source = (
+                    "document",
+                    str(item.get("document_id") or ""),
+                    str(item.get("page") or ""),
+                    str(item.get("section") or item.get("locator") or ""),
+                )
             citation_number = source_numbers.get(source)
             if citation_number is None:
                 citation_number = len(citations) + 1
