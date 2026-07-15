@@ -278,9 +278,7 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
 
   const compactMemory = async () => {
     if (!conversation) throw new Error('当前还没有可更新的会话')
-    const result = await api<MemoryCompactResult>(`/conversations/${conversation.id}/compact`, { method: 'POST' })
-    setContextRefreshVersion((value) => value + 1)
-    return result
+    return api<MemoryCompactResult>(`/conversations/${conversation.id}/compact`, { method: 'POST' })
   }
 
   const submit = async (event: FormEvent) => {
@@ -311,6 +309,7 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
       if (slash.name === '/compact') {
         setInput('')
         const result = await compactMemory()
+        setContextRefreshVersion((value) => value + 1)
         const labels = { compacted: '记忆已更新，旧历史已压缩。', refreshed: '记忆已刷新。', not_needed: '当前没有需要更新的内容。' }
         setCommandFeedback(labels[result.status]); return
       }

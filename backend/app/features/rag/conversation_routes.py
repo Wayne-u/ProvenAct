@@ -15,7 +15,10 @@ from ...persistence.models import (
     utcnow,
 )
 from ..chat.models import ConversationRun
-from ..chat.context_budget import preview_chat_context
+from ..chat.context_budget import (
+    preview_chat_context,
+    preview_deep_research_context,
+)
 from ..chat.memory import (
     MemoryConflictError,
     MemoryMaintenanceError,
@@ -124,14 +127,17 @@ def get_context_preview(
     try:
         folder_ids = list(dict.fromkeys(retrieval_folder_ids))
         descendant_folder_ids(session, knowledge_base_id, folder_ids)
-        preview = preview_chat_context(
-            session,
-            knowledge_base=knowledge_base,
-            conversation=conversation,
-            profile=profile,
-            thinking_effort=thinking_effort,
-            folder_ids=folder_ids,
-            mode=mode,
+        preview = (
+            preview_deep_research_context(profile, thinking_effort)
+            if mode == "deep_research"
+            else preview_chat_context(
+                session,
+                knowledge_base=knowledge_base,
+                conversation=conversation,
+                profile=profile,
+                thinking_effort=thinking_effort,
+                folder_ids=folder_ids,
+            )
         )
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc

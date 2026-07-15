@@ -18,6 +18,7 @@ from app.persistence.models import (
     Conversation,
     DocumentFolder,
     DocumentImportSession,
+    Message,
     StorageOperation,
 )
 from app.runtime.tool_artifacts import persist_large_tool_output
@@ -412,6 +413,19 @@ def test_conversation_management():
         assert budget["available_tokens"] <= budget["input_limit"]
         assert budget["tool_current_tokens"] == 0
         assert "goals" not in budget
+        deep_preview = client.get(
+            f"/api/knowledge-bases/{kb['id']}/context-preview",
+            params={
+                "profile_id": conversation["chat_profile_id"],
+                "conversation_id": conversation["id"],
+                "mode": "deep_research",
+            },
+        ).json()
+        assert deep_preview["available_tokens"] == deep_preview["input_limit"]
+        assert deep_preview["memory_tokens"] == 0
+        assert deep_preview["history_tokens"] == 0
+        assert deep_preview["tool_schema_tokens"] == 0
+        assert deep_preview["tool_min_tokens"] == 0
         invalid_scope = client.get(
             f"/api/knowledge-bases/{kb['id']}/context-preview",
             params={
@@ -739,6 +753,28 @@ def test_restart_deep_research_clears_all_run_state():
         assert canceled.json()["status"] == "canceled"
         with SessionLocal() as session:
             stored = session.get(ConversationRun, run["id"])
+            assistant = session.get(Message, stored.assistant_message_id)
+            assistant.status = "succeeded"
+            chat = session.get(Conversation, conversation["id"])
+            chat.memory_json = json.dumps(
+                {
+                    "version": 2,
+                    "goals": [],
+                    "preferences": [],
+                    "constraints": [],
+                    "decisions": [],
+                    "facts": [],
+                    "entities": [],
+                    "open_items": [],
+                    "outcomes": [
+                        {
+                            "text": "旧研究成果",
+                            "source_message_id": assistant.id,
+                        }
+                    ],
+                },
+                ensure_ascii=False,
+            )
             stored.status = "succeeded"
             stored.stage = "done"
             stored.tool_calls_used = 10
@@ -792,6 +828,8 @@ def test_restart_deep_research_clears_all_run_state():
         events = client.get(f"/api/runs/{run['id']}/events").json()
         assert len(events) == 1
         with SessionLocal() as session:
+            chat = session.get(Conversation, conversation["id"])
+            assert json.loads(chat.memory_json)["outcomes"] == []
             assert not session.scalar(
                 select(ToolExecution).where(ToolExecution.run_id == run["id"])
             )

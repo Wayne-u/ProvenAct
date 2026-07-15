@@ -16,6 +16,10 @@ from ...runtime.context import context_limits, serialized_tokens
 from ...runtime.tool_artifacts import delete_run_artifacts
 from ..rag.folders import descendant_folder_ids
 from .context_budget import prepare_chat_context
+from .memory_schema import (
+    ConversationMemoryV2,
+    remove_memory_sources,
+)
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
 from .schemas import (
     ConversationRunRead,
@@ -361,6 +365,12 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
     session.execute(delete(ResearchStep).where(ResearchStep.run_id == run.id))
     assistant = session.get(Message, run.assistant_message_id)
     if assistant:
+        conversation = session.get(Conversation, run.conversation_id)
+        if conversation:
+            memory = ConversationMemoryV2.model_validate_json(conversation.memory_json)
+            conversation.memory_json = remove_memory_sources(
+                memory, {assistant.id}
+            ).model_dump_json()
         assistant.content = ""
         assistant.citations_json = "[]"
         assistant.report_summary = ""

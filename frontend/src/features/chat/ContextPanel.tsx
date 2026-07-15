@@ -42,7 +42,7 @@ function MemoryEntries({ label, items }: { label: string; items: MemoryItem[] })
       {items.map((item) => (
         <article key={`${item.source_message_id}:${item.text}`}>
           <p>{item.text}</p>
-          <small>{item.source_role === 'user' ? '用户' : '助手'} · {new Date(item.source_created_at).toLocaleString()}</small>
+          <small>{item.source_role === 'user' ? '用户' : '助手'} · {new Date(item.source_created_at).toLocaleString()} · 消息 {item.source_message_id.slice(0, 8)}</small>
         </article>
       ))}
     </section>
@@ -195,7 +195,7 @@ export function ContextPanel({
               <BudgetRow label="安全预留" value={preview.safety_tokens} total={preview.context_window} />
             </div>
           )}
-          <p className="context-note">不统计未发送草稿；发送后按真实输入校验。{active ? '工具运行期间不实时轮询，结束后刷新实际数据。' : ''}{mode === 'deep_research' ? '深度研究为多阶段运行，此处显示单次模型调用预算。' : ''}</p>
+          <p className="context-note">不统计未发送草稿；发送后按真实输入校验。{active ? '工具运行期间不实时轮询，结束后刷新实际数据。' : ''}{mode === 'deep_research' ? 'Deep Research 各阶段独立分配上下文；此处只显示入口限制，实际消耗见运行披露。' : ''}</p>
           <div className="memory-head">
             <button type="button" className="memory-toggle" aria-expanded={memoryOpen} onClick={toggleMemory} disabled={!conversationId}>
               <Brain size={15} /><span>记忆详情</span>{memory && <small>{tokenLabel(memory.token_count)} / {tokenLabel(memory.token_limit)}</small>}<ChevronDown size={14} />
@@ -205,7 +205,7 @@ export function ContextPanel({
           {compactStatus && <p className="context-status">{compactStatus}</p>}
           {memoryOpen && (
             <div className="memory-details">
-              <div className="memory-actions"><span>{memory?.boundary_message_id ? '已有压缩边界' : '尚未压缩历史'}</span><button type="button" onClick={() => void loadMemory()} disabled={memoryLoading}>{memoryLoading ? '加载中…' : '刷新显示'}</button></div>
+              <div className="memory-actions"><span>{memoryLoading && !memory ? '正在加载记忆…' : memory?.boundary_message_id ? '已有压缩边界' : '尚未压缩历史'}</span><button type="button" onClick={() => void loadMemory()} disabled={memoryLoading}>{memoryLoading ? '加载中…' : '刷新显示'}</button></div>
               {memory && !hasMemory && <p className="memory-empty">当前没有需要长期保留的信息。</p>}
               {memoryCategories.map(({ key, label }) => memory ? <MemoryEntries key={key} label={label} items={memory[key]} /> : null)}
             </div>

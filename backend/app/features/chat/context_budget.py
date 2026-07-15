@@ -59,6 +59,28 @@ class _ChatContextParts:
     tool_schema_tokens: int
 
 
+def preview_deep_research_context(
+    profile: ModelProfile,
+    thinking_effort: str,
+) -> ContextBudgetPreview:
+    limits = context_limits(
+        profile,
+        "deep",
+        thinking_effort,
+        tools_enabled=False,
+    )
+    return ContextBudgetPreview(
+        limits=limits,
+        system_tokens=0,
+        memory_tokens=0,
+        history_tokens=0,
+        tool_schema_tokens=0,
+        available_tokens=limits.input_tokens,
+        tool_current_tokens=0,
+        tool_hard_tokens=0,
+    )
+
+
 def _previous_messages(
     session: Session,
     conversation: Conversation,
@@ -164,7 +186,6 @@ def preview_chat_context(
     thinking_effort: str,
     folder_ids: list[str],
     conversation: Conversation | None = None,
-    mode: str = "chat",
 ) -> ContextBudgetPreview:
     parts = _context_parts(
         session,
@@ -176,7 +197,7 @@ def preview_chat_context(
     fixed_tokens = serialized_tokens(parts.system_messages) + parts.tool_schema_tokens
     limits = context_limits(
         profile,
-        "deep" if mode == "deep_research" else "fact",
+        "fact",
         thinking_effort,
         fixed_tokens,
         tools_enabled=parts.capability.tools_enabled,

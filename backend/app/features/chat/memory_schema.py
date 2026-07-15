@@ -69,6 +69,20 @@ def canonical_memory_json(memory: ConversationMemoryV2) -> str:
     return canonical_memory(memory).model_dump_json()
 
 
+def remove_memory_sources(
+    memory: ConversationMemoryV2,
+    source_message_ids: set[str],
+) -> ConversationMemoryV2:
+    values = memory.model_dump()
+    for category in MEMORY_CATEGORIES:
+        values[category] = [
+            item
+            for item in values[category]
+            if item["source_message_id"] not in source_message_ids
+        ]
+    return canonical_memory(ConversationMemoryV2.model_validate(values))
+
+
 def validate_memory(
     memory: ConversationMemoryV2,
     *,

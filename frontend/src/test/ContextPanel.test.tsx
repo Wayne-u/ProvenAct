@@ -56,6 +56,7 @@ describe('ContextPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /记忆详情/ }))
     expect(await screen.findByText('完成上下文改造')).toBeInTheDocument()
+    expect(screen.getByText(/消息 message-/)).toBeInTheDocument()
     expect(vi.mocked(api).mock.calls.filter(([path]) => String(path).includes('/memory'))).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('button', { name: '刷新上下文预算' }))
