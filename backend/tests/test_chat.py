@@ -144,7 +144,7 @@ async def test_tool_result_budget_reserves_visible_space_for_later_calls():
 
     class Client:
         calls = 0
-        final_text = ""
+        final_messages = []
 
         async def tool_decision_with_usage(self, *_args, **_kwargs):
             self.calls += 1
@@ -166,7 +166,7 @@ async def test_tool_result_budget_reserves_visible_space_for_later_calls():
             )
 
         async def complete_with_usage(self, messages, **_kwargs):
-            self.final_text = messages[-1]["content"]
+            self.final_messages = messages
             return "完成", {}
 
     async def observe(_activity):
@@ -182,11 +182,13 @@ async def test_tool_result_budget_reserves_visible_space_for_later_calls():
         max_tool_calls=4,
         max_output_tokens=1000,
         max_tool_result_tokens=100,
+        max_context_tokens=100_000,
         thinking_effort="off",
         observer=observe,
     )
 
-    assert all(f"result-{index}" in client.final_text for index in range(1, 5))
+    final_context = json.dumps(client.final_messages, ensure_ascii=False)
+    assert all(f"result-{index}" in final_context for index in range(1, 5))
 
 
 @pytest.mark.asyncio
@@ -259,6 +261,7 @@ async def test_tool_loop_can_limit_each_model_round_to_one_call():
         max_tool_calls=2,
         max_output_tokens=1000,
         max_tool_result_tokens=100,
+        max_context_tokens=100_000,
         thinking_effort="off",
         observer=observe,
         max_calls_per_round=1,
@@ -328,10 +331,6 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
         async def complete_with_usage(self, messages, **_kwargs):
             self.final_messages = messages
             self.final_kwargs = _kwargs
-            if any(
-                message.get("role") == "tool" or message.get("tool_calls") for message in messages
-            ):
-                return "<｜｜DSML｜｜tool_calls>不应成为最终答案</｜｜DSML｜｜tool_calls>", {}
             return "基于已有证据作答 [E1]。", {"input_tokens": 8, "output_tokens": 4}
 
     activities = []
@@ -349,6 +348,7 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
         max_tool_calls=1,
         max_output_tokens=1000,
         max_tool_result_tokens=1000,
+        max_context_tokens=100_000,
         thinking_effort="off",
         observer=observe,
     )
@@ -356,9 +356,15 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
     assert result.tool_calls_used == 1
     assert result.content == "基于已有证据作答 [E1]。"
     assert activities == ["started", "finished"]
-    assert "E1" in client.final_messages[-1]["content"]
-    assert {message["role"] for message in client.final_messages} == {"system", "user"}
-    assert all("tool_calls" not in message for message in client.final_messages)
+    assert "E1" in json.dumps(client.final_messages, ensure_ascii=False)
+    assert {message["role"] for message in client.final_messages} == {
+        "system",
+        "user",
+        "assistant",
+        "tool",
+    }
+    assert client.final_messages[-1]["role"] == "system"
+    assert "不再提供工具" in client.final_messages[-1]["content"]
     assert client.final_kwargs["thinking_enabled"] is False
     assert client.final_kwargs["thinking_effort"] == "off"
 
@@ -435,6 +441,7 @@ async def test_research_loop_stops_after_repeated_evidence_calls_add_nothing_new
         max_tool_calls=8,
         max_output_tokens=1000,
         max_tool_result_tokens=1000,
+        max_context_tokens=100_000,
         thinking_effort="off",
         observer=observe,
         max_no_new_evidence_calls=2,
@@ -506,6 +513,7 @@ async def test_terminal_tool_returns_content_separately_from_its_status():
         max_tool_calls=0,
         max_output_tokens=1000,
         max_tool_result_tokens=1000,
+        max_context_tokens=100_000,
         thinking_effort="off",
         observer=observe,
         tool_choice="required",
@@ -581,6 +589,7 @@ async def test_budget_finalization_does_not_force_a_budget_exempt_submit_call():
         max_tool_calls=1,
         max_output_tokens=1000,
         max_tool_result_tokens=1000,
+        max_context_tokens=100_000,
         thinking_effort="off",
         observer=observe,
         finalize_on_budget_exhaustion=True,
@@ -622,6 +631,7 @@ async def test_required_policy_rejects_a_first_response_without_tool_call():
             max_tool_calls=2,
             max_output_tokens=1000,
             max_tool_result_tokens=1000,
+            max_context_tokens=100_000,
             thinking_effort="off",
             observer=observe,
             tool_policy="required",
@@ -658,6 +668,7 @@ async def test_auto_policy_accepts_a_direct_answer_with_available_tools():
         max_tool_calls=2,
         max_output_tokens=1000,
         max_tool_result_tokens=1000,
+        max_context_tokens=100_000,
         thinking_effort="off",
         observer=observe,
         tool_policy="auto",

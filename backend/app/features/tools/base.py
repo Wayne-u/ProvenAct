@@ -37,6 +37,7 @@ class ToolResult:
     citations: list[dict[str, Any]] = field(default_factory=list)
     terminal_content: str = ""
     terminal: bool = False
+    context_key: str = ""
 
 
 ToolHandler = Callable[[Session, ToolContext, BaseModel], Awaitable[ToolResult]]

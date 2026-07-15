@@ -1,8 +1,15 @@
+import pytest
 from sqlalchemy import inspect
 
+from app.ingestion.chunking import token_count
 from app.persistence.database import engine, init_database, migrate_database
 from app.persistence.models import ModelProfile
-from app.runtime.context import context_limits, pack_history, pack_tool_history
+from app.runtime.context import (
+    context_limits,
+    pack_history,
+    serialized_tokens,
+)
+from app.runtime.tool_context import ToolContextBuffer
 
 
 def profile(context_window: int, max_output_tokens: int) -> ModelProfile:
@@ -119,33 +126,98 @@ def test_history_packing_ignores_incomplete_and_failed_turns():
     assert [item["content"] for item in packed.messages] == ["kept", "answer"]
 
 
-def test_tool_history_never_splits_call_and_result():
-    group = [
+def _tool_group(call_id: str, content: str):
+    return (
         {
             "role": "assistant",
             "content": "",
             "tool_calls": [
-                {"id": "call-1", "type": "function", "function": {"name": "search"}}
+                {"id": call_id, "function": {"name": "read", "arguments": "{}"}}
             ],
         },
-        {"role": "tool", "tool_call_id": "call-1", "content": "result"},
+        [{"role": "tool", "tool_call_id": call_id, "content": content}],
+    )
+
+
+def test_tool_context_rejects_incomplete_multi_call_group():
+    buffer = ToolContextBuffer(
+        [{"role": "user", "content": "current"}],
+        max_context_tokens=1_000,
+        max_tool_tokens=1_000,
+    )
+    assistant = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {"id": "call-1", "function": {"name": "read", "arguments": "{}"}},
+            {"id": "call-2", "function": {"name": "read", "arguments": "{}"}},
+        ],
+    }
+
+    with pytest.raises(ValueError, match="缺少对应结果"):
+        buffer.add_group(
+            assistant,
+            [{"role": "tool", "tool_call_id": "call-1", "content": "partial"}],
+            context_keys=set(),
+            kind="read",
+        )
+
+
+def test_tool_context_reclaims_old_history_but_protects_two_recent_turns():
+    messages = [{"role": "system", "content": "system"}]
+    for index in range(4):
+        messages.extend(
+            [
+                {"role": "user", "content": f"question-{index}"},
+                {"role": "assistant", "content": f"answer-{index}"},
+            ]
+        )
+    messages.append({"role": "user", "content": "current"})
+    buffer = ToolContextBuffer(
+        messages,
+        max_context_tokens=100_000,
+        max_tool_tokens=10_000,
+    )
+    assistant, results = _tool_group("call-1", "result" * 200)
+    protected = [*messages[:1], *messages[5:]]
+    buffer.max_context_tokens = serialized_tokens([*protected, assistant, *results])
+
+    buffer.add_group(assistant, results, context_keys=set(), kind="read")
+
+    assert len(buffer.history) == 2
+    assert [message["tool_call_id"] for message in buffer.messages if message["role"] == "tool"] == [
+        "call-1"
     ]
-    packed = pack_tool_history(group, 1_000)
-    assert packed.messages == group
-    assert pack_tool_history(group, 1).messages == []
 
 
-def test_tool_history_drops_incomplete_multi_call_group():
-    group = [
-        {
-            "role": "assistant",
-            "content": "",
-            "tool_calls": [
-                {"id": "call-1", "type": "function", "function": {"name": "search"}},
-                {"id": "call-2", "type": "function", "function": {"name": "search"}},
-            ],
-        },
-        {"role": "tool", "tool_call_id": "call-1", "content": "partial"},
-    ]
+def test_tool_context_drops_superseded_results_as_atomic_groups():
+    content = "same-size-result" * 20
+    buffer = ToolContextBuffer(
+        [{"role": "user", "content": "current"}],
+        max_context_tokens=100_000,
+        max_tool_tokens=token_count(content),
+    )
+    first = _tool_group("call-1", content)
+    second = _tool_group("call-2", content)
 
-    assert pack_tool_history(group, 1_000).messages == []
+    buffer.add_group(*first, context_keys={"document:one"}, kind="read")
+    buffer.add_group(*second, context_keys={"document:one"}, kind="read")
+
+    assert len(buffer.groups) == 1
+    assert buffer.groups[0].messages[0]["tool_calls"][0]["id"] == "call-2"
+
+
+def test_tool_context_evicts_non_evidence_before_old_evidence():
+    content = "bounded-result" * 20
+    per_group = token_count(content)
+    buffer = ToolContextBuffer(
+        [{"role": "user", "content": "current"}],
+        max_context_tokens=100_000,
+        max_tool_tokens=per_group * 2,
+    )
+    buffer.add_group(*_tool_group("call-1", content), context_keys=set(), kind="evidence")
+    buffer.add_group(*_tool_group("call-2", content), context_keys=set(), kind="read")
+    buffer.add_group(*_tool_group("call-3", content), context_keys=set(), kind="evidence")
+
+    call_ids = [group.messages[0]["tool_calls"][0]["id"] for group in buffer.groups]
+    assert call_ids == ["call-1", "call-3"]

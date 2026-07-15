@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from ...core.config import get_settings
-from ...ingestion.chunking import truncate_tokens
+from ...ingestion.chunking import token_count, truncate_tokens
 from ...persistence.database import SessionLocal
 from ...persistence.models import Conversation, Message, ModelProfile
 from ...runtime.context import context_limits, serialized_tokens
@@ -137,6 +137,16 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
         ),
         max_tool_result_tokens=min(
             get_settings().research_branch_evidence_max_tokens, limits.tool_tokens
+        ),
+        max_context_tokens=(
+            limits.input_tokens
+            - token_count(
+                json.dumps(
+                    registry.definitions(),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+            )
         ),
         thinking_effort=thinking_effort,
         observer=tool_observer(run.id, registry, step_id),

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -101,6 +102,16 @@ def _duration(milliseconds: int) -> str:
     return f"{milliseconds / 1000:.1f} 秒"
 
 
+def _context_key(name: str, value: BaseModel) -> str:
+    arguments = json.dumps(
+        value.model_dump(mode="json"),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return f"{name}:{arguments}"
+
+
 async def list_documents(session: Session, context: ToolContext, value: BaseModel) -> ToolResult:
     await _wait_for_rag(session, context)
     params = ListDocumentsInput.model_validate(value)
@@ -128,6 +139,7 @@ async def list_documents(session: Session, context: ToolContext, value: BaseMode
         {"documents": rows},
         f"找到 {len(rows)} 篇文档",
         [DisplayField("文档数量", str(len(rows)))],
+        context_key=_context_key("list_documents", params),
     )
 
 
@@ -162,6 +174,7 @@ async def search_knowledge(session: Session, context: ToolContext, value: BaseMo
             DisplayField("Rerank 耗时", _duration(trace.timings.get("rerank_ms", 0))),
         ],
         citations,
+        context_key=_context_key("search_knowledge_base", params),
     )
 
 
@@ -183,6 +196,7 @@ async def list_sections(session: Session, context: ToolContext, value: BaseModel
         {"document_id": document.id, "document_name": document.name, "sections": sections[:500]},
         f"读取到 {len(sections)} 个章节定位",
         [DisplayField("文档", document.name), DisplayField("章节数量", str(len(sections)))],
+        context_key=_context_key("list_document_sections", params),
     )
 
 
@@ -227,6 +241,7 @@ async def search_document(session: Session, context: ToolContext, value: BaseMod
             DisplayField("候选证据", str(len(citations))),
         ],
         citations,
+        context_key=_context_key("search_document", params),
     )
 
 
@@ -256,6 +271,7 @@ async def read_section(session: Session, context: ToolContext, value: BaseModel)
             DisplayField("正文片段", str(len(selected))),
         ],
         citations,
+        context_key=_context_key("read_document_section", params),
     )
 
 
