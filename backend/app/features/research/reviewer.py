@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import timezone
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
 from ...core.config import get_settings
@@ -17,6 +17,7 @@ from ..chat.service import add_event
 from ..models.client import ModelClient
 from .evidence import collect_step_evidence
 from .planner import parse_json_model
+from .protocol import is_internal_tool_protocol_block
 
 STEP_REVIEW_PROMPT = """你是 Evidence Reviewer，判断当前步骤的证据是否覆盖用户目标中对应的可取证部分。
 判断优先级是：用户明确目标、证据稳定支持的术语解释、Planner 验收条件。不得补充证据中不存在的事实。
@@ -45,6 +46,12 @@ class StepReview(BaseModel):
     summary: str = Field(min_length=2, max_length=3000)
     missing_evidence: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def verdict_matches_gaps(self) -> "StepReview":
+        if self.missing_evidence:
+            self.verdict = "needs_more_evidence"
+        return self
+
 
 class EvidenceGap(BaseModel):
     step: str = Field(min_length=1, max_length=500)
@@ -57,6 +64,22 @@ class GlobalReview(BaseModel):
     summary: str = Field(min_length=2, max_length=3000)
     gaps: list[EvidenceGap] = Field(default_factory=list, max_length=3)
     report_constraints: list[str] = Field(default_factory=list, max_length=8)
+
+    @model_validator(mode="after")
+    def verdict_matches_gaps(self) -> "GlobalReview":
+        if self.gaps:
+            self.verdict = "needs_more_evidence"
+        return self
+
+
+def _protocol_review(summary: str) -> StepReview | None:
+    if not is_internal_tool_protocol_block(summary):
+        return None
+    return StepReview(
+        verdict="needs_more_evidence",
+        summary="Researcher 提交内容只包含内部工具协议，不是有效研究摘要。",
+        missing_evidence=["重新整理已取得证据、综合判断和具体证据缺口"],
+    )
 
 
 def _evidence_text(evidence: list[dict]) -> str:
@@ -80,6 +103,8 @@ async def review_step(step_id: str) -> None:
         if not profile or not objective:
             raise RuntimeError("步骤评审缺少必要数据")
         evidence = json.loads(step.evidence_json or "[]")
+        submitted_summary = json.loads(step.result_json or "{}").get("summary", "")
+        protocol_review = _protocol_review(submitted_summary)
         history_budget = min(
             settings.research_branch_history_max_tokens,
             context_limits(profile, "deep").history_tokens,
@@ -109,17 +134,21 @@ async def review_step(step_id: str) -> None:
             '"summary":"评审结论","missing_evidence":["具体缺口"]}'
         )
 
-    raw, usage = await ModelClient(profile).complete_with_usage(
-        [
-            {"role": "system", "content": STEP_REVIEW_PROMPT},
-            {"role": "user", "content": prompt},
-        ],
-        max_tokens=min(settings.research_decision_output_max_tokens, limits.output_tokens),
-        thinking_enabled=False,
-        thinking_effort="off",
-        response_format={"type": "json_object"},
-    )
-    review = parse_json_model(raw, StepReview, "Step Reviewer 未返回有效评审", usage)
+    usage = {}
+    if protocol_review:
+        review = protocol_review
+    else:
+        raw, usage = await ModelClient(profile).complete_with_usage(
+            [
+                {"role": "system", "content": STEP_REVIEW_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=min(settings.research_decision_output_max_tokens, limits.output_tokens),
+            thinking_enabled=False,
+            thinking_effort="off",
+            response_format={"type": "json_object"},
+        )
+        review = parse_json_model(raw, StepReview, "Step Reviewer 未返回有效评审", usage)
     with SessionLocal() as session:
         step = session.get(ResearchStep, step_id)
         run = session.get(ConversationRun, step.run_id) if step else None
@@ -132,7 +161,8 @@ async def review_step(step_id: str) -> None:
         step.status = "completed" if review.verdict == "pass" else "insufficient"
         step.current_activity = "已通过评审" if review.verdict == "pass" else "评审发现证据缺口"
         step.finished_at = utcnow()
-        add_model_usage(run, usage)
+        if usage:
+            add_model_usage(run, usage)
         run.current_activity = f"{step.title} 评审完成"
         add_event(
             session,

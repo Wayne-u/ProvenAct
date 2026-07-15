@@ -8,7 +8,7 @@ from uuid import uuid4
 from .base import ProviderAdapter
 
 
-_DSML = r"[|｜]{2}DSML[|｜]{2}"
+_DSML = r"\s*[|｜]\s*[|｜]\s*DSML\s*[|｜]\s*[|｜]\s*"
 _TOOL_CALLS = re.compile(rf"<{_DSML}tool_calls>\s*(.*?)\s*</{_DSML}tool_calls>", re.DOTALL)
 _INVOKE = re.compile(rf'<{_DSML}invoke\s+name="([^"]+)">(.*?)</{_DSML}invoke>', re.DOTALL)
 _PARAMETER = re.compile(

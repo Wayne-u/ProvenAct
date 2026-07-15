@@ -214,6 +214,16 @@ def preview_chat_context(
         if parts.capability.tools_enabled
         else 0
     )
+    tool_current_tokens = 0
+    if conversation:
+        from .models import ConversationRun
+
+        latest_run = session.scalar(
+            select(ConversationRun)
+            .where(ConversationRun.conversation_id == conversation.id)
+            .order_by(ConversationRun.created_at.desc())
+        )
+        tool_current_tokens = latest_run.tool_current_tokens if latest_run else 0
     return ContextBudgetPreview(
         limits=limits,
         system_tokens=parts.system_tokens,
@@ -221,7 +231,7 @@ def preview_chat_context(
         history_tokens=history_tokens,
         tool_schema_tokens=parts.tool_schema_tokens,
         available_tokens=max(0, actual_remaining - limits.tool_min_tokens),
-        tool_current_tokens=0,
+        tool_current_tokens=tool_current_tokens,
         tool_hard_tokens=tool_hard_tokens,
     )
 

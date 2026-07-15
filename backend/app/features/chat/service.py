@@ -378,6 +378,7 @@ async def process_chat_run(run_id: str) -> None:
         run.current_activity = "回答完成"
         add_usage_totals(run, loop)
         run.tool_calls_used = max(run.tool_calls_used, loop.tool_calls_used)
+        run.tool_current_tokens = loop.tool_current_tokens
         run.finished_at = utcnow()
         assistant.content = answer
         assistant.citations_json = json.dumps(citations, ensure_ascii=False)
@@ -446,6 +447,28 @@ async def process_conversation_run(run_id: str) -> None:
             run.current_activity = "运行失败"
             run.error = str(exc)
             run.finished_at = utcnow()
+            if run.mode == "deep_research":
+                session.execute(
+                    update(ResearchStep)
+                    .where(
+                        ResearchStep.run_id == run.id,
+                        ResearchStep.status.in_({"running", "reviewing_active"}),
+                    )
+                    .values(
+                        status="failed",
+                        current_activity="运行失败",
+                        error=str(exc),
+                        finished_at=utcnow(),
+                    )
+                )
+                session.execute(
+                    update(ToolExecution)
+                    .where(
+                        ToolExecution.run_id == run.id,
+                        ToolExecution.status == "running",
+                    )
+                    .values(status="failed", error=str(exc), finished_at=utcnow())
+                )
             if assistant:
                 assistant.status = "failed"
                 assistant.error = str(exc)

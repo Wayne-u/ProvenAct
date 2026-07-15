@@ -389,6 +389,7 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
     run.cached_input_tokens = 0
     run.model_calls = 0
     run.peak_input_tokens = 0
+    run.tool_current_tokens = 0
     run.error = None
     run.started_at = None
     run.finished_at = None

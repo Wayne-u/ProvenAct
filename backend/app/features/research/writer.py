@@ -18,6 +18,7 @@ from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event, record_memory_maintenance
 from ..models.client import ModelClient
 from .evidence import collect_step_evidence
+from .protocol import contains_internal_tool_protocol
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def _evidence_context(evidence: list[dict], token_budget: int) -> tuple[str, lis
         )
         size = token_count(block)
         if used + size > token_budget:
-            break
+            continue
         used += size
         included.append(item)
         blocks.append(block)
@@ -173,6 +174,8 @@ async def write_report(run_id: str) -> None:
         )
     if len(report.strip()) < 40:
         raise RuntimeError("Writer 未生成有效研究报告")
+    if contains_internal_tool_protocol(report):
+        raise RuntimeError("Writer 输出了内部工具协议")
     report, citations = finalize_citations(report, evidence)
     if evidence and not citations:
         raise RuntimeError("Writer 未在正文中使用有效引用")

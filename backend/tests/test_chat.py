@@ -77,7 +77,12 @@ def test_rebuilt_chat_schema_contains_only_new_memory_and_current_run_scope():
     assert "retrieval_folder_ids_json" in message_columns
     assert "scope_source" not in message_columns
     assert "global_review_json" in run_columns
-    assert {"cached_input_tokens", "model_calls", "peak_input_tokens"} <= run_columns
+    assert {
+        "cached_input_tokens",
+        "model_calls",
+        "peak_input_tokens",
+        "tool_current_tokens",
+    } <= run_columns
 
 
 def test_chat_tool_policy_comes_from_capability_and_current_scope(monkeypatch):
@@ -294,6 +299,7 @@ async def test_tool_loop_can_limit_each_model_round_to_one_call():
 
     assert executed == ["first"]
     assert result.tool_calls_used == 1
+    assert result.tool_current_tokens > 0
     assistant_call = next(message for message in result.messages if message["role"] == "assistant")
     assert [call["id"] for call in assistant_call["tool_calls"]] == ["call-1"]
 
@@ -574,6 +580,7 @@ async def test_budget_finalization_does_not_force_a_budget_exempt_submit_call():
 
     class Client:
         decisions = 0
+        finalizations = 0
 
         async def tool_decision_with_usage(self, *_args, **_kwargs):
             self.decisions += 1
@@ -592,8 +599,8 @@ async def test_budget_finalization_does_not_force_a_budget_exempt_submit_call():
                 {},
             )
 
-        @staticmethod
-        async def complete_with_usage(_messages, **_kwargs):
+        async def complete_with_usage(self, _messages, **_kwargs):
+            self.finalizations += 1
             return "达到预算后的证据摘要", {}
 
     async def observe(_activity):
@@ -619,6 +626,115 @@ async def test_budget_finalization_does_not_force_a_budget_exempt_submit_call():
     assert result.stop_reason == "budget_exhausted"
     assert result.terminated_by_tool == ""
     assert result.content == "达到预算后的证据摘要"
+    assert client.finalizations == 1
+
+    retrieval_only = Client()
+    result = await run_tool_loop(
+        retrieval_only,
+        [{"role": "user", "content": "研究问题"}],
+        Invoker(),
+        _test_tool_context(),
+        max_rounds=3,
+        max_tool_calls=1,
+        max_output_tokens=1000,
+        max_tool_result_tokens=1000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+        finalize_on_budget_exhaustion=True,
+        finalize_with_model=False,
+    )
+
+    assert retrieval_only.decisions == 1
+    assert retrieval_only.finalizations == 0
+    assert result.stop_reason == "budget_exhausted"
+    assert result.content == ""
+
+
+@pytest.mark.asyncio
+async def test_disallowed_new_call_after_cached_reads_reports_budget_exhausted():
+    class Params:
+        def __init__(self, values):
+            self.values = values
+
+        def model_dump(self, **_kwargs):
+            return self.values
+
+    class Spec:
+        name = "search"
+        counts_toward_budget = True
+        produces_evidence = False
+        side_effect = "read"
+        cache_scope = "run"
+
+        @staticmethod
+        def validate(arguments):
+            return Params(arguments)
+
+    class Registry:
+        has_budget_exempt_tools = True
+
+        @staticmethod
+        def definitions(**_kwargs):
+            return [{"type": "function", "function": {"name": "search"}}]
+
+        @staticmethod
+        def get(_name):
+            return Spec()
+
+    class Invoker:
+        registry = Registry()
+
+        @staticmethod
+        async def invoke_many(_session_factory, _context, _calls):
+            return [InvokedTool("search", "搜索", [], ToolResult({}, "已获取证据"))]
+
+    class Client:
+        decisions = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            self.decisions += 1
+            return (
+                {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": f"call-{self.decisions}",
+                            "function": {
+                                "name": "search",
+                                "arguments": json.dumps({"query": f"query-{self.decisions}"}),
+                            },
+                        }
+                    ],
+                },
+                {},
+            )
+
+        @staticmethod
+        async def complete_with_usage(_messages, **_kwargs):
+            return "预算耗尽后的摘要", {}
+
+    async def observe(_activity):
+        return None
+
+    client = Client()
+    result = await run_tool_loop(
+        client,
+        [{"role": "user", "content": "研究问题"}],
+        Invoker(),
+        _test_tool_context(),
+        max_rounds=3,
+        max_tool_calls=1,
+        max_output_tokens=1000,
+        max_tool_result_tokens=1000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert client.decisions == 2
+    assert result.tool_calls_used == 1
+    assert result.stop_reason == "budget_exhausted"
 
 
 @pytest.mark.asyncio

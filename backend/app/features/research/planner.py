@@ -50,6 +50,15 @@ _WRITER_TASK = re.compile(
     r"\boverall\s+(?:conclusion|recommendation)s?\b)",
     re.IGNORECASE,
 )
+_COMPARISON = re.compile(r"(?:比较|对比|对照|compare|comparison\s+of)\s+(.+)", re.IGNORECASE)
+_COMPARISON_END = re.compile(
+    r"(?:用于|应用于|的(?:适用性|性能|效果|优缺点|差异|实际表现)|\s+for\s+|\s+in\s+)",
+    re.IGNORECASE,
+)
+_COMPARISON_SEPARATOR = re.compile(
+    r"\s*(?:、|,|，|;|；|以及|和|与|及|\b(?:vs\.?|versus|and)\b)\s*",
+    re.IGNORECASE,
+)
 
 
 def _independent_steps(plan: ResearchPlan) -> list[PlanStep]:
@@ -62,6 +71,15 @@ def _independent_steps(plan: ResearchPlan) -> list[PlanStep]:
     if not steps:
         raise RuntimeError("Planner 只生成了依赖前序结果或属于 Writer 的任务")
     return steps
+
+
+def _required_comparison_steps(objective: str) -> int:
+    match = _COMPARISON.search(objective)
+    if not match:
+        return 1
+    subject = _COMPARISON_END.split(match.group(1), maxsplit=1)[0].strip(" ：:")
+    items = [item for item in _COMPARISON_SEPARATOR.split(subject) if item]
+    return min(3, len(items)) if len(items) >= 2 else 1
 
 
 def parse_json_model(
@@ -83,28 +101,80 @@ def parse_json_model(
         ) from exc
 
 
-def _prompt(objective: str, max_steps: int) -> str:
+def _prompt(objective: str, max_steps: int, required_steps: int = 1) -> str:
+    comparison_rule = (
+        f"该目标明确比较多个对象，必须生成 {required_steps} 个使用不同检索表达或资料范围的独立步骤，以便并行取证。"
+        if required_steps > 1
+        else ""
+    )
     return (
         f"研究目标：{objective}\n\n"
         f"根据目标复杂度，生成 1 至 {max_steps} 个可独立检索证据的研究步骤。"
-        "只使用完整覆盖目标所需的最少步骤，不要为接近上限而拆分或凑数。"
+        "只使用满足任务要求所需的最少步骤，不要为接近上限而拆分或凑数。"
         "研究对象可以是任意主题、产品、事件、方法、数据或文档，不得默认它是论文。"
         "只依据用户明确表达的目标规划；不得自行展开、解释或改写未定义的缩写，"
         "领域不明时保留用户原词并使用中性验收条件，不得虚构含义、应用场景、数据集或评估指标。"
         "只有用户目标本身要求确认术语含义时，才创建术语确认步骤。"
-        "步骤数量由独立检索路径决定，不得按对象名称或验收维度机械拆分。"
-        "常见任务优先使用 1 至 3 步，只有确有 4 至 6 条独立检索路径时才增加步骤，但不设固定目标数量。"
+        "步骤数量由独立检索路径决定；除明确的多对象比较任务外，不得按对象名称或验收维度机械拆分。"
+        + comparison_rule
+        + "常见任务优先使用 1 至 3 步，只有确有 4 至 6 条独立检索路径时才增加步骤，但不设固定目标数量。"
         "每一步围绕一个独立检索目标，验收条件必须能由知识库证据直接判断，初始步骤全部可并行执行。"
         "如果后续研究取决于术语含义，必须创建‘确认含义后继续取证’的单一步骤；"
         "步骤标题和验收条件不得引用 step_1 等其他步骤。"
         "验收条件中的‘如’、‘例如’只能表示非强制示例，不得变成用户未要求的必备场景。"
         "每一步的产物必须是可直接交给 Writer 的证据集合，不得是跨步骤综合、总体结论、方案或建议；"
         "这些输出由 Global Reviewer 与 Writer 完成。"
-        "输出前逐步自检：每一步是否需要不同检索表达或资料范围；若两步可由同一批资料回答则合并。"
+        "输出前逐步自检：每一步是否需要不同检索表达或资料范围；"
+        "除明确的多对象比较任务外，若两步可由同一批资料回答则合并。"
         "只输出 JSON："
         '{"steps":[{"key":"step_1","title":"明确任务",'
         '"acceptance_criteria":"可由知识库证据验证的完成条件"}]}。'
     )
+
+
+async def _request_plan(
+    client: ModelClient,
+    prompt: str,
+    error: str,
+) -> tuple[list[PlanStep], dict]:
+    raw, usage = await client.complete_with_usage(
+        [
+            {"role": "system", "content": "你是研究 Planner，只输出指定 JSON。"},
+            {"role": "user", "content": prompt},
+        ],
+        max_tokens=1200,
+        thinking_enabled=False,
+        thinking_effort="off",
+        response_format={"type": "json_object"},
+    )
+    plan = parse_json_model(raw, ResearchPlan, error, usage)
+    return _independent_steps(plan), usage
+
+
+async def _generate_plan(
+    client: ModelClient,
+    objective: str,
+    max_steps: int,
+    required_steps: int,
+) -> tuple[list[PlanStep], list[dict]]:
+    prompt = _prompt(objective, max_steps, required_steps)
+    steps, usage = await _request_plan(client, prompt, "Planner 未返回有效研究计划")
+    usages = [usage]
+    if len(steps) >= required_steps:
+        return steps, usages
+    retry_prompt = (
+        prompt
+        + f"\n上一版只保留了 {len(steps)} 个可独立执行步骤，"
+        f"不符合本任务至少 {required_steps} 条独立取证路径的要求，请重新规划。"
+    )
+    steps, usage = await _request_plan(client, retry_prompt, "Planner 重新规划仍无效")
+    usages.append(usage)
+    if len(steps) < required_steps:
+        raise RuntimeError(
+            f"Planner 重新规划后仍只有 {len(steps)} 个独立步骤，"
+            f"少于复杂比较任务要求的 {required_steps} 个"
+        )
+    return steps, usages
 
 
 async def create_plan(run_id: str) -> None:
@@ -118,6 +188,7 @@ async def create_plan(run_id: str) -> None:
             raise RuntimeError("研究计划缺少模型或目标")
         objective = message.content
         max_steps = max(1, min(6, run.max_tool_calls // 4))
+        required_steps = min(max_steps, _required_comparison_steps(objective))
         fixed_prompt = _prompt("", max_steps)
         fixed_tokens = serialized_tokens(
             [
@@ -133,18 +204,13 @@ async def create_plan(run_id: str) -> None:
         run.current_activity = "Planner 正在拆分研究任务"
         session.commit()
 
-    raw, usage = await ModelClient(profile).complete_with_usage(
-        [
-            {"role": "system", "content": "你是研究 Planner，只输出指定 JSON。"},
-            {"role": "user", "content": _prompt(objective, max_steps)},
-        ],
-        max_tokens=1200,
-        thinking_enabled=False,
-        thinking_effort="off",
-        response_format={"type": "json_object"},
+    client = ModelClient(profile)
+    steps, usages = await _generate_plan(
+        client,
+        objective,
+        max_steps,
+        required_steps,
     )
-    plan = parse_json_model(raw, ResearchPlan, "Planner 未返回有效研究计划", usage)
-    steps = _independent_steps(plan)
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
         if not run or run.status == "canceling":
@@ -162,7 +228,8 @@ async def create_plan(run_id: str) -> None:
                     current_activity="等待并行研究",
                 )
             )
-        add_model_usage(run, usage)
+        for item in usages:
+            add_model_usage(run, item)
         run.stage = "researching"
         run.status = "queued"
         run.current_activity = "研究计划已生成"

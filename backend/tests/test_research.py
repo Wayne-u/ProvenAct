@@ -10,19 +10,30 @@ from app.features.chat.models import ConversationRun, ResearchStep, RunEvent, To
 from app.features.chat.router import _run_read, _tool_read
 from app.features.research.planner import (
     ResearchPlan,
+    _generate_plan,
     _independent_steps,
     _prompt,
+    _required_comparison_steps,
     parse_json_model,
 )
-from app.features.research.researcher import RESEARCHER_PROMPT, research_registry
+from app.features.research.protocol import (
+    contains_internal_tool_protocol,
+    is_internal_tool_protocol_block,
+)
+from app.features.research.researcher import (
+    RESEARCHER_PROMPT,
+    _research_summary,
+    research_registry,
+)
 from app.features.research.reviewer import (
     GLOBAL_REVIEW_PROMPT,
     STEP_REVIEW_PROMPT,
     EvidenceGap,
     GlobalReview,
     StepReview,
+    _protocol_review,
 )
-from app.features.research.writer import WRITER_PROMPT
+from app.features.research.writer import WRITER_PROMPT, _evidence_context
 from app.features.research.scheduler import cancel_research_action, process_research_run
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
@@ -43,7 +54,7 @@ def test_submit_action_does_not_consume_the_knowledge_budget():
 
 
 def test_planner_requests_minimal_independent_evidence_steps():
-    prompt = _prompt("比较 RBS 与 TPSN 的实际表现", 6)
+    prompt = _prompt("比较 RBS 与 TPSN 的实际表现", 6, 2)
 
     assert "1 至 6" in prompt
     assert "所需的最少步骤" in prompt
@@ -60,7 +71,8 @@ def test_planner_requests_minimal_independent_evidence_steps():
     assert "只能表示非强制示例" in prompt
     assert "产物必须是可直接交给 Writer 的证据集合" in prompt
     assert "不得是跨步骤综合、总体结论、方案或建议" in prompt
-    assert "若两步可由同一批资料回答则合并" in prompt
+    assert "必须生成 2 个" in prompt
+    assert "除明确的多对象比较任务外" in prompt
     assert (
         len(
             ResearchPlan.model_validate(
@@ -172,6 +184,133 @@ def test_step_review_accepts_all_specific_evidence_gaps():
     assert review.missing_evidence == gaps
 
 
+def test_review_verdict_cannot_pass_with_reported_gaps():
+    step = StepReview(
+        verdict="pass",
+        summary="仍有缺口",
+        missing_evidence=["缺少跨工况实验"],
+    )
+    global_review = GlobalReview(
+        verdict="pass",
+        summary="仍有缺口",
+        gaps=[EvidenceGap(step="step_1", title="补证", reason="缺少直接证据")],
+    )
+
+    assert step.verdict == "needs_more_evidence"
+    assert global_review.verdict == "needs_more_evidence"
+
+
+def test_writer_skips_oversized_evidence_instead_of_discarding_later_items():
+    context, evidence = _evidence_context(
+        [
+            {"document_name": "过大资料", "excerpt": "x" * 10_000},
+            {"document_name": "可用资料", "excerpt": "直接证据"},
+        ],
+        100,
+    )
+
+    assert [item["document_name"] for item in evidence] == ["可用资料"]
+    assert "可用资料" in context
+
+
+def test_planner_requires_parallel_paths_for_explicit_comparisons():
+    assert _required_comparison_steps("比较 RBS 与 TPSN 的实际表现") == 2
+    assert (
+        _required_comparison_steps(
+            "比较 CGAN 数据增强、迁移学习、多模态时频融合、交叉注意力和加权投票用于齿轮箱诊断"
+        )
+        == 3
+    )
+    assert _required_comparison_steps("研究单一故障诊断方法") == 1
+
+
+@pytest.mark.asyncio
+async def test_planner_replans_single_step_complex_comparison():
+    class Client:
+        calls = 0
+
+        async def complete_with_usage(self, messages, **_kwargs):
+            self.calls += 1
+            count = 1 if self.calls == 1 else 3
+            if self.calls == 2:
+                assert "上一版只保留了 1 个" in messages[-1]["content"]
+            return json.dumps(
+                {
+                    "steps": [
+                        {
+                            "key": f"step_{index}",
+                            "title": f"检索第 {index} 组方法证据",
+                            "acceptance_criteria": f"找到第 {index} 组方法的直接证据",
+                        }
+                        for index in range(1, count + 1)
+                    ]
+                },
+                ensure_ascii=False,
+            ), {"input_tokens": 10, "output_tokens": 5}
+
+    client = Client()
+
+    steps, usages = await _generate_plan(client, "比较 A、B、C 的性能", 6, 3)
+
+    assert client.calls == 2
+    assert len(steps) == 3
+    assert len(usages) == 2
+
+
+def test_internal_tool_protocol_detection_is_specific():
+    dsml = (
+        "< | | DSML | | tool_calls>"
+        '< | | DSML | | invoke name="read_document_section">'
+        "</ | | DSML | | invoke>"
+        "</ | | DSML | | tool_calls>"
+    )
+    assert contains_internal_tool_protocol(dsml)
+    assert is_internal_tool_protocol_block(dsml)
+    assert not contains_internal_tool_protocol("报告中讨论 XML <root>数据</root>")
+    review = _protocol_review(dsml)
+    assert review and review.verdict == "needs_more_evidence"
+
+
+@pytest.mark.asyncio
+async def test_researcher_builds_one_clean_structured_summary_after_retrieval():
+    class Client:
+        calls = 0
+
+        async def complete_with_usage(self, _messages, **kwargs):
+            self.calls += 1
+            assert kwargs["response_format"] == {"type": "json_object"}
+            return '{"summary":"根据 [E1] 可确认直接证据，尚缺计算成本数据。"}', {
+                "input_tokens": 10,
+                "output_tokens": 8,
+            }
+
+    result = ToolLoopResult(
+        content='<tool_calls><invoke name="read"></invoke></tool_calls>',
+        messages=[{"role": "user", "content": "研究任务"}],
+    )
+    client = Client()
+
+    summary = await _research_summary(
+        client,
+        result,
+        1000,
+        "核查方法性能",
+        "找到性能和成本的直接证据",
+        [
+            {
+                "evidence_id": "E1",
+                "document_name": "资料.pdf",
+                "page": 2,
+                "excerpt": "直接证据",
+            }
+        ],
+    )
+
+    assert client.calls == 1
+    assert "[E1]" in summary
+    assert result.model_calls == 1
+
+
 @pytest.mark.asyncio
 async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monkeypatch):
     init_database()
@@ -223,6 +362,14 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
                             "summary": "证据直接覆盖验收条件",
                             "missing_evidence": [],
                         },
+                        ensure_ascii=False,
+                    ),
+                    usage,
+                )
+            if system.startswith("你是 Researcher 摘要编辑器"):
+                return (
+                    json.dumps(
+                        {"summary": "工具轮次结束后的步骤摘要"},
                         ensure_ascii=False,
                     ),
                     usage,

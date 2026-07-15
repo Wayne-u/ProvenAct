@@ -61,6 +61,25 @@ def test_opencode_go_normalizes_deepseek_dsml_tool_calls():
     }
 
 
+def test_opencode_go_normalizes_spaced_dsml_tool_calls():
+    adapter = provider_adapter("opencode_go", "https://example.com")
+    decision = adapter.normalize_tool_decision(
+        {
+            "content": (
+                "< | | DSML | | tool_calls>"
+                '< | | DSML | | invoke name="read_document_section">'
+                '< | | DSML | | parameter name="page" string="false">39'
+                "</ | | DSML | | parameter>"
+                "</ | | DSML | | invoke>"
+                "</ | | DSML | | tool_calls>"
+            )
+        }
+    )
+
+    assert decision["content"] == ""
+    assert json.loads(decision["tool_calls"][0]["function"]["arguments"]) == {"page": 39}
+
+
 def _profile(context_window: int) -> ModelProfile:
     return ModelProfile(
         name="预算测试",

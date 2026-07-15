@@ -35,6 +35,7 @@ class ConversationRun(Base, TimestampMixin):
     cached_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     model_calls: Mapped[int] = mapped_column(Integer, default=0)
     peak_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    tool_current_tokens: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

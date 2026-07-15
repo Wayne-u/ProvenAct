@@ -1,9 +1,31 @@
 from __future__ import annotations
 
+import atexit
+import os
+
 import numpy as np
+
+from ...core.config import get_settings
 
 
 _model = None
+_registered = False
+
+
+def _register_worker() -> None:
+    global _registered
+    if _registered:
+        return
+    _registered = True
+    path = get_settings().log_dir / "reranker-worker.pid"
+    pid = str(os.getpid())
+    path.write_text(pid, encoding="utf-8")
+
+    def cleanup() -> None:
+        if path.exists() and path.read_text(encoding="utf-8").strip() == pid:
+            path.unlink()
+
+    atexit.register(cleanup)
 
 
 def score(
@@ -15,6 +37,8 @@ def score(
     texts: list[str],
 ) -> list[float]:
     global _model
+
+    _register_worker()
 
     use_cuda = device.startswith("cuda")
     if use_cuda:

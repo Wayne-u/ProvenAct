@@ -38,6 +38,7 @@ class ToolLoopResult:
     cached_input_tokens: int = 0
     model_calls: int = 0
     peak_input_tokens: int = 0
+    tool_current_tokens: int = 0
     tool_calls_used: int = 0
     no_new_evidence_count: int = 0
     finish_reason: str = ""
@@ -166,6 +167,7 @@ async def run_tool_loop(
     max_no_new_evidence_calls: int | None = None,
     max_calls_per_round: int | None = None,
     finalize_on_budget_exhaustion: bool = False,
+    finalize_with_model: bool = True,
 ) -> ToolLoopResult:
     settings = get_settings()
     buffer = ToolContextBuffer(
@@ -210,6 +212,7 @@ async def run_tool_loop(
             result.stop_reason = "completed"
             result.messages = buffer.messages
             result.citations = _merge_citations(all_citations)
+            result.tool_current_tokens = buffer.tool_tokens
             return result
 
         if max_calls_per_round is not None:
@@ -233,6 +236,8 @@ async def run_tool_loop(
             if counts_toward_budget and not cache_available:
                 remaining -= 1
         if not allowed:
+            if result.tool_calls_used >= max_tool_calls:
+                result.stop_reason = "budget_exhausted"
             break
         assistant_message = _assistant_tool_message(
             {**decision, "tool_calls": [plan.raw for plan in allowed]}
@@ -421,6 +426,7 @@ async def run_tool_loop(
             result.stop_reason = "terminal_tool"
             result.messages = buffer.messages
             result.citations = _merge_citations(all_citations)
+            result.tool_current_tokens = buffer.tool_tokens
             return result
         if stop_for_no_new_evidence:
             result.stop_reason = "evidence_stalled"
@@ -437,11 +443,16 @@ async def run_tool_loop(
             result.stop_reason = "budget_exhausted"
             break
 
+    result.stop_reason = result.stop_reason or "round_limit"
+    if not finalize_with_model:
+        result.messages = buffer.messages
+        result.citations = _merge_citations(all_citations)
+        result.tool_current_tokens = buffer.tool_tokens
+        return result
     instruction = finalize_instruction or (
         "基于已经获得的证据直接给出最终答案；不得声称执行了未发生的检索。"
         "引用证据时使用工具结果中的 [E编号]，不要创建不存在的编号。"
     )
-    result.stop_reason = result.stop_reason or "round_limit"
     final_messages = _finalization_messages(buffer.messages, instruction)
     content, usage = await client.complete_with_usage(
         final_messages,
@@ -456,4 +467,5 @@ async def run_tool_loop(
     result.citations = _merge_citations(all_citations)
     add_model_usage(result, usage)
     result.finish_reason = usage.get("finish_reason", "")
+    result.tool_current_tokens = buffer.tool_tokens
     return result
