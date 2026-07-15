@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, select
 
+from app.features.chat.memory import MemoryMaintenanceResult
 from app.features.chat.models import ConversationRun, ResearchStep, RunEvent, ToolExecution
 from app.features.chat.router import _run_read, _tool_read
 from app.features.research.planner import (
@@ -271,6 +272,9 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
             )
             return report, usage
 
+    async def fake_outcome_merge(*_args, **_kwargs):
+        return MemoryMaintenanceResult("not_needed", {}, None)
+
     async def fake_tool_loop(_client, _messages, _invoker, context, **_kwargs):
         nonlocal active, maximum_active, research_calls
         active += 1
@@ -309,6 +313,10 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
     ):
         monkeypatch.setattr(module, FakeClient)
     monkeypatch.setattr("app.features.research.researcher.run_tool_loop", fake_tool_loop)
+    monkeypatch.setattr(
+        "app.features.research.writer.merge_research_outcome",
+        fake_outcome_merge,
+    )
 
     with SessionLocal() as session:
         embedding = session.scalar(select(ModelProfile).where(ModelProfile.kind == "embedding"))

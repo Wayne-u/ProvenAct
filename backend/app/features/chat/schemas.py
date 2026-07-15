@@ -72,6 +72,11 @@ class ConversationMemoryRead(BaseModel):
     outcomes: list[MemoryItemRead]
 
 
+class MemoryCompactRead(BaseModel):
+    status: Literal["compacted", "refreshed", "not_needed"]
+    boundary_message_id: str | None
+
+
 class RunCreate(BaseModel):
     mode: Literal["chat", "deep_research"] = "chat"
     content: str = Field(min_length=1, max_length=100_000)

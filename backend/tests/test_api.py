@@ -396,6 +396,9 @@ def test_conversation_management():
         assert created.status_code == 201
         conversation = created.json()
         assert conversation["chat_profile_id"]
+        compact = client.post(f"/api/conversations/{conversation['id']}/compact")
+        assert compact.status_code == 200
+        assert compact.json() == {"status": "not_needed", "boundary_message_id": None}
         updated = client.patch(
             f"/api/conversations/{conversation['id']}",
             json={
@@ -458,7 +461,7 @@ def test_conversation_management():
             == 405
         )
         with SessionLocal() as session:
-            session.get(Conversation, conversation["id"]).memory_json = '{"version": 1}'
+            session.get(Conversation, conversation["id"]).memory_json = "corrupt"
             session.commit()
         assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 204
         assert client.get(f"/api/conversations/{conversation['id']}/messages").json() == []

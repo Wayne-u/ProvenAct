@@ -5,7 +5,13 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.features.chat.context_budget import prepare_chat_context
-from app.features.chat.memory import complete_turns, memory_token_limit, update_conversation_memory
+from app.features.chat.memory import (
+    MemoryMaintenanceError,
+    complete_turns,
+    maintain_conversation_memory,
+    memory_token_limit,
+    merge_research_outcome,
+)
 from app.features.chat.memory_schema import ConversationMemoryV2, validate_memory
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import (
@@ -71,7 +77,7 @@ def _delete_conversation(conversation_id: str, kb_id: str) -> None:
 
 @pytest.mark.asyncio
 async def test_memory_update_keeps_six_recent_complete_turns(monkeypatch):
-    conversation_id, kb_id, profile, user_ids, assistant_ids = _conversation_with_turns(8)
+    conversation_id, kb_id, profile, user_ids, assistant_ids = _conversation_with_turns(10)
     calls = []
 
     class MemoryClient:
@@ -108,16 +114,18 @@ async def test_memory_update_keeps_six_recent_complete_turns(monkeypatch):
 
     monkeypatch.setattr("app.features.chat.memory.ModelClient", MemoryClient)
     try:
-        usage = await update_conversation_memory(conversation_id, profile)
+        result = await maintain_conversation_memory(conversation_id, profile)
 
-        assert usage["input_tokens"] == 120
+        assert result.status == "compacted"
+        assert result.usage["input_tokens"] == 120
         assert len(calls) == 1
+        assert len(json.loads(calls[0][0][1]["content"])["new_dialogue"]) == 20
         assert calls[0][1]["thinking_enabled"] is False
         assert calls[0][1]["thinking_effort"] == "off"
         assert calls[0][1]["response_format"] == {"type": "json_object"}
         with SessionLocal() as session:
             conversation = session.get(Conversation, conversation_id)
-            assert conversation.memory_until_message_id == assistant_ids[1]
+            assert conversation.memory_until_message_id == assistant_ids[3]
             assert json.loads(conversation.memory_json)["goals"][0]["text"] == "完成部署"
             current = Message(
                 conversation_id=conversation_id,
@@ -149,8 +157,8 @@ async def test_memory_update_keeps_six_recent_complete_turns(monkeypatch):
             if message["role"] in {"user", "assistant"}
         ][:-1]
         assert len(dialogue) == 12
-        assert dialogue[0]["content"] == "用户问题 3"
-        assert dialogue[-1]["content"] == "助手回答 8"
+        assert dialogue[0]["content"] == "用户问题 5"
+        assert dialogue[-1]["content"] == "助手回答 10"
         assert any(
             '"preferences"' in message["content"] and "使用中文" in message["content"]
             for message in prepared.messages
@@ -165,7 +173,7 @@ async def test_memory_update_keeps_six_recent_complete_turns(monkeypatch):
 async def test_invalid_memory_json_does_not_advance_boundary(
     monkeypatch, invalid_content
 ):
-    conversation_id, kb_id, profile, _user_ids, _assistant_ids = _conversation_with_turns(7)
+    conversation_id, kb_id, profile, _user_ids, _assistant_ids = _conversation_with_turns(10)
 
     class InvalidMemoryClient:
         def __init__(self, _profile):
@@ -177,13 +185,145 @@ async def test_invalid_memory_json_does_not_advance_boundary(
 
     monkeypatch.setattr("app.features.chat.memory.ModelClient", InvalidMemoryClient)
     try:
-        usage = await update_conversation_memory(conversation_id, profile)
+        with pytest.raises(MemoryMaintenanceError, match="数据无效") as error:
+            await maintain_conversation_memory(conversation_id, profile)
 
-        assert usage == {"input_tokens": 10, "output_tokens": 2}
+        assert error.value.usage == {"input_tokens": 10, "output_tokens": 2}
         with SessionLocal() as session:
             conversation = session.get(Conversation, conversation_id)
             assert conversation.memory_until_message_id is None
             assert conversation.memory_json == EMPTY_CONVERSATION_MEMORY
+    finally:
+        _delete_conversation(conversation_id, kb_id)
+
+
+@pytest.mark.asyncio
+async def test_manual_memory_refresh_does_not_advance_two_recent_turns(monkeypatch):
+    conversation_id, kb_id, profile, user_ids, _assistant_ids = _conversation_with_turns(2)
+
+    class MemoryClient:
+        def __init__(self, _profile):
+            pass
+
+        @staticmethod
+        async def complete_with_usage(_messages, **_kwargs):
+            return json.dumps(
+                {
+                    "version": 2,
+                    "goals": [
+                        {"text": "立即修正目标", "source_message_id": user_ids[-1]}
+                    ],
+                    "preferences": [],
+                    "constraints": [],
+                    "decisions": [],
+                    "facts": [],
+                    "entities": [],
+                    "open_items": [],
+                    "outcomes": [],
+                },
+                ensure_ascii=False,
+            ), {"input_tokens": 12, "output_tokens": 3}
+
+    monkeypatch.setattr("app.features.chat.memory.ModelClient", MemoryClient)
+    try:
+        result = await maintain_conversation_memory(
+            conversation_id,
+            profile,
+            force=True,
+        )
+
+        assert result.status == "refreshed"
+        assert result.boundary_message_id is None
+        with SessionLocal() as session:
+            conversation = session.get(Conversation, conversation_id)
+            assert conversation.memory_until_message_id is None
+    finally:
+        _delete_conversation(conversation_id, kb_id)
+
+
+@pytest.mark.asyncio
+async def test_history_pressure_compacts_to_two_turns_with_unchanged_memory(monkeypatch):
+    conversation_id, kb_id, profile, _user_ids, assistant_ids = _conversation_with_turns(5)
+    with SessionLocal() as session:
+        messages = session.scalars(
+            select(Message).where(Message.conversation_id == conversation_id)
+        ).all()
+        for message in messages:
+            message.content = "高密度上下文" * 1_500
+        session.commit()
+
+    class MemoryClient:
+        def __init__(self, _profile):
+            pass
+
+        @staticmethod
+        async def complete_with_usage(_messages, **_kwargs):
+            return EMPTY_CONVERSATION_MEMORY, {"input_tokens": 30_000, "output_tokens": 20}
+
+    monkeypatch.setattr("app.features.chat.memory.ModelClient", MemoryClient)
+    try:
+        result = await maintain_conversation_memory(conversation_id, profile)
+
+        assert result.status == "compacted"
+        assert result.boundary_message_id == assistant_ids[2]
+        with SessionLocal() as session:
+            conversation = session.get(Conversation, conversation_id)
+            assert conversation.memory_json == EMPTY_CONVERSATION_MEMORY
+            assert conversation.memory_until_message_id == assistant_ids[2]
+    finally:
+        _delete_conversation(conversation_id, kb_id)
+
+
+@pytest.mark.asyncio
+async def test_deep_research_adds_one_outcome_from_report_summary(monkeypatch):
+    conversation_id, kb_id, profile, user_ids, assistant_ids = _conversation_with_turns(1)
+    with SessionLocal() as session:
+        assistant = session.get(Message, assistant_ids[0])
+        assistant.content = "不应进入记忆模型的完整长报告"
+        assistant.report_summary = "研究确认了轻量上下文方案的关键取舍"
+        session.commit()
+    calls = []
+
+    class MemoryClient:
+        def __init__(self, _profile):
+            pass
+
+        @staticmethod
+        async def complete_with_usage(messages, **_kwargs):
+            calls.append(messages)
+            return json.dumps(
+                {
+                    "version": 2,
+                    "goals": [],
+                    "preferences": [],
+                    "constraints": [],
+                    "decisions": [],
+                    "facts": [],
+                    "entities": [],
+                    "open_items": [],
+                    "outcomes": [
+                        {
+                            "text": "轻量上下文方案的关键取舍已确认",
+                            "source_message_id": assistant_ids[0],
+                        }
+                    ],
+                },
+                ensure_ascii=False,
+            ), {"input_tokens": 20, "output_tokens": 5}
+
+    monkeypatch.setattr("app.features.chat.memory.ModelClient", MemoryClient)
+    try:
+        result = await merge_research_outcome(
+            conversation_id,
+            profile,
+            user_ids[0],
+            assistant_ids[0],
+        )
+
+        assert result.status == "refreshed"
+        request = json.loads(calls[0][1]["content"])
+        assert request["new_dialogue"][1]["content"] == "研究确认了轻量上下文方案的关键取舍"
+        assert "完整长报告" not in calls[0][1]["content"]
     finally:
         _delete_conversation(conversation_id, kb_id)
 

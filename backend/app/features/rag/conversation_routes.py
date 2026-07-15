@@ -15,7 +15,12 @@ from ...persistence.models import (
     utcnow,
 )
 from ..chat.models import ConversationRun
-from ..chat.memory import memory_token_limit
+from ..chat.memory import (
+    MemoryConflictError,
+    MemoryMaintenanceError,
+    maintain_conversation_memory,
+    memory_token_limit,
+)
 from ..chat.memory_schema import (
     MEMORY_CATEGORIES,
     ConversationMemoryV2,
@@ -27,6 +32,7 @@ from ..chat.schemas import (
     ConversationMemoryRead,
     ConversationRead,
     ConversationUpdate,
+    MemoryCompactRead,
     MemoryItemRead,
     MessageRead,
 )
@@ -140,6 +146,37 @@ def get_conversation_memory(
         token_limit=token_limit,
         boundary_message_id=conversation.memory_until_message_id,
         **values,
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/compact",
+    response_model=MemoryCompactRead,
+)
+async def compact_conversation(
+    conversation_id: str,
+    session: Session = Depends(get_session),
+):
+    conversation = session.get(Conversation, conversation_id)
+    if not conversation:
+        raise HTTPException(404, "对话不存在")
+    _ensure_no_active_run(session, conversation_id)
+    profile = session.get(ModelProfile, conversation.chat_profile_id)
+    if not profile or profile.kind != "chat" or not profile.is_enabled:
+        raise HTTPException(422, "对话模型配置无效")
+    try:
+        result = await maintain_conversation_memory(
+            conversation_id,
+            profile,
+            force=True,
+        )
+    except MemoryConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except MemoryMaintenanceError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return MemoryCompactRead(
+        status=result.status,
+        boundary_message_id=result.boundary_message_id,
     )
 
 

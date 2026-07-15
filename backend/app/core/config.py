@@ -51,8 +51,10 @@ class Settings(BaseSettings):
         "xhigh": 16_000,
     }
     chat_recent_turns: int = Field(default=6, ge=1, le=12)
-    chat_memory_trigger_messages: int = Field(default=12, ge=4, le=200)
-    chat_memory_trigger_ratio: float = Field(default=0.8, ge=0.5, le=1.0)
+    chat_memory_trigger_turns: int = Field(default=10, ge=4, le=50)
+    chat_memory_protected_turns: int = Field(default=2, ge=1, le=6)
+    chat_memory_pressure_ratio: float = Field(default=0.85, ge=0.5, le=1.0)
+    chat_memory_pressure_target_ratio: float = Field(default=0.6, ge=0.25, le=0.8)
     chat_memory_ratio: float = Field(default=0.08, ge=0.02, le=0.2)
     chat_memory_min_tokens: TokenBudget = 4_096
     chat_memory_max_tokens: TokenBudget = 8_192

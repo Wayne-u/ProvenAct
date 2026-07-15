@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from typing import Any
@@ -21,8 +22,10 @@ from ..models.client import ModelClient
 from ..tools.base import DisplayField, ToolContext, ToolInvoker
 from .capabilities import require_deep_research
 from .context_budget import prepare_chat_context
-from .memory import update_conversation_memory
+from .memory import MemoryMaintenanceResult, maintain_conversation_memory
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
+
+logger = logging.getLogger(__name__)
 
 
 def _field_dicts(fields: list[DisplayField]) -> list[dict[str, Any]]:
@@ -55,6 +58,35 @@ def add_event(
     )
     session.add(event)
     return event
+
+
+def record_memory_maintenance(
+    run_id: str,
+    *,
+    result: MemoryMaintenanceResult | None = None,
+    error: Exception | None = None,
+) -> None:
+    usage = result.usage if result else getattr(error, "usage", {})
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, run_id)
+        if not run:
+            return
+        run.input_tokens += usage.get("input_tokens", 0)
+        run.output_tokens += usage.get("output_tokens", 0)
+        run.reasoning_tokens += usage.get("reasoning_tokens", 0)
+        if error:
+            add_event(
+                session,
+                run.id,
+                "memory",
+                "对话记忆维护失败",
+                status="failed",
+                detail=str(error),
+            )
+        elif result and result.status != "not_needed":
+            title = "对话记忆已压缩" if result.status == "compacted" else "对话记忆已刷新"
+            add_event(session, run.id, "memory", title)
+        session.commit()
 
 
 def delete_conversation_runs(session, conversation_ids: list[str]) -> None:
@@ -346,15 +378,13 @@ async def process_chat_run(run_id: str) -> None:
         add_event(session, run.id, "done", "智能聊天完成")
         session.commit()
 
-    memory_usage = await update_conversation_memory(conversation_id, profile)
-    if memory_usage:
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            if run:
-                run.input_tokens += memory_usage.get("input_tokens", 0)
-                run.output_tokens += memory_usage.get("output_tokens", 0)
-                run.reasoning_tokens += memory_usage.get("reasoning_tokens", 0)
-                session.commit()
+    try:
+        memory_result = await maintain_conversation_memory(conversation_id, profile)
+    except Exception as exc:
+        logger.exception("Conversation memory maintenance failed")
+        record_memory_maintenance(run_id, error=exc)
+    else:
+        record_memory_maintenance(run_id, result=memory_result)
 
 
 async def process_conversation_run(run_id: str) -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
@@ -11,10 +12,13 @@ from ...ingestion.chunking import token_count, truncate_tokens
 from ...persistence.database import SessionLocal
 from ...persistence.models import Message, ModelProfile, utcnow
 from ...runtime.context import context_limits, serialized_tokens
+from ..chat.memory import merge_research_outcome
 from ..chat.models import ConversationRun, ResearchStep
-from ..chat.service import add_event
+from ..chat.service import add_event, record_memory_maintenance
 from ..models.client import ModelClient
 from .evidence import collect_step_evidence
+
+logger = logging.getLogger(__name__)
 
 WRITER_PROMPT = """你是研究团队的 Report Writer，只能根据给定的研究证据和评审结论写报告。
 不得添加证据外事实。每个关键事实后使用与证据编号一致的 [1] 或 [1, 2] 引用。
@@ -200,4 +204,20 @@ async def write_report(run_id: str) -> None:
             citations=citations,
         )
         add_event(session, run.id, "done", "深度研究完成")
+        conversation_id = run.conversation_id
+        user_message_id = run.user_message_id
+        assistant_message_id = run.assistant_message_id
         session.commit()
+
+    try:
+        memory_result = await merge_research_outcome(
+            conversation_id,
+            profile,
+            user_message_id,
+            assistant_message_id,
+        )
+    except Exception as exc:
+        logger.exception("Deep Research outcome merge failed")
+        record_memory_maintenance(run_id, error=exc)
+    else:
+        record_memory_maintenance(run_id, result=memory_result)
