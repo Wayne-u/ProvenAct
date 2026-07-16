@@ -44,6 +44,42 @@ async def test_git_reader_returns_relative_non_sensitive_status_and_diff(tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_git_reader_includes_safe_untracked_text_in_working_diff(tmp_path: Path):
+    if not shutil.which("git"):
+        pytest.skip("git 不可用")
+    await git(tmp_path, "init")
+    source = tmp_path / "new_module.py"
+    source.write_text("value = 42\n", encoding="utf-8")
+    cache = tmp_path / "__pycache__"
+    cache.mkdir()
+    (cache / "ignored.pyc").write_bytes(b"binary")
+
+    diff = await GitReader(Workspace.open(str(tmp_path))).diff("working", 10)
+
+    assert diff.files == ["new_module.py"]
+    assert "--- a/new_module.py" in diff.text
+    assert "+value = 42" in diff.text
+    assert diff.citations[0]["locator"] == "untracked file"
+
+
+@pytest.mark.asyncio
+async def test_git_reader_skips_unreadable_untracked_files_without_hiding_safe_files(
+    tmp_path: Path,
+):
+    if not shutil.which("git"):
+        pytest.skip("git 不可用")
+    await git(tmp_path, "init")
+    (tmp_path / "a.bin").write_bytes(b"\x00binary")
+    (tmp_path / "b.py").write_text("value = 7\n", encoding="utf-8")
+
+    diff = await GitReader(Workspace.open(str(tmp_path))).diff("working", 1)
+
+    assert diff.files == ["b.py"]
+    assert "+value = 7" in diff.text
+    assert diff.truncated is True
+
+
+@pytest.mark.asyncio
 async def test_git_reader_pins_executable_and_disables_repository_execution(tmp_path: Path):
     requests: list[CommandRequest] = []
 

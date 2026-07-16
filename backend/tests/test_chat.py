@@ -181,6 +181,10 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(
     assert "本轮未提供知识工具" in prompt
     assert "本轮已提供代码工作区工具" in prompt
     assert "终端操作统一使用 shell" in prompt
+    assert "不得臆造工具名" in prompt
+    assert "不要假设 /workspace 存在" in prompt
+    assert "退出码 0 只证明进程结束成功" in prompt
+    assert "read_file 返回的 sha256" in prompt
     assert "本轮可使用知识工具" not in prompt
 
 
@@ -271,7 +275,16 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
 
 
 @pytest.mark.asyncio
-async def test_chat_run_rejects_internal_tool_protocol_answer(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("final_answer", "repaired"),
+    [
+        ("已根据现有结果完成回答。", True),
+        ('<tool_calls><invoke name="git_diff"></invoke></tool_calls>', False),
+    ],
+)
+async def test_chat_run_repairs_internal_tool_protocol_answer(
+    monkeypatch, tmp_path, final_answer, repaired
+):
     init_database()
 
     class ProtocolClient:
@@ -284,6 +297,13 @@ async def test_chat_run_rejects_internal_tool_protocol_answer(monkeypatch, tmp_p
                 "content": '<tool_calls><invoke name="git_diff"></invoke></tool_calls>',
                 "tool_calls": [],
             }, {"input_tokens": 4, "output_tokens": 4}
+
+        @staticmethod
+        async def complete_with_usage(_messages, **_kwargs):
+            return final_answer, {
+                "input_tokens": 5,
+                "output_tokens": 3,
+            }
 
     monkeypatch.setattr("app.features.chat.service.ModelClient", ProtocolClient)
     with SessionLocal() as session:
@@ -314,12 +334,32 @@ async def test_chat_run_rejects_internal_tool_protocol_answer(monkeypatch, tmp_p
         session.commit()
         ids = run.id, assistant.id, conversation.id, project.id
 
-    with pytest.raises(RuntimeError, match="内部工具协议"):
+    if repaired:
         await process_chat_run(ids[0])
+    else:
+        with pytest.raises(RuntimeError, match="内部工具协议"):
+            await process_chat_run(ids[0])
 
     with SessionLocal() as session:
+        run = session.get(ConversationRun, ids[0])
         assistant = session.get(Message, ids[1])
-        assert assistant.content == ""
+        if repaired:
+            assert run.status == "succeeded"
+            assert run.model_calls == 2
+            assert assistant.content == final_answer
+        else:
+            assert run.model_calls == 2
+            assert run.input_tokens == 9
+            assert run.output_tokens == 7
+            assert assistant.content == ""
+        correction = session.scalar(
+            select(RunEvent).where(
+                RunEvent.run_id == ids[0],
+                RunEvent.event_type == "model_output_correction",
+            )
+        )
+        assert correction
+        assert "未持久化协议原文" in correction.detail
         session.execute(delete(RunEvent).where(RunEvent.run_id == ids[0]))
         session.execute(delete(ConversationRun).where(ConversationRun.id == ids[0]))
         session.execute(delete(Message).where(Message.conversation_id == ids[2]))

@@ -72,32 +72,51 @@ def _clean_environment() -> dict[str, str]:
 class _OutputTail:
     def __init__(self, limit: int) -> None:
         self.limit = limit
-        self.chunks: deque[tuple[str, bytes]] = deque()
-        self.size = 0
-        self.seen = 0
+        self.chunks = {"stdout": deque(), "stderr": deque()}
+        self.sizes = {"stdout": 0, "stderr": 0}
+        self.seen = {"stdout": 0, "stderr": 0}
         self.lock = asyncio.Lock()
 
     async def append(self, stream_name: str, chunk: bytes) -> None:
         async with self.lock:
-            self.seen += len(chunk)
-            self.chunks.append((stream_name, chunk))
-            self.size += len(chunk)
-            while self.size > self.limit and self.chunks:
-                name, oldest = self.chunks.popleft()
-                overflow = self.size - self.limit
+            self.seen[stream_name] += len(chunk)
+            self.chunks[stream_name].append(chunk)
+            self.sizes[stream_name] += len(chunk)
+            while self.sizes[stream_name] > self.limit and self.chunks[stream_name]:
+                oldest = self.chunks[stream_name].popleft()
+                overflow = self.sizes[stream_name] - self.limit
                 if len(oldest) > overflow:
                     kept = oldest[overflow:]
-                    self.chunks.appendleft((name, kept))
-                    self.size -= overflow
+                    self.chunks[stream_name].appendleft(kept)
+                    self.sizes[stream_name] -= overflow
                     break
-                self.size -= len(oldest)
+                self.sizes[stream_name] -= len(oldest)
 
-    def stream_bytes(self, stream_name: str) -> bytes:
-        return b"".join(chunk for name, chunk in self.chunks if name == stream_name)
+    def streams(self) -> tuple[bytes, bytes]:
+        values = [b"".join(self.chunks[name]) for name in ("stdout", "stderr")]
+        if sum(map(len, values)) <= self.limit:
+            return values[0], values[1]
+        reserves = [min(len(value), self.limit // 4) for value in values]
+        remaining = self.limit - sum(reserves)
+        extras = [
+            len(value) - reserve
+            for value, reserve in zip(values, reserves, strict=True)
+        ]
+        extra_total = sum(extras)
+        stdout_extra = round(remaining * extras[0] / extra_total) if extra_total else 0
+        limits = [
+            reserves[0] + stdout_extra,
+            self.limit - reserves[0] - stdout_extra,
+        ]
+        bounded = [
+            value[-stream_limit:] if stream_limit else b""
+            for value, stream_limit in zip(values, limits, strict=True)
+        ]
+        return bounded[0], bounded[1]
 
     @property
     def truncated(self) -> bool:
-        return self.seen > self.limit
+        return sum(self.seen.values()) > self.limit
 
 
 async def _read_stream(
@@ -256,11 +275,12 @@ class CommandExecutor:
             raise
         finally:
             process_tree.close()
+        stdout, stderr = output_tail.streams()
         return CommandResult(
             argv,
             process.returncode if process.returncode is not None else -1,
-            output_tail.stream_bytes("stdout").decode("utf-8", errors="replace"),
-            output_tail.stream_bytes("stderr").decode("utf-8", errors="replace"),
+            stdout.decode("utf-8", errors="replace"),
+            stderr.decode("utf-8", errors="replace"),
             int((time.perf_counter() - started) * 1000),
             timed_out,
             output_tail.truncated,

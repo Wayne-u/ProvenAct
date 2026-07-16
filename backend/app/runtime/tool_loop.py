@@ -56,6 +56,24 @@ def _group_kind(current: ToolResultKind, candidate: ToolResultKind) -> ToolResul
     return candidate if priorities[candidate] > priorities[current] else current
 
 
+def _group_call_ids(assistant: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(
+        sorted(str(call.get("id") or "") for call in assistant.get("tool_calls") or [])
+    )
+
+
+def _keep_buffered_groups(state: ToolLoopState, buffer: ToolContextBuffer) -> None:
+    retained = {
+        _group_call_ids(group.messages[0])
+        for group in buffer.groups
+    }
+    state.groups = [
+        group
+        for group in state.groups
+        if _group_call_ids(group["assistant"]) in retained
+    ]
+
+
 def _outcome(
     state: ToolLoopState,
     buffer: ToolContextBuffer,
@@ -188,7 +206,10 @@ async def run_tool_loop(
 
         assistant_message = assistant_tool_message(decision, allowed)
         fingerprints = {
-            plan.call_id: canonical_call_fingerprint(plan.name, plan.arguments)
+            plan.call_id: canonical_call_fingerprint(
+                plan.name,
+                plan.arguments if plan.prepared else {"invalid_request": True},
+            )
             for plan in allowed
         }
         if resuming_pending_batch:
@@ -218,6 +239,7 @@ async def run_tool_loop(
                     occurrences[plan.call_id],
                 )
                 for plan in allowed
+                if plan.prepared and not plan.error
             ],
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
@@ -236,17 +258,15 @@ async def run_tool_loop(
                 for call_id, item in state.pending_preflights.items()
             } if resuming_pending_batch else None,
         )
-        policy_decisions = {
-            plan.call_id: merge_policy_evaluations(
-                guard_decisions[plan.call_id],
-                *(
-                    [tool_policy_decisions[plan.call_id]]
-                    if plan.call_id in tool_policy_decisions
-                    else []
-                ),
-            )
-            for plan in allowed
-        }
+        policy_decisions = {}
+        for plan in allowed:
+            evaluations = [
+                decisions[plan.call_id]
+                for decisions in (guard_decisions, tool_policy_decisions)
+                if plan.call_id in decisions
+            ]
+            if evaluations:
+                policy_decisions[plan.call_id] = merge_policy_evaluations(*evaluations)
         approvals = [
             {
                 "call_id": plan.call_id,
@@ -318,6 +338,8 @@ async def run_tool_loop(
                 )
                 state.tool_calls_used += cost
                 charged = charged or cost > 0
+                if occurrences[plan.call_id] >= 2:
+                    policy_detail = "repeated_invalid_tool_call"
                 continue
 
             await observer(ToolActivity("started", plan.call_id, plan.name, plan.arguments))
@@ -430,6 +452,7 @@ async def run_tool_loop(
                 "kind": kind,
             }
         )
+        _keep_buffered_groups(state, buffer)
         state.round_index += 1
         if terminal_content:
             return _outcome(

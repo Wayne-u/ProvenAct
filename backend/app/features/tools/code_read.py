@@ -78,6 +78,8 @@ async def read_file(
     except WorkspacePathError as exc:
         raise ToolInputError(str(exc)) from exc
     citation = data.pop("citation")
+    model_payload = {**data, "sha256": data["content_hash"]}
+    model_payload.pop("content_hash")
     return ToolResult(
         data,
         f"读取 {data['path']} 第 {data['start_line']}-{data['end_line']} 行",
@@ -86,8 +88,10 @@ async def read_file(
             DisplayField("行号", f"{data['start_line']}-{data['end_line']}"),
         ],
         [citation],
-        model_payload=data,
-        context_key=f"workspace:file:{data['path']}",
+        model_payload=model_payload,
+        context_key=(
+            f"workspace:file:{data['path']}:{data['start_line']}:{data['end_line']}"
+        ),
     )
 
 

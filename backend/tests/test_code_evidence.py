@@ -35,6 +35,21 @@ def test_writer_renders_and_finalizes_code_citations_without_absolute_paths():
     assert citations[0]["path"] == "src/service.py"
 
 
+def test_writer_preserves_numeric_literals_inside_markdown_code():
+    evidence = [code_evidence()]
+
+    report, citations = finalize_citations(
+        "样例输入为 `[42]`，代码块为：\n```python\nvalues = [1, 2]\n```\n结论 [1]，无效引用 [42]。",
+        evidence,
+    )
+
+    assert "`[42]`" in report
+    assert "values = [1, 2]" in report
+    assert "结论 [1]" in report
+    assert "无效引用 。" in report
+    assert len(citations) == 1
+
+
 def test_research_registry_adds_only_read_only_code_tools_when_enabled(tmp_path: Path):
     knowledge_specs = tuple(
         knowledge_tools((KnowledgeScope("kb", "知识库", (), "profile"),))

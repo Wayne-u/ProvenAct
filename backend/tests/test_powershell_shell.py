@@ -229,8 +229,10 @@ async def test_shell_tool_executes_verified_plan_and_returns_nonzero_result(tmp_
         )
 
         assert invoked.result.data["exit_code"] == 3
+        assert invoked.result.data["result_scope"] == "process_exit_only"
         assert "工具输出" in invoked.result.data["stdout_tail"]
         assert "错误输出" in invoked.result.data["stderr_tail"]
+        assert invoked.result.context_key.startswith("workspace:shell:")
         assert (get_settings().data_dir / invoked.result.artifact_path).is_file()
     finally:
         delete_run_artifacts(["shell-tool-test"])

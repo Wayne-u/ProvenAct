@@ -178,19 +178,28 @@ def _context_parts(
     if extra_tools:
         can_change = any(tool.effect == "mutating" for tool in extra_tools)
         can_execute = any(tool.name == "shell" for tool in extra_tools)
+        available_tools = "、".join(sorted(registry.names))
         system_messages.append(
             {
                 "role": "system",
                 "content": (
                     "本轮已提供代码工作区工具。代码事实只能来自工具返回的代码证据；"
                     "引用仍使用实际 evidence_id。先 inspect_repository，再按需 search_code、"
-                    "read_file 或 git_diff。"
+                    "read_file 或 git_diff。只能调用本轮定义中的工具，名称为："
+                    + available_tools
+                    + "；不得臆造工具名，也不得在正文中书写 XML、DSML 或工具协议。"
                     + (
-                        "需要修改时使用 apply_patch，修改后先用 git_diff 审查。"
+                        "需要修改时使用 apply_patch；read_file 返回的 sha256 可直接用于"
+                        "expected_sha256，不要再用 Shell 计算哈希。实现保持聚焦、模块边界清楚，"
+                        "避免把简单任务扩写成巨型单文件；修改后先用 git_diff 审查。"
                         + (
                             "运行代码、构建、测试和其他终端操作统一使用 shell。shell 支持"
-                            "PowerShell 管道、重定向和顺序命令；必须根据真实退出码与输出"
-                            "判断结果。工作区外访问、不透明命令和重复循环可能暂停等待批准。"
+                            "Windows PowerShell 7 管道、重定向和顺序命令；cwd 默认已经是项目"
+                            "根目录，应使用项目内相对路径，不要假设 /workspace 存在。退出码 0 "
+                            "只证明进程结束成功；还必须核对数值、断言、产物或用户预期等业务结果，"
+                            "发现发散、空结果或明显警告时修复并重跑。工具失败后依据 reason 修正"
+                            "参数，不得重复相同无效调用。工作区外访问、不透明命令和重复循环可能"
+                            "暂停等待批准。"
                             if can_execute
                             else "本轮未提供 shell，不得声称运行了代码、构建或测试。"
                         )

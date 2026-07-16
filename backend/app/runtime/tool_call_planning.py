@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
@@ -7,6 +8,9 @@ from typing import Any
 from .tool_contracts import ToolContext, ToolInputError, ToolSpec
 from .tool_memo import RunToolMemo
 from .tool_runtime import PreparedToolCall, ToolRuntime
+
+
+_MAX_CONTEXT_ARGUMENT_CHARS = 12_000
 
 
 @dataclass(frozen=True)
@@ -44,7 +48,7 @@ def plan_tool_call(
             error = "工具参数必须是 JSON 对象"
     except (json.JSONDecodeError, TypeError):
         arguments = {}
-        error = "工具参数不是有效 JSON"
+        error = "工具参数不是有效 JSON；请按当前工具 schema 重新生成完整 JSON 对象"
     prepared = None
     if not error:
         try:
@@ -69,10 +73,27 @@ def plan_tool_call(
 def assistant_tool_message(
     decision: dict[str, Any], plans: list[ToolCallPlan]
 ) -> dict[str, Any]:
+    calls = []
+    for plan in plans:
+        call = dict(plan.raw)
+        function = dict(call.get("function") or {})
+        raw_arguments = function.get("arguments")
+        arguments = raw_arguments if isinstance(raw_arguments, str) else "{}"
+        if len(arguments) > _MAX_CONTEXT_ARGUMENT_CHARS:
+            function["arguments"] = json.dumps(
+                {
+                    "context_projection": "validated arguments omitted",
+                    "original_chars": len(arguments),
+                    "sha256": hashlib.sha256(arguments.encode("utf-8")).hexdigest(),
+                },
+                separators=(",", ":"),
+            )
+        call["function"] = function
+        calls.append(call)
     message: dict[str, Any] = {
         "role": "assistant",
         "content": decision.get("content") or "",
-        "tool_calls": [plan.raw for plan in plans],
+        "tool_calls": calls,
     }
     if decision.get("reasoning_content"):
         message["reasoning_content"] = decision["reasoning_content"]

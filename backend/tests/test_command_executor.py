@@ -44,6 +44,8 @@ async def test_command_executor_returns_nonzero_and_caps_combined_output(tmp_pat
 
     assert result.exit_code == 7
     assert len(result.stdout.encode()) + len(result.stderr.encode()) <= 2048
+    assert result.stdout
+    assert result.stderr
     assert result.truncated is True
     assert result.timed_out is False
 

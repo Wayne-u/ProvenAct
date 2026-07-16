@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from app.core.config import get_settings
 from app.features.models.providers import provider_adapter
 from app.ingestion.parsing import _html_blocks
@@ -78,6 +80,44 @@ def test_opencode_go_normalizes_spaced_dsml_tool_calls():
 
     assert decision["content"] == ""
     assert json.loads(decision["tool_calls"][0]["function"]["arguments"]) == {"page": 39}
+
+
+def test_opencode_go_extracts_one_dsml_block_without_leaking_surrounding_text():
+    adapter = provider_adapter("opencode_go", "https://example.com")
+    decision = adapter.normalize_tool_decision(
+        {
+            "content": (
+                "我先读取文件。\n"
+                "<｜｜DSML｜｜tool_calls>"
+                '<｜｜DSML｜｜invoke name = "read_file">'
+                '<｜｜DSML｜｜parameter name="path" string="true">main.py'
+                "</｜｜DSML｜｜parameter>"
+                "</｜｜DSML｜｜invoke>"
+                "</｜｜DSML｜｜tool_calls>"
+            )
+        }
+    )
+
+    assert decision["content"] == "我先读取文件。"
+    assert json.loads(decision["tool_calls"][0]["function"]["arguments"]) == {
+        "path": "main.py"
+    }
+
+
+def test_opencode_go_rejects_partially_parsed_dsml():
+    adapter = provider_adapter("opencode_go", "https://example.com")
+
+    with pytest.raises(ValueError, match="无效的 DSML 工具参数"):
+        adapter.normalize_tool_decision(
+            {
+                "content": (
+                    "<｜｜DSML｜｜tool_calls>"
+                    '<｜｜DSML｜｜invoke name="read_file">unparsed'
+                    "</｜｜DSML｜｜invoke>"
+                    "</｜｜DSML｜｜tool_calls>"
+                )
+            }
+        )
 
 
 def _profile(context_window: int) -> ModelProfile:

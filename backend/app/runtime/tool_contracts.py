@@ -124,7 +124,10 @@ class ToolRegistry:
     def get(self, name: str) -> ToolSpec:
         spec = self._specs.get(name)
         if not spec:
-            raise ToolInputError("工具不在当前运行白名单中")
+            available = "、".join(sorted(self._specs)) or "无"
+            raise ToolInputError(
+                f"工具 {name or '<empty>'} 不在当前运行白名单中；可用工具：{available}"
+            )
         return spec
 
     def definitions(self, remaining_budget: int | None = None) -> list[dict[str, Any]]:

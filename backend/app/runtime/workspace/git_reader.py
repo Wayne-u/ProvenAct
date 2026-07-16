@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import hashlib
 import os
 from dataclasses import dataclass
@@ -8,7 +9,7 @@ from typing import Literal
 
 from ..execution.command_executor import CommandExecutor, CommandRequest
 from ..execution.trusted_programs import resolve_trusted_executable
-from .paths import Workspace
+from .paths import Workspace, WorkspacePathError, read_text_file
 
 
 DiffScope = Literal["working", "staged", "all"]
@@ -114,10 +115,63 @@ class GitReader:
                     files.append(self.workspace.validate_relative(path))
                 except ValueError:
                     continue
-        selected = files[:max_files]
+        untracked: set[str] = set()
+        if scope in {"working", "all"}:
+            result = await self._git(
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+                "-z",
+                "--",
+            )
+            if result.exit_code != 0:
+                raise ValueError(result.stderr.strip() or "无法读取未跟踪文件")
+            for path in result.stdout.split("\x00"):
+                if not path:
+                    continue
+                try:
+                    relative = self.workspace.validate_relative(path)
+                except ValueError:
+                    continue
+                if relative not in files:
+                    files.append(relative)
+                untracked.add(relative)
+        selected: list[str] = []
         blocks: list[str] = []
         citations: list[dict] = []
-        for path in selected:
+        for path in files:
+            if len(selected) >= max_files:
+                break
+            if path in untracked:
+                try:
+                    source, content_hash = read_text_file(
+                        self.workspace.resolve(path, require_file=True)
+                    )
+                except (OSError, WorkspacePathError):
+                    continue
+                text = "\n".join(
+                    difflib.unified_diff(
+                        [],
+                        source.splitlines(),
+                        fromfile=f"a/{path}",
+                        tofile=f"b/{path}",
+                        lineterm="",
+                    )
+                )
+                selected.append(path)
+                blocks.append(text)
+                citations.append(
+                    {
+                        "source_type": "code",
+                        "workspace_id": self.workspace.workspace_id,
+                        "path": path,
+                        "locator": "untracked file",
+                        "excerpt": text[:900],
+                        "content_hash": content_hash,
+                    }
+                )
+                continue
+            path_has_diff = False
             for staged in staged_options:
                 arguments = [
                     "diff",
@@ -132,6 +186,7 @@ class GitReader:
                 if result.exit_code != 0 or not result.stdout:
                     continue
                 text = result.stdout
+                path_has_diff = True
                 blocks.append(text)
                 citations.append(
                     {
@@ -143,11 +198,13 @@ class GitReader:
                         "content_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                     }
                 )
+            if path_has_diff:
+                selected.append(path)
         combined = "\n".join(blocks)
         max_chars = 120_000
         return GitDiffResult(
             selected,
             combined[:max_chars],
             citations,
-            len(files) > max_files or len(combined) > max_chars,
+            len(selected) < len(files) or len(combined) > max_chars,
         )

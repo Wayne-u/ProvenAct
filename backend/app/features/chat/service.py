@@ -39,6 +39,51 @@ def _set_loop_usage(run: ConversationRun, state: ToolLoopState) -> None:
     run.peak_input_tokens = state.peak_input_tokens
 
 
+def _persist_loop_metrics(
+    run_id: str,
+    state: ToolLoopState,
+    *,
+    tool_current_tokens: int | None = None,
+) -> None:
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, run_id)
+        if not run or run.status in {"canceling", "canceled"}:
+            return
+        _set_loop_usage(run, state)
+        run.tool_calls_used = max(run.tool_calls_used, state.tool_calls_used)
+        if tool_current_tokens is not None:
+            run.tool_current_tokens = tool_current_tokens
+        session.commit()
+
+
+def _record_protocol_correction(
+    run_id: str,
+    *,
+    content_chars: int,
+    finish_reason: str,
+) -> None:
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, run_id)
+        if not run or run.status in {"canceling", "canceled", "failed"}:
+            return
+        run.current_activity = "正在校正模型输出格式"
+        add_event(
+            session,
+            run.id,
+            "model_output_correction",
+            "模型输出格式校正",
+            detail=(
+                "工具决策响应包含内部协议，已丢弃该正文并进入一次无工具最终写作；"
+                "未持久化协议原文。"
+            ),
+            fields=[
+                {"label": "响应字符数", "value": str(content_chars)},
+                {"label": "finish_reason", "value": finish_reason or "unknown"},
+            ],
+        )
+        session.commit()
+
+
 async def process_chat_run(run_id: str) -> None:
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
@@ -143,22 +188,31 @@ async def process_chat_run(run_id: str) -> None:
             else None
         ),
     )
-    loop = await run_tool_loop(
-        client,
-        tool_session.state,
-        runtime,
-        context,
-        max_rounds=tool_session.max_rounds,
-        max_tool_calls=tool_session.max_tool_calls,
-        max_output_tokens=tool_session.max_output_tokens,
-        max_tool_result_tokens=tool_session.max_tool_result_tokens,
-        max_context_tokens=tool_session.max_context_tokens,
-        thinking_effort=thinking_effort,
-        observer=tool_observer(run_id, registry),
-        tool_policy=tool_session.tool_policy,
-        required_first_tool_names=tool_session.required_first_tool_names,
-        approved_call_ids=approved_call_ids,
-        rejected_call_ids=rejected_call_ids,
+    try:
+        loop = await run_tool_loop(
+            client,
+            tool_session.state,
+            runtime,
+            context,
+            max_rounds=tool_session.max_rounds,
+            max_tool_calls=tool_session.max_tool_calls,
+            max_output_tokens=tool_session.max_output_tokens,
+            max_tool_result_tokens=tool_session.max_tool_result_tokens,
+            max_context_tokens=tool_session.max_context_tokens,
+            thinking_effort=thinking_effort,
+            observer=tool_observer(run_id, registry),
+            tool_policy=tool_session.tool_policy,
+            required_first_tool_names=tool_session.required_first_tool_names,
+            approved_call_ids=approved_call_ids,
+            rejected_call_ids=rejected_call_ids,
+        )
+    except Exception:
+        _persist_loop_metrics(run_id, tool_session.state)
+        raise
+    _persist_loop_metrics(
+        run_id,
+        loop.state,
+        tool_current_tokens=loop.tool_current_tokens,
     )
     if loop.stop_reason == "approval_required":
         with SessionLocal() as session:
@@ -202,8 +256,6 @@ async def process_chat_run(run_id: str) -> None:
             run.stage = "awaiting_approval"
             run.current_activity = "等待用户批准命令"
             run.tool_checkpoint_json = tool_session.checkpoint_json(loop.state)
-            run.tool_current_tokens = loop.tool_current_tokens
-            _set_loop_usage(run, loop.state)
             assistant.status = "running"
             add_event(
                 session,
@@ -215,13 +267,35 @@ async def process_chat_run(run_id: str) -> None:
             )
             session.commit()
         return
-    if loop.stop_reason not in {"completed", "terminal_tool"}:
-        loop = await finalize_chat_answer(client, loop, tool_session.max_output_tokens)
-    if contains_internal_tool_protocol(loop.content):
-        raise RuntimeError("聊天回答包含内部工具协议")
-    answer, citations = used_citations(loop.content, loop.citations)
-    if not answer.strip():
-        raise RuntimeError("聊天回答在引用校验后为空")
+    try:
+        protocol_completion = (
+            loop.stop_reason == "completed"
+            and contains_internal_tool_protocol(loop.content)
+        )
+        if protocol_completion:
+            _record_protocol_correction(
+                run_id,
+                content_chars=len(loop.content),
+                finish_reason=loop.finish_reason,
+            )
+            loop.content = ""
+            loop = await finalize_chat_answer(client, loop, tool_session.max_output_tokens)
+        elif loop.stop_reason not in {"completed", "terminal_tool"}:
+            loop = await finalize_chat_answer(client, loop, tool_session.max_output_tokens)
+        if contains_internal_tool_protocol(loop.content):
+            raise RuntimeError("聊天回答包含内部工具协议")
+        if loop.finish_reason == "length":
+            raise RuntimeError("聊天回答达到模型输出上限，未持久化不完整内容")
+        answer, citations = used_citations(loop.content, loop.citations)
+        if not answer.strip():
+            raise RuntimeError("聊天回答在引用校验后为空")
+    except Exception:
+        _persist_loop_metrics(
+            run_id,
+            loop.state,
+            tool_current_tokens=loop.tool_current_tokens,
+        )
+        raise
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
         assistant = session.get(Message, run.assistant_message_id) if run else None

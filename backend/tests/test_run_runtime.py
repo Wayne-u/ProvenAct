@@ -10,6 +10,8 @@ from app.runtime.context import (
     serialized_tokens,
 )
 from app.runtime.tool_context import ToolContextBuffer
+from app.runtime.tool_loop import _keep_buffered_groups
+from app.runtime.tool_state import ToolLoopState
 
 
 def profile(context_window: int, max_output_tokens: int) -> ModelProfile:
@@ -236,6 +238,39 @@ def test_tool_context_drops_superseded_results_as_atomic_groups():
 
     assert len(buffer.groups) == 1
     assert buffer.groups[0].messages[0]["tool_calls"][0]["id"] == "call-2"
+
+
+def test_tool_loop_checkpoint_discards_groups_evicted_from_model_context():
+    content = "same-size-result" * 20
+    buffer = ToolContextBuffer(
+        [{"role": "user", "content": "current"}],
+        max_context_tokens=100_000,
+        max_tool_tokens=token_count(content),
+    )
+    first = _tool_group("call-1", content)
+    second = _tool_group("call-2", content)
+    state = ToolLoopState([{"role": "user", "content": "current"}])
+    for assistant, results in (first, second):
+        buffer.add_group(
+            assistant,
+            results,
+            context_keys={"document:one"},
+            kind="text",
+        )
+        state.groups.append(
+            {
+                "assistant": assistant,
+                "results": results,
+                "context_keys": ["document:one"],
+                "kind": "text",
+            }
+        )
+
+    _keep_buffered_groups(state, buffer)
+
+    assert [group["assistant"]["tool_calls"][0]["id"] for group in state.groups] == [
+        "call-2"
+    ]
 
 
 def test_tool_context_evicts_non_evidence_before_old_evidence():

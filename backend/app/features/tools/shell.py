@@ -68,6 +68,7 @@ async def run_shell(
         "timed_out": result.timed_out,
         "truncated": result.truncated,
         "artifact_path": artifact_path,
+        "result_scope": "process_exit_only",
     }
     summary = (
         "Shell 命令执行超时"
@@ -84,7 +85,7 @@ async def run_shell(
             DisplayField("耗时", f"{result.elapsed_ms / 1000:.1f} 秒"),
         ],
         model_payload=data,
-        context_key="workspace:shell",
+        context_key=f"workspace:shell:{plan.plan_sha256}",
         artifact_path=artifact_path,
     )
 
@@ -104,7 +105,8 @@ def shell_tool(workspace: Workspace) -> ToolSpec:
         "运行 Shell 命令",
         (
             "在项目目录内以前台非交互 PowerShell 7 运行命令。支持管道、重定向和多个"
-            "顺序命令；返回真实退出码和输出尾部，完整输出保存为日志。工作区外访问、"
+            "顺序命令；返回真实退出码和输出尾部，完整输出保存为日志。退出码 0 只表示"
+            "进程成功，仍须根据用户目标核对输出的业务正确性。工作区外访问、"
             "不透明命令和重复循环可能暂停等待用户批准。"
         ),
         ShellInput,

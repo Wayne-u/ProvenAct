@@ -21,8 +21,12 @@ async def test_read_file_tool_returns_controlled_model_payload(tmp_path: Path):
     invoked = await runtime.invoke(context, prepared, artifact_call_id="call")
 
     assert invoked.result.data["path"] == "main.py"
-    assert invoked.result.visible_payload()["evidence"][0]["source_type"] == "code"
-    assert str(tmp_path) not in str(invoked.result.visible_payload())
+    payload = invoked.result.visible_payload()
+    assert payload["evidence"][0]["source_type"] == "code"
+    assert len(payload["sha256"]) == 64
+    assert "content_hash" not in payload
+    assert invoked.result.context_key.endswith(":main.py:1:1")
+    assert str(tmp_path) not in str(payload)
 
 
 @pytest.mark.asyncio

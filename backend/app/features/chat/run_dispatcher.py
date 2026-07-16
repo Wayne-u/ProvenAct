@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from ...persistence.database import SessionLocal
 from ...persistence.models import ModelProfile
 from .models import ConversationRun
 from .run_lifecycle import fail_run, finish_run_cancellation
 from .service import process_chat_run
+
+
+logger = logging.getLogger(__name__)
 
 
 async def process_conversation_run(run_id: str) -> None:
@@ -26,4 +30,5 @@ async def process_conversation_run(run_id: str) -> None:
     except asyncio.CancelledError:
         finish_run_cancellation(run_id)
     except Exception as exc:
+        logger.exception("Conversation run failed", extra={"run_id": run_id})
         fail_run(run_id, exc)
