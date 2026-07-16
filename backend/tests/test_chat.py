@@ -164,11 +164,13 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(
         "read_file",
         "git_diff",
         "apply_patch",
+        "run_python",
         "run_tests",
         "execute_command",
     }
     assert "本轮未提供知识工具" in prompt
     assert "本轮已提供代码工作区工具" in prompt
+    assert "查看输出或计算结果时使用 run_python" in prompt
     assert "本轮可使用知识工具" not in prompt
 
 
@@ -243,6 +245,7 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
             "read_file",
             "git_diff",
             "apply_patch",
+            "run_python",
             "run_tests",
             "execute_command",
         }

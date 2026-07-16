@@ -191,6 +191,12 @@ def _semantic_denial(argv: list[str]) -> str:
     )
     if (program in TEST_PROGRAMS and not _safe_version_query(program, argv)) or python_pytest or npm_test:
         return "项目测试必须使用 run_tests"
+    python_script = program in {"py", "python", "python3"} and any(
+        not item.startswith("-") and item.casefold().endswith(".py")
+        for item in raw_arguments
+    )
+    if python_script:
+        return "运行工作区内 Python 文件必须使用 run_python"
     return ""
 
 

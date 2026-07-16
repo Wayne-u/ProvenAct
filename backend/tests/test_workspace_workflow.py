@@ -60,6 +60,48 @@ class WorkflowClient:
         return self.responses.pop(0), {"input_tokens": 5, "output_tokens": 2}
 
 
+class RunCodeClient:
+    def __init__(self) -> None:
+        source = (
+            "import json\nimport sys\n\n\n"
+            "def quicksort(values):\n"
+            "    if len(values) <= 1:\n"
+            "        return values\n"
+            "    pivot = values[len(values) // 2]\n"
+            "    lower = [value for value in values if value < pivot]\n"
+            "    equal = [value for value in values if value == pivot]\n"
+            "    upper = [value for value in values if value > pivot]\n"
+            "    return quicksort(lower) + equal + quicksort(upper)\n\n\n"
+            "values = json.loads(sys.argv[1])\n"
+            "print(json.dumps(quicksort(values)))\n"
+        )
+        self.responses = [
+            _tool_call("inspect", "inspect_repository", {"include_git_status": False}),
+            _tool_call(
+                "patch",
+                "apply_patch",
+                {
+                    "operations": [
+                        {
+                            "operation": "create",
+                            "path": "quicksort.py",
+                            "new_text": source,
+                        }
+                    ]
+                },
+            ),
+            _tool_call(
+                "run",
+                "run_python",
+                {"path": "quicksort.py", "args": ["[5, 1, 4, 2, 3]"]},
+            ),
+            {"content": "运行结果为 [1, 2, 3, 4, 5]", "tool_calls": []},
+        ]
+
+    async def tool_decision_with_usage(self, *_args, **_kwargs):
+        return self.responses.pop(0), {"input_tokens": 5, "output_tokens": 2}
+
+
 def _create_project(root: Path) -> str:
     source = "def add(left, right):\n    return left - right\n"
     (root / "calculator.py").write_text(source, encoding="utf-8")
@@ -138,3 +180,41 @@ async def test_chat_workspace_tools_complete_reviewed_and_tested_change(tmp_path
     assert test_payload["status"] == "completed"
     assert test_payload["exit_code"] == 0
     assert "execute_command" not in finished
+
+
+@pytest.mark.asyncio
+async def test_chat_workspace_runs_new_python_code_without_test_configuration(
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+    registry = ToolRegistry(chat_workspace_tools(workspace))
+    runtime = ToolRuntime(registry, policy=CommandToolPolicy(workspace))
+    activities: list[tuple[str, str]] = []
+
+    async def observe(activity: ToolActivity) -> None:
+        activities.append((activity.phase, activity.tool_name))
+
+    outcome = await run_tool_loop(
+        RunCodeClient(),
+        ToolLoopState([{"role": "user", "content": "写一个排序并运行返回结果"}]),
+        runtime,
+        ToolContext("run-code-workflow"),
+        max_rounds=5,
+        max_tool_calls=5,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=50_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert outcome.stop_reason == "completed"
+    assert outcome.content == "运行结果为 [1, 2, 3, 4, 5]"
+    run_payload = json.loads(outcome.state.groups[-1]["results"][0]["content"])
+    assert run_payload["stdout"].strip() == "[1, 2, 3, 4, 5]"
+    assert not (tmp_path / "pytest.ini").exists()
+    assert [name for phase, name in activities if phase == "finished"] == [
+        "inspect_repository",
+        "apply_patch",
+        "run_python",
+    ]

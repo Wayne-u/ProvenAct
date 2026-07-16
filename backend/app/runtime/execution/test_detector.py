@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..workspace.paths import Workspace, WorkspacePathError, read_text_file
+from .python_runtime import python_executable
 
 
 @dataclass(frozen=True)
@@ -27,14 +27,6 @@ class TestCandidate:
         }
 
 
-def _python_executable(project: Path) -> str:
-    candidates = (
-        project / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"),
-        project / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"),
-    )
-    return str(next((item for item in candidates if item.is_file()), Path(sys.executable)))
-
-
 def _npm_candidate(workspace: Workspace, manifest: Path) -> TestCandidate | None:
     try:
         package = json.loads(read_text_file(manifest)[0])
@@ -52,7 +44,7 @@ def _npm_candidate(workspace: Workspace, manifest: Path) -> TestCandidate | None
 
 def _pytest_candidate(workspace: Workspace, project: Path) -> TestCandidate:
     relative = workspace.relative(project) or "."
-    executable = _python_executable(project)
+    executable = python_executable(project)
     try:
         displayed_executable = workspace.relative(Path(executable).resolve(strict=True))
     except (OSError, ValueError):

@@ -122,6 +122,9 @@ def test_policy_denies_shell_wrappers_and_semantic_duplicates(tmp_path: Path):
     assert "git_diff" in semantic.reason
     assert decision(tmp_path, ["git", "-C", "sub", "status"]).action == "deny"
     assert decision(tmp_path, ["python", "-m", "pytest"]).action == "deny"
+    run_python = decision(tmp_path, ["python", "main.py"])
+    assert run_python.action == "deny"
+    assert "run_python" in run_python.reason
     assert decision(tmp_path, ["npm", "--prefix", "sub", "test"]).action == "deny"
     assert decision(tmp_path, ["rg.exe", "secret"]).action == "deny"
 

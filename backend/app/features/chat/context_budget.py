@@ -185,8 +185,10 @@ def _context_parts(
                     "引用仍使用实际 evidence_id。先 inspect_repository，再按需 search_code、"
                     "read_file 或 git_diff。"
                     + (
-                        "需要修改时使用 apply_patch，修改后先用 git_diff 审查，再用 run_tests 验证；"
-                        "存在多个测试候选时必须明确 candidate_id。"
+                        "需要修改时使用 apply_patch，修改后先用 git_diff 审查。"
+                        "用户要求运行代码、查看输出或计算结果时使用 run_python；"
+                        "明确要求项目测试或回归验证时才使用 run_tests，存在多个测试候选时"
+                        "必须明确 candidate_id。相同工具请求失败后不得用相同方式重复调用。"
                         "execute_command 只能在这些语义工具无法完成任务时使用，"
                         "高风险调用会暂停等待用户批准。"
                         if can_change

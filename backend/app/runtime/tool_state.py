@@ -33,6 +33,7 @@ class ToolLoopState:
     peak_input_tokens: int = 0
     tool_calls_used: int = 0
     round_index: int = 0
+    failure_counts: dict[str, dict[str, int]] = field(default_factory=dict)
     pending_assistant: dict[str, Any] | None = None
     pending_calls: list[dict[str, Any]] = field(default_factory=list)
     pending_approvals: list[dict[str, Any]] = field(default_factory=list)

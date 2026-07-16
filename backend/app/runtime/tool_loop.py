@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from ..ingestion.chunking import token_count
 from .tool_artifacts import render_tool_payload
+from .tool_citations import citation_key, merge_citations
 from .tool_context import ToolContextBuffer
 from .tool_contracts import (
     ToolContext,
@@ -16,6 +17,11 @@ from .tool_contracts import (
     ToolStopReason,
 )
 from .tool_memo import RunToolMemo
+from .tool_failures import (
+    clear_tool_failures,
+    record_tool_failure,
+    render_failure_payload,
+)
 from .tool_runtime import PreparedToolCall, ToolRuntime
 from .tool_state import (
     AfterTool,
@@ -43,36 +49,6 @@ class _ToolCallPlan:
     @property
     def spec(self) -> ToolSpec | None:
         return self.prepared.spec if self.prepared else None
-
-
-def _citation_key(item: dict[str, Any]) -> str:
-    if item.get("source_type") == "code":
-        values = (
-            "code",
-            item.get("workspace_id"),
-            item.get("path"),
-            item.get("locator"),
-            item.get("content_hash"),
-        )
-    else:
-        values = (
-            "document",
-            item.get("document_id"),
-            item.get("chunk_id"),
-            item.get("locator") or item.get("page") or item.get("section"),
-        )
-    return json.dumps(values, ensure_ascii=False, default=str, separators=(",", ":"))
-
-
-def _merge_citations(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    merged: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for item in items:
-        key = _citation_key(item)
-        if key not in seen:
-            seen.add(key)
-            merged.append(item)
-    return merged
 
 
 def _build_buffer(
@@ -165,7 +141,7 @@ def _outcome(
     stop_detail: str = "",
     terminated_by_tool: str = "",
 ) -> ToolLoopOutcome:
-    state.citations = _merge_citations(state.citations)
+    state.citations = merge_citations(state.citations)
     return ToolLoopOutcome(
         state,
         content,
@@ -333,6 +309,9 @@ async def run_tool_loop(
             policy_decision = policy_decisions.get(plan.call_id)
             if policy_decision and policy_decision.action == "deny":
                 error = policy_decision.reason or "工具策略拒绝了本次调用"
+                repeated = record_tool_failure(state, plan.name, error)
+                if repeated:
+                    policy_detail = policy_detail or f"repeated_tool_failure:{plan.name}"
                 await observer(
                     ToolActivity("failed", plan.call_id, plan.name, plan.arguments, error=error)
                 )
@@ -340,9 +319,8 @@ async def run_tool_loop(
                     {
                         "role": "tool",
                         "tool_call_id": plan.call_id,
-                        "content": json.dumps(
-                            {"status": "denied", "reason": error},
-                            ensure_ascii=False,
+                        "content": render_failure_payload(
+                            error, repeated=repeated, status="denied"
                         ),
                     }
                 )
@@ -350,11 +328,18 @@ async def run_tool_loop(
                 charged = charged or cost > 0
                 continue
             if plan.error or not plan.prepared:
+                repeated = record_tool_failure(state, plan.name, plan.error)
+                if repeated:
+                    policy_detail = policy_detail or f"repeated_tool_failure:{plan.name}"
                 await observer(
                     ToolActivity("failed", plan.call_id, plan.name, plan.arguments, error=plan.error)
                 )
                 tool_messages.append(
-                    {"role": "tool", "tool_call_id": plan.call_id, "content": plan.error}
+                    {
+                        "role": "tool",
+                        "tool_call_id": plan.call_id,
+                        "content": render_failure_payload(plan.error, repeated=repeated),
+                    }
                 )
                 state.tool_calls_used += cost
                 charged = charged or cost > 0
@@ -377,13 +362,20 @@ async def run_tool_loop(
                     )
                 except ToolInputError as exc:
                     error = str(exc)
+                    repeated = record_tool_failure(state, plan.name, error)
+                    if repeated:
+                        policy_detail = policy_detail or f"repeated_tool_failure:{plan.name}"
                     await observer(
                         ToolActivity(
                             "failed", plan.call_id, plan.name, plan.arguments, error=error
                         )
                     )
                     tool_messages.append(
-                        {"role": "tool", "tool_call_id": plan.call_id, "content": error}
+                        {
+                            "role": "tool",
+                            "tool_call_id": plan.call_id,
+                            "content": render_failure_payload(error, repeated=repeated),
+                        }
                     )
                     continue
                 except Exception as exc:
@@ -399,9 +391,15 @@ async def run_tool_loop(
                 memo.store(plan.cache_key, invoked)
             if invoked is None:
                 raise RuntimeError("工具运行时未返回结果")
+            if plan.spec.effect == "mutating":
+                state.failure_counts.clear()
+                if policy_detail.startswith("repeated_tool_failure:"):
+                    policy_detail = ""
+            else:
+                clear_tool_failures(state, plan.name)
 
             for citation in invoked.result.citations:
-                key = _citation_key(citation)
+                key = citation_key(citation)
                 if key not in state.evidence_ids:
                     state.evidence_ids[key] = f"E{len(state.evidence_ids) + 1}"
                 citation["evidence_id"] = state.evidence_ids[key]

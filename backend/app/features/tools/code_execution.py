@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from functools import partial
+from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ...runtime.execution.command_executor import CommandExecutor, CommandRequest
+from ...runtime.execution.python_runtime import python_executable
 from ...runtime.execution.test_detector import TestCandidate, detect_test_candidates
 from ...runtime.tool_contracts import (
     DisplayField,
@@ -13,12 +15,27 @@ from ...runtime.tool_contracts import (
     ToolResult,
     ToolSpec,
 )
-from ...runtime.workspace.paths import Workspace
+from ...runtime.workspace.paths import Workspace, WorkspacePathError
+from .command_safety import command_path_targets, contains_sensitive_argument
 
 
 class RunTestsInput(BaseModel):
     candidate_id: str | None = Field(default=None, max_length=500)
     timeout_seconds: float = Field(default=300, gt=0, le=600)
+
+
+class RunPythonInput(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+    args: list[str] = Field(default_factory=list, max_length=100)
+    cwd: str = Field(default=".", min_length=1, max_length=500)
+    timeout_seconds: float = Field(default=120, gt=0, le=600)
+
+    @field_validator("args")
+    @classmethod
+    def validate_args(cls, value: list[str]) -> list[str]:
+        if any(len(item) > 2_000 or "\x00" in item for item in value):
+            raise ValueError("Python 参数过长或包含空字符")
+        return value
 
 
 def _select_candidate(
@@ -93,11 +110,87 @@ async def run_tests(
     )
 
 
-def _fields(value: BaseModel) -> list[DisplayField]:
+async def run_python(
+    workspace: Workspace, _context: ToolContext, value: BaseModel
+) -> ToolResult:
+    params = RunPythonInput.model_validate(value)
+    try:
+        script = workspace.resolve(params.path, require_file=True)
+        cwd = workspace.resolve(params.cwd)
+    except WorkspacePathError as exc:
+        raise ToolInputError(str(exc)) from exc
+    if script.suffix.casefold() != ".py":
+        raise ToolInputError("run_python 只允许运行工作区内的 .py 文件")
+    if not cwd.is_dir():
+        raise ToolInputError("Python 工作目录不是目录")
+    if contains_sensitive_argument(["python", *params.args]):
+        raise ToolInputError("凭据和认证参数不能通过 run_python 传递")
+    if any(".." in Path(item.split("=", 1)[-1]).parts for item in params.args):
+        raise ToolInputError("Python 参数不能引用工作区外路径")
+    _targets, outside, sensitive, _path_operands = command_path_targets(
+        workspace, cwd, [params.path, *params.args]
+    )
+    if sensitive:
+        raise ToolInputError("Python 参数不能引用敏感路径")
+    if outside:
+        raise ToolInputError("Python 参数不能引用工作区外路径")
+    relative_path = workspace.relative(script)
+    relative_cwd = workspace.relative(cwd) or "."
+    executable = python_executable(cwd)
+    try:
+        result = await CommandExecutor().run(
+            CommandRequest(
+                (executable, str(script), *params.args),
+                cwd,
+                timeout_seconds=params.timeout_seconds,
+                max_output_bytes=2 * 1024 * 1024,
+                exclusive=True,
+                lock_root=workspace.root,
+            )
+        )
+    except FileNotFoundError as exc:
+        raise ToolInputError("Python 解释器不可用") from exc
+    data = {
+        "status": "timed_out" if result.timed_out else "completed",
+        "path": relative_path,
+        "args": params.args,
+        "cwd": relative_cwd,
+        "exit_code": result.exit_code,
+        "stdout": result.stdout,
+        "stderr": result.stderr,
+        "elapsed_ms": result.elapsed_ms,
+        "timed_out": result.timed_out,
+        "truncated": result.truncated,
+    }
+    return ToolResult(
+        data,
+        "Python 运行超时" if result.timed_out else f"Python 退出码 {result.exit_code}",
+        [
+            DisplayField("Python 文件", relative_path),
+            DisplayField("工作目录", relative_cwd),
+            DisplayField("退出码", str(result.exit_code)),
+        ],
+        model_payload=data,
+        context_key=f"workspace:python:{relative_path}",
+    )
+
+
+def _test_fields(value: BaseModel) -> list[DisplayField]:
     params = RunTestsInput.model_validate(value)
     return (
         [DisplayField("测试候选", params.candidate_id)] if params.candidate_id else []
     )
+
+
+def _python_fields(value: BaseModel) -> list[DisplayField]:
+    params = RunPythonInput.model_validate(value)
+    fields = [
+        DisplayField("Python 文件", params.path),
+        DisplayField("工作目录", params.cwd),
+    ]
+    if params.args:
+        fields.append(DisplayField("参数", params.args))
+    return fields
 
 
 def run_tests_tool(workspace: Workspace) -> ToolSpec:
@@ -110,7 +203,26 @@ def run_tests_tool(workspace: Workspace) -> ToolSpec:
         ),
         RunTestsInput,
         partial(run_tests, workspace),
-        _fields,
+        _test_fields,
+        effect="mutating",
+        result_kind="execution",
+        capabilities=frozenset({"process_execute"}),
+        concurrency="workspace",
+    )
+
+
+def run_python_tool(workspace: Workspace) -> ToolSpec:
+    return ToolSpec(
+        "run_python",
+        "运行 Python 文件",
+        (
+            "运行工作区内已有的 Python 文件并返回 stdout、stderr 和退出码。"
+            "用户要求运行代码、查看示例输出或计算结果时使用；运行项目测试应使用 run_tests。"
+            "path 和 cwd 必须是工作区内相对路径，不接受代码字符串或解释器参数。"
+        ),
+        RunPythonInput,
+        partial(run_python, workspace),
+        _python_fields,
         effect="mutating",
         result_kind="execution",
         capabilities=frozenset({"process_execute"}),

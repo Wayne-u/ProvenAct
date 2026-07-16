@@ -85,7 +85,7 @@ def execute_command_tool(workspace: Workspace) -> ToolSpec:
         "执行受限命令",
         (
             "固定在工作区内以 argv 执行单个程序，仅当 inspect_repository、search_code、"
-            "read_file、git_diff、apply_patch 和 run_tests 无法完成任务时使用。"
+            "read_file、git_diff、apply_patch、run_python 和 run_tests 无法完成任务时使用。"
             "不得传入 Shell 命令字符串；高风险命令会暂停等待用户批准。"
         ),
         ExecuteCommandInput,

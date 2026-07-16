@@ -77,13 +77,15 @@ def test_chat_workspace_registry_adds_mutation_test_and_command_tools(tmp_path: 
         "read_file",
         "git_diff",
         "apply_patch",
+        "run_python",
         "run_tests",
         "execute_command",
     }
     assert specs["apply_patch"].capabilities == frozenset({"workspace_write"})
+    assert specs["run_python"].capabilities == frozenset({"process_execute"})
     assert specs["run_tests"].capabilities == frozenset({"process_execute"})
     assert specs["execute_command"].capabilities == frozenset({"process_execute"})
     assert {
         specs[name].concurrency
-        for name in ("apply_patch", "run_tests", "execute_command")
+        for name in ("apply_patch", "run_python", "run_tests", "execute_command")
     } == {"workspace"}
