@@ -33,6 +33,7 @@ def get_session() -> Generator[Session, None, None]:
 
 def init_database() -> None:
     from ..features.chat import models as chat_models  # noqa: F401
+    from ..features.projects import models as project_models  # noqa: F401
     from . import models  # noqa: F401
 
     Base.metadata.create_all(engine)

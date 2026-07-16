@@ -75,7 +75,8 @@ class Workspace:
             raise WorkspacePathError("工作区目录不存在或不可访问") from exc
         if not root.is_dir():
             raise WorkspacePathError("工作区目录不存在")
-        if cls.is_sensitive(root.name):
+        root_parts = {part.casefold() for part in root.parts}
+        if cls.is_sensitive(root.name) or root_parts.intersection(SENSITIVE_DIRECTORIES):
             raise WorkspacePathError("敏感目录不能作为工作区")
         identifier = hashlib.sha256(str(root).casefold().encode("utf-8")).hexdigest()[:16]
         return cls(root, identifier)

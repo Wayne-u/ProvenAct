@@ -47,7 +47,7 @@ from ..chat.service import delete_conversation_runs
 from .folders import descendant_folder_ids
 
 router = APIRouter(tags=["conversations"])
-ACTIVE_RUN_STATUSES = {"queued", "running", "canceling"}
+ACTIVE_RUN_STATUSES = {"queued", "running", "canceling", "awaiting_approval"}
 
 
 def _default_chat_profile(session: Session) -> ModelProfile:

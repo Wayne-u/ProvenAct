@@ -495,7 +495,13 @@ def test_conversation_management():
         assert assistant["run_mode"] == "chat"
         assert assistant["run_status"] == "queued"
         assert assistant["report_summary"] == ""
+        with SessionLocal() as session:
+            pending_run = session.get(ConversationRun, run_id)
+            pending_run.status = "awaiting_approval"
+            pending_run.stage = "awaiting_approval"
+            session.commit()
         assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 409
+        assert client.post(f"/api/conversations/{conversation['id']}/compact").status_code == 409
         assert client.post(f"/api/runs/{run_id}/cancel").json()["status"] == "canceled"
         assert (
             client.post(f"/api/conversations/{conversation['id']}/retrieval-scope/reset").status_code
