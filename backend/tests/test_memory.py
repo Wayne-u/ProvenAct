@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -13,6 +14,7 @@ from app.features.chat.memory import (
     merge_research_outcome,
 )
 from app.features.chat.memory_schema import ConversationMemoryV2, validate_memory
+from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import (
     EMPTY_CONVERSATION_MEMORY,
@@ -21,6 +23,23 @@ from app.persistence.models import (
     Message,
     ModelProfile,
 )
+from app.runtime.workspace.paths import Workspace
+
+
+def _project(session) -> Project:
+    workspace = Workspace.open(str(Path.cwd()))
+    root_key = str(workspace.root).casefold()
+    project = session.scalar(select(Project).where(Project.root_key == root_key))
+    if not project:
+        project = Project(
+            name="memory-tests",
+            root_path=str(workspace.root),
+            root_key=root_key,
+        )
+        session.add(project)
+        session.flush()
+    project.archived_at = None
+    return project
 
 
 def _conversation_with_turns(turn_count: int):
@@ -31,8 +50,9 @@ def _conversation_with_turns(turn_count: int):
         kb = KnowledgeBase(name=f"memory-kb-{uuid4()}")
         session.add(kb)
         session.flush()
+        project = _project(session)
         conversation = Conversation(
-            knowledge_base_id=kb.id,
+            project_id=project.id,
             chat_profile_id=profile.id,
         )
         session.add(conversation)
@@ -143,7 +163,7 @@ async def test_memory_update_keeps_six_recent_complete_turns(monkeypatch):
             assert conversation and knowledge_base
             prepared = prepare_chat_context(
                 session,
-                knowledge_base=knowledge_base,
+                knowledge_scopes=(),
                 conversation=conversation,
                 profile=profile,
                 current_content="当前问题",

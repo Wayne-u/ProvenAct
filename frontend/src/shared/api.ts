@@ -1,4 +1,14 @@
-import type { ConversationRun, ModelProfile, RunAccepted, RunCreateInput, RunEvent, WorkspaceBrowse } from './types'
+import type {
+  ContextBudget,
+  ConversationRun,
+  ModelProfile,
+  ProjectDirectoryListing,
+  RunAccepted,
+  RunCreateInput,
+  RunEvent,
+  RunReference,
+  WorkspaceBrowse,
+} from './types'
 
 let modelProfilesCache: ModelProfile[] | null = null
 let modelProfilesRequest: Promise<ModelProfile[]> | null = null
@@ -57,6 +67,23 @@ export function getRun(runId: string): Promise<ConversationRun> {
 
 export function getRunEvents(runId: string, afterId = 0): Promise<RunEvent[]> {
   return api(`/runs/${runId}/events?after_id=${afterId}`)
+}
+
+export function previewProjectContext(projectId: string, input: {
+  profile_id: string
+  conversation_id?: string
+  mode: RunCreateInput['mode']
+  thinking_effort: RunCreateInput['thinking_effort']
+  references: RunReference[]
+}): Promise<ContextBudget> {
+  return api(`/projects/${projectId}/context-preview`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function browseProject(projectId: string, path = '.'): Promise<ProjectDirectoryListing> {
+  return api(`/projects/${projectId}/directories?path=${encodeURIComponent(path)}`)
 }
 
 export function getWorkspaceRoots(): Promise<{ roots: string[] }> {

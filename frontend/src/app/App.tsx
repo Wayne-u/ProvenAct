@@ -2,48 +2,32 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  ChevronRight,
   Database,
   FileSearch,
-  FileText,
   Folder,
   FlaskConical,
-  Gauge,
-  LogOut,
   LoaderCircle,
   Menu,
-  MessageSquarePlus,
-  MessageSquareText,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Pencil,
   Plus,
   Search,
-  Settings,
-  Sparkles,
-  Trash2,
   Upload,
-  X,
 } from 'lucide-react'
 import {
-  createContext,
   FormEvent,
   ReactNode,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
-import { ConfirmDialog, TextInputDialog } from '../shared/Dialog'
-import { Link, NavLink, Route, Routes, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { LoginPage, ChangePasswordPage, type AuthUser } from '../features/auth/AuthScreens'
-import { ChatPanel } from '../features/chat/ChatPanel'
 import { folderPath } from '../features/chat/mentions'
 import { DocumentsPanel } from '../features/documents/DocumentsPanel'
 import { KnowledgeHomePage } from '../features/knowledge/KnowledgeHomePage'
 import { ModelSettingsPage } from '../features/models/ModelSettingsPage'
+import { ProjectChatPage } from '../features/projects/ProjectChatPage'
 import { RagStatusNotice } from '../features/rag/RagStatusNotice'
 import { ErrorNote, Loading, PageHeader, StatusBadge } from './AppPrimitives'
 import { api, getModelProfiles } from '../shared/api'
@@ -57,34 +41,16 @@ import type {
   KnowledgeBase,
   Health,
   ModelProfile,
+  Project,
   RetrievalTrace,
 } from '../shared/types'
-
-interface AppState {
-  knowledgeBases: KnowledgeBase[]
-  refreshKnowledgeBases: () => Promise<void>
-  conversations: Conversation[]
-  refreshConversations: () => Promise<void>
-  upsertConversation: (conversation: Conversation) => void
-  removeConversation: (conversationId: string) => void
-  modelProfiles: ModelProfile[]
-  refreshModelProfiles: (force?: boolean) => Promise<void>
-  health: Health | null
-  user: AuthUser
-  logout: () => Promise<void>
-}
-
-const AppContext = createContext<AppState | null>(null)
-
-function useApp() {
-  const context = useContext(AppContext)
-  if (!context) throw new Error('AppContext missing')
-  return context
-}
+import { AppContext, useApp } from './AppContext'
+import { ProjectSidebar } from './ProjectSidebar'
 
 function App() {
   const [user, setUser] = useState<AuthUser | null | undefined>(undefined)
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([])
+  const [projects, setProjects] = useState<Project[]>([])
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [modelProfiles, setModelProfiles] = useState<ModelProfile[]>([])
   const [health, setHealth] = useState<Health | null>(null)
@@ -95,6 +61,13 @@ function App() {
 
   const refreshKnowledgeBases = useCallback(async () => {
     setKnowledgeBases(await api<KnowledgeBase[]>('/knowledge-bases'))
+  }, [])
+  const refreshProjects = useCallback(async () => {
+    setProjects(await api<Project[]>('/projects'))
+  }, [])
+  const upsertProject = useCallback((project: Project) => {
+    setProjects((current) => [project, ...current.filter((item) => item.id !== project.id)]
+      .sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at)))
   }, [])
   const refreshConversations = useCallback(async () => {
     setConversations(await api<Conversation[]>('/conversations'))
@@ -115,6 +88,7 @@ function App() {
     if (!user || user.must_change_password) return
     void Promise.all([
       refreshKnowledgeBases(),
+      refreshProjects(),
       refreshConversations(),
       refreshModelProfiles(),
     ])
@@ -128,7 +102,7 @@ function App() {
     refreshHealth()
     const timer = window.setInterval(refreshHealth, 5_000)
     return () => window.clearInterval(timer)
-  }, [refreshConversations, refreshKnowledgeBases, refreshModelProfiles, user])
+  }, [refreshConversations, refreshKnowledgeBases, refreshModelProfiles, refreshProjects, user])
   useEffect(() => { localStorage.setItem('layout.sidebarCollapsed', String(sidebarCollapsed)) }, [sidebarCollapsed])
   useEffect(() => {
     const compact = window.matchMedia('(max-width: 1100px)')
@@ -154,21 +128,22 @@ function App() {
   if (user === undefined) return <Loading label="正在检查登录状态…" />
   if (!user) return <LoginPage onLogin={setUser} />
   if (user.must_change_password) return <ChangePasswordPage user={user} onChanged={setUser} />
-  const logout = async () => { await api('/auth/logout', { method: 'POST' }); setUser(null); setKnowledgeBases([]); setConversations([]); setModelProfiles([]) }
+  const logout = async () => { await api('/auth/logout', { method: 'POST' }); setUser(null); setKnowledgeBases([]); setProjects([]); setConversations([]); setModelProfiles([]) }
 
   return (
-    <AppContext.Provider value={{ knowledgeBases, refreshKnowledgeBases, conversations, refreshConversations, upsertConversation, removeConversation, modelProfiles, refreshModelProfiles, health, user, logout }}>
+    <AppContext.Provider value={{ knowledgeBases, refreshKnowledgeBases, projects, refreshProjects, upsertProject, conversations, refreshConversations, upsertConversation, removeConversation, modelProfiles, refreshModelProfiles, health, user, logout }}>
       <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${sidebarOpen ? 'mobile-sidebar-open' : ''}`}>
         <button ref={mobileSidebarButton} className="mobile-sidebar-button" aria-label="打开导航" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
         <button className="sidebar-backdrop" aria-label="关闭导航" onClick={() => { setSidebarOpen(false); mobileSidebarButton.current?.focus() }} />
-        <Sidebar collapsed={sidebarCollapsed} onCollapsed={setSidebarCollapsed} />
+        <ProjectSidebar collapsed={sidebarCollapsed} onCollapsed={setSidebarCollapsed} />
         <main className="main-content">
           <Routes>
-            <Route path="/" element={<KnowledgeHomePage knowledgeBases={knowledgeBases} refreshKnowledgeBases={refreshKnowledgeBases} health={health} />} />
-            <Route path="/kb/:kbId" element={<KnowledgeBasePage view="documents" />} />
-            <Route path="/kb/:kbId/documents" element={<KnowledgeBasePage view="documents" />} />
-            <Route path="/kb/:kbId/chat" element={<KnowledgeBasePage view="chat" />} />
-            <Route path="/kb/:kbId/chat/:conversationId" element={<KnowledgeBasePage view="chat" />} />
+            <Route path="/" element={<Navigate replace to="/knowledge-bases" />} />
+            <Route path="/knowledge-bases" element={<KnowledgeHomePage knowledgeBases={knowledgeBases} refreshKnowledgeBases={refreshKnowledgeBases} refreshProjects={refreshProjects} health={health} />} />
+            <Route path="/knowledge-bases/:kbId" element={<KnowledgeBasePage />} />
+            <Route path="/knowledge-bases/:kbId/documents" element={<KnowledgeBasePage />} />
+            <Route path="/projects/:projectId/chat" element={<ProjectChatPage />} />
+            <Route path="/projects/:projectId/chat/:conversationId" element={<ProjectChatPage />} />
             <Route path="/retrieval" element={<RetrievalPage />} />
             <Route path="/evaluations" element={<EvaluationPage />} />
             <Route path="/settings" element={<ModelSettingsPage profiles={modelProfiles} refreshModelProfiles={refreshModelProfiles} />} />
@@ -179,154 +154,17 @@ function App() {
   )
 }
 
-function storedExpandedKnowledgeBases() {
-  try {
-    const value = JSON.parse(localStorage.getItem('layout.expandedKnowledgeBases') || '[]')
-    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
-  } catch { return [] }
-}
-
-function Sidebar({ collapsed, onCollapsed }: { collapsed: boolean; onCollapsed: (value: boolean) => void }) {
-  const { knowledgeBases, conversations, upsertConversation, removeConversation, health, user, logout } = useApp()
-  const [expandedKnowledgeBases, setExpandedKnowledgeBases] = useState<string[]>(storedExpandedKnowledgeBases)
-  const [showAll, setShowAll] = useState<string[]>([])
-  const [searching, setSearching] = useState(false)
-  const [query, setQuery] = useState('')
-  const [renameItem, setRenameItem] = useState<Conversation | null>(null)
-  const [renameTitle, setRenameTitle] = useState('')
-  const [deleteItem, setDeleteItem] = useState<Conversation | null>(null)
-  const [error, setError] = useState('')
-  const searchInput = useRef<HTMLInputElement>(null)
-  const navigate = useNavigate()
-  const location = useLocation()
-  const workspaceMatch = useMatch('/kb/:kbId/:tab?')
-  const chatMatch = useMatch('/kb/:kbId/chat/:conversationId?')
-  const activeDocumentsKbId = workspaceMatch?.params.tab === 'chat' ? undefined : workspaceMatch?.params.kbId
-  const activeKbId = chatMatch?.params.kbId || activeDocumentsKbId
-  const activeConversationId = chatMatch?.params.conversationId
-  const navigation = [
-    { to: '/', label: '概览', icon: Gauge },
-    { to: '/retrieval', label: '检索调试', icon: FileSearch },
-    { to: '/evaluations', label: '评测实验', icon: FlaskConical },
-    { to: '/settings', label: '模型设置', icon: Settings },
-  ]
-  useEffect(() => {
-    if (!activeKbId) return
-    setExpandedKnowledgeBases((current) => current.includes(activeKbId) ? current : [...current, activeKbId])
-  }, [activeKbId])
-  useEffect(() => { localStorage.setItem('layout.expandedKnowledgeBases', JSON.stringify(expandedKnowledgeBases)) }, [expandedKnowledgeBases])
-  useEffect(() => { if (searching) searchInput.current?.focus() }, [searching])
-  useEffect(() => { setSearching(false); setQuery('') }, [location.pathname])
-
-  const normalizedQuery = query.trim().toLocaleLowerCase()
-  const visibleKnowledgeBases = knowledgeBases.filter((kb) => {
-    if (!normalizedQuery) return true
-    return kb.name.toLocaleLowerCase().includes(normalizedQuery)
-      || conversations.some((item) => item.knowledge_base_id === kb.id && item.title.toLocaleLowerCase().includes(normalizedQuery))
-  })
-  const toggleKnowledgeBase = (kbId: string) => {
-    setExpandedKnowledgeBases((current) => current.includes(kbId) ? current.filter((id) => id !== kbId) : [...current, kbId])
-  }
-  const renameConversation = async () => {
-    if (!renameItem || !renameTitle.trim()) return
-    try {
-      const updated = await api<Conversation>(`/conversations/${renameItem.id}`, { method: 'PATCH', body: JSON.stringify({ title: renameTitle.trim() }) })
-      upsertConversation(updated)
-      setRenameItem(null)
-    } catch (value) { setError((value as Error).message) }
-  }
-  const deleteConversation = async () => {
-    if (!deleteItem) return
-    try {
-      await api(`/conversations/${deleteItem.id}`, { method: 'DELETE' })
-      removeConversation(deleteItem.id)
-      if (deleteItem.id === activeConversationId) navigate(`/kb/${deleteItem.knowledge_base_id}/chat`, { replace: true })
-      setDeleteItem(null)
-    } catch (value) { setDeleteItem(null); setError((value as Error).message) }
-  }
-  return (
-    <aside className="sidebar" aria-label="全局导航">
-      <div className="sidebar-header">
-        <Link className="brand" to="/" title="Local RAG">
-          <span className="brand-mark"><Sparkles size={18} /></span>
-          <span><strong>Local RAG</strong><small>Private knowledge</small></span>
-        </Link>
-        <button className="sidebar-icon-button sidebar-collapse" aria-label={collapsed ? '展开侧栏' : '折叠侧栏'} onClick={() => onCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
-      </div>
-      <button className="sidebar-search-button" aria-label="搜索知识库和对话" onClick={() => { if (collapsed) onCollapsed(false); setSearching(true) }}><Search size={18} /><span>搜索</span></button>
-      {searching && <div className="sidebar-search"><Search size={15} /><input ref={searchInput} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索知识库或对话" /><button aria-label="关闭搜索" onClick={() => { setSearching(false); setQuery('') }}><X size={14} /></button></div>}
-      <nav className="primary-nav">
-        {navigation.map(({ to, label, icon: Icon }) => (
-          <NavLink key={to} to={to} end={to === '/'}>
-            <Icon size={18} /><span>{label}</span>
-          </NavLink>
-        ))}
-      </nav>
-      <div className="sidebar-section project-section">
-        <div className="sidebar-label"><span>知识库</span><span>{knowledgeBases.length}</span></div>
-        <div className="project-list">
-          {visibleKnowledgeBases.map((kb) => {
-            const kbConversations = conversations.filter((item) => item.knowledge_base_id === kb.id)
-            const kbMatches = kb.name.toLocaleLowerCase().includes(normalizedQuery)
-            const filteredConversations = normalizedQuery && !kbMatches
-              ? kbConversations.filter((item) => item.title.toLocaleLowerCase().includes(normalizedQuery))
-              : kbConversations
-            const expanded = expandedKnowledgeBases.includes(kb.id) || Boolean(normalizedQuery)
-            const expandedAll = showAll.includes(kb.id) || Boolean(normalizedQuery)
-            const visibleConversations = expandedAll ? filteredConversations : filteredConversations.slice(0, 5)
-            return <div className={`project-item ${activeDocumentsKbId === kb.id ? 'active' : ''}`} key={kb.id}>
-              <div className="project-row">
-                <button className="project-toggle" aria-label={`${expanded ? '收起' : '展开'} ${kb.name}`} aria-expanded={expanded} onClick={() => toggleKnowledgeBase(kb.id)}><ChevronRight size={14} /></button>
-                <Link className="project-link" to={`/kb/${kb.id}/documents`} title={kb.name}><Folder size={16} /><span>{kb.name}</span></Link>
-              </div>
-              {expanded && <div className="conversation-tree">
-                <NavLink className="start-chat-link" end to={`/kb/${kb.id}/chat`}><MessageSquarePlus size={14} /><span>开始问答</span></NavLink>
-                {visibleConversations.map((item) => <div className={`conversation-row ${activeConversationId === item.id ? 'active' : ''}`} key={item.id}>
-                  <NavLink to={`/kb/${kb.id}/chat/${item.id}`} title={item.title}><MessageSquareText size={13} /><span>{item.title}</span></NavLink>
-                  <div className="conversation-actions"><button title="重命名" aria-label={`重命名 ${item.title}`} onClick={() => { setRenameItem(item); setRenameTitle(item.title) }}><Pencil size={11} /></button><button title="删除" aria-label={`删除 ${item.title}`} onClick={() => setDeleteItem(item)}><Trash2 size={11} /></button></div>
-                </div>)}
-                {!filteredConversations.length && <span className="conversation-empty">暂无对话</span>}
-                {!normalizedQuery && filteredConversations.length > 5 && <button className="show-conversations" onClick={() => setShowAll((current) => current.includes(kb.id) ? current.filter((id) => id !== kb.id) : [...current, kb.id])}>{expandedAll ? '收起' : `展开显示（${filteredConversations.length}）`}</button>}
-              </div>}
-            </div>
-          })}
-          {!knowledgeBases.length && <p className="empty-small">还没有知识库</p>}
-          {!!knowledgeBases.length && !visibleKnowledgeBases.length && <p className="empty-small">没有匹配结果</p>}
-        </div>
-      </div>
-      <div className="system-status">
-        <span className={`status-light ${health?.status === 'ok' ? 'online' : ''}`} />
-        <div><strong>{health?.status === 'ok' ? '后端已连接' : '后端未连接'}</strong><small>{health?.status === 'ok' ? '服务运行正常' : '无法访问后端服务'}</small></div>
-      </div>
-      <div className="sidebar-account"><span className="account-avatar">{user.username.slice(0, 1).toUpperCase()}</span><span className="account-name" title={user.username}>{user.username}</span><button title={`退出 ${user.username}`} aria-label={`退出 ${user.username}`} onClick={() => void logout()}><LogOut size={15} /></button></div>
-      {error && <div className="sidebar-error"><span>{error}</span><button aria-label="关闭错误提示" onClick={() => setError('')}><X size={13} /></button></div>}
-      {renameItem && <TextInputDialog title="重命名会话" value={renameTitle} onChange={setRenameTitle} onClose={() => setRenameItem(null)} onConfirm={() => void renameConversation()} />}
-      {deleteItem && <ConfirmDialog title="删除会话" description={`确定删除“${deleteItem.title}”及其聊天记录？`} onClose={() => setDeleteItem(null)} onConfirm={() => void deleteConversation()} />}
-    </aside>
-  )
-}
-
-function KnowledgeBasePage({ view }: { view: 'documents' | 'chat' }) {
-  const { kbId = '', conversationId } = useParams()
-  const { knowledgeBases, conversations, refreshConversations, upsertConversation, modelProfiles } = useApp()
-  const chatProfiles = useMemo(
-    () => modelProfiles.filter((item) => item.kind === 'chat' && item.is_enabled),
-    [modelProfiles],
-  )
+function KnowledgeBasePage() {
+  const { kbId = '' } = useParams()
+  const { knowledgeBases } = useApp()
   const kb = knowledgeBases.find((item) => item.id === kbId)
   if (!kb) return <Loading label="正在读取知识库" />
-  const chatConversations = conversations.filter((item) => item.knowledge_base_id === kb.id)
-  const activeConversation = chatConversations.find((item) => item.id === conversationId)
-  const isChat = view === 'chat'
   return (
     <div className="workspace-page">
       <div className="workspace-topbar">
-        <div><span className="kb-avatar small">{kb.name.slice(0, 1)}</span><div><strong>{isChat ? activeConversation?.title || '开始问答' : kb.name}</strong><small>{isChat ? kb.name : kb.description || '本地知识库'}</small></div></div>
-        {isChat && <div className="workspace-actions"><Link className="button-link" to={`/kb/${kbId}/documents`}><FileText size={15} />资料管理</Link><Link className="button-link primary" to={`/kb/${kbId}/chat`}><Plus size={15} />开始新问答</Link></div>}
+        <div><span className="kb-avatar small">{kb.name.slice(0, 1)}</span><div><strong>{kb.name}</strong><small>{kb.description || '本地知识库'}</small></div></div>
       </div>
-      {isChat
-        ? <ChatPanel kb={kb} conversationId={conversationId} conversations={chatConversations} profiles={chatProfiles} refreshConversations={refreshConversations} upsertConversation={upsertConversation} />
-        : <DocumentsPanel kb={kb} />}
+      <DocumentsPanel kb={kb} />
     </div>
   )
 }

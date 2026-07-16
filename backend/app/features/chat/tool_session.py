@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
-from ...persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
+from ...persistence.models import Conversation, Message, ModelProfile
 from ...runtime.tool_contracts import ToolRegistry, ToolSpec
 from ...runtime.tool_state import ToolLoopState
 from ...runtime.workspace.paths import Workspace
@@ -84,21 +84,24 @@ def prepare_chat_tool_session(
     *,
     run: ConversationRun,
     conversation: Conversation,
-    knowledge_base: KnowledgeBase,
+    knowledge_scopes: tuple[KnowledgeScope, ...],
     profile: ModelProfile,
     user_message: Message,
-    workspace: Workspace | None,
+    workspace: Workspace,
+    knowledge_required: bool,
+    workspace_paths: tuple[str, ...],
 ) -> ChatToolSession:
-    folder_ids = json.loads(run.retrieval_folder_ids_json or "[]")
-    workspace_specs = chat_workspace_tools(workspace) if workspace else []
-    scope = KnowledgeScope(knowledge_base.id, tuple(folder_ids), profile.id)
+    folder_ids = [
+        folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
+    ]
+    workspace_specs = chat_workspace_tools(workspace)
     raw_checkpoint = json.loads(run.tool_checkpoint_json or "{}")
     if raw_checkpoint:
         checkpoint = _Checkpoint.model_validate(raw_checkpoint)
         return ChatToolSession(
             _checkpoint_registry(
                 checkpoint,
-                [*knowledge_tools(scope), *workspace_specs],
+                [*knowledge_tools(knowledge_scopes), *workspace_specs],
             ),
             ToolLoopState.from_dict(checkpoint.state),
             checkpoint.tool_policy,
@@ -113,13 +116,15 @@ def prepare_chat_tool_session(
 
     prepared = prepare_chat_context(
         session,
-        knowledge_base=knowledge_base,
+        knowledge_scopes=knowledge_scopes,
         conversation=conversation,
         profile=profile,
         current_content=user_message.content,
         current_message_id=user_message.id,
         thinking_effort=run.thinking_effort,
         folder_ids=folder_ids,
+        knowledge_required=knowledge_required,
+        workspace_paths=workspace_paths,
         extra_tools=tuple(workspace_specs),
     )
     return ChatToolSession(

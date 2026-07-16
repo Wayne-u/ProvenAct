@@ -2,12 +2,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContextPanel } from '../features/chat/ContextPanel'
-import { api } from '../shared/api'
+import { api, previewProjectContext } from '../shared/api'
+import type { RunReference } from '../shared/types'
 
-vi.mock('../shared/api', () => ({ api: vi.fn() }))
+vi.mock('../shared/api', () => ({ api: vi.fn(), previewProjectContext: vi.fn() }))
 
 const preview = {
   mode: 'chat' as const,
+  scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
   context_window: 128000,
   input_limit: 108000,
   available_tokens: 100000,
@@ -32,27 +34,29 @@ const memory = {
   preferences: [], constraints: [], decisions: [], facts: [], entities: [], open_items: [], outcomes: [],
 }
 
-function Harness({ folderIds }: { folderIds: string[] }) {
+function Harness({ references }: { references: RunReference[] }) {
   const [open, setOpen] = useState(false)
-  return <ContextPanel knowledgeBaseId="kb-1" conversationId="chat-1" profileId="profile-1" thinking="off" mode="chat" folderIds={folderIds} open={open} onOpen={setOpen} refreshVersion={0} active={false} onCompact={vi.fn().mockResolvedValue({ status: 'not_needed', boundary_message_id: null })} codeToolsEnabled={false} />
+  return <ContextPanel projectId="project-1" conversationId="chat-1" profileId="profile-1" thinking="off" mode="chat" references={references} open={open} onOpen={setOpen} refreshVersion={0} active={false} onCompact={vi.fn().mockResolvedValue({ status: 'not_needed', boundary_message_id: null })} />
 }
 
 describe('ContextPanel', () => {
   beforeEach(() => {
     vi.mocked(api).mockImplementation((path: string) => Promise.resolve(path.includes('/memory') ? memory : preview) as never)
+    vi.mocked(previewProjectContext).mockResolvedValue(preview)
   })
 
   it('loads budget without draft polling and fetches memory only when expanded', async () => {
-    const view = render(<Harness folderIds={[]} />)
-    await waitFor(() => expect(vi.mocked(api)).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(api).mock.calls[0][0]).toContain('/context-preview')
+    const view = render(<Harness references={[]} />)
+    await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(previewProjectContext).mock.calls[0][0]).toBe('project-1')
 
-    view.rerender(<Harness folderIds={['folder-1']} />)
-    expect(vi.mocked(api)).toHaveBeenCalledTimes(1)
+    const reference: RunReference = { kind: 'knowledge_folder', knowledge_base_id: 'kb-1', folder_id: 'folder-1' }
+    view.rerender(<Harness references={[reference]} />)
+    expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByRole('button', { name: /上下文已使用/ }))
     expect(await screen.findByText('当前可用输入')).toBeInTheDocument()
-    expect(vi.mocked(api).mock.calls.some(([path]) => String(path).includes('/memory'))).toBe(false)
+    expect(vi.mocked(api)).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: /记忆详情/ }))
     expect(await screen.findByText('完成上下文改造')).toBeInTheDocument()
@@ -60,7 +64,7 @@ describe('ContextPanel', () => {
     expect(vi.mocked(api).mock.calls.filter(([path]) => String(path).includes('/memory'))).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('button', { name: '刷新上下文预算' }))
-    await waitFor(() => expect(vi.mocked(api).mock.calls.filter(([path]) => String(path).includes('/context-preview'))).toHaveLength(2))
-    expect(String(vi.mocked(api).mock.calls.at(-1)?.[0])).toContain('retrieval_folder_ids=folder-1')
+    await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(previewProjectContext).mock.calls.at(-1)?.[1].references).toEqual([reference])
   })
 })

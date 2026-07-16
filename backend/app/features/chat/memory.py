@@ -219,6 +219,7 @@ async def maintain_conversation_memory(
         )
         boundary = conversation.memory_until_message_id
         stored_memory_json = conversation.memory_json
+        memory_revision = conversation.memory_revision
 
     existing_memory = canonical_memory(
         ConversationMemoryV2.model_validate_json(stored_memory_json)
@@ -255,10 +256,12 @@ async def maintain_conversation_memory(
                 Conversation.id == conversation_id,
                 Conversation.memory_until_message_id == boundary,
                 Conversation.memory_json == stored_memory_json,
+                Conversation.memory_revision == memory_revision,
             )
             .values(
                 memory_json=memory_json,
                 memory_until_message_id=next_boundary,
+                memory_revision=memory_revision + 1,
             )
         )
         if not result.rowcount:
@@ -321,6 +324,7 @@ async def merge_research_outcome(
             raise MemoryMaintenanceError("Deep Research 最终消息无效")
         stored_memory_json = conversation.memory_json
         boundary = conversation.memory_until_message_id
+        memory_revision = conversation.memory_revision
         existing = canonical_memory(
             ConversationMemoryV2.model_validate_json(stored_memory_json)
         )
@@ -359,8 +363,12 @@ async def merge_research_outcome(
                 Conversation.id == conversation_id,
                 Conversation.memory_until_message_id == boundary,
                 Conversation.memory_json == stored_memory_json,
+                Conversation.memory_revision == memory_revision,
             )
-            .values(memory_json=memory_json)
+            .values(
+                memory_json=memory_json,
+                memory_revision=memory_revision + 1,
+            )
         )
         if not result.rowcount:
             raise MemoryConflictError("记忆在生成期间已被其他请求更新", usage)

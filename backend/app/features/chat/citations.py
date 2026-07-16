@@ -3,6 +3,75 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ...persistence.models import DocumentFolder, KnowledgeBase
+
+
+def mark_deleted_sources(
+    session: Session, citations: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    knowledge_base_ids = {
+        item.get("knowledge_base_id")
+        for item in citations
+        if item.get("source_type") == "document" and item.get("knowledge_base_id")
+    }
+    existing = set(
+        session.scalars(
+            select(KnowledgeBase.id).where(KnowledgeBase.id.in_(knowledge_base_ids))
+        )
+    ) if knowledge_base_ids else set()
+    result = []
+    for item in citations:
+        citation = dict(item)
+        if citation.get("source_type") == "document":
+            citation["source_deleted"] = citation.get("knowledge_base_id") not in existing
+        result.append(citation)
+    return result
+
+
+def mark_deleted_references(
+    session: Session, references: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    knowledge_base_ids = {
+        item.get("knowledge_base_id")
+        for item in references
+        if item.get("kind") in {"knowledge_base", "knowledge_folder"}
+        and item.get("knowledge_base_id")
+    }
+    folder_ids = {
+        item.get("folder_id")
+        for item in references
+        if item.get("kind") == "knowledge_folder" and item.get("folder_id")
+    }
+    existing_knowledge_bases = set(
+        session.scalars(
+            select(KnowledgeBase.id).where(KnowledgeBase.id.in_(knowledge_base_ids))
+        )
+    ) if knowledge_base_ids else set()
+    existing_folders = set(
+        session.scalars(
+            select(DocumentFolder.id).where(
+                DocumentFolder.id.in_(folder_ids),
+                DocumentFolder.deleted_at.is_(None),
+            )
+        )
+    ) if folder_ids else set()
+    result: list[dict[str, Any]] = []
+    for item in references:
+        reference = dict(item)
+        if reference.get("kind") in {"knowledge_base", "knowledge_folder"}:
+            reference["source_deleted"] = (
+                reference.get("knowledge_base_id") not in existing_knowledge_bases
+            )
+        if reference.get("kind") == "knowledge_folder":
+            reference["folder_deleted"] = (
+                reference.get("folder_id") not in existing_folders
+            )
+        result.append(reference)
+    return result
+
 
 def used_citations(
     answer: str, citations: list[dict[str, Any]]

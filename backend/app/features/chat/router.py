@@ -9,14 +9,11 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ...core.config import get_settings
 from ...persistence.database import SessionLocal, get_session
-from ...persistence.models import Conversation, KnowledgeBase, Message, ModelProfile, utcnow
-from ...runtime.context import context_limits, serialized_tokens
+from ...persistence.models import Conversation, Message, ModelProfile, utcnow
 from ...runtime.tool_artifacts import delete_run_artifacts
-from ...runtime.workspace.paths import Workspace, WorkspacePathError
-from ..rag.folders import descendant_folder_ids
-from .context_budget import prepare_chat_context
+from ..projects.models import Project
+from .citations import mark_deleted_sources
 from .memory_schema import (
     ConversationMemoryV2,
     remove_memory_sources,
@@ -32,8 +29,9 @@ from .schemas import (
     ToolExecutionRead,
     ToolApprovalRead,
 )
+from .run_creation import create_conversation_run
+from .scope import RunScopeSnapshot, ScopeError, validate_persisted_scope
 from .service import add_event
-from ..tools.workspace_tools import chat_workspace_tools
 
 router = APIRouter(tags=["conversation-runs"])
 TERMINAL_STATUSES = {"canceled", "succeeded", "failed"}
@@ -46,18 +44,22 @@ def _json(value: str, fallback):
         return fallback
 
 
-def _folder_ids(
-    session: Session, conversation: Conversation, requested_ids: list[str]
-) -> list[str]:
-    folder_ids = list(dict.fromkeys(requested_ids))
-    try:
-        descendant_folder_ids(session, conversation.knowledge_base_id, folder_ids)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    return folder_ids
+def _active_project_run(session: Session, run_id: str) -> ConversationRun:
+    run = session.scalar(
+        select(ConversationRun)
+        .join(Conversation, Conversation.id == ConversationRun.conversation_id)
+        .join(Project, Project.id == Conversation.project_id)
+        .where(
+            ConversationRun.id == run_id,
+            Project.archived_at.is_(None),
+        )
+    )
+    if not run:
+        raise HTTPException(404, "运行不存在或项目已归档")
+    return run
 
 
-def _tool_read(execution: ToolExecution) -> ToolExecutionRead:
+def _tool_read(session: Session, execution: ToolExecution) -> ToolExecutionRead:
     result = _json(execution.result_json, {})
     display_name = result.get("display_name") or execution.tool_name
     parameters = [
@@ -65,20 +67,6 @@ def _tool_read(execution: ToolExecution) -> ToolExecutionRead:
     ]
     results = [DisplayFieldRead.model_validate(item) for item in result.get("fields", [])]
     summary = result.get("summary") or execution.error or ""
-    if execution.tool_name == "submit_research_step":
-        display_name = "提前结束检索并提交评审"
-        parameters = [field for field in parameters if field.label != "摘要"]
-        results = [field for field in results if field.label != "摘要"]
-        step_result = next(
-            (
-                field.value
-                for field in results
-                if field.label == "步骤结果" and isinstance(field.value, str)
-            ),
-            None,
-        )
-        if step_result:
-            summary = step_result
     return ToolExecutionRead(
         id=execution.id,
         call_id=execution.call_id,
@@ -89,7 +77,7 @@ def _tool_read(execution: ToolExecution) -> ToolExecutionRead:
         elapsed_ms=execution.elapsed_ms,
         parameters=parameters,
         results=results,
-        citations=_json(execution.citations_json, []),
+        citations=mark_deleted_sources(session, _json(execution.citations_json, [])),
         error=execution.error,
     )
 
@@ -106,8 +94,8 @@ def _event_read(session: Session, event: RunEvent) -> RunEventRead:
         detail=event.detail,
         step_id=event.step_id,
         fields=[DisplayFieldRead.model_validate(item) for item in _json(event.fields_json, [])],
-        citations=_json(event.citations_json, []),
-        tool=_tool_read(execution) if execution else None,
+        citations=mark_deleted_sources(session, _json(event.citations_json, [])),
+        tool=_tool_read(session, execution) if execution else None,
         created_at=event.created_at,
     )
 
@@ -161,8 +149,7 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         stage=run.stage,
         model_profile_id=run.model_profile_id,
         thinking_effort=run.thinking_effort,
-        retrieval_folder_ids=_json(run.retrieval_folder_ids_json, []),
-        code_tools_enabled=run.code_tools_enabled,
+        scope=RunScopeSnapshot.model_validate_json(run.scope_json).model_dump(mode="json"),
         workspace_root=run.workspace_root,
         max_parallel_agents=run.max_parallel_agents,
         max_tool_calls=run.max_tool_calls,
@@ -210,97 +197,15 @@ def create_run(conversation_id: str, body: RunCreate, session: Session = Depends
     conversation = session.get(Conversation, conversation_id)
     if not conversation:
         raise HTTPException(404, "对话不存在")
-    profile = (
-        session.get(ModelProfile, body.chat_profile_id)
-        if body.chat_profile_id
-        else session.get(ModelProfile, conversation.chat_profile_id)
-    )
-    if not profile or profile.kind != "chat" or not profile.is_enabled:
-        raise HTTPException(422, "对话模型配置无效")
-    folder_ids = _folder_ids(session, conversation, body.retrieval_folder_ids)
-    workspace_root = None
-    workspace = None
-    if body.code_tools_enabled:
-        if not body.workspace_root:
-            raise HTTPException(422, "启用代码工具时必须选择工作区")
-        try:
-            workspace = Workspace.open(body.workspace_root)
-            workspace_root = str(workspace.root)
-        except WorkspacePathError as exc:
-            raise HTTPException(422, str(exc)) from exc
-    elif body.workspace_root:
-        raise HTTPException(422, "未启用代码工具时不能设置工作区")
     try:
-        if body.mode == "chat":
-            knowledge_base = session.get(KnowledgeBase, conversation.knowledge_base_id)
-            if not knowledge_base:
-                raise ValueError("知识库不存在")
-            prepare_chat_context(
-                session,
-                knowledge_base=knowledge_base,
-                conversation=conversation,
-                profile=profile,
-                current_content=body.content,
-                thinking_effort=body.thinking_effort,
-                folder_ids=folder_ids,
-                require_tools_available=False,
-                extra_tools=(
-                    tuple(chat_workspace_tools(workspace)) if workspace is not None else ()
-                ),
-            )
-        else:
-            input_limit = context_limits(
-                profile,
-                "deep",
-                body.thinking_effort,
-                tools_enabled=False,
-            ).input_tokens
-            if serialized_tokens([{"role": "user", "content": body.content}]) > input_limit:
-                raise ValueError("当前消息超过模型输入上限")
-    except (RuntimeError, ValueError) as exc:
+        run = create_conversation_run(session, conversation, body)
+    except ScopeError as exc:
+        raise HTTPException(
+            exc.status_code,
+            {"code": exc.code, "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    user_message = Message(
-        conversation_id=conversation.id,
-        role="user",
-        content=body.content,
-        retrieval_folder_ids_json=json.dumps(folder_ids),
-    )
-    assistant = Message(
-        conversation_id=conversation.id,
-        role="assistant",
-        content="",
-        model_label=f"{profile.name} · {profile.model}",
-        status="queued",
-    )
-    session.add_all([user_message, assistant])
-    session.flush()
-    settings = get_settings()
-    run = ConversationRun(
-        conversation_id=conversation.id,
-        user_message_id=user_message.id,
-        assistant_message_id=assistant.id,
-        mode=body.mode,
-        model_profile_id=profile.id,
-        thinking_effort=body.thinking_effort,
-        retrieval_folder_ids_json=json.dumps(folder_ids),
-        code_tools_enabled=body.code_tools_enabled,
-        workspace_root=workspace_root,
-        max_parallel_agents=body.max_parallel_agents,
-        max_tool_calls=(
-            settings.chat_tool_max_calls if body.mode == "chat" else body.max_tool_calls
-        ),
-    )
-    session.add(run)
-    session.flush()
-    add_event(session, run.id, "accepted", "运行已创建", status="queued")
-    conversation.chat_profile_id = profile.id
-    conversation.thinking_enabled = body.thinking_effort != "off"
-    conversation.thinking_effort = (
-        body.thinking_effort if body.thinking_effort != "off" else conversation.thinking_effort
-    )
-    if conversation.title in {"新对话", "知识库问答"}:
-        conversation.title = " ".join(body.content.split())[:32]
-    conversation.updated_at = utcnow()
     try:
         session.commit()
     except IntegrityError as exc:
@@ -309,16 +214,14 @@ def create_run(conversation_id: str, body: RunCreate, session: Session = Depends
     session.refresh(run)
     return RunAccepted(
         run=run_read(session, run),
-        user_message_id=user_message.id,
-        assistant_message_id=assistant.id,
+        user_message_id=run.user_message_id,
+        assistant_message_id=run.assistant_message_id,
     )
 
 
 @router.get("/runs/{run_id}", response_model=ConversationRunRead)
 def get_run(run_id: str, session: Session = Depends(get_session)):
-    run = session.get(ConversationRun, run_id)
-    if not run:
-        raise HTTPException(404, "运行不存在")
+    run = _active_project_run(session, run_id)
     return run_read(session, run)
 
 
@@ -328,8 +231,7 @@ def get_events(
     after_id: int = Query(default=0, ge=0),
     session: Session = Depends(get_session),
 ):
-    if not session.get(ConversationRun, run_id):
-        raise HTTPException(404, "运行不存在")
+    _active_project_run(session, run_id)
     events = list(
         session.scalars(
             select(RunEvent)
@@ -371,16 +273,13 @@ async def _stream(run_id: str, after_id: int):
 @router.get("/runs/{run_id}/stream")
 def stream_run(run_id: str, after_id: int = Query(default=0, ge=0)):
     with SessionLocal() as session:
-        if not session.get(ConversationRun, run_id):
-            raise HTTPException(404, "运行不存在")
+        _active_project_run(session, run_id)
     return StreamingResponse(_stream(run_id, after_id), media_type="text/event-stream")
 
 
 @router.post("/runs/{run_id}/cancel", response_model=ConversationRunRead)
 def cancel_run(run_id: str, session: Session = Depends(get_session)):
-    run = session.get(ConversationRun, run_id)
-    if not run:
-        raise HTTPException(404, "运行不存在")
+    run = _active_project_run(session, run_id)
     if run.status in TERMINAL_STATUSES:
         return run_read(session, run)
     run.status = "canceling" if run.status == "running" else "canceled"
@@ -406,29 +305,71 @@ def cancel_run(run_id: str, session: Session = Depends(get_session)):
 
 @router.post("/runs/{run_id}/restart", response_model=ConversationRunRead)
 def restart_run(run_id: str, session: Session = Depends(get_session)):
-    run = session.get(ConversationRun, run_id)
-    if not run:
-        raise HTTPException(404, "运行不存在")
+    run = _active_project_run(session, run_id)
     if run.status not in TERMINAL_STATUSES:
         raise HTTPException(409, "运行中的任务不能重新开始")
+    conversation = session.get(Conversation, run.conversation_id)
+    user_message = session.get(Message, run.user_message_id)
+    if not conversation or not user_message:
+        raise HTTPException(409, "运行所属项目或消息不存在")
+    profile = session.get(ModelProfile, run.model_profile_id)
+    if not profile or profile.kind != "chat" or not profile.is_enabled:
+        raise HTTPException(409, "运行使用的对话模型配置已失效")
+    try:
+        snapshot = RunScopeSnapshot.model_validate_json(run.scope_json)
+        workspace = validate_persisted_scope(
+            session,
+            conversation.project_id,
+            snapshot,
+            run.workspace_root,
+        )
+    except ScopeError as exc:
+        raise HTTPException(
+            exc.status_code,
+            {"code": exc.code, "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(409, "运行作用域快照无效") from exc
+    assistant = session.get(Message, run.assistant_message_id)
+    if not assistant:
+        raise HTTPException(409, "运行所属回复不存在")
+    try:
+        memory = ConversationMemoryV2.model_validate_json(conversation.memory_json)
+    except ValueError as exc:
+        raise HTTPException(409, "对话记忆快照无效") from exc
+    memory_json = conversation.memory_json
+    memory_boundary = conversation.memory_until_message_id
+    memory_revision = conversation.memory_revision
+    updated_memory = remove_memory_sources(memory, {assistant.id}).model_dump_json()
+    memory_update = session.execute(
+        update(Conversation)
+        .where(
+            Conversation.id == conversation.id,
+            Conversation.memory_json == memory_json,
+            Conversation.memory_until_message_id == memory_boundary,
+            Conversation.memory_revision == memory_revision,
+        )
+        .values(
+            memory_json=updated_memory,
+            memory_revision=memory_revision + 1,
+            updated_at=utcnow(),
+        )
+    )
+    if memory_update.rowcount != 1:
+        session.rollback()
+        raise HTTPException(409, "对话记忆在重启期间已更新，请重试")
+    run.attempt_revision += 1
+    session.flush()
     delete_run_artifacts([run.id])
     session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
     session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
     session.execute(delete(ToolApproval).where(ToolApproval.run_id == run.id))
     session.execute(delete(ResearchStep).where(ResearchStep.run_id == run.id))
-    assistant = session.get(Message, run.assistant_message_id)
-    if assistant:
-        conversation = session.get(Conversation, run.conversation_id)
-        if conversation:
-            memory = ConversationMemoryV2.model_validate_json(conversation.memory_json)
-            conversation.memory_json = remove_memory_sources(
-                memory, {assistant.id}
-            ).model_dump_json()
-        assistant.content = ""
-        assistant.citations_json = "[]"
-        assistant.report_summary = ""
-        assistant.status = "queued"
-        assistant.error = None
+    assistant.content = ""
+    assistant.citations_json = "[]"
+    assistant.report_summary = ""
+    assistant.status = "queued"
+    assistant.error = None
     run.status = "queued"
     run.stage = "queued"
     run.tool_calls_used = 0
@@ -444,6 +385,8 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
     run.peak_input_tokens = 0
     run.tool_current_tokens = 0
     run.tool_checkpoint_json = "{}"
+    run.scope_json = snapshot.model_dump_json()
+    run.workspace_root = str(workspace.root)
     run.error = None
     run.started_at = None
     run.finished_at = None

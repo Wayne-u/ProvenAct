@@ -36,7 +36,9 @@ def test_writer_renders_and_finalizes_code_citations_without_absolute_paths():
 
 
 def test_research_registry_adds_only_read_only_code_tools_when_enabled(tmp_path: Path):
-    knowledge_specs = tuple(knowledge_tools(KnowledgeScope("kb", (), "profile")))
+    knowledge_specs = tuple(
+        knowledge_tools((KnowledgeScope("kb", "知识库", (), "profile"),))
+    )
     default = research_registry(knowledge_specs)
     with_code = research_registry(
         (*knowledge_specs, *code_read_tools(Workspace.open(str(tmp_path))))

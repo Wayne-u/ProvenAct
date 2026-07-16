@@ -129,6 +129,9 @@ export interface EvidenceReference {
   chunk_id?: string
   document_id?: string
   document_name?: string
+  knowledge_base_id?: string
+  knowledge_base_name?: string
+  source_deleted?: boolean
   section?: string | null
   page?: number | null
   locator?: string | null
@@ -148,7 +151,7 @@ export interface Message {
   model_label?: string
   status?: 'queued' | 'running' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
   error?: string | null
-  retrieval_folder_ids?: string[]
+  references: MessageReference[]
   report_summary?: string
   run_id?: string | null
   run_mode?: RunMode | null
@@ -158,7 +161,7 @@ export interface Message {
 
 export interface Conversation {
   id: string
-  knowledge_base_id: string
+  project_id: string
   title: string
   chat_profile_id: string | null
   thinking_enabled: boolean
@@ -169,6 +172,7 @@ export interface Conversation {
 
 export interface ContextBudget {
   mode: RunMode
+  scope: RunScope
   context_window: number
   input_limit: number
   available_tokens: number
@@ -358,9 +362,8 @@ export interface ConversationRun {
   stage: string
   model_profile_id: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
-  retrieval_folder_ids: string[]
-  code_tools_enabled: boolean
-  workspace_root: string | null
+  scope: RunScope
+  workspace_root: string
   max_parallel_agents: number
   max_tool_calls: number
   tool_calls_used: number
@@ -407,9 +410,7 @@ export interface RunCreateInput {
   content: string
   chat_profile_id?: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
-  retrieval_folder_ids: string[]
-  code_tools_enabled: boolean
-  workspace_root?: string | null
+  references: RunReference[]
   max_parallel_agents: number
   max_tool_calls: number
 }
@@ -418,4 +419,62 @@ export interface WorkspaceBrowse {
   path: string
   parent: string | null
   directories: { name: string; path: string }[]
+}
+
+interface MountedKnowledgeBase {
+  id: string
+  name: string
+}
+
+export interface Project {
+  id: string
+  name: string
+  root_path: string
+  archived_at: string | null
+  created_at: string
+  updated_at: string
+  knowledge_bases: MountedKnowledgeBase[]
+}
+
+export interface ProjectDirectoryListing {
+  path: string
+  parent: string | null
+  directories: { name: string; path: string }[]
+}
+
+export type RunReference =
+  | { kind: 'workspace_path'; path: string }
+  | { kind: 'knowledge_base'; knowledge_base_id: string }
+  | { kind: 'knowledge_folder'; knowledge_base_id: string; folder_id: string }
+
+export type MessageReference =
+  | { kind: 'workspace_path'; path: string }
+  | {
+    kind: 'knowledge_base'
+    knowledge_base_id: string
+    knowledge_base_name: string
+    source_deleted?: boolean
+  }
+  | {
+    kind: 'knowledge_folder'
+    knowledge_base_id: string
+    knowledge_base_name: string
+    folder_id: string
+    folder_path: string
+    source_deleted?: boolean
+    folder_deleted?: boolean
+  }
+
+interface RunKnowledgeScope {
+  knowledge_base_id: string
+  knowledge_base_name: string
+  folders: Array<{ folder_id: string; display_path: string }>
+}
+
+interface RunScope {
+  version: number
+  workspace_paths: string[]
+  knowledge_bases: RunKnowledgeScope[]
+  knowledge_explicit: boolean
+  warnings: string[]
 }

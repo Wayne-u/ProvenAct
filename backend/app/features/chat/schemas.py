@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -9,14 +9,17 @@ from ...core.schemas import ORMModel
 
 
 class ConversationCreate(BaseModel):
-    knowledge_base_id: str
-    title: str = "新对话"
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(default="新对话", min_length=1, max_length=200)
     chat_profile_id: str | None = None
     thinking_enabled: bool = False
     thinking_effort: Literal["low", "medium", "high", "xhigh"] = "medium"
 
 
 class ConversationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
     title: str | None = Field(default=None, min_length=1, max_length=200)
     chat_profile_id: str | None = None
     thinking_enabled: bool | None = None
@@ -25,7 +28,7 @@ class ConversationUpdate(BaseModel):
 
 class ConversationRead(ORMModel):
     id: str
-    knowledge_base_id: str
+    project_id: str
     title: str
     chat_profile_id: str | None
     thinking_enabled: bool
@@ -42,7 +45,7 @@ class MessageRead(ORMModel):
     model_label: str = ""
     status: str = "succeeded"
     error: str | None = None
-    retrieval_folder_ids: list[str] = Field(default_factory=list)
+    references: list[dict[str, Any]] = Field(default_factory=list)
     report_summary: str = ""
     run_id: str | None = None
     run_mode: str | None = None
@@ -92,16 +95,55 @@ class ContextBudgetRead(BaseModel):
     tool_hard_tokens: int
     output_tokens: int
     safety_tokens: int
+    scope: dict[str, Any] = Field(default_factory=dict)
+
+
+class WorkspacePathReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["workspace_path"]
+    path: str = Field(min_length=1, max_length=1000)
+
+
+class KnowledgeBaseReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["knowledge_base"]
+    knowledge_base_id: str
+
+
+class KnowledgeFolderReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["knowledge_folder"]
+    knowledge_base_id: str
+    folder_id: str
+
+
+RunReference = Annotated[
+    WorkspacePathReference | KnowledgeBaseReference | KnowledgeFolderReference,
+    Field(discriminator="kind"),
+]
+
+
+class ContextPreviewCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile_id: str
+    conversation_id: str | None = None
+    mode: Literal["chat", "deep_research"] = "chat"
+    thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
+    references: list[RunReference] = Field(default_factory=list, max_length=100)
 
 
 class RunCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     mode: Literal["chat", "deep_research"] = "chat"
     content: str = Field(min_length=1, max_length=100_000)
     chat_profile_id: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
-    retrieval_folder_ids: list[str] = Field(default_factory=list, max_length=100)
-    code_tools_enabled: bool = False
-    workspace_root: str | None = Field(default=None, max_length=1000)
+    references: list[RunReference] = Field(default_factory=list, max_length=100)
     max_parallel_agents: int = Field(default=3, ge=1, le=3)
     max_tool_calls: int = Field(default=24, ge=16, le=64)
 
@@ -184,9 +226,8 @@ class ConversationRunRead(BaseModel):
     stage: str
     model_profile_id: str
     thinking_effort: str
-    retrieval_folder_ids: list[str] = Field(default_factory=list)
-    code_tools_enabled: bool
-    workspace_root: str | None
+    scope: dict[str, Any]
+    workspace_root: str
     max_parallel_agents: int
     max_tool_calls: int
     tool_calls_used: int

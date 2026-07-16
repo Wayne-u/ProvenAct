@@ -1,8 +1,7 @@
-import { Bot, ChevronRight, FlaskConical, UserRound } from 'lucide-react'
+import { Bot, ChevronRight, UserRound } from 'lucide-react'
 import { useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
-import type { ConversationRun, DocumentFolder, Message, RunEvent } from '../../shared/types'
-import { folderPath } from './mentions'
+import type { ConversationRun, Message, MessageReference, RunEvent } from '../../shared/types'
 import { RunDisclosure } from './RunDisclosure'
 import { citationHref, citationKey, citationLabel } from './citations'
 
@@ -17,13 +16,22 @@ function reportText(text: string) {
   return text.split(/\n#{1,3}\s*(?:引用清单|参考文献|References)\s*\n/i, 1)[0].trim()
 }
 
+function referenceLabel(reference: MessageReference) {
+  if (reference.kind === 'workspace_path') return `@项目/${reference.path.replace(/\\/g, '/')}`
+  const source = `@知识库/${reference.knowledge_base_name}`
+  if (reference.kind === 'knowledge_base') {
+    return `${source}${reference.source_deleted ? '（来源已删除）' : ''}`
+  }
+  const deleted = reference.source_deleted
+    ? '（来源已删除）'
+    : reference.folder_deleted ? '（文件夹已删除）' : ''
+  return `${source}/${reference.folder_path}${deleted}`
+}
+
 export function MessageCard({
   message,
   run,
   events,
-  folders,
-  canEvaluate,
-  onEvaluate,
   onCancel,
   onRestart,
   onLoadEvents,
@@ -32,9 +40,6 @@ export function MessageCard({
   message: Message
   run?: ConversationRun
   events: RunEvent[]
-  folders: DocumentFolder[]
-  canEvaluate: boolean
-  onEvaluate: () => void
   onCancel: () => void
   onRestart: () => void
   onLoadEvents: () => void
@@ -67,14 +72,11 @@ export function MessageCard({
             {fullReport && citations}
           </section>
         ) : text && <MarkdownContent enabled={message.role === 'assistant'} text={text} />}
-        {message.role === 'user' && message.retrieval_folder_ids?.length ? (
+        {message.role === 'user' && message.references.length ? (
           <small className="message-scope">
-            {message.retrieval_folder_ids.map((id) => folders.find((item) => item.id === id)).filter(Boolean).map((item) => `@${folderPath(item!, folders)}`).join('、')}
+            {message.references.map(referenceLabel).join('、')}
           </small>
         ) : null}
-        {message.role === 'user' && message.id && canEvaluate && (
-          <button className="message-evaluation" type="button" onClick={onEvaluate}><FlaskConical size={13} />加入评测</button>
-        )}
         {!report && citations}
         {message.role === 'assistant' && run && (
           <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onLoadEvents={onLoadEvents} onApproval={onApproval} />

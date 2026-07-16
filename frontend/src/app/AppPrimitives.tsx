@@ -16,7 +16,7 @@ export function StatusBadge({ status }: { status: string }) {
 }
 
 export function Modal({ title, children, onClose, className = '' }: { title: string; children: ReactNode; onClose: () => void; className?: string }) {
-  return <div className="modal-backdrop" onMouseDown={onClose}><div className={`modal ${className}`} onMouseDown={(event) => event.stopPropagation()}><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={19} /></button></div>{children}</div></div>
+  return <div className="modal-backdrop" onMouseDown={onClose}><div className={`modal ${className}`} role="dialog" aria-modal="true" aria-label={title} onMouseDown={(event) => event.stopPropagation()}><div className="modal-head"><h2>{title}</h2><button className="icon-button" aria-label={`关闭${title}`} onClick={onClose}><X size={19} /></button></div>{children}</div></div>
 }
 
 export function ErrorNote({ children }: { children: ReactNode }) {

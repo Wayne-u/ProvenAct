@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -7,7 +8,9 @@ from sqlalchemy import delete, select
 
 from app.features.chat.memory import MemoryMaintenanceResult
 from app.features.chat.models import ConversationRun, ResearchStep, RunEvent, ToolExecution
-from app.features.chat.router import _tool_read, run_read
+from app.features.chat.router import run_read
+from app.features.chat.scope import KnowledgeScopeSnapshot, RunScopeSnapshot
+from app.features.projects.models import Project, ProjectKnowledgeBase
 from app.features.research.planner import (
     ResearchPlan,
     _generate_plan,
@@ -33,18 +36,22 @@ from app.features.research.reviewer import (
     StepReview,
     _protocol_review,
 )
-from app.features.research.writer import WRITER_PROMPT, _evidence_context
+from app.features.research.writer import (
+    WRITER_PROMPT,
+    _evidence_context,
+)
 from app.features.research.scheduler import cancel_research_action, process_research_run
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
 from app.runtime.tool_contracts import ToolContext
 from app.runtime.tool_state import ToolLoopOutcome, ToolLoopState
+from app.runtime.workspace.paths import Workspace
 
 
 def test_submit_action_does_not_consume_the_knowledge_budget():
     registry = research_registry(
-        tuple(knowledge_tools(KnowledgeScope("kb", (), "model")))
+        tuple(knowledge_tools((KnowledgeScope("kb", "资料库", (), "model"),)))
     )
 
     names = {item["function"]["name"] for item in registry.definitions(remaining_budget=0)}
@@ -321,7 +328,9 @@ async def test_researcher_builds_one_clean_structured_summary_after_retrieval():
 
 
 @pytest.mark.asyncio
-async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monkeypatch):
+async def test_deep_research_runs_parallel_steps_and_writes_used_citations(
+    monkeypatch, tmp_path: Path
+):
     init_database()
     active = 0
     maximum_active = 0
@@ -493,9 +502,16 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
             max_output_tokens=16_000,
         )
         kb = KnowledgeBase(name=f"深度研究-{uuid4()}", embedding_profile_id=embedding.id)
-        session.add_all([profile, kb])
+        workspace = Workspace.open(str(tmp_path))
+        project = Project(
+            name="研究项目",
+            root_path=str(workspace.root),
+            root_key=str(workspace.root).casefold(),
+        )
+        session.add_all([profile, kb, project])
         session.flush()
-        conversation = Conversation(knowledge_base_id=kb.id, chat_profile_id=profile.id)
+        session.add(ProjectKnowledgeBase(project_id=project.id, knowledge_base_id=kb.id))
+        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
         session.add(conversation)
         session.flush()
         user = Message(conversation_id=conversation.id, role="user", content="研究两个事实")
@@ -511,12 +527,21 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
             mode="deep_research",
             model_profile_id=profile.id,
             thinking_effort="medium",
+            scope_json=RunScopeSnapshot(
+                knowledge_bases=[
+                    KnowledgeScopeSnapshot(
+                        knowledge_base_id=kb.id,
+                        knowledge_base_name=kb.name,
+                    )
+                ]
+            ).model_dump_json(),
+            workspace_root=str(workspace.root),
             max_parallel_agents=2,
             max_tool_calls=16,
         )
         session.add(run)
         session.commit()
-        ids = run.id, assistant.id, conversation.id, kb.id, profile.id
+        ids = run.id, assistant.id, conversation.id, kb.id, profile.id, project.id
 
     for _cycle in range(8):
         await process_research_run(ids[0])
@@ -574,41 +599,6 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
         assert len(citations) == 1
         assert citations[0]["index"] == 1
 
-    legacy_summary = "## 历史研究结论\n\n旧数据中的完整摘要。"
-    legacy_execution = ToolExecution(
-        id="legacy-tool",
-        run_id=ids[0],
-        step_id=None,
-        call_id="legacy-call",
-        tool_name="submit_research_step",
-        arguments_json=json.dumps(
-            [
-                {"label": "结果", "value": "完成"},
-                {"label": "摘要", "value": legacy_summary},
-            ],
-            ensure_ascii=False,
-        ),
-        result_json=json.dumps(
-            {
-                "display_name": "提交研究步骤",
-                "summary": legacy_summary,
-                "fields": [
-                    {"label": "步骤结果", "value": "提交评审"},
-                    {"label": "摘要", "value": legacy_summary},
-                ],
-            },
-            ensure_ascii=False,
-        ),
-        citations_json="[]",
-        status="succeeded",
-        elapsed_ms=10,
-    )
-    legacy_read = _tool_read(legacy_execution)
-    assert legacy_read.display_name == "提前结束检索并提交评审"
-    assert legacy_read.summary == "提交评审"
-    assert [field.label for field in legacy_read.parameters] == ["结果"]
-    assert [field.label for field in legacy_read.results] == ["步骤结果"]
-
     planning_started = asyncio.Event()
 
     async def wait_during_planning(_run_id: str):
@@ -644,6 +634,10 @@ async def test_deep_research_runs_parallel_steps_and_writes_used_citations(monke
         session.delete(run)
         session.execute(delete(Message).where(Message.conversation_id == ids[2]))
         session.execute(delete(Conversation).where(Conversation.id == ids[2]))
+        session.execute(
+            delete(ProjectKnowledgeBase).where(ProjectKnowledgeBase.project_id == ids[5])
+        )
         session.execute(delete(KnowledgeBase).where(KnowledgeBase.id == ids[3]))
         session.execute(delete(ModelProfile).where(ModelProfile.id == ids[4]))
+        session.execute(delete(Project).where(Project.id == ids[5]))
         session.commit()

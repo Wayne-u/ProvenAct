@@ -19,13 +19,16 @@ from ...persistence.models import (
     KnowledgeBase,
 )
 from ..rag.folders import classify_documents, ensure_document_membership, system_folders
+from .active_operations import zotero_sync_canceled
+from .managed_storage import (
+    delete_zotero_staging,
+    reset_document_upload_storage,
+    reset_zotero_staging,
+    resolve_document_source,
+)
 
 settings = get_settings()
 ZOTERO_BASE_URL = "http://127.0.0.1:23119/api/users/0"
-
-# 按知识库记录的 Zotero 同步取消请求
-_zotero_cancel_flags: set[str] = set()
-
 
 class ZoteroUnavailable(Exception):
     pass
@@ -35,18 +38,6 @@ class ZoteroCanceled(ZoteroUnavailable):
     """用户主动取消同步。"""
 
     pass
-
-
-def request_zotero_cancel(knowledge_base_id: str) -> None:
-    _zotero_cancel_flags.add(str(knowledge_base_id))
-
-
-def clear_zotero_cancel(knowledge_base_id: str) -> None:
-    _zotero_cancel_flags.discard(str(knowledge_base_id))
-
-
-def is_zotero_canceled(knowledge_base_id: str) -> bool:
-    return str(knowledge_base_id) in _zotero_cancel_flags
 
 
 def _safe_name(name: str) -> str:
@@ -182,11 +173,9 @@ def _create_or_update(
     if existing and existing.sha256 == digest:
         existing.name = name
         classify_documents(session, [existing.id], folder_ids)
-        missing_file = not Path(existing.stored_path).is_file()
+        missing_file = not resolve_document_source(existing).is_file()
         if missing_file:
-            final_dir = settings.upload_dir / kb.id / existing.id
-            shutil.rmtree(final_dir, ignore_errors=True)
-            final_dir.mkdir(parents=True)
+            final_dir = reset_document_upload_storage(existing)
             final_path = final_dir / temporary.name
             shutil.move(temporary, final_path)
             existing.stored_path = str(final_path)
@@ -223,10 +212,7 @@ def _create_or_update(
     if not existing:
         session.add(document)
         session.flush()
-    final_dir = settings.upload_dir / kb.id / document.id
-    if final_dir.exists():
-        shutil.rmtree(final_dir)
-    final_dir.mkdir(parents=True)
+    final_dir = reset_document_upload_storage(document)
     final_path = final_dir / temporary.name
     shutil.move(temporary, final_path)
     document.name = name
@@ -314,8 +300,7 @@ async def sync_zotero_library(
         "skipped": 0,
     }
     job_ids: list[str] = []
-    temp_dir = settings.upload_dir / kb.id / "zotero-sync"
-    temp_dir.mkdir(parents=True, exist_ok=True)
+    temp_dir = reset_zotero_staging(kb.id)
 
     async with ZoteroClient() as zotero:
         collections = await zotero.collections()
@@ -326,8 +311,7 @@ async def sync_zotero_library(
         items_by_key: dict[str, dict] = {}
         selected_collection_items: dict[str, set[str]] = {}
         for key in collection_keys:
-            if is_zotero_canceled(str(kb.id)):
-                clear_zotero_cancel(str(kb.id))
+            if zotero_sync_canceled(str(kb.id)):
                 raise ZoteroCanceled("Zotero 同步已被用户取消")
             collection_items = await zotero.collection_items(key)
             selected_collection_items[key] = set()
@@ -366,8 +350,7 @@ async def sync_zotero_library(
                         items_by_key[item_key] = item
         items = list(items_by_key.values())
         for item in items:
-            if is_zotero_canceled(str(kb.id)):
-                clear_zotero_cancel(str(kb.id))
+            if zotero_sync_canceled(str(kb.id)):
                 raise ZoteroCanceled("Zotero 同步已被用户取消")
             data = item.get("data", {})
             item_type = data.get("itemType")
@@ -430,5 +413,5 @@ async def sync_zotero_library(
             counts[status] += 1
             if job:
                 job_ids.append(job.id)
-    shutil.rmtree(temp_dir, ignore_errors=True)
+    delete_zotero_staging(kb.id)
     return {**counts, "job_ids": job_ids}

@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.features.tools.knowledge import KnowledgeScope, _document
+from app.features.tools.knowledge import KnowledgeScope, _document, knowledge_tools
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Document, DocumentFolder, KnowledgeBase
 from app.runtime.tool_contracts import ToolInputError
@@ -44,10 +44,24 @@ def test_bound_knowledge_scope_rejects_other_folders_and_knowledge_bases():
         session.add_all([allowed, outside_folder, foreign])
         session.flush()
 
-        scope = KnowledgeScope(first_kb.id, (allowed_folder.id,), "profile")
+        scopes = (
+            KnowledgeScope(
+                first_kb.id,
+                first_kb.name,
+                (allowed_folder.id,),
+                "profile",
+            ),
+        )
 
-        assert _document(session, scope, allowed.id).id == allowed.id
+        assert _document(session, scopes, allowed.id)[0].id == allowed.id
         with pytest.raises(ToolInputError, match="检索范围"):
-            _document(session, scope, outside_folder.id)
-        with pytest.raises(ToolInputError, match="当前知识库"):
-            _document(session, scope, foreign.id)
+            _document(session, scopes, outside_folder.id)
+        with pytest.raises(ToolInputError, match="运行范围"):
+            _document(session, scopes, foreign.id)
+
+        definitions = {
+            item["function"]["name"]: item["function"]["parameters"]
+            for item in (tool.definition() for tool in knowledge_tools(scopes))
+        }
+        assert "knowledge_base_id" in definitions["list_documents"]["required"]
+        assert "knowledge_base_id" in definitions["search_knowledge_base"]["required"]

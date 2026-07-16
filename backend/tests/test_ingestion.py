@@ -6,7 +6,8 @@ import pytest
 from sqlalchemy import delete
 
 from app.core.config import get_settings
-from app.features.files.service import delete_document_records, trash_documents
+from app.features.files.service import trash_documents
+from app.features.files.storage_operations import delete_document_records
 from app.features.models.client import ModelClient
 from app.ingestion.service import process_ingestion_job
 from app.persistence.database import SessionLocal, init_database
@@ -135,9 +136,6 @@ async def test_storage_cleanup_precedes_queued_ingestion(monkeypatch) -> None:
 async def test_persistent_ingestion_pipeline(monkeypatch):
     init_database()
     settings = get_settings()
-    source = settings.upload_dir / "pipeline.txt"
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_text("本地知识库通过持久任务建立索引。", encoding="utf-8")
 
     unload_flags: list[bool] = []
 
@@ -171,12 +169,17 @@ async def test_persistent_ingestion_pipeline(monkeypatch):
             knowledge_base_id=kb.id,
             name="pipeline.txt",
             source_type="file",
-            stored_path=str(source),
-            sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+            stored_path="",
+            sha256="",
             mime_type="text/plain",
         )
         session.add(document)
         session.flush()
+        source = settings.upload_dir / kb.id / document.id / "pipeline.txt"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("本地知识库通过持久任务建立索引。", encoding="utf-8")
+        document.stored_path = str(source)
+        document.sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
         job = IngestionJob(knowledge_base_id=kb.id, document_id=document.id)
         session.add(job)
         session.commit()
@@ -200,10 +203,6 @@ async def test_persistent_ingestion_pipeline(monkeypatch):
 async def test_failed_update_keeps_active_version_available(monkeypatch):
     init_database()
     settings = get_settings()
-    old_source = settings.upload_dir / "active.txt"
-    new_source = settings.upload_dir / "pending.txt"
-    old_source.write_text("已生效内容", encoding="utf-8")
-    new_source.write_text("待更新内容", encoding="utf-8")
 
     def fail_parse(*_args):
         raise ValueError("解析失败")
@@ -227,8 +226,8 @@ async def test_failed_update_keeps_active_version_available(monkeypatch):
             knowledge_base_id=kb.id,
             name="active.txt",
             source_type="file",
-            stored_path=str(old_source),
-            sha256=hashlib.sha256(old_source.read_bytes()).hexdigest(),
+            stored_path="",
+            sha256="",
             mime_type="text/plain",
             status="succeeded",
             chunk_count=2,
@@ -236,6 +235,14 @@ async def test_failed_update_keeps_active_version_available(monkeypatch):
         )
         session.add(document)
         session.flush()
+        old_source = settings.upload_dir / kb.id / document.id / "v1" / "active.txt"
+        new_source = settings.upload_dir / kb.id / document.id / "v2" / "pending.txt"
+        old_source.parent.mkdir(parents=True, exist_ok=True)
+        new_source.parent.mkdir(parents=True, exist_ok=True)
+        old_source.write_text("已生效内容", encoding="utf-8")
+        new_source.write_text("待更新内容", encoding="utf-8")
+        document.stored_path = str(old_source)
+        document.sha256 = hashlib.sha256(old_source.read_bytes()).hexdigest()
         active = DocumentVersion(
             document_id=document.id,
             version_number=1,

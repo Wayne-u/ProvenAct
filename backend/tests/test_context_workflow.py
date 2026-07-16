@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -7,8 +8,26 @@ from sqlalchemy import delete, select
 from app.features.chat.context_budget import prepare_chat_context
 from app.features.chat.memory import maintain_conversation_memory, merge_research_outcome
 from app.features.chat.memory_schema import ConversationMemoryV2
+from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
+from app.runtime.workspace.paths import Workspace
+
+
+def _project(session) -> Project:
+    workspace = Workspace.open(str(Path.cwd()))
+    root_key = str(workspace.root).casefold()
+    project = session.scalar(select(Project).where(Project.root_key == root_key))
+    if not project:
+        project = Project(
+            name="context-workflow-tests",
+            root_path=str(workspace.root),
+            root_key=root_key,
+        )
+        session.add(project)
+        session.flush()
+    project.archived_at = None
+    return project
 
 
 def _merge_snapshot(payload: dict, research: bool) -> dict:
@@ -92,8 +111,9 @@ async def test_twenty_turn_project_memory_correction_and_research_outcome(monkey
         knowledge_base = KnowledgeBase(name=f"context-workflow-{uuid4()}")
         session.add(knowledge_base)
         session.flush()
+        project = _project(session)
         conversation = Conversation(
-            knowledge_base_id=knowledge_base.id,
+            project_id=project.id,
             chat_profile_id=profile.id,
         )
         session.add(conversation)
@@ -160,7 +180,7 @@ async def test_twenty_turn_project_memory_correction_and_research_outcome(monkey
             assert conversation and knowledge_base
             before_refresh = prepare_chat_context(
                 session,
-                knowledge_base=knowledge_base,
+                knowledge_scopes=(),
                 conversation=conversation,
                 profile=profile,
                 current_content="请给出当前最终方案",
@@ -187,7 +207,7 @@ async def test_twenty_turn_project_memory_correction_and_research_outcome(monkey
             assert memory.constraints[0].text == "新文件不得超过 500 行"
             prepared = prepare_chat_context(
                 session,
-                knowledge_base=knowledge_base,
+                knowledge_scopes=(),
                 conversation=conversation,
                 profile=profile,
                 current_content="继续实现",

@@ -119,9 +119,6 @@ def _migrate_documents(legacy_memberships: list[tuple[str, str]]) -> None:
 
 def _replace_json_folder_id(session, old_id: str, new_id: str) -> None:
     tables = (
-        ("conversations", "active_retrieval_folder_ids_json"),
-        ("messages", "retrieval_folder_ids_json"),
-        ("conversation_runs", "retrieval_folder_ids_json"),
         ("evaluation_cases", "retrieval_folder_ids_json"),
     )
     for table, column in tables:

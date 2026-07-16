@@ -8,24 +8,29 @@ import type {
   Conversation,
   ConversationRun,
   DocumentFolder,
-  EvaluationDataset,
   KnowledgeBase,
   MemoryCompactResult,
   Message,
   ModelProfile,
+  Project,
   RunEvent,
   RunMode,
+  RunReference,
 } from '../../shared/types'
-import { Modal } from '../../app/AppPrimitives'
-import { ragUnavailableMessage } from '../rag/capability'
-import { RagStatusNotice } from '../rag/RagStatusNotice'
 import { ChatComposer } from './ChatComposer'
 import { ContextPanel } from './ContextPanel'
 import { MessageCard } from './MessageCard'
 import { parseAgentCommand, parseSlashCommand, slashCommands } from './commands'
-import { mentionedFolderIds, stripFolderMentions } from './mentions'
+import {
+  draftReferences,
+  insertMention,
+  reconcileMentionTokens,
+  stripStructuredMentions,
+  type MentionOption,
+  type MentionToken,
+} from './mentions'
 import type { ResearchPreferences } from './ResearchSettingsPopover'
-import { WorkspacePicker } from './WorkspacePicker'
+import { useMentionOptions } from './useMentionOptions'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
 const activeStatuses = new Set(['queued', 'running', 'awaiting_approval', 'canceling'])
@@ -43,8 +48,9 @@ function storedResearchPreferences(): ResearchPreferences {
   }
 }
 
-export function ChatPanel({ kb, conversationId, conversations, profiles, refreshConversations, upsertConversation }: {
-  kb: KnowledgeBase
+export function ChatPanel({ project, knowledgeBases, conversationId, conversations, profiles, refreshConversations, upsertConversation }: {
+  project: Project
+  knowledgeBases: KnowledgeBase[]
   conversationId?: string
   conversations: Conversation[]
   profiles: ModelProfile[]
@@ -57,6 +63,7 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
   const [runs, setRuns] = useState<Record<string, ConversationRun>>({})
   const [events, setEvents] = useState<Record<string, RunEvent[]>>({})
   const [input, setInput] = useState('')
+  const [mentionTokens, setMentionTokens] = useState<MentionToken[]>([])
   const [profileId, setProfileId] = useState('')
   const [thinking, setThinking] = useState<ThinkingEffort>('off')
   const [deepResearch, setDeepResearch] = useState(false)
@@ -64,14 +71,10 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
   const [preferences, setPreferences] = useState(storedResearchPreferences)
   const [submitting, setSubmitting] = useState(false)
   const [commandFeedback, setCommandFeedback] = useState('')
-  const [evaluationDatasets, setEvaluationDatasets] = useState<EvaluationDataset[]>([])
-  const [evaluationDatasetId, setEvaluationDatasetId] = useState('')
-  const [evaluationMessageId, setEvaluationMessageId] = useState<string | null>(null)
   const [newConversationTitle, setNewConversationTitle] = useState('新对话')
   const [confirmClear, setConfirmClear] = useState(false)
   const [contextOpen, setContextOpen] = useState(false)
   const [contextRefreshVersion, setContextRefreshVersion] = useState(0)
-  const [workspaceRoot, setWorkspaceRoot] = useState<string | null>(() => localStorage.getItem('code-workspace-root'))
   const requestSequence = useRef(0)
   const eventCursor = useRef<Record<string, number>>({})
   const loadedRunEvents = useRef(new Set<string>())
@@ -80,6 +83,7 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
   const chatScroll = useRef<HTMLDivElement>(null)
   const followLatest = useRef(true)
   const navigate = useNavigate()
+  const { options: mentionOptions, error: mentionError } = useMentionOptions(project, knowledgeBases, folders, input)
 
   const loadMessages = useCallback(async (conversationId: string) => {
     const request = ++requestSequence.current
@@ -102,28 +106,29 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
 
   useEffect(() => {
     let active = true
-    void Promise.all([
-      api<DocumentFolder[]>(`/knowledge-bases/${kb.id}/folders`),
-      api<EvaluationDataset[]>(`/evaluations/datasets?knowledge_base_id=${kb.id}`),
-    ]).then(([folderItems, datasets]) => {
+    setFolders([])
+    void Promise.all(project.knowledge_bases.map(({ id }) => (
+      api<DocumentFolder[]>(`/knowledge-bases/${id}/folders`)
+    ))).then((folderGroups) => {
       if (!active) return
-      setFolders(folderItems)
-      setEvaluationDatasets(datasets); setEvaluationDatasetId(datasets[0]?.id || '')
+      setFolders(folderGroups.flat())
+    }).catch((reason) => {
+      if (active) setCommandFeedback(`加载知识库范围失败：${(reason as Error).message}`)
     })
     return () => { active = false }
-  }, [kb.id])
+  }, [project.knowledge_bases])
 
   useEffect(() => {
     requestSequence.current += 1
     eventCursor.current = {}
     loadedRunEvents.current.clear()
     refreshedTerminalRuns.current.clear()
-    setMessages([]); setRuns({}); setEvents({})
+    setMessages([]); setRuns({}); setEvents({}); setInput(''); setMentionTokens([])
     if (!indexedConversationId) { setConversation(null); return }
     followLatest.current = true
     void loadMessages(indexedConversationId)
     return () => { requestSequence.current += 1 }
-  }, [indexedConversationId, kb.id, loadMessages])
+  }, [indexedConversationId, loadMessages, project.id])
 
   useEffect(() => {
     if (indexedConversation) {
@@ -146,15 +151,8 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
     localStorage.setItem('research-preferences', JSON.stringify(preferences))
   }, [preferences])
   useEffect(() => {
-    if (workspaceRoot) localStorage.setItem('code-workspace-root', workspaceRoot)
-    else localStorage.removeItem('code-workspace-root')
-  }, [workspaceRoot])
-  useEffect(() => {
-    if (!kb.retrieval_available) {
-      setDeepResearch(false)
-      setSettingsOpen(false)
-    }
-  }, [kb.retrieval_available])
+    if (mentionError) setCommandFeedback(`浏览项目目录失败：${mentionError}`)
+  }, [mentionError])
   useEffect(() => { if (followLatest.current) bottom.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages, events])
 
   const runByMessage = useMemo(() => Object.fromEntries(Object.values(runs).map((run) => [run.assistant_message_id, run])), [runs])
@@ -223,12 +221,12 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
   }, [activeRunId, loadMessages])
 
   const createConversation = async (title = newConversationTitle) => {
-    const created = await api<Conversation>('/conversations', {
+    const created = await api<Conversation>(`/projects/${project.id}/conversations`, {
       method: 'POST',
-      body: JSON.stringify({ knowledge_base_id: kb.id, title, chat_profile_id: profileId || null, thinking_enabled: thinking !== 'off', thinking_effort: thinking === 'off' ? 'medium' : thinking }),
+      body: JSON.stringify({ title, chat_profile_id: profileId || null, thinking_enabled: thinking !== 'off', thinking_effort: thinking === 'off' ? 'medium' : thinking }),
     })
     setConversation(created); setMessages([]); upsertConversation(created); setNewConversationTitle('新对话')
-    navigate(`/kb/${kb.id}/chat/${created.id}`, { replace: true })
+    navigate(`/projects/${project.id}/chat/${created.id}`, { replace: true })
     return created
   }
   const ensureConversation = () => conversation ? Promise.resolve(conversation) : createConversation()
@@ -246,15 +244,14 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
     setEvents((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))))
   }
 
-  const startRun = async (raw: string, mode: RunMode, overrides?: Partial<ResearchPreferences>) => {
+  const startRun = async (
+    content: string,
+    mode: RunMode,
+    references: RunReference[],
+    overrides?: Partial<ResearchPreferences>,
+  ) => {
     if (!profileId) { setCommandFeedback('请先在模型设置中启用对话模型。'); return }
-    const explicitIds = mentionedFolderIds(raw, folders)
-    if ((mode === 'deep_research' || explicitIds.length > 0) && !kb.retrieval_available) {
-      setCommandFeedback(ragUnavailableMessage(kb))
-      return
-    }
-    const clean = stripFolderMentions(raw, folders)
-    if (!clean) { setCommandFeedback('请输入研究目标或实际问题。'); return }
+    if (!content.trim()) { setCommandFeedback('请输入研究目标或实际问题。'); return }
     const currentPreferences = { ...preferences, ...overrides }
     followLatest.current = true
     setSubmitting(true); setCommandFeedback('')
@@ -262,19 +259,17 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
       const target = await ensureConversation()
       const accepted = await createRun(target.id, {
         mode,
-        content: clean,
+        content: content.trim(),
         chat_profile_id: profileId,
         thinking_effort: thinking,
-        retrieval_folder_ids: explicitIds,
-        code_tools_enabled: Boolean(workspaceRoot),
-        workspace_root: workspaceRoot,
+        references,
         max_parallel_agents: currentPreferences.parallel,
         max_tool_calls: currentPreferences.tools,
       })
       setRuns((current) => ({ ...current, [accepted.run.id]: accepted.run }))
       setEvents((current) => ({ ...current, [accepted.run.id]: [] }))
       refreshedTerminalRuns.current.delete(accepted.run.id)
-      setInput('')
+      setInput(''); setMentionTokens([])
       if (mode === 'deep_research') { setDeepResearch(false); setSettingsOpen(false) }
       await Promise.all([loadMessages(target.id), refreshConversations()])
     } catch (error) {
@@ -291,31 +286,32 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    const value = input.trim()
+    const references = draftReferences({ text: input, tokens: mentionTokens })
+    const value = stripStructuredMentions({ text: input, tokens: mentionTokens })
     if (!value || submitting || activeRun) return
     const slash = parseSlashCommand(value)
-    if (!slash) { await startRun(value, deepResearch ? 'deep_research' : 'chat'); return }
+    if (!slash) { await startRun(value, deepResearch ? 'deep_research' : 'chat', references); return }
     try {
       if (slash.name === '/clear') { setConfirmClear(true); return }
       if (slash.name === '/new') {
-        setInput(''); setNewConversationTitle(slash.argument || '新对话')
+        setInput(''); setMentionTokens([]); setNewConversationTitle(slash.argument || '新对话')
         setConversation(null); setMessages([]); setRuns({}); setEvents({})
-        navigate(`/kb/${kb.id}/chat`); return
+        navigate(`/projects/${project.id}/chat`); return
       }
       if (slash.name === '/rename') {
         if (!conversation || !slash.argument) throw new Error('用法：/rename <名称>')
-        setInput(''); await patchConversation({ title: slash.argument }); return
+        setInput(''); setMentionTokens([]); await patchConversation({ title: slash.argument }); return
       }
       if (slash.name === '/model') { setCommandFeedback('请在输入框下方选择模型。'); return }
       if (slash.name === '/thinking') {
         const level = slash.argument as ThinkingEffort
         if (!['off', 'low', 'medium', 'high', 'xhigh'].includes(level)) throw new Error('用法：/thinking <off|low|medium|high|xhigh>')
-        setInput(''); setThinking(level)
+        setInput(''); setMentionTokens([]); setThinking(level)
         await patchConversation({ thinking_enabled: level !== 'off', ...(level === 'off' ? {} : { thinking_effort: level }) }); return
       }
-      if (slash.name === '/context') { setInput(''); setContextOpen(true); return }
+      if (slash.name === '/context') { setInput(''); setMentionTokens([]); setContextOpen(true); return }
       if (slash.name === '/compact') {
-        setInput('')
+        setInput(''); setMentionTokens([])
         const result = await compactMemory()
         setContextRefreshVersion((value) => value + 1)
         const labels = { compacted: '记忆已更新，旧历史已压缩。', refreshed: '记忆已刷新。', not_needed: '当前没有需要更新的内容。' }
@@ -325,10 +321,10 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
       if (slash.name === '/agent') {
         const command = parseAgentCommand(slash.argument)
         const next = { parallel: command.parallel || preferences.parallel, tools: command.tools || preferences.tools }
-        if (!stripFolderMentions(command.objective, folders)) {
-          setPreferences(next); setDeepResearch(true); setSettingsOpen(true); setInput(''); return
+        if (!command.objective.trim()) {
+          setPreferences(next); setDeepResearch(true); setSettingsOpen(true); setInput(''); setMentionTokens([]); return
         }
-        await startRun(command.objective, 'deep_research', next); return
+        await startRun(command.objective, 'deep_research', references, next); return
       }
       setCommandFeedback(`未知命令：\`${slash.name}\`。输入 \`/help\` 查看可用命令。`)
     } catch (error) {
@@ -368,34 +364,40 @@ export function ChatPanel({ kb, conversationId, conversations, profiles, refresh
       setCommandFeedback(`加载运行轨迹失败：${(error as Error).message}`)
     }
   }
-  const addMessageToEvaluation = async () => {
-    if (!evaluationMessageId || !evaluationDatasetId) return
-    await api(`/evaluations/datasets/${evaluationDatasetId}/cases/from-message/${evaluationMessageId}`, { method: 'POST' })
-    setEvaluationMessageId(null)
-  }
   const decideApproval = async (run: ConversationRun, approvalId: string, decision: 'approve' | 'reject') => {
     const updated = await api<ConversationRun>(`/runs/${run.id}/approvals/${approvalId}`, { method: 'POST', body: JSON.stringify({ decision }) })
     setRuns((current) => ({ ...current, [updated.id]: updated }))
   }
-  const contextScopeIds = useMemo(() => mentionedFolderIds(input, folders), [folders, input])
+  const contextReferences = useMemo(
+    () => draftReferences({ text: input, tokens: mentionTokens }),
+    [input, mentionTokens],
+  )
+  const updateInput = (value: string) => {
+    setMentionTokens((current) => reconcileMentionTokens(input, value, current))
+    setInput(value)
+  }
+  const selectMention = (option: MentionOption) => {
+    const inserted = insertMention(input, option)
+    const preserved = reconcileMentionTokens(input, inserted.text, mentionTokens)
+    setInput(inserted.text)
+    setMentionTokens([...preserved, ...inserted.tokens])
+  }
 
   return (
     <div className="chat-layout">
       <section className="chat-main">
-        <RagStatusNotice kb={kb} />
         {commandFeedback && <div className="command-feedback"><MarkdownContent enabled text={commandFeedback} /><button type="button" aria-label="关闭命令提示" onClick={() => setCommandFeedback('')}><X size={14} /></button></div>}
         <div className="chat-scroll" ref={chatScroll} onScroll={() => { const element = chatScroll.current; if (element) followLatest.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80 }}>
-          {!messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>从知识库开始提问</h2><p>普通问题由助手按需调用工具；复杂任务可开启深度研究。</p><div className="prompt-suggestions">{['总结这批资料的核心内容', '有哪些值得注意的关键结论？', '比较不同文档中的相关观点'].map((text) => <button key={text} onClick={() => setInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
+          {!messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>开始处理这个项目</h2><p>助手始终可以检查和修改项目；挂载知识库后会按需增加资料检索。</p><div className="prompt-suggestions">{['检查项目结构并说明如何运行', '查找当前项目中最需要关注的代码', '运行测试并分析失败原因'].map((text) => <button key={text} onClick={() => updateInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
           {messages.map((message, index) => {
             const run = message.id ? runByMessage[message.id] : undefined
-            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} folders={folders} canEvaluate={evaluationDatasets.length > 0} onEvaluate={() => setEvaluationMessageId(message.id || null)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} onApproval={(approvalId, decision) => run ? decideApproval(run, approvalId, decision) : Promise.resolve()} />
+            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} onApproval={(approvalId, decision) => run ? decideApproval(run, approvalId, decision) : Promise.resolve()} />
           })}
           <div ref={bottom} />
         </div>
-        <ChatComposer input={input} onInput={setInput} onSubmit={(event) => void submit(event)} disabled={submitting || Boolean(activeRun)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); setProfileId(value); void patchConversation({ chat_profile_id: value }) }} thinking={thinking} onThinking={(value) => { setThinking(value); void patchConversation({ thinking_enabled: value !== 'off', ...(value === 'off' ? {} : { thinking_effort: value }) }) }} folders={folders} deepResearch={deepResearch} deepResearchAvailable={kb.retrieval_available} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} contextControl={<ContextPanel knowledgeBaseId={kb.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} mode={deepResearch ? 'deep_research' : 'chat'} folderIds={contextScopeIds} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} onCompact={compactMemory} codeToolsEnabled={Boolean(workspaceRoot)} workspaceRoot={workspaceRoot} />} workspaceControl={<WorkspacePicker value={workspaceRoot} disabled={submitting || Boolean(activeRun)} onChange={setWorkspaceRoot} />} />
+        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} disabled={submitting || Boolean(activeRun)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); setProfileId(value); void patchConversation({ chat_profile_id: value }) }} thinking={thinking} onThinking={(value) => { setThinking(value); void patchConversation({ thinking_enabled: value !== 'off', ...(value === 'off' ? {} : { thinking_effort: value }) }) }} mentionOptions={mentionOptions} onMention={selectMention} deepResearch={deepResearch} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} mode={deepResearch ? 'deep_research' : 'chat'} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} onCompact={compactMemory} />} />
       </section>
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" onClose={() => setConfirmClear(false)} onConfirm={() => void clearConversation()} />}
-      {evaluationMessageId && <Modal title="加入评测集" onClose={() => setEvaluationMessageId(null)}><label>评测集<select value={evaluationDatasetId} onChange={(event) => setEvaluationDatasetId(event.target.value)}>{evaluationDatasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><p>将保存该轮实际检索文件夹范围，并以草稿状态等待审核。</p><button className="primary wide" onClick={() => void addMessageToEvaluation()}>加入评测</button></Modal>}
     </div>
   )
 }

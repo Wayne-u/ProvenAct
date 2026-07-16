@@ -1,9 +1,9 @@
-import { ChevronDown, Folder, Search, Send } from 'lucide-react'
+import { ChevronDown, Database, Folder, Search, Send } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
-import type { DocumentFolder, ModelProfile } from '../../shared/types'
+import type { ModelProfile } from '../../shared/types'
 import { CommandMenu } from './CommandMenu'
 import { matchingCommands } from './commands'
-import { folderPath, mentionSearchTerm, replaceActiveMention } from './mentions'
+import { activeMention, type MentionOption } from './mentions'
 import { ResearchSettingsPopover, type ResearchPreferences } from './ResearchSettingsPopover'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
@@ -55,16 +55,15 @@ export function ChatComposer({
   onProfile,
   thinking,
   onThinking,
-  folders,
+  mentionOptions,
+  onMention,
   deepResearch,
-  deepResearchAvailable,
   onDeepResearch,
   researchPreferences,
   onResearchPreferences,
   settingsOpen,
   onSettingsOpen,
   contextControl,
-  workspaceControl,
 }: {
   input: string
   onInput: (value: string) => void
@@ -75,28 +74,27 @@ export function ChatComposer({
   onProfile: (value: string) => void
   thinking: ThinkingEffort
   onThinking: (value: ThinkingEffort) => void
-  folders: DocumentFolder[]
+  mentionOptions: MentionOption[]
+  onMention: (option: MentionOption) => void
   deepResearch: boolean
-  deepResearchAvailable: boolean
   onDeepResearch: (value: boolean) => void
   researchPreferences: ResearchPreferences
   onResearchPreferences: (value: ResearchPreferences) => void
   settingsOpen: boolean
   onSettingsOpen: (value: boolean) => void
   contextControl: ReactNode
-  workspaceControl: ReactNode
 }) {
   const [commandIndex, setCommandIndex] = useState(0)
   const [mentionIndex, setMentionIndex] = useState(0)
   const commands = matchingCommands(input)
-  const mentionTerm = mentionSearchTerm(input, folders)
-  const mentions = mentionTerm === null ? [] : folders
-    .filter((folder) => folderPath(folder, folders).toLowerCase().includes(mentionTerm.toLowerCase()))
+  const mentionTerm = activeMention(input)?.term
+  const mentions = mentionTerm === undefined ? [] : mentionOptions
+    .filter((option) => option.label.toLowerCase().includes(mentionTerm.toLowerCase()))
     .slice(0, 8)
   useEffect(() => setCommandIndex(0), [input])
   useEffect(() => setMentionIndex(0), [mentions.length])
 
-  const selectMention = (folder: DocumentFolder) => onInput(replaceActiveMention(input, folderPath(folder, folders)))
+  const selectMention = (option: MentionOption) => onMention(option)
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (commands.length && ['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
       event.preventDefault()
@@ -122,9 +120,9 @@ export function ChatComposer({
     <form className="chat-composer" onSubmit={onSubmit}>
       <CommandMenu commands={commands} activeIndex={commandIndex} onSelect={(command) => onInput(`${command.name} `)} />
       {mentions.length > 0 && (
-        <div className="suggestion-menu mention-menu" role="listbox">{mentions.map((folder, index) => (
-          <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? 'active' : ''} key={folder.id} onMouseDown={(event) => { event.preventDefault(); selectMention(folder) }}>
-            <span className="mention-path"><Folder size={13} />@{folderPath(folder, folders)}</span><span className="mention-count">{folder.total_document_count}</span>
+        <div className="suggestion-menu mention-menu" role="listbox">{mentions.map((option, index) => (
+          <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? 'active' : ''} key={option.key} onMouseDown={(event) => { event.preventDefault(); selectMention(option) }}>
+            <span className="mention-path">{option.group === '项目文件夹' ? <Folder size={13} /> : <Database size={13} />}@{option.label}</span><span className="mention-count">{option.group}</span>
           </button>
         ))}</div>
       )}
@@ -132,7 +130,7 @@ export function ChatComposer({
         value={input}
         onChange={(event) => onInput(event.target.value)}
         onKeyDown={onKeyDown}
-        placeholder={disabled ? '当前会话正在运行，请等待完成或取消' : '输入问题；用 @ 限定文件夹，用 /agent 启动深度研究'}
+        placeholder={disabled ? '当前会话正在运行，请等待完成或取消' : '输入问题；用 @ 引用项目或知识库，用 /agent 启动深度研究'}
         disabled={disabled}
         rows={1}
       />
@@ -141,14 +139,13 @@ export function ChatComposer({
           <ComposerSelect label="模型" className="model-select" value={profileId} options={profiles.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` }))} onChange={onProfile} disabled={disabled} />
           <ComposerSelect label="Thinking" className="thinking-select" value={thinking} options={[{ value: 'off', label: 'Thinking 关' }, { value: 'low', label: 'Thinking 低' }, { value: 'medium', label: 'Thinking 中' }, { value: 'high', label: 'Thinking 高' }, { value: 'xhigh', label: 'Thinking 极高' }]} onChange={(value) => onThinking(value as ThinkingEffort)} disabled={disabled} active={thinking !== 'off'} />
           <div className={deepResearch ? 'research-control active' : 'research-control'}>
-            <button type="button" className="research-toggle" aria-pressed={deepResearch} title={deepResearchAvailable ? '' : 'RAG 可用后才能启动深度研究'} onClick={() => onDeepResearch(!deepResearch)} disabled={disabled || !deepResearchAvailable}>
+            <button type="button" className="research-toggle" aria-pressed={deepResearch} onClick={() => onDeepResearch(!deepResearch)} disabled={disabled}>
               <Search size={14} />深度研究
             </button>
-            <button type="button" className="research-settings-toggle" aria-label="深度研究设置" aria-expanded={settingsOpen} onClick={() => onSettingsOpen(!settingsOpen)} disabled={disabled || !deepResearchAvailable}><ChevronDown size={14} /></button>
+            <button type="button" className="research-settings-toggle" aria-label="深度研究设置" aria-expanded={settingsOpen} onClick={() => onSettingsOpen(!settingsOpen)} disabled={disabled}><ChevronDown size={14} /></button>
             <ResearchSettingsPopover open={settingsOpen} value={researchPreferences} onChange={onResearchPreferences} />
           </div>
           {contextControl}
-          {workspaceControl}
         </div>
         <button className="send-button" type="submit" aria-label="发送" disabled={disabled || !profileId || !input.trim()}><Send size={16} />发送</button>
       </div>

@@ -71,7 +71,11 @@ def context_limits(
     input_tokens = context_window - output_tokens - safety_tokens
     if input_tokens <= 0:
         raise ValueError("Chat 模型的上下文窗口不足以容纳输出和安全预算")
-    usable = max(0, input_tokens - fixed_tokens)
+    if fixed_tokens < 0:
+        raise ValueError("固定上下文预算不能为负数")
+    if fixed_tokens > input_tokens:
+        raise ValueError("固定上下文超过模型输入上限")
+    usable = input_tokens - fixed_tokens
     tool_min_tokens = min(settings.chat_tool_min_tokens, usable) if tools_enabled else 0
     shared_tokens = max(0, usable - tool_min_tokens)
     history_tokens = min(settings.chat_history_soft_max_tokens, int(shared_tokens * 0.35))

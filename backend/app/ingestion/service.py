@@ -9,7 +9,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
-from ..features.files.service import queue_old_versions
+from ..features.files.managed_storage import (
+    resolve_document_source,
+    resolve_version_source,
+)
+from ..features.files.storage_operations import queue_old_versions
 from ..features.models.client import ModelClient
 from ..persistence.database import SessionLocal
 from ..persistence.models import (
@@ -208,8 +212,12 @@ async def process_ingestion_job(job_id: str, refresh_fts: bool = True) -> None:
             return
         _mark_running(document, version, keep_active_document)
         _update(session, job, 5, "running")
-        source_path = Path(version.stored_path) if version else Path(document.stored_path)
         try:
+            source_path = (
+                resolve_version_source(document, version)
+                if version
+                else resolve_document_source(document)
+            )
             artifact_name = version.id if version else document.id
             artifact_path = settings.artifact_dir / kb.id / document.id / f"{artifact_name}.json"
             prepared = await _parse_and_chunk(

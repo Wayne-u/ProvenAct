@@ -7,7 +7,7 @@ import type { ConversationRun, Message, RunEvent } from '../shared/types'
 const run: ConversationRun = {
   id: 'run-1', conversation_id: 'conversation-1', user_message_id: 'user-1', assistant_message_id: 'assistant-1',
   mode: 'deep_research', status: 'succeeded', stage: 'done', model_profile_id: 'profile-1', thinking_effort: 'high',
-  retrieval_folder_ids: [], code_tools_enabled: false, workspace_root: null, max_parallel_agents: 3, max_tool_calls: 32, tool_calls_used: 1, current_activity: '完成',
+  scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] }, workspace_root: 'D:\\my-rag', max_parallel_agents: 3, max_tool_calls: 32, tool_calls_used: 1, current_activity: '完成',
   report_summary: '摘要', has_evidence_gaps: false, input_tokens: 10, output_tokens: 20, reasoning_tokens: 5,
   cached_input_tokens: 4, model_calls: 2, peak_input_tokens: 7,
   error: null, active_agent_count: 0, pending_approvals: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:02Z',
@@ -53,6 +53,7 @@ describe('RunDisclosure', () => {
     const codeMessage: Message = {
       role: 'assistant',
       content: '代码结论 [1]',
+      references: [],
       citations: [{
         index: 1,
         source_type: 'code',
@@ -64,10 +65,33 @@ describe('RunDisclosure', () => {
         content_hash: 'abc123',
       }],
     }
-    const { container } = render(<MessageCard message={codeMessage} events={[]} folders={[]} canEvaluate={false} onEvaluate={vi.fn()} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />)
+    const { container } = render(<MessageCard message={codeMessage} events={[]} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />)
 
     expect(screen.getByText(/src\/service.py · L4-L6/)).toBeInTheDocument()
     expect(container.querySelector('.citation-chips a')).toBeNull()
+  })
+
+  it('renders persisted knowledge reference labels without the current mount list', () => {
+    const message: Message = {
+      role: 'user',
+      content: '比较两种方法',
+      citations: [],
+      references: [
+        {
+          kind: 'knowledge_folder',
+          knowledge_base_id: 'kb-removed',
+          knowledge_base_name: '历史方法库',
+          folder_id: 'folder-removed',
+          folder_path: '实验/变工况',
+          source_deleted: true,
+          folder_deleted: true,
+        },
+      ],
+    }
+
+    render(<MessageCard message={message} events={[]} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />)
+
+    expect(screen.getByText('@知识库/历史方法库/实验/变工况（来源已删除）')).toBeInTheDocument()
   })
 
   it('renders readable nested tool details without raw JSON', () => {
@@ -224,6 +248,7 @@ describe('RunDisclosure', () => {
     const message: Message = {
       role: 'assistant',
       content: '# 综合报告\n\n第一段。\n\n第二段。\n\n第三段。\n\n第四段。\n\n第五段。\n\n第六段。\n\n## 引用清单\n\n[1] 文档 A',
+      references: [],
       citations: [{ index: 1, chunk_id: 'chunk-1', document_id: 'document-1', document_name: '文档 A', section: null, page: 3, locator: null, excerpt: '证据', score: 1 }],
     }
     const { container } = render(
@@ -231,9 +256,6 @@ describe('RunDisclosure', () => {
         message={message}
         run={run}
         events={[]}
-        folders={[]}
-        canEvaluate={false}
-        onEvaluate={vi.fn()}
         onCancel={vi.fn()}
         onRestart={vi.fn()}
         onLoadEvents={vi.fn()}
@@ -252,15 +274,12 @@ describe('RunDisclosure', () => {
   })
 
   it('places the execution disclosure after the answer', () => {
-    const message: Message = { role: 'assistant', content: '这是最终回答。', citations: [] }
+    const message: Message = { role: 'assistant', content: '这是最终回答。', citations: [], references: [] }
     const { container } = render(
       <MessageCard
         message={message}
         run={{ ...run, mode: 'chat' }}
         events={[]}
-        folders={[]}
-        canEvaluate={false}
-        onEvaluate={vi.fn()}
         onCancel={vi.fn()}
         onRestart={vi.fn()}
         onLoadEvents={vi.fn()}

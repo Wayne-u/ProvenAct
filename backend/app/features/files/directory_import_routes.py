@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import uuid
 from datetime import timezone
 from pathlib import Path, PurePosixPath
@@ -24,6 +23,12 @@ from ...persistence.models import (
     utcnow,
 )
 from ..rag.capabilities import require_rag
+from .managed_storage import (
+    ManagedStorageError,
+    delete_import_staged_file,
+    delete_import_staging,
+    resolve_import_staged_file,
+)
 from .service import (
     IMPORT_SESSION_TTL,
     create_document_from_entry,
@@ -91,7 +96,7 @@ async def _stage_import_entries(
         digest, size = await _stage_upload(upload, staged)
         total_size += size
         if total_size > settings.max_import_mb * 1024 * 1024:
-            shutil.rmtree(staging, ignore_errors=True)
+            delete_import_staging(import_session)
             raise HTTPException(413, f"目录不能超过 {settings.max_import_mb} MB")
         old = existing.get(relative_value)
         change = "unchanged" if old and old.sha256 == digest else "updated" if old else "new"
@@ -263,10 +268,10 @@ def _apply_import_entry(
     import_session: DocumentImportSession,
     source: DocumentImportSource,
     entry: DocumentImportEntry,
+    staged: Path | None,
 ) -> tuple[str | None, str | None]:
     if entry.change_type in {"unsupported", "unchanged"}:
-        if entry.staged_path:
-            Path(entry.staged_path).unlink(missing_ok=True)
+        delete_import_staged_file(import_session, entry.staged_path)
         return None, None
     if entry.change_type == "deleted":
         return None, entry.document_id
@@ -282,8 +287,7 @@ def _apply_import_entry(
                 import_session.folder_id,
                 relative,
             ).id
-        if entry.staged_path:
-            Path(entry.staged_path).unlink(missing_ok=True)
+        delete_import_staged_file(import_session, entry.staged_path)
         return None, None
     document = session.get(Document, entry.document_id) if entry.document_id else None
     if not document:
@@ -292,8 +296,7 @@ def _apply_import_entry(
     else:
         document.import_source_id = source.id
         document.source_relative_path = entry.relative_path
-    staged = Path(entry.staged_path or "")
-    if not staged.is_file():
+    if staged is None or not staged.is_file():
         raise HTTPException(410, f"暂存文件不存在：{entry.relative_path}")
     job = create_version_job(
         session,
@@ -327,11 +330,20 @@ async def apply_directory_import(
         raise HTTPException(410, "导入预览已过期")
     source = _import_source(session, import_session)
     import_session.source_id = source.id
+    entries = _import_entries(session, import_session.id)
+    try:
+        staged_files = {
+            entry.id: resolve_import_staged_file(import_session, entry.staged_path)
+            for entry in entries
+            if entry.change_type not in {"unsupported", "unchanged", "deleted", "renamed"}
+        }
+    except ManagedStorageError as exc:
+        raise HTTPException(409, "目录导入暂存路径无效") from exc
     job_ids: list[str] = []
     pending_delete_ids: list[str] = []
-    for entry in _import_entries(session, import_session.id):
+    for entry in entries:
         job_id, pending_delete_id = _apply_import_entry(
-            session, import_session, source, entry
+            session, import_session, source, entry, staged_files.get(entry.id)
         )
         if job_id:
             job_ids.append(job_id)
@@ -346,6 +358,7 @@ async def apply_directory_import(
             "pending_delete_ids": pending_delete_ids,
         }
     )
+    delete_import_staging(import_session)
     session.commit()
     return {"id": import_session.id, "status": import_session.status, "job_ids": job_ids}
 
@@ -360,11 +373,7 @@ def cancel_directory_import(
         raise HTTPException(404, "导入会话不存在")
     if import_session.status != "preview":
         raise HTTPException(409, "只能取消尚未应用的导入预览")
-    for entry in session.scalars(
-        select(DocumentImportEntry).where(DocumentImportEntry.session_id == import_session.id)
-    ):
-        if entry.staged_path:
-            Path(entry.staged_path).unlink(missing_ok=True)
+    delete_import_staging(import_session)
     import_session.status = "canceled"
     session.commit()
     return Response(status_code=204)

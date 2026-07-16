@@ -280,13 +280,16 @@ class Conversation(Base, TimestampMixin):
     __tablename__ = "conversations"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    knowledge_base_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
     title: Mapped[str] = mapped_column(String(200), default="新对话")
     chat_profile_id: Mapped[str | None] = mapped_column(ForeignKey("model_profiles.id"))
     thinking_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     thinking_effort: Mapped[str] = mapped_column(String(16), default="medium")
     memory_json: Mapped[str] = mapped_column(Text, default=EMPTY_CONVERSATION_MEMORY)
     memory_until_message_id: Mapped[str | None] = mapped_column(String(36))
+    memory_revision: Mapped[int] = mapped_column(Integer, default=0)
     messages: Mapped[list[Message]] = relationship(
         back_populates="conversation", cascade="all, delete-orphan"
     )
@@ -300,8 +303,8 @@ class Message(Base):
     role: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
     citations_json: Mapped[str] = mapped_column(Text, default="[]")
+    references_json: Mapped[str] = mapped_column(Text, default="[]")
     model_label: Mapped[str] = mapped_column(String(360), default="")
-    retrieval_folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     status: Mapped[str] = mapped_column(String(24), default="succeeded", index=True)
     error: Mapped[str | None] = mapped_column(Text)
     report_summary: Mapped[str] = mapped_column(Text, default="")

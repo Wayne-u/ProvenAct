@@ -8,8 +8,9 @@ from sqlalchemy import select, update
 
 from ...core.config import get_settings
 from ...persistence.database import SessionLocal
-from ...persistence.models import Message, ModelProfile, utcnow
+from ...persistence.models import Conversation, Message, ModelProfile, utcnow
 from ..chat.models import ConversationRun, ResearchStep, ToolExecution
+from ..chat.scope import RunScopeSnapshot, validate_persisted_scope
 from ..chat.service import add_event
 from .planner import create_plan
 from .researcher import research_step
@@ -117,9 +118,9 @@ async def _run_research_cycle(run_id: str) -> None:
             if candidates and remaining == 0:
                 for step in candidates:
                     step.status = "insufficient"
-                    step.current_activity = "知识工具预算已用完"
+                    step.current_activity = "证据工具预算已用完"
                     step.finished_at = utcnow()
-                    step.review_json = '{"summary":"知识工具预算已用完"}'
+                    step.review_json = '{"summary":"证据工具预算已用完"}'
                 session.commit()
                 _reconcile_cycle(run_id)
                 return
@@ -178,8 +179,22 @@ async def process_research_run(run_id: str) -> None:
             return
         profile = session.get(ModelProfile, run.model_profile_id)
         assistant = session.get(Message, run.assistant_message_id)
-        if not profile or not assistant:
+        conversation = session.get(Conversation, run.conversation_id)
+        if (
+            not profile
+            or profile.kind != "chat"
+            or not profile.is_enabled
+            or not assistant
+            or not conversation
+        ):
             raise RuntimeError("深度研究缺少模型或助手消息")
+        scope = RunScopeSnapshot.model_validate_json(run.scope_json)
+        validate_persisted_scope(
+            session,
+            conversation.project_id,
+            scope,
+            run.workspace_root,
+        )
         run.status = "running"
         run.started_at = run.started_at or utcnow()
         assistant.status = "running"

@@ -18,10 +18,11 @@ export function citationLabel(citation: EvidenceReference) {
   if (citation.source_type === 'code') {
     return `${citation.path || '代码'}${citation.locator ? ` · ${citation.locator}` : ''}`
   }
-  return `${citation.document_name || '文档'}${citation.page ? ` · 第 ${citation.page} 页` : ''}`
+  const source = citation.source_deleted ? '来源已删除' : citation.knowledge_base_name
+  return `${source ? `${source} · ` : ''}${citation.document_name || '文档'}${citation.page ? ` · 第 ${citation.page} 页` : ''}`
 }
 
 export function citationHref(citation: EvidenceReference) {
-  if (citation.source_type === 'code' || !citation.document_id) return null
+  if (citation.source_type === 'code' || !citation.document_id || citation.source_deleted) return null
   return `/api/documents/${citation.document_id}/source${citation.page ? `#page=${citation.page}` : ''}`
 }

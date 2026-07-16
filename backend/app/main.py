@@ -21,6 +21,7 @@ from .features.auth.service import (
     router as auth_router,
 )
 from .features.chat.approval_routes import router as approval_router
+from .features.chat.conversation_routes import router as conversation_router
 from .features.chat.router import router as chat_router
 from .features.files.router import router as files_router
 from .features.projects.router import router as project_router
@@ -141,6 +142,7 @@ async def security_middleware(request, call_next):
 app.include_router(auth_router, prefix=settings.api_prefix)
 app.include_router(rag_router, prefix=settings.api_prefix)
 app.include_router(chat_router, prefix=settings.api_prefix)
+app.include_router(conversation_router, prefix=settings.api_prefix)
 app.include_router(approval_router, prefix=settings.api_prefix)
 app.include_router(files_router, prefix=settings.api_prefix)
 app.include_router(workspace_router, prefix=settings.api_prefix)

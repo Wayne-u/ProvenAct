@@ -1,4 +1,5 @@
 import sqlite3
+import shutil
 from collections.abc import Generator
 
 from sqlalchemy import create_engine, event, inspect
@@ -95,9 +96,36 @@ def _make_knowledge_base_embedding_nullable() -> None:
             raise RuntimeError(f"知识库表迁移后外键校验失败: {violations[:3]}")
 
 
+def _reset_chat_tables(connection) -> None:
+    from ..features.chat.models import (
+        ConversationRun,
+        ResearchStep,
+        RunEvent,
+        ToolApproval,
+        ToolExecution,
+    )
+    from .models import Conversation, Message
+
+    connection.exec_driver_sql("DELETE FROM ingestion_jobs WHERE job_type = 'chat'")
+    tables = (
+        Conversation.__table__,
+        Message.__table__,
+        ConversationRun.__table__,
+        ResearchStep.__table__,
+        ToolExecution.__table__,
+        RunEvent.__table__,
+        ToolApproval.__table__,
+    )
+    for table in reversed(tables):
+        table.drop(connection, checkfirst=True)
+    for table in tables:
+        table.create(connection)
+
+
 def migrate_database() -> None:
     _make_knowledge_base_embedding_nullable()
     inspector = inspect(engine)
+    reset_run_artifacts = False
     table_additions = {
         "model_profiles": {
             "context_window": "INTEGER",
@@ -124,15 +152,18 @@ def migrate_database() -> None:
             "notes": "TEXT NOT NULL DEFAULT ''",
             "status": "VARCHAR(24) NOT NULL DEFAULT 'draft'",
         },
+        "conversations": {
+            "memory_revision": "INTEGER NOT NULL DEFAULT 0",
+        },
         "conversation_runs": {
             "global_review_json": "TEXT NOT NULL DEFAULT '{}'",
             "cached_input_tokens": "INTEGER NOT NULL DEFAULT 0",
             "model_calls": "INTEGER NOT NULL DEFAULT 0",
             "peak_input_tokens": "INTEGER NOT NULL DEFAULT 0",
             "tool_current_tokens": "INTEGER NOT NULL DEFAULT 0",
-            "code_tools_enabled": "BOOLEAN NOT NULL DEFAULT 0",
             "workspace_root": "TEXT",
             "tool_checkpoint_json": "TEXT NOT NULL DEFAULT '{}'",
+            "attempt_revision": "INTEGER NOT NULL DEFAULT 0",
         },
     }
     with engine.begin() as connection:
@@ -144,38 +175,32 @@ def migrate_database() -> None:
             "SELECT 1 FROM schema_migrations WHERE version = ?",
             (chat_schema_version,),
         ).first()
+        chat_tables_reset = False
         if not migrated:
-            from ..features.chat.models import (
-                ConversationRun,
-                ResearchStep,
-                RunEvent,
-                ToolExecution,
-            )
-            from .models import Conversation, Message
-
-            connection.exec_driver_sql("DELETE FROM ingestion_jobs WHERE job_type = 'chat'")
-            for table in (
-                RunEvent.__table__,
-                ToolExecution.__table__,
-                ResearchStep.__table__,
-                ConversationRun.__table__,
-                Message.__table__,
-                Conversation.__table__,
-            ):
-                table.drop(connection, checkfirst=True)
-            for table in (
-                Conversation.__table__,
-                Message.__table__,
-                ConversationRun.__table__,
-                ResearchStep.__table__,
-                ToolExecution.__table__,
-                RunEvent.__table__,
-            ):
-                table.create(connection)
+            _reset_chat_tables(connection)
+            chat_tables_reset = True
             connection.exec_driver_sql(
                 "INSERT INTO schema_migrations (version) VALUES (?)",
                 (chat_schema_version,),
             )
+        project_chat_version = "20260716_project_scoped_chat_v1"
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (project_chat_version,),
+        ).first()
+        if not migrated:
+            if not chat_tables_reset:
+                _reset_chat_tables(connection)
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (project_chat_version,),
+            )
+            violations = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise RuntimeError(
+                    f"项目聊天表迁移后外键校验失败: {violations[:3]}"
+                )
+            reset_run_artifacts = True
         memory_v2_reset = "20260715_conversation_memory_v2_reset"
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",
@@ -329,6 +354,10 @@ def migrate_database() -> None:
             "WHERE kind = 'embedding' AND model = 'qwen3-embedding:0.6b' "
             "AND (lower(base_url) LIKE '%localhost%' OR lower(base_url) LIKE '%127.0.0.1%')"
         )
+        if reset_run_artifacts:
+            run_artifacts = settings.artifact_dir / "runs"
+            if run_artifacts.exists():
+                shutil.rmtree(run_artifacts)
 
 
 def seed_model_profiles() -> None:

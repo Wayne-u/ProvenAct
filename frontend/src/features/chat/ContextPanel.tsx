@@ -1,8 +1,8 @@
 import { Brain, ChevronDown, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Modal } from '../../app/AppPrimitives'
-import { api } from '../../shared/api'
-import type { ContextBudget, ConversationMemory, MemoryCompactResult, MemoryItem, RunMode } from '../../shared/types'
+import { api, previewProjectContext } from '../../shared/api'
+import type { ContextBudget, ConversationMemory, MemoryCompactResult, MemoryItem, RunMode, RunReference } from '../../shared/types'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
 type MemoryCategory = keyof Pick<ConversationMemory, 'goals' | 'preferences' | 'constraints' | 'decisions' | 'facts' | 'entities' | 'open_items' | 'outcomes'>
@@ -50,33 +50,29 @@ function MemoryEntries({ label, items }: { label: string; items: MemoryItem[] })
 }
 
 export function ContextPanel({
-  knowledgeBaseId,
+  projectId,
   conversationId,
   profileId,
   thinking,
   mode,
-  folderIds,
+  references,
   open,
   onOpen,
   refreshVersion,
   active,
   onCompact,
-  codeToolsEnabled,
-  workspaceRoot,
 }: {
-  knowledgeBaseId: string
+  projectId: string
   conversationId?: string
   profileId: string
   thinking: ThinkingEffort
   mode: RunMode
-  folderIds: string[]
+  references: RunReference[]
   open: boolean
   onOpen: (open: boolean) => void
   refreshVersion: number
   active: boolean
   onCompact: () => Promise<MemoryCompactResult>
-  codeToolsEnabled: boolean
-  workspaceRoot?: string | null
 }) {
   const [preview, setPreview] = useState<ContextBudget | null>(null)
   const [memory, setMemory] = useState<ConversationMemory | null>(null)
@@ -89,7 +85,7 @@ export function ContextPanel({
   const requestId = useRef(0)
   const memoryRequestId = useRef(0)
   const lastLoaded = useRef(0)
-  const scope = useRef(folderIds)
+  const scope = useRef(references)
 
   const loadPreview = useCallback(async () => {
     if (!profileId) { setPreview(null); return }
@@ -97,13 +93,14 @@ export function ContextPanel({
     lastLoaded.current = Date.now()
     setLoading(true)
     setError('')
-    const query = new URLSearchParams({ profile_id: profileId, mode, thinking_effort: thinking })
-    query.set('code_tools_enabled', String(codeToolsEnabled))
-    if (workspaceRoot) query.set('workspace_root', workspaceRoot)
-    if (conversationId) query.set('conversation_id', conversationId)
-    scope.current.forEach((id) => query.append('retrieval_folder_ids', id))
     try {
-      const result = await api<ContextBudget>(`/knowledge-bases/${knowledgeBaseId}/context-preview?${query}`)
+      const result = await previewProjectContext(projectId, {
+        profile_id: profileId,
+        ...(conversationId ? { conversation_id: conversationId } : {}),
+        mode,
+        thinking_effort: thinking,
+        references: scope.current,
+      })
       if (currentRequest !== requestId.current) return
       setPreview(result)
     } catch (loadError) {
@@ -111,7 +108,7 @@ export function ContextPanel({
     } finally {
       if (currentRequest === requestId.current) setLoading(false)
     }
-  }, [codeToolsEnabled, conversationId, knowledgeBaseId, mode, profileId, thinking, workspaceRoot])
+  }, [conversationId, mode, profileId, projectId, thinking])
 
   const loadMemory = useCallback(async () => {
     if (!conversationId) return
@@ -129,7 +126,7 @@ export function ContextPanel({
   }, [conversationId])
 
   useEffect(() => { void loadPreview() }, [loadPreview, refreshVersion])
-  useEffect(() => { scope.current = folderIds }, [folderIds])
+  useEffect(() => { scope.current = references }, [references])
   useEffect(() => {
     memoryRequestId.current += 1
     setMemory(null)

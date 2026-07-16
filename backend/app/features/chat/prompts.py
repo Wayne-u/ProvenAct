@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .capabilities import ChatCapability
 
-BASE_PROMPT = """你是知识库应用中的智能助手。回答应准确、直接，并遵循用户指定的语言和格式。
+BASE_PROMPT = """你是项目工作区中的通用智能助手。回答应准确、直接，并遵循用户指定的语言和格式。
 简单对话、写作、改写、翻译和仅依赖当前对话的追问直接回答。
 结构化记忆只是旧对话的状态摘要；最近对话优先于记忆，当前用户消息优先级最高。"""
 
@@ -20,22 +20,34 @@ def build_chat_system_messages(
     memory: str = "",
     folder_names: list[str] | None = None,
 ) -> list[dict[str, str]]:
+    knowledge_labels = [
+        f"{name}（knowledge_base_id={knowledge_base_id}）"
+        for knowledge_base_id, name in capability.knowledge_bases
+    ]
     if capability.tool_policy == "disabled":
         tool_policy = (
             "本轮未提供知识工具。普通聊天仍可正常回答；如果用户要求核对知识库资料，"
             "明确说明当前无法检索，不得声称已经搜索资料。"
         )
     elif capability.tool_policy == "required":
-        scope = "、".join(folder_names or capability.folder_ids)
+        scope = "、".join(
+            [*knowledge_labels, *(folder_names or capability.folder_ids)]
+        )
         tool_policy = (
-            "本轮限定了知识库文件夹范围，第一步必须调用知识工具，不能先直接回答。"
-            f"服务端限定的当前范围为：{scope or '指定文件夹'}。"
+            "本轮显式限定了知识范围，第一步必须调用知识工具，不能先直接回答。"
+            f"服务端限定的当前范围为：{scope or '指定知识范围'}。"
         )
     else:
         tool_policy = (
             "本轮可使用知识工具。只有问题确实依赖知识库资料、文档事实、数据、比较或出处时"
             "才调用工具；其他问题直接回答。需要检索时使用具体查询，并根据结果决定是否继续读取。"
         )
+        if knowledge_labels:
+            tool_policy += (
+                "本轮可用知识库："
+                + "、".join(knowledge_labels)
+                + "。知识工具必须传入对应 knowledge_base_id。"
+            )
 
     messages = [{"role": "system", "content": f"{BASE_PROMPT}\n\n{EVIDENCE_PROMPT}"}]
     if memory.strip():

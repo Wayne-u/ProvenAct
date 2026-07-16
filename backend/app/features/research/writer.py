@@ -15,10 +15,12 @@ from ...runtime.context import context_limits, serialized_tokens
 from ...runtime.usage import add_model_usage
 from ..chat.memory import merge_research_outcome
 from ..chat.models import ConversationRun, ResearchStep
+from ..chat.scope import RunScopeSnapshot
 from ..chat.service import add_event, record_memory_maintenance
 from ..models.client import ModelClient
 from .evidence import collect_step_evidence
 from .protocol import contains_internal_tool_protocol
+from .scope_context import research_context
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,18 @@ WRITER_PROMPT = """你是研究团队的 Report Writer，只能根据给定的�
 """
 
 
+def _code_path(item: dict[str, Any]) -> str:
+    path = str(item.get("path") or "").replace("\\", "/")
+    if (
+        not path
+        or path.startswith("/")
+        or re.match(r"^[A-Za-z]:", path)
+        or any(part in {"", ".", ".."} for part in path.split("/"))
+    ):
+        raise RuntimeError("代码证据包含非项目相对路径")
+    return path
+
+
 def _evidence_context(evidence: list[dict], token_budget: int) -> tuple[str, list[dict]]:
     blocks: list[str] = []
     included: list[dict] = []
@@ -42,12 +56,18 @@ def _evidence_context(evidence: list[dict], token_budget: int) -> tuple[str, lis
         index = len(included) + 1
         if item.get("source_type") == "code":
             block = (
-                f"[{index}] code:{item.get('path')} | {item.get('locator')}\n"
+                f"[{index}] code:{_code_path(item)} | {item.get('locator')}\n"
                 f"{item.get('excerpt', '')}"
             )
         else:
+            knowledge_base = item.get("knowledge_base_name")
+            source = (
+                f"{knowledge_base}/{item.get('document_name')}"
+                if knowledge_base
+                else item.get("document_name")
+            )
             block = (
-                f"[{index}] {item.get('document_name')} | page={item.get('page')} | "
+                f"[{index}] {source} | page={item.get('page')} | "
                 f"section={item.get('section') or item.get('locator')}\n"
                 f"{item.get('excerpt', '')}"
             )
@@ -60,10 +80,49 @@ def _evidence_context(evidence: list[dict], token_budget: int) -> tuple[str, lis
     return "\n\n".join(blocks), included
 
 
+def _public_citation(item: dict[str, Any], index: int) -> dict[str, Any]:
+    if item.get("source_type") == "code":
+        fields = (
+            "source_type",
+            "workspace_id",
+            "start_line",
+            "end_line",
+            "locator",
+            "excerpt",
+            "content_hash",
+            "evidence_id",
+        )
+        citation = {key: item[key] for key in fields if key in item}
+        citation["path"] = _code_path(item)
+    else:
+        fields = (
+            "source_type",
+            "knowledge_base_id",
+            "knowledge_base_name",
+            "document_id",
+            "document_name",
+            "chunk_id",
+            "page",
+            "section",
+            "locator",
+            "excerpt",
+            "score",
+            "evidence_id",
+            "source_deleted",
+        )
+        citation = {key: item[key] for key in fields if key in item}
+    citation["index"] = index
+    return citation
+
+
 def finalize_citations(
     report: str, evidence: list[dict[str, Any]]
 ) -> tuple[str, list[dict[str, Any]]]:
-    body = re.split(r"\n#{1,3}\s*(?:引用清单|参考文献|References)\s*\n", report, 1)[0]
+    body = re.split(
+        r"(?:^|\n)#{1,3}\s*(?:引用清单|参考文献|References)\s*\n",
+        report,
+        1,
+    )[0]
     citations: list[dict[str, Any]] = []
     source_numbers: dict[tuple[str, ...], int] = {}
 
@@ -78,13 +137,14 @@ def finalize_citations(
                 source = (
                     "code",
                     str(item.get("workspace_id") or ""),
-                    str(item.get("path") or ""),
+                    _code_path(item),
                     str(item.get("locator") or ""),
                     str(item.get("content_hash") or ""),
                 )
             else:
                 source = (
                     "document",
+                    str(item.get("knowledge_base_id") or ""),
                     str(item.get("document_id") or ""),
                     str(item.get("page") or ""),
                     str(item.get("section") or item.get("locator") or ""),
@@ -93,9 +153,7 @@ def finalize_citations(
             if citation_number is None:
                 citation_number = len(citations) + 1
                 source_numbers[source] = citation_number
-                citation = dict(item)
-                citation["index"] = citation_number
-                citations.append(citation)
+                citations.append(_public_citation(item, citation_number))
             if citation_number not in rendered:
                 rendered.append(citation_number)
         return f"[{', '.join(map(str, rendered))}]" if rendered else ""
@@ -104,13 +162,26 @@ def finalize_citations(
     return body, citations
 
 
-def _summary(report: str, fallback: str) -> str:
+def _finalize_report(
+    report: str, evidence: list[dict[str, Any]]
+) -> tuple[str, list[dict[str, Any]]]:
+    if contains_internal_tool_protocol(report):
+        raise RuntimeError("Writer 输出了内部工具协议")
+    body, citations = finalize_citations(report, evidence)
+    if len(body.strip()) < 40:
+        raise RuntimeError("Writer 未生成有效研究报告")
+    if evidence and not citations:
+        raise RuntimeError("Writer 未在正文中使用有效引用")
+    return body, citations
+
+
+def _summary(report: str) -> str:
     paragraphs = [
         re.sub(r"^#+\s*", "", item.strip())
         for item in re.split(r"\n\s*\n", report)
-        if item.strip() and not item.lstrip().startswith("## 引用清单")
+        if item.strip()
     ]
-    return truncate_tokens(paragraphs[0] if paragraphs else fallback, 600)
+    return truncate_tokens(paragraphs[0], 600)
 
 
 async def write_report(run_id: str) -> None:
@@ -131,6 +202,7 @@ async def write_report(run_id: str) -> None:
         )
         if not profile or not objective or not assistant:
             raise RuntimeError("报告写作缺少必要数据")
+        scope = RunScopeSnapshot.model_validate_json(run.scope_json)
         step_context = "\n".join(
             f"- {step.title} | {step.status} | "
             f"评审={json.loads(step.review_json or '{}').get('summary', '')}"
@@ -140,11 +212,11 @@ async def write_report(run_id: str) -> None:
             settings.research_branch_history_max_tokens,
             context_limits(profile, "deep").history_tokens,
         )
-        objective_text = truncate_tokens(objective.content, history_budget // 2)
+        objective_text = research_context(objective.content, scope, history_budget // 2)
         step_context = truncate_tokens(step_context, history_budget - history_budget // 2)
         global_review = json.loads(run.global_review_json or "{}")
         prompt_prefix = (
-            f"研究目标：{objective_text}\n\n步骤评审：\n{step_context}\n\n"
+            f"研究上下文：{objective_text}\n\n步骤评审：\n{step_context}\n\n"
             f"Global Reviewer：{global_review.get('summary') or run.report_summary}\n"
             f"未解决证据缺口：{json.dumps(global_review.get('gaps', []), ensure_ascii=False)}\n"
             f"报告约束：{json.dumps(global_review.get('report_constraints', []), ensure_ascii=False)}\n"
@@ -188,20 +260,14 @@ async def write_report(run_id: str) -> None:
             f"reasoning_tokens={usage.get('reasoning_tokens', 0)}，"
             f"content_chars={len(report)}）"
         )
-    if len(report.strip()) < 40:
-        raise RuntimeError("Writer 未生成有效研究报告")
-    if contains_internal_tool_protocol(report):
-        raise RuntimeError("Writer 输出了内部工具协议")
-    report, citations = finalize_citations(report, evidence)
-    if evidence and not citations:
-        raise RuntimeError("Writer 未在正文中使用有效引用")
+    report, citations = _finalize_report(report, evidence)
 
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
         assistant = session.get(Message, run.assistant_message_id) if run else None
         if not run or not assistant or run.status == "canceling":
             return
-        summary = _summary(report, run.report_summary)
+        summary = _summary(report)
         run.status = "succeeded"
         run.stage = "done"
         run.current_activity = "研究报告已完成"
@@ -225,6 +291,7 @@ async def write_report(run_id: str) -> None:
         conversation_id = run.conversation_id
         user_message_id = run.user_message_id
         assistant_message_id = run.assistant_message_id
+        memory_attempt_revision = run.attempt_revision
         session.commit()
 
     try:
@@ -236,6 +303,14 @@ async def write_report(run_id: str) -> None:
         )
     except Exception as exc:
         logger.exception("Deep Research outcome merge failed")
-        record_memory_maintenance(run_id, error=exc)
+        record_memory_maintenance(
+            run_id,
+            expected_attempt_revision=memory_attempt_revision,
+            error=exc,
+        )
     else:
-        record_memory_maintenance(run_id, result=memory_result)
+        record_memory_maintenance(
+            run_id,
+            expected_attempt_revision=memory_attempt_revision,
+            result=memory_result,
+        )

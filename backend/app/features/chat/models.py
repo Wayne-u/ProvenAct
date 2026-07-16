@@ -8,6 +8,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ...persistence.database import Base
 from ...persistence.models import TimestampMixin, uid, utcnow
 
+ACTIVE_RUN_STATUSES = (
+    "queued",
+    "running",
+    "canceling",
+    "awaiting_approval",
+)
+
 
 class ConversationRun(Base, TimestampMixin):
     __tablename__ = "conversation_runs"
@@ -21,9 +28,8 @@ class ConversationRun(Base, TimestampMixin):
     stage: Mapped[str] = mapped_column(String(32), default="queued", index=True)
     model_profile_id: Mapped[str] = mapped_column(ForeignKey("model_profiles.id"))
     thinking_effort: Mapped[str] = mapped_column(String(16), default="off")
-    retrieval_folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
-    code_tools_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
-    workspace_root: Mapped[str | None] = mapped_column(Text)
+    scope_json: Mapped[str] = mapped_column(Text)
+    workspace_root: Mapped[str] = mapped_column(Text)
     max_parallel_agents: Mapped[int] = mapped_column(Integer, default=1)
     max_tool_calls: Mapped[int] = mapped_column(Integer, default=8)
     tool_calls_used: Mapped[int] = mapped_column(Integer, default=0)
@@ -39,6 +45,7 @@ class ConversationRun(Base, TimestampMixin):
     peak_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     tool_current_tokens: Mapped[int] = mapped_column(Integer, default=0)
     tool_checkpoint_json: Mapped[str] = mapped_column(Text, default="{}")
+    attempt_revision: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -48,9 +55,7 @@ Index(
     "uq_active_conversation_run",
     ConversationRun.conversation_id,
     unique=True,
-    sqlite_where=ConversationRun.status.in_(
-        ("queued", "running", "canceling", "awaiting_approval")
-    ),
+    sqlite_where=ConversationRun.status.in_(ACTIVE_RUN_STATUSES),
 )
 
 

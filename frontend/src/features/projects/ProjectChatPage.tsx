@@ -1,0 +1,79 @@
+import { Database, FolderCode, Plus } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { Modal } from '../../app/AppPrimitives'
+import { useApp } from '../../app/AppContext'
+import { api } from '../../shared/api'
+import type { Project } from '../../shared/types'
+import { ChatPanel } from '../chat/ChatPanel'
+
+function MountKnowledgeBases({ project, onClose }: { project: Project; onClose: () => void }) {
+  const { knowledgeBases, upsertProject } = useApp()
+  const [selected, setSelected] = useState(project.knowledge_bases.map(({ id }) => id))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const save = async () => {
+    setSaving(true); setError('')
+    try {
+      const updated = await api<Project>(`/projects/${project.id}/knowledge-bases`, {
+        method: 'PUT',
+        body: JSON.stringify({ knowledge_base_ids: selected }),
+      })
+      upsertProject(updated); onClose()
+    } catch (reason) { setError((reason as Error).message); setSaving(false) }
+  }
+  return (
+    <Modal title="挂载知识库" onClose={onClose}>
+      <div className="project-mount-list">
+        {knowledgeBases.map((knowledgeBase) => <label key={knowledgeBase.id}>
+          <input type="checkbox" checked={selected.includes(knowledgeBase.id)} onChange={() => setSelected((current) => current.includes(knowledgeBase.id) ? current.filter((id) => id !== knowledgeBase.id) : [...current, knowledgeBase.id])} />
+          <span><strong>{knowledgeBase.name}</strong><small>{knowledgeBase.retrieval_available ? '可检索' : knowledgeBase.retrieval_unavailable_reason || 'RAG 不可用'}</small></span>
+        </label>)}
+        {!knowledgeBases.length && <p>还没有可挂载的知识库。</p>}
+      </div>
+      {error && <p className="tool-error">{error}</p>}
+      <button className="primary wide" type="button" disabled={saving} onClick={() => void save()}>{saving ? '正在保存…' : '保存挂载关系'}</button>
+    </Modal>
+  )
+}
+
+export function ProjectChatPage() {
+  const { projectId = '', conversationId } = useParams()
+  const {
+    projects, knowledgeBases, conversations, refreshConversations,
+    upsertConversation, modelProfiles,
+  } = useApp()
+  const [mountOpen, setMountOpen] = useState(false)
+  const project = projects.find((item) => item.id === projectId)
+  const chatProfiles = useMemo(
+    () => modelProfiles.filter((item) => item.kind === 'chat' && item.is_enabled),
+    [modelProfiles],
+  )
+  if (!project) return <div className="blank-canvas"><FolderCode size={34} /><h3>项目不存在或已归档</h3><p>请从侧栏选择一个可用项目。</p></div>
+  const projectConversations = conversations.filter((item) => item.project_id === project.id)
+  const activeConversation = projectConversations.find((item) => item.id === conversationId)
+  if (conversationId && !activeConversation) {
+    return <div className="blank-canvas"><FolderCode size={34} /><h3>对话不属于当前项目</h3><p>请从当前项目的会话列表重新选择。</p></div>
+  }
+  const mountedKnowledgeBases = project.knowledge_bases.map((mounted) => ({
+    mounted,
+    knowledgeBase: knowledgeBases.find((item) => item.id === mounted.id),
+  }))
+  return (
+    <div className="workspace-page">
+      <div className="workspace-topbar project-topbar">
+        <div><span className="kb-avatar small"><FolderCode size={16} /></span><div><strong>{activeConversation?.title || project.name}</strong><small title={project.root_path}>{project.root_path}</small></div></div>
+        <div className="project-topbar-scope">
+          <div className="project-mount-summary">
+            {mountedKnowledgeBases.map(({ mounted, knowledgeBase }) => <span className={knowledgeBase?.retrieval_available ? '' : 'unavailable'} key={mounted.id}><Database size={12} />{mounted.name}</span>)}
+            {!mountedKnowledgeBases.length && <span>未挂载知识库</span>}
+          </div>
+          <button className="button-link" type="button" onClick={() => setMountOpen(true)}><Database size={15} />管理挂载</button>
+          <Link className="button-link primary" to={`/projects/${project.id}/chat`}><Plus size={15} />新建任务</Link>
+        </div>
+      </div>
+      <ChatPanel project={project} knowledgeBases={knowledgeBases} conversationId={conversationId} conversations={projectConversations} profiles={chatProfiles} refreshConversations={refreshConversations} upsertConversation={upsertConversation} />
+      {mountOpen && <MountKnowledgeBases project={project} onClose={() => setMountOpen(false)} />}
+    </div>
+  )
+}

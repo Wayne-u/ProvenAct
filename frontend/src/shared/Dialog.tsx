@@ -34,21 +34,26 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel = "确认删除",
+  error,
+  busy = false,
   onConfirm,
   onClose,
 }: {
   title: string;
   description: string;
   confirmLabel?: string;
+  error?: string;
+  busy?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }) {
   return (
     <DialogFrame title={title} onClose={onClose}>
       <p className="dialog-description">{description}</p>
+      {error && <p className="tool-error">{error}</p>}
       <div className="button-row dialog-actions">
-        <button onClick={onClose}>取消</button>
-        <button className="danger-button" autoFocus onClick={onConfirm}>{confirmLabel}</button>
+        <button disabled={busy} onClick={onClose}>取消</button>
+        <button className="danger-button" autoFocus disabled={busy} onClick={onConfirm}>{busy ? "正在处理…" : confirmLabel}</button>
       </div>
     </DialogFrame>
   );

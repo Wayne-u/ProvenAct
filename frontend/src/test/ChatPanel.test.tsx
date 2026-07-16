@@ -5,12 +5,15 @@ import { ChatPanel } from '../features/chat/ChatPanel'
 import type { Conversation, KnowledgeBase, ModelProfile } from '../shared/types'
 
 vi.mock('../shared/api', () => ({
-  api: vi.fn((path: string) => Promise.resolve(path.includes('/context-preview') ? {
+  api: vi.fn(() => Promise.resolve([])),
+  previewProjectContext: vi.fn(() => Promise.resolve({
     mode: 'chat', context_window: 128000, input_limit: 108000, available_tokens: 100000,
+    scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
     system_tokens: 1000, memory_tokens: 0, history_tokens: 0, tool_schema_tokens: 0,
     tool_current_tokens: 0, tool_min_tokens: 0, tool_soft_tokens: 0, tool_hard_tokens: 0,
     output_tokens: 16000, safety_tokens: 4000,
-  } : [])),
+  })),
+  browseProject: vi.fn(),
   createRun: vi.fn(),
   getRun: vi.fn(),
   getRunEvents: vi.fn().mockResolvedValue([]),
@@ -24,9 +27,13 @@ const kb: KnowledgeBase = {
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z',
 }
 const conversation: Conversation = {
-  id: 'chat-1', knowledge_base_id: 'kb-1', title: '部署步骤', chat_profile_id: 'chat-profile',
+  id: 'chat-1', project_id: 'project-1', title: '部署步骤', chat_profile_id: 'chat-profile',
   thinking_enabled: false, thinking_effort: 'medium',
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z',
+}
+const project = {
+  id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null,
+  created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z', knowledge_bases: [],
 }
 const profile: ModelProfile = {
   id: 'chat-profile', name: 'API 模型', kind: 'chat', provider: 'openai',
@@ -38,7 +45,8 @@ const profile: ModelProfile = {
 describe('ChatPanel model selection', () => {
   it('requires reselection for a disabled current model without silently switching', async () => {
     const props = {
-      kb,
+      project,
+      knowledgeBases: [kb],
       conversationId: conversation.id,
       conversations: [conversation],
       refreshConversations: vi.fn().mockResolvedValue(undefined),

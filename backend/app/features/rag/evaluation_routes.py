@@ -8,14 +8,12 @@ from sqlalchemy.orm import Session
 
 from ...persistence.database import get_session
 from ...persistence.models import (
-    Conversation,
     EvaluationCase,
     EvaluationDataset,
     EvaluationResult,
     EvaluationRun,
     IngestionJob,
     KnowledgeBase,
-    Message,
     ModelProfile,
 )
 from .schemas import (
@@ -222,45 +220,6 @@ async def import_cases(
     session.add_all(_new_case(dataset_id, body) for body in values)
     session.commit()
     return {"imported": len(values)}
-
-
-@router.post("/evaluations/datasets/{dataset_id}/cases/from-message/{message_id}")
-def case_from_message(
-    dataset_id: str,
-    message_id: str,
-    session: Session = Depends(get_session),
-):
-    dataset = session.get(EvaluationDataset, dataset_id)
-    message = session.get(Message, message_id)
-    if not dataset or not message or message.role != "user":
-        raise HTTPException(404, "评测集或用户消息不存在")
-    conversation = session.get(Conversation, message.conversation_id)
-    if not conversation or conversation.knowledge_base_id != dataset.knowledge_base_id:
-        raise HTTPException(422, "消息不属于评测集的知识库")
-    answer = session.scalar(
-        select(Message)
-        .where(
-            Message.conversation_id == message.conversation_id,
-            Message.role == "assistant",
-            Message.created_at >= message.created_at,
-        )
-        .order_by(Message.created_at)
-    )
-    citations = json.loads(answer.citations_json or "[]") if answer else []
-    case = EvaluationCase(
-        dataset_id=dataset_id,
-        question=message.content,
-        reference_answer=answer.content if answer and answer.status == "succeeded" else "",
-        expected_document_ids_json=json.dumps(
-            list(dict.fromkeys(item["document_id"] for item in citations))
-        ),
-        retrieval_folder_ids_json=message.retrieval_folder_ids_json or "[]",
-        notes="从聊天加入，需人工审核",
-        status="draft",
-    )
-    session.add(case)
-    session.commit()
-    return {"id": case.id, "status": case.status}
 
 
 @router.post(

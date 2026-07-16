@@ -12,14 +12,13 @@ from ...persistence.models import (
     EMPTY_CONVERSATION_MEMORY,
     Conversation,
     DocumentFolder,
-    KnowledgeBase,
     Message,
     ModelProfile,
 )
 from ...runtime.context import ContextLimits, context_limits, pack_history, serialized_tokens
 from ...runtime.tool_contracts import ToolRegistry, ToolSpec
 from ..tools.knowledge import KnowledgeScope, knowledge_tools
-from .capabilities import ToolPolicy, resolve_chat_capability
+from .capabilities import ChatCapability, ToolPolicy
 from .memory import complete_turns, messages_after_boundary
 from .prompts import build_chat_system_messages
 
@@ -65,22 +64,27 @@ def preview_deep_research_context(
     profile: ModelProfile,
     thinking_effort: str,
     registry: ToolRegistry,
+    scope_instruction: str,
 ) -> ContextBudgetPreview:
     tool_schema_tokens = _tool_schema_tokens(registry)
+    system_tokens = serialized_tokens(
+        [{"role": "system", "content": scope_instruction}]
+    )
+    fixed_tokens = system_tokens + tool_schema_tokens
     limits = context_limits(
         profile,
         "deep",
         thinking_effort,
-        tool_schema_tokens,
+        fixed_tokens,
         tools_enabled=bool(registry.names),
     )
     return ContextBudgetPreview(
         limits=limits,
-        system_tokens=0,
+        system_tokens=system_tokens,
         memory_tokens=0,
         history_tokens=0,
         tool_schema_tokens=tool_schema_tokens,
-        available_tokens=max(0, limits.input_tokens - tool_schema_tokens - limits.tool_min_tokens),
+        available_tokens=max(0, limits.input_tokens - fixed_tokens - limits.tool_min_tokens),
         tool_current_tokens=0,
         tool_hard_tokens=limits.tool_hard_tokens,
     )
@@ -127,28 +131,29 @@ def _tool_schema_tokens(registry: ToolRegistry) -> int:
 
 def _context_parts(
     session: Session,
-    knowledge_base: KnowledgeBase,
+    knowledge_scopes: tuple[KnowledgeScope, ...],
     profile: ModelProfile,
     conversation: Conversation | None,
     folder_ids: list[str],
     *,
-    require_tools_available: bool,
+    knowledge_required: bool,
+    workspace_paths: tuple[str, ...] = (),
     extra_tools: tuple[ToolSpec, ...] = (),
 ) -> _ChatContextParts:
-    capability = resolve_chat_capability(
-        session,
-        knowledge_base,
-        folder_ids,
-        require_available=require_tools_available,
+    knowledge_policy: ToolPolicy = (
+        "required" if knowledge_scopes and knowledge_required else "auto"
+        if knowledge_scopes
+        else "disabled"
     )
-    knowledge_scope = KnowledgeScope(
-        knowledge_base.id,
-        tuple(folder_ids),
-        profile.id,
+    capability = ChatCapability(
+        tool_policy=knowledge_policy,
+        folder_ids=tuple(folder_ids),
+        knowledge_bases=tuple(
+            (scope.knowledge_base_id, scope.knowledge_base_name)
+            for scope in knowledge_scopes
+        ),
     )
-    knowledge_specs = (
-        tuple(knowledge_tools(knowledge_scope)) if capability.rag_tools_enabled else ()
-    )
+    knowledge_specs = tuple(knowledge_tools(knowledge_scopes))
     registry = ToolRegistry([*knowledge_specs, *extra_tools])
     tool_policy: ToolPolicy = (
         "required"
@@ -190,6 +195,17 @@ def _context_parts(
                 ),
             }
         )
+    if workspace_paths:
+        system_messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "用户本轮优先关注这些项目内目录："
+                    + "、".join(workspace_paths)
+                    + "。它们不是权限边界；完成任务所需时仍可访问整个项目。"
+                ),
+            }
+        )
     memory_tokens = serialized_tokens(system_messages[1:2]) if memory else 0
     return _ChatContextParts(
         registry=registry,
@@ -227,20 +243,23 @@ def _recent_history(
 def preview_chat_context(
     session: Session,
     *,
-    knowledge_base: KnowledgeBase,
+    knowledge_scopes: tuple[KnowledgeScope, ...],
     profile: ModelProfile,
     thinking_effort: str,
     folder_ids: list[str],
+    knowledge_required: bool = False,
+    workspace_paths: tuple[str, ...] = (),
     conversation: Conversation | None = None,
     extra_tools: tuple[ToolSpec, ...] = (),
 ) -> ContextBudgetPreview:
     parts = _context_parts(
         session,
-        knowledge_base,
+        knowledge_scopes,
         profile,
         conversation,
         folder_ids,
-        require_tools_available=False,
+        knowledge_required=knowledge_required,
+        workspace_paths=workspace_paths,
         extra_tools=extra_tools,
     )
     fixed_tokens = serialized_tokens(parts.system_messages) + parts.tool_schema_tokens
@@ -288,23 +307,25 @@ def preview_chat_context(
 def prepare_chat_context(
     session: Session,
     *,
-    knowledge_base: KnowledgeBase,
+    knowledge_scopes: tuple[KnowledgeScope, ...],
     conversation: Conversation,
     profile: ModelProfile,
     current_content: str,
     thinking_effort: str,
     folder_ids: list[str],
+    knowledge_required: bool = False,
+    workspace_paths: tuple[str, ...] = (),
     current_message_id: str | None = None,
-    require_tools_available: bool = True,
     extra_tools: tuple[ToolSpec, ...] = (),
 ) -> PreparedChatContext:
     parts = _context_parts(
         session,
-        knowledge_base,
+        knowledge_scopes,
         profile,
         conversation,
         folder_ids,
-        require_tools_available=require_tools_available,
+        knowledge_required=knowledge_required,
+        workspace_paths=workspace_paths,
         extra_tools=extra_tools,
     )
     user_message = {"role": "user", "content": current_content}

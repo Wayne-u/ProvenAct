@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 
 def _normalize_project_name(value: str) -> str:
@@ -15,11 +15,15 @@ ProjectName = Annotated[str, AfterValidator(_normalize_project_name)]
 
 
 class ProjectCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     root_path: str = Field(min_length=1, max_length=1000)
     name: ProjectName | None = Field(default=None, max_length=160)
 
 
 class ProjectUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: ProjectName = Field(min_length=1, max_length=160)
 
 
@@ -39,6 +43,8 @@ class ProjectRead(BaseModel):
 
 
 class ProjectKnowledgeBasesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     knowledge_base_ids: list[str] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")

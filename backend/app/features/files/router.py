@@ -4,7 +4,6 @@ import asyncio
 import json
 import shutil
 import uuid
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
@@ -27,6 +26,7 @@ from ...persistence.models import (
 from ..rag.folders import descendant_folder_ids, set_primary_folder
 from ..rag.capabilities import require_rag
 from .directory_import_routes import router as directory_import_router
+from .managed_storage import ManagedStorageError, resolve_version_source
 from .schemas import (
     DocumentMoveBulk,
     DocumentVersionRead,
@@ -262,7 +262,10 @@ async def restore_document_version(
     if not kb:
         raise HTTPException(404, "知识库不存在")
     await require_rag(session, kb)
-    source = Path(version.stored_path)
+    try:
+        source = resolve_version_source(document, version)
+    except ManagedStorageError as exc:
+        raise HTTPException(409, "文档版本存储路径无效") from exc
     if not source.is_file():
         raise HTTPException(410, "该版本原文件不存在")
     temporary = settings.upload_dir / document.knowledge_base_id / f"restore-{uuid.uuid4().hex}{source.suffix}"

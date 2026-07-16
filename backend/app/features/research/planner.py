@@ -6,14 +6,15 @@ from typing import TypeVar
 from pydantic import BaseModel, Field, model_validator
 
 from ...core.config import get_settings
-from ...ingestion.chunking import truncate_tokens
 from ...persistence.database import SessionLocal
 from ...persistence.models import Message, ModelProfile
 from ...runtime.context import context_limits, serialized_tokens
 from ...runtime.usage import add_model_usage
 from ..chat.models import ConversationRun, ResearchStep
+from ..chat.scope import RunScopeSnapshot
 from ..chat.service import add_event
 from ..models.client import ModelClient
+from .scope_context import explicit_comparison_scope_count, research_context
 
 
 class PlanStep(BaseModel):
@@ -50,7 +51,10 @@ _WRITER_TASK = re.compile(
     r"\boverall\s+(?:conclusion|recommendation)s?\b)",
     re.IGNORECASE,
 )
-_COMPARISON = re.compile(r"(?:比较|对比|对照|compare|comparison\s+of)\s+(.+)", re.IGNORECASE)
+_COMPARISON = re.compile(
+    r"(?:(?:比较|对比|对照)\s*|(?:compare|comparison\s+of)\s+)(.+)",
+    re.IGNORECASE,
+)
 _COMPARISON_END = re.compile(
     r"(?:用于|应用于|的(?:适用性|性能|效果|优缺点|差异|实际表现)|\s+for\s+|\s+in\s+)",
     re.IGNORECASE,
@@ -73,13 +77,17 @@ def _independent_steps(plan: ResearchPlan) -> list[PlanStep]:
     return steps
 
 
-def _required_comparison_steps(objective: str) -> int:
+def _required_comparison_steps(
+    objective: str, scope: RunScopeSnapshot | None = None
+) -> int:
     match = _COMPARISON.search(objective)
     if not match:
         return 1
     subject = _COMPARISON_END.split(match.group(1), maxsplit=1)[0].strip(" ：:")
     items = [item for item in _COMPARISON_SEPARATOR.split(subject) if item]
-    return min(3, len(items)) if len(items) >= 2 else 1
+    textual_count = len(items) if len(items) >= 2 else 1
+    scoped_count = explicit_comparison_scope_count(scope) if scope else 0
+    return min(3, max(textual_count, scoped_count))
 
 
 def parse_json_model(
@@ -118,7 +126,7 @@ def _prompt(objective: str, max_steps: int, required_steps: int = 1) -> str:
         "步骤数量由独立检索路径决定；除明确的多对象比较任务外，不得按对象名称或验收维度机械拆分。"
         + comparison_rule
         + "常见任务优先使用 1 至 3 步，只有确有 4 至 6 条独立检索路径时才增加步骤，但不设固定目标数量。"
-        "每一步围绕一个独立检索目标，验收条件必须能由知识库证据直接判断，初始步骤全部可并行执行。"
+        "每一步围绕一个独立取证目标，验收条件必须能由项目代码或知识库证据直接判断，初始步骤全部可并行执行。"
         "如果后续研究取决于术语含义，必须创建‘确认含义后继续取证’的单一步骤；"
         "步骤标题和验收条件不得引用 step_1 等其他步骤。"
         "验收条件中的‘如’、‘例如’只能表示非强制示例，不得变成用户未要求的必备场景。"
@@ -128,7 +136,7 @@ def _prompt(objective: str, max_steps: int, required_steps: int = 1) -> str:
         "除明确的多对象比较任务外，若两步可由同一批资料回答则合并。"
         "只输出 JSON："
         '{"steps":[{"key":"step_1","title":"明确任务",'
-        '"acceptance_criteria":"可由知识库证据验证的完成条件"}]}。'
+        '"acceptance_criteria":"可由当前证据工具验证的完成条件"}]}。'
     )
 
 
@@ -186,10 +194,11 @@ async def create_plan(run_id: str) -> None:
         message = session.get(Message, run.user_message_id)
         if not profile or not message:
             raise RuntimeError("研究计划缺少模型或目标")
+        scope = RunScopeSnapshot.model_validate_json(run.scope_json)
         objective = message.content
         max_steps = max(1, min(6, run.max_tool_calls // 4))
-        required_steps = min(max_steps, _required_comparison_steps(objective))
-        fixed_prompt = _prompt("", max_steps)
+        required_steps = min(max_steps, _required_comparison_steps(objective, scope))
+        fixed_prompt = _prompt(research_context("", scope, 1), max_steps)
         fixed_tokens = serialized_tokens(
             [
                 {"role": "system", "content": "你是研究 Planner，只输出指定 JSON。"},
@@ -197,8 +206,9 @@ async def create_plan(run_id: str) -> None:
             ]
         )
         limits = context_limits(profile, "deep", "off", fixed_tokens)
-        objective = truncate_tokens(
+        objective = research_context(
             objective,
+            scope,
             min(get_settings().research_branch_history_max_tokens, limits.history_tokens),
         )
         run.current_activity = "Planner 正在拆分研究任务"

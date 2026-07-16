@@ -15,7 +15,6 @@ from ..files.schemas import KnowledgeBaseRead
 class RetrievalCapability:
     embedding_configured: bool
     available: bool
-    can_offer_tools: bool
     reason: str | None
     profile: ModelProfile | None
 
@@ -37,18 +36,18 @@ def retrieval_capability(session: Session, kb: KnowledgeBase) -> RetrievalCapabi
         else None
     )
     if not kb.embedding_profile_id:
-        return RetrievalCapability(False, False, False, "embedding_not_configured", None)
+        return RetrievalCapability(False, False, "embedding_not_configured", None)
     if not profile or profile.kind != "embedding" or not profile.dimensions:
-        return RetrievalCapability(False, False, False, "embedding_invalid", profile)
+        return RetrievalCapability(False, False, "embedding_invalid", profile)
     if not profile.is_enabled:
-        return RetrievalCapability(False, False, False, "embedding_disabled", profile)
+        return RetrievalCapability(False, False, "embedding_disabled", profile)
 
     state = rag_runtime.status.state
     if state == "ready":
-        return RetrievalCapability(True, True, True, None, profile)
+        return RetrievalCapability(True, True, None, profile)
     if state in {"starting", "warming_embedding", "warming_reranker"}:
-        return RetrievalCapability(True, False, True, "rag_starting", profile)
-    return RetrievalCapability(True, False, False, "rag_failed", profile)
+        return RetrievalCapability(True, False, "rag_starting", profile)
+    return RetrievalCapability(True, False, "rag_failed", profile)
 
 
 def knowledge_base_read(session: Session, kb: KnowledgeBase) -> KnowledgeBaseRead:

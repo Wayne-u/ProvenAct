@@ -3,8 +3,7 @@ from __future__ import annotations
 from sqlalchemy import update
 
 from ...persistence.database import SessionLocal
-from ...persistence.models import Conversation, KnowledgeBase, Message, ModelProfile, utcnow
-from .capabilities import require_deep_research
+from ...persistence.models import Message, ModelProfile, utcnow
 from .models import ConversationRun, ResearchStep, ToolApproval, ToolExecution
 from .service import add_event, process_chat_run
 
@@ -20,19 +19,6 @@ async def process_conversation_run(run_id: str) -> None:
         if mode == "chat":
             await process_chat_run(run_id)
         elif mode == "deep_research":
-            with SessionLocal() as session:
-                run = session.get(ConversationRun, run_id)
-                conversation = (
-                    session.get(Conversation, run.conversation_id) if run else None
-                )
-                knowledge_base = (
-                    session.get(KnowledgeBase, conversation.knowledge_base_id)
-                    if conversation
-                    else None
-                )
-                if not knowledge_base:
-                    raise RuntimeError("Deep Research 运行缺少知识库")
-                await require_deep_research(session, knowledge_base)
             from ..research.scheduler import process_research_run
 
             await process_research_run(run_id)

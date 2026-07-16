@@ -11,7 +11,6 @@ from ...core.config import get_settings
 from ...persistence.database import SessionLocal
 from ...persistence.models import (
     Conversation,
-    KnowledgeBase,
     Message,
     ModelProfile,
     utcnow,
@@ -22,12 +21,12 @@ from ...runtime.tool_loop import run_tool_loop
 from ...runtime.tool_runtime import ToolRuntime
 from ...runtime.tool_state import ToolActivity, ToolLoopState
 from ...runtime.usage import add_model_usage
-from ...runtime.workspace.paths import Workspace
 from ..models.client import ModelClient
 from ..tools.command_policy import CommandToolPolicy
 from .citations import used_citations
 from .memory import MemoryMaintenanceResult, maintain_conversation_memory
 from .models import ConversationRun, ResearchStep, RunEvent, ToolApproval, ToolExecution
+from .scope import RunScopeSnapshot, knowledge_tool_scopes, validate_persisted_scope
 from .tool_finalizer import finalize_chat_answer
 from .tool_session import prepare_chat_tool_session
 
@@ -78,14 +77,24 @@ def add_event(
 def record_memory_maintenance(
     run_id: str,
     *,
+    expected_attempt_revision: int,
     result: MemoryMaintenanceResult | None = None,
     error: Exception | None = None,
 ) -> None:
     usage = result.usage if result else getattr(error, "usage", {})
     with SessionLocal() as session:
-        run = session.get(ConversationRun, run_id)
-        if not run:
+        claimed = session.execute(
+            update(ConversationRun)
+            .where(
+                ConversationRun.id == run_id,
+                ConversationRun.attempt_revision == expected_attempt_revision,
+            )
+            .values(attempt_revision=ConversationRun.attempt_revision)
+        )
+        if claimed.rowcount != 1:
+            session.rollback()
             return
+        run = session.get(ConversationRun, run_id)
         if usage:
             add_model_usage(run, usage)
         if error:
@@ -298,32 +307,35 @@ async def process_chat_run(run_id: str) -> None:
         user_message = session.get(Message, run.user_message_id)
         assistant = session.get(Message, run.assistant_message_id)
         profile = session.get(ModelProfile, run.model_profile_id)
-        knowledge_base = (
-            session.get(KnowledgeBase, conversation.knowledge_base_id)
-            if conversation
-            else None
-        )
         if (
             not conversation
             or not user_message
             or not assistant
             or not profile
-            or not knowledge_base
+            or profile.kind != "chat"
+            or not profile.is_enabled
         ):
             raise RuntimeError("聊天运行缺少必要数据")
         conversation_id = conversation.id
-        if run.code_tools_enabled and not run.workspace_root:
-            raise RuntimeError("代码工具运行缺少工作区")
-        workspace = Workspace.reopen(run.workspace_root) if run.code_tools_enabled else None
+        scope = RunScopeSnapshot.model_validate_json(run.scope_json)
+        workspace = validate_persisted_scope(
+            session,
+            conversation.project_id,
+            scope,
+            run.workspace_root,
+        )
+        knowledge_scopes = knowledge_tool_scopes(scope, profile.id)
         thinking_effort = run.thinking_effort
         tool_session = prepare_chat_tool_session(
             session,
             run=run,
             conversation=conversation,
-            knowledge_base=knowledge_base,
+            knowledge_scopes=knowledge_scopes,
             profile=profile,
             user_message=user_message,
             workspace=workspace,
+            knowledge_required=scope.knowledge_explicit,
+            workspace_paths=tuple(scope.workspace_paths),
         )
         registry = tool_session.registry
         approvals = list(
@@ -358,7 +370,7 @@ async def process_chat_run(run_id: str) -> None:
     runtime = ToolRuntime(
         registry,
         artifact_writer=artifact_writer(get_settings().chat_tool_result_max_tokens),
-        policy=CommandToolPolicy(workspace) if workspace is not None else None,
+        policy=CommandToolPolicy(workspace),
     )
     loop = await run_tool_loop(
         client,
@@ -454,12 +466,21 @@ async def process_chat_run(run_id: str) -> None:
         assistant.error = None
         add_event(session, run.id, "answer", "回答已生成")
         add_event(session, run.id, "done", "智能聊天完成")
+        memory_attempt_revision = run.attempt_revision
         session.commit()
 
     try:
         memory_result = await maintain_conversation_memory(conversation_id, profile)
     except Exception as exc:
         logger.exception("Conversation memory maintenance failed")
-        record_memory_maintenance(run_id, error=exc)
+        record_memory_maintenance(
+            run_id,
+            expected_attempt_revision=memory_attempt_revision,
+            error=exc,
+        )
     else:
-        record_memory_maintenance(run_id, result=memory_result)
+        record_memory_maintenance(
+            run_id,
+            expected_attempt_revision=memory_attempt_revision,
+            result=memory_result,
+        )

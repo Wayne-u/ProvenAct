@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import logging
-import shutil
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, select
@@ -12,7 +10,6 @@ from sqlalchemy.orm import Session
 from ...core.config import get_settings
 from ...persistence.database import get_session
 from ...persistence.models import (
-    Conversation,
     Document,
     DocumentFolder,
     DocumentImportEntry,
@@ -27,12 +24,15 @@ from ...persistence.models import (
     EvaluationRun,
     IngestionJob,
     KnowledgeBase,
-    Message,
     ModelProfile,
     StorageOperation,
 )
 from ...persistence.vector_store import VectorStore
-from ..chat.service import delete_conversation_runs
+from ..chat.models import ACTIVE_RUN_STATUSES, ConversationRun
+from ..files.active_operations import active_knowledge_base_operation
+from ..files.managed_storage import delete_document_storage
+from ..projects.models import ProjectKnowledgeBase
+from ...persistence.models import Conversation
 from ..files.schemas import KnowledgeBaseCreate, KnowledgeBaseRead, KnowledgeBaseUpdate
 from .capabilities import default_embedding_profile, knowledge_base_read
 from .folders import system_folders
@@ -40,20 +40,6 @@ from .folders import system_folders
 logger = logging.getLogger(__name__)
 settings = get_settings()
 router = APIRouter(tags=["knowledge-bases"])
-
-
-def _delete_document_files(document: Document) -> None:
-    path = Path(document.stored_path)
-    if path.parent.exists():
-        shutil.rmtree(path.parent, ignore_errors=True)
-    if document.parsed_path:
-        try:
-            Path(document.parsed_path).unlink(missing_ok=True)
-        except OSError:
-            logger.exception(
-                "Failed to remove parsed document artifact",
-                extra={"document_id": document.id},
-            )
 
 
 @router.get("/knowledge-bases", response_model=list[KnowledgeBaseRead])
@@ -124,15 +110,35 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
     kb = session.get(KnowledgeBase, kb_id)
     if not kb:
         raise HTTPException(404, "知识库不存在")
+    active_operation = active_knowledge_base_operation(session, kb_id)
+    if active_operation:
+        raise HTTPException(409, active_operation)
     documents = list(session.scalars(select(Document).where(Document.knowledge_base_id == kb_id)))
-    session.execute(delete(IngestionJob).where(IngestionJob.knowledge_base_id == kb_id))
-    conversations = list(
-        session.scalars(select(Conversation.id).where(Conversation.knowledge_base_id == kb_id))
+    affected_project_ids = list(
+        session.scalars(
+            select(ProjectKnowledgeBase.project_id).where(
+                ProjectKnowledgeBase.knowledge_base_id == kb_id
+            )
+        )
     )
-    if conversations:
-        delete_conversation_runs(session, conversations)
-        session.execute(delete(Message).where(Message.conversation_id.in_(conversations)))
-    session.execute(delete(Conversation).where(Conversation.knowledge_base_id == kb_id))
+    if affected_project_ids:
+        active_run = session.scalar(
+            select(ConversationRun.id)
+            .join(Conversation, Conversation.id == ConversationRun.conversation_id)
+            .where(
+                Conversation.project_id.in_(affected_project_ids),
+                ConversationRun.status.in_(ACTIVE_RUN_STATUSES),
+            )
+            .limit(1)
+        )
+        if active_run:
+            raise HTTPException(409, "知识库仍被活动运行使用，请先结束相关运行")
+        session.execute(
+            delete(ProjectKnowledgeBase).where(
+                ProjectKnowledgeBase.knowledge_base_id == kb_id
+            )
+        )
+    session.execute(delete(IngestionJob).where(IngestionJob.knowledge_base_id == kb_id))
     datasets = list(
         session.scalars(
             select(EvaluationDataset.id).where(EvaluationDataset.knowledge_base_id == kb_id)
@@ -202,4 +208,4 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
     except Exception:
         logger.exception("Failed to remove knowledge base vector tables", extra={"kb_id": kb_id})
     for document in documents:
-        _delete_document_files(document)
+        delete_document_storage(document)

@@ -3,8 +3,10 @@ from __future__ import annotations
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from ...persistence.models import KnowledgeBase, utcnow
+from ...persistence.models import Conversation, KnowledgeBase, Message, utcnow
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
+from ..chat.models import ACTIVE_RUN_STATUSES, ConversationRun
+from ..chat.service import delete_conversation_runs
 from .models import Project, ProjectKnowledgeBase
 
 
@@ -13,6 +15,18 @@ class ProjectError(ValueError):
         super().__init__(message)
         self.status_code = status_code
         self.code = code
+
+
+def _active_run_id(session: Session, project_id: str) -> str | None:
+    return session.scalar(
+        select(ConversationRun.id)
+        .join(Conversation, Conversation.id == ConversationRun.conversation_id)
+        .where(
+            Conversation.project_id == project_id,
+            ConversationRun.status.in_(ACTIVE_RUN_STATUSES),
+        )
+        .limit(1)
+    )
 
 
 def _root_key(workspace: Workspace) -> str:
@@ -78,6 +92,8 @@ def rename_project(session: Session, project_id: str, name: str) -> Project:
 
 def archive_project(session: Session, project_id: str) -> Project:
     project = require_project(session, project_id)
+    if _active_run_id(session, project_id):
+        raise ProjectError(409, "project_run_active", "请先结束或取消项目中的活动运行")
     if project.archived_at is None:
         project.archived_at = utcnow()
         session.flush()
@@ -100,6 +116,19 @@ def permanently_delete_project(session: Session, project_id: str) -> None:
     project = require_project(session, project_id)
     if project.archived_at is None:
         raise ProjectError(409, "project_not_archived", "只能永久删除已归档项目")
+    conversation_ids = list(
+        session.scalars(
+            select(Conversation.id).where(Conversation.project_id == project_id)
+        )
+    )
+    delete_conversation_runs(session, conversation_ids)
+    if conversation_ids:
+        session.execute(
+            delete(Message).where(Message.conversation_id.in_(conversation_ids))
+        )
+        session.execute(
+            delete(Conversation).where(Conversation.id.in_(conversation_ids))
+        )
     session.delete(project)
     session.flush()
 
@@ -110,6 +139,15 @@ def replace_knowledge_bases(
     knowledge_base_ids: list[str],
 ) -> Project:
     project = _active(require_project(session, project_id))
+    current_ids = set(
+        session.scalars(
+            select(ProjectKnowledgeBase.knowledge_base_id).where(
+                ProjectKnowledgeBase.project_id == project_id
+            )
+        )
+    )
+    if current_ids != set(knowledge_base_ids) and _active_run_id(session, project_id):
+        raise ProjectError(409, "project_run_active", "活动运行期间不能修改知识库挂载")
     if knowledge_base_ids:
         existing_ids = set(
             session.scalars(

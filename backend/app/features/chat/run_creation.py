@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import json
+
+from sqlalchemy import update
+from sqlalchemy.orm import Session
+
+from ...core.config import get_settings
+from ...persistence.models import Conversation, Message, ModelProfile, utcnow
+from ...runtime.context import serialized_tokens
+from ..research.scope_context import scope_instruction
+from ..research.tools import research_registry
+from ..tools.code_read import code_read_tools
+from ..tools.knowledge import knowledge_tools
+from ..tools.workspace_tools import chat_workspace_tools
+from .context_budget import prepare_chat_context, preview_deep_research_context
+from .models import ConversationRun
+from .schemas import RunCreate
+from .scope import ScopeError, knowledge_tool_scopes, reference_snapshots, resolve_run_scope
+from .service import add_event
+
+
+def _profile(session: Session, conversation: Conversation, profile_id: str | None) -> ModelProfile:
+    profile = session.get(
+        ModelProfile,
+        profile_id or conversation.chat_profile_id,
+    )
+    if not profile or profile.kind != "chat" or not profile.is_enabled:
+        raise ValueError("对话模型配置无效")
+    return profile
+
+
+def create_conversation_run(
+    session: Session,
+    conversation: Conversation,
+    body: RunCreate,
+) -> ConversationRun:
+    memory_json = conversation.memory_json
+    memory_boundary = conversation.memory_until_message_id
+    memory_revision = conversation.memory_revision
+    profile = _profile(session, conversation, body.chat_profile_id)
+    resolved = resolve_run_scope(session, conversation.project_id, body.references)
+    snapshot = resolved.snapshot
+    knowledge_scopes = knowledge_tool_scopes(snapshot, profile.id)
+    if body.mode == "chat":
+        prepare_chat_context(
+            session,
+            knowledge_scopes=knowledge_scopes,
+            conversation=conversation,
+            profile=profile,
+            current_content=body.content,
+            thinking_effort=body.thinking_effort,
+            folder_ids=[
+                folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
+            ],
+            knowledge_required=snapshot.knowledge_explicit,
+            workspace_paths=tuple(snapshot.workspace_paths),
+            extra_tools=tuple(chat_workspace_tools(resolved.workspace)),
+        )
+    else:
+        registry = research_registry(
+            tuple(
+                [
+                    *knowledge_tools(knowledge_scopes),
+                    *code_read_tools(resolved.workspace),
+                ]
+            )
+        )
+        preview = preview_deep_research_context(
+            profile,
+            body.thinking_effort,
+            registry,
+            scope_instruction(snapshot),
+        )
+        if (
+            serialized_tokens([{"role": "user", "content": body.content}])
+            > preview.available_tokens
+        ):
+            raise ValueError("当前消息与研究范围超过模型输入上限")
+
+    references_json = json.dumps(
+        reference_snapshots(snapshot),
+        ensure_ascii=False,
+    )
+    user_message = Message(
+        conversation_id=conversation.id,
+        role="user",
+        content=body.content,
+        references_json=references_json,
+    )
+    assistant = Message(
+        conversation_id=conversation.id,
+        role="assistant",
+        content="",
+        model_label=f"{profile.name} · {profile.model}",
+        status="queued",
+    )
+    session.add_all([user_message, assistant])
+    session.flush()
+    settings = get_settings()
+    run = ConversationRun(
+        conversation_id=conversation.id,
+        user_message_id=user_message.id,
+        assistant_message_id=assistant.id,
+        mode=body.mode,
+        model_profile_id=profile.id,
+        thinking_effort=body.thinking_effort,
+        scope_json=snapshot.model_dump_json(),
+        workspace_root=str(resolved.workspace.root),
+        max_parallel_agents=body.max_parallel_agents,
+        max_tool_calls=(
+            settings.chat_tool_max_calls if body.mode == "chat" else body.max_tool_calls
+        ),
+    )
+    session.add(run)
+    session.flush()
+    add_event(session, run.id, "accepted", "运行已创建", status="queued")
+    conversation.chat_profile_id = profile.id
+    conversation.thinking_enabled = body.thinking_effort != "off"
+    if body.thinking_effort != "off":
+        conversation.thinking_effort = body.thinking_effort
+    if conversation.title == "新对话":
+        conversation.title = " ".join(body.content.split())[:32]
+    conversation.updated_at = utcnow()
+    revision_update = session.execute(
+        update(Conversation)
+        .where(
+            Conversation.id == conversation.id,
+            Conversation.memory_json == memory_json,
+            Conversation.memory_until_message_id == memory_boundary,
+            Conversation.memory_revision == memory_revision,
+        )
+        .values(memory_revision=memory_revision + 1)
+    )
+    if revision_update.rowcount != 1:
+        raise ScopeError(
+            409,
+            "conversation_context_changed",
+            "对话上下文在创建运行期间已更新，请重新发送",
+        )
+    return run
