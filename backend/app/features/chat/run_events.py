@@ -157,9 +157,8 @@ def tool_observer(
                     "fields": fields,
                     "cache_hit": activity.cached,
                     "artifact_path": activity.invoked.result.artifact_path,
+                    "data": activity.invoked.result.data,
                 }
-                if not activity.invoked.result.artifact_path:
-                    persisted["data"] = activity.invoked.result.data
                 execution.result_json = json.dumps(persisted, ensure_ascii=False)
                 execution.citations_json = json.dumps(
                     activity.invoked.result.citations,

@@ -102,7 +102,7 @@ def test_approval_is_call_scoped_and_closes_pending_on_cancel(tmp_path: Path):
             approval = ToolApproval(
                 run_id=run.id,
                 call_id="call-1",
-                tool_name="execute_command",
+                tool_name="shell",
                 rule_key="rule-1",
                 reason="命令需要用户批准",
                 risk_types_json='["unknown_program"]',
@@ -120,7 +120,7 @@ def test_approval_is_call_scoped_and_closes_pending_on_cancel(tmp_path: Path):
             reused = ToolApproval(
                 run_id=run.id,
                 call_id="call-2",
-                tool_name="execute_command",
+                tool_name="shell",
                 rule_key="rule-1",
                 reason="命令需要用户批准",
                 risk_types_json='["unknown_program"]',
@@ -173,7 +173,7 @@ def test_approval_is_call_scoped_and_closes_pending_on_cancel(tmp_path: Path):
         pending = ToolApproval(
             run_id=run.id,
             call_id="call-3",
-            tool_name="execute_command",
+            tool_name="shell",
             rule_key="rule-2",
             reason="命令需要用户批准",
             details_json='{"argv":["another-tool"],"cwd":"."}',

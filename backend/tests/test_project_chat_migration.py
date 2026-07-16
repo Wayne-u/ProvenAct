@@ -197,7 +197,7 @@ def _seed_legacy_records(test_db) -> dict[str, str]:
         approval = ToolApproval(
             run_id=run.id,
             call_id="legacy-approval",
-            tool_name="execute_command",
+            tool_name="shell",
             rule_key="legacy-rule",
         )
         session.add_all([step, approval])
@@ -394,6 +394,94 @@ def test_existing_project_migration_drops_legacy_research_messages_column(
         item["name"]
         for item in inspect(test_db.engine).get_columns("research_steps")
     }
+
+
+def test_shell_cutover_cancels_only_active_legacy_execution_checkpoints(
+    isolated_migration_database,
+):
+    test_db = isolated_migration_database
+    database.migrate_database()
+    project_root = test_db.root / "shell-cutover-project"
+    project_root.mkdir()
+    checkpoint = (
+        '{"version":1,"state":{"pending_calls":[]},'
+        '"tool_names":["apply_patch","execute_command"]}'
+    )
+    with test_db.session_factory() as session:
+        profile = ModelProfile(
+            name="Shell cutover profile",
+            kind="chat",
+            provider="openai_compatible",
+            base_url="https://example.test/v1",
+            model="test-model",
+            context_window=32_000,
+            max_output_tokens=2_000,
+        )
+        project = Project(
+            name="Shell cutover",
+            root_path=str(project_root),
+            root_key=str(project_root).casefold(),
+        )
+        session.add_all([profile, project])
+        session.flush()
+        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
+        session.add(conversation)
+        session.flush()
+
+        runs = []
+        for status in ("awaiting_approval", "succeeded"):
+            user = Message(conversation_id=conversation.id, role="user", content=status)
+            assistant = Message(
+                conversation_id=conversation.id,
+                role="assistant",
+                content="done" if status == "succeeded" else "",
+                status=status if status == "succeeded" else "running",
+            )
+            session.add_all([user, assistant])
+            session.flush()
+            run = ConversationRun(
+                conversation_id=conversation.id,
+                user_message_id=user.id,
+                assistant_message_id=assistant.id,
+                model_profile_id=profile.id,
+                scope_json="{}",
+                workspace_root=str(project_root),
+                status=status,
+                stage=status,
+                tool_checkpoint_json=checkpoint,
+            )
+            session.add(run)
+            session.flush()
+            runs.append((run.id, assistant.id))
+        session.add(
+            ToolApproval(
+                run_id=runs[0][0],
+                call_id="legacy-call",
+                tool_name="execute_command",
+                rule_key="legacy-rule",
+            )
+        )
+        session.commit()
+
+    with test_db.engine.begin() as connection:
+        connection.exec_driver_sql(
+            "DELETE FROM schema_migrations WHERE version = ?",
+            (database.SHELL_TOOL_CUTOVER,),
+        )
+    database.migrate_database()
+
+    with test_db.session_factory() as session:
+        canceled = session.get(ConversationRun, runs[0][0])
+        historical = session.get(ConversationRun, runs[1][0])
+        approval = session.scalar(
+            select(ToolApproval).where(ToolApproval.run_id == canceled.id)
+        )
+        assert canceled.status == "canceled"
+        assert canceled.tool_checkpoint_json == "{}"
+        assert session.get(Message, runs[0][1]).status == "canceled"
+        assert approval.status == "canceled"
+        assert historical.status == "succeeded"
+        assert historical.tool_checkpoint_json == checkpoint
 
 
 def test_fresh_database_resets_chat_schema_once(

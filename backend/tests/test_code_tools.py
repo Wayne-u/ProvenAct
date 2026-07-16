@@ -5,7 +5,7 @@ import pytest
 
 from app.features.tools.code_read import code_read_tools
 from app.features.tools.workspace_tools import chat_workspace_tools
-from app.runtime.tool_contracts import ToolContext, ToolRegistry
+from app.runtime.tool_contracts import ToolContext, ToolInputError, ToolRegistry
 from app.runtime.tool_runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
@@ -71,10 +71,13 @@ def test_code_registry_is_read_only_and_has_expected_tools(tmp_path: Path):
     assert all(spec.capabilities == frozenset({"workspace_read"}) for spec in specs)
 
 
-def test_chat_workspace_registry_adds_mutation_test_and_command_tools(tmp_path: Path):
+def test_chat_workspace_registry_adds_patch_and_shell_tools(tmp_path: Path):
     specs = {
         spec.name: spec
-        for spec in chat_workspace_tools(Workspace.open(str(tmp_path)))
+        for spec in chat_workspace_tools(
+            Workspace.open(str(tmp_path)),
+            shell_enabled=True,
+        )
     }
 
     assert set(specs) == {
@@ -83,15 +86,51 @@ def test_chat_workspace_registry_adds_mutation_test_and_command_tools(tmp_path: 
         "read_file",
         "git_diff",
         "apply_patch",
-        "run_python",
-        "run_tests",
-        "execute_command",
+        "shell",
     }
     assert specs["apply_patch"].capabilities == frozenset({"workspace_write"})
-    assert specs["run_python"].capabilities == frozenset({"process_execute"})
-    assert specs["run_tests"].capabilities == frozenset({"process_execute"})
-    assert specs["execute_command"].capabilities == frozenset({"process_execute"})
+    assert specs["shell"].capabilities == frozenset({"process_execute"})
     assert {
         specs[name].concurrency
-        for name in ("apply_patch", "run_python", "run_tests", "execute_command")
+        for name in ("apply_patch", "shell")
     } == {"workspace"}
+
+
+def test_invalid_shell_policy_can_omit_only_shell_tool(tmp_path: Path):
+    specs = chat_workspace_tools(
+        Workspace.open(str(tmp_path)),
+        shell_enabled=False,
+    )
+
+    assert {item.name for item in specs} == {
+        "inspect_repository",
+        "search_code",
+        "read_file",
+        "git_diff",
+        "apply_patch",
+    }
+
+
+@pytest.mark.asyncio
+async def test_apply_patch_cannot_modify_shell_policy_file(tmp_path: Path):
+    runtime = ToolRuntime(
+        ToolRegistry(
+            chat_workspace_tools(
+                Workspace.open(str(tmp_path)),
+                shell_enabled=True,
+            )
+        )
+    )
+    prepared = runtime.prepare(
+        "apply_patch",
+        {
+            "operations": [{
+                "operation": "create",
+                "path": ".my-rag/permissions.json",
+                "new_text": "{}",
+            }]
+        },
+    )
+
+    with pytest.raises(ToolInputError, match="项目设置"):
+        await runtime.invoke(ToolContext("run"), prepared, artifact_call_id="call")

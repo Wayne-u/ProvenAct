@@ -1,4 +1,6 @@
 import json
+import os
+import shutil
 from uuid import uuid4
 
 import pytest
@@ -12,6 +14,11 @@ from app.features.chat.citations import mark_deleted_sources, used_citations
 from app.features.chat.service import process_chat_run
 from app.features.chat.scope import resolve_run_scope
 from app.features.projects.models import Project, ProjectKnowledgeBase
+from app.features.projects.shell_policy import (
+    canonical_policy_json,
+    default_shell_policy,
+    policy_hash,
+)
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.persistence.database import SessionLocal, engine, init_database
 from app.persistence.models import (
@@ -22,7 +29,7 @@ from app.persistence.models import (
     ModelProfile,
     utcnow,
 )
-from app.runtime.execution.command_executor import CommandResult
+from app.runtime.execution.shell_executor import ShellExecutionResult
 from app.runtime.rag_runtime import rag_runtime
 from app.runtime.workspace.paths import Workspace
 
@@ -153,7 +160,12 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(
             current_content="检查项目",
             thinking_effort="off",
             folder_ids=[],
-            extra_tools=tuple(chat_workspace_tools(Workspace.open(str(tmp_path)))),
+            extra_tools=tuple(
+                chat_workspace_tools(
+                    Workspace.open(str(tmp_path)),
+                    shell_enabled=True,
+                )
+            ),
         )
 
     prompt = "\n".join(message["content"] for message in prepared.messages)
@@ -164,13 +176,11 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(
         "read_file",
         "git_diff",
         "apply_patch",
-        "run_python",
-        "run_tests",
-        "execute_command",
+        "shell",
     }
     assert "本轮未提供知识工具" in prompt
     assert "本轮已提供代码工作区工具" in prompt
-    assert "查看输出或计算结果时使用 run_python" in prompt
+    assert "终端操作统一使用 shell" in prompt
     assert "本轮可使用知识工具" not in prompt
 
 
@@ -219,6 +229,8 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
             model_profile_id=profile.id,
             scope_json=resolve_run_scope(session, project.id, []).snapshot.model_dump_json(),
             workspace_root=project.root_path,
+            shell_policy_json=canonical_policy_json(default_shell_policy()),
+            shell_policy_hash=policy_hash(default_shell_policy()),
             max_tool_calls=8,
         )
         session.add(run)
@@ -245,9 +257,7 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
             "read_file",
             "git_diff",
             "apply_patch",
-            "run_python",
-            "run_tests",
-            "execute_command",
+            "shell",
         }
         assert session.scalar(
             select(RunEvent).where(RunEvent.run_id == run.id, RunEvent.event_type == "done")
@@ -323,20 +333,24 @@ async def test_chat_run_rejects_internal_tool_protocol_answer(monkeypatch, tmp_p
     ("initial_rag_state", "resume_rag_state"),
     [("ready", "failed"), ("failed", "ready")],
 )
-async def test_chat_command_approval_resumes_checkpoint_without_replanning(
+@pytest.mark.skipif(
+    os.name != "nt" or shutil.which("pwsh") is None,
+    reason="PowerShell 7 shell is Windows-only",
+)
+async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
     monkeypatch, tmp_path, initial_rag_state, resume_rag_state
 ):
     init_database()
     marker = tmp_path / "approved-command"
     monkeypatch.setattr(rag_runtime, "_state", initial_rag_state)
 
-    async def fake_command(_executor, request):
+    async def fake_shell(_executor, _workspace, plan, **_kwargs):
         marker.write_text("done", encoding="utf-8")
-        return CommandResult(request.argv, 0, "", "", 1, False, False)
+        return ShellExecutionResult(plan.command, 0, "", "", 1, False, False)
 
     monkeypatch.setattr(
-        "app.features.tools.command_execution.CommandExecutor.run",
-        fake_command,
+        "app.features.tools.shell.PowerShellExecutor.run",
+        fake_shell,
     )
 
     class ApprovalClient:
@@ -357,8 +371,10 @@ async def test_chat_command_approval_resumes_checkpoint_without_replanning(
                     "tool_calls": [{
                         "id": "approval-call",
                         "function": {
-                            "name": "execute_command",
-                            "arguments": json.dumps({"argv": ["custom-tool"]}),
+                            "name": "shell",
+                            "arguments": json.dumps({
+                                "command": "Set-Content ..\\approved-command done"
+                            }),
                         },
                     }],
                 }, {"input_tokens": 10, "output_tokens": 2}
@@ -393,6 +409,8 @@ async def test_chat_command_approval_resumes_checkpoint_without_replanning(
             model_profile_id=profile.id,
             scope_json=resolve_run_scope(session, project.id, []).snapshot.model_dump_json(),
             workspace_root=project.root_path,
+            shell_policy_json=canonical_policy_json(default_shell_policy()),
+            shell_policy_hash=policy_hash(default_shell_policy()),
             max_tool_calls=8,
         )
         session.add(run)

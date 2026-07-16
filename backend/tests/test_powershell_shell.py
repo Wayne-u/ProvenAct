@@ -4,6 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from app.core.config import get_settings
+from app.features.projects.shell_policy import default_shell_policy, policy_hash
+from app.features.tools.shell import shell_tool
+from app.features.tools.shell_permission import ShellPermissionPolicy
 from app.runtime.execution.powershell_analyzer import (
     PowerShellAnalyzer,
     ShellAnalysisError,
@@ -12,6 +16,8 @@ from app.runtime.execution.powershell_analyzer import (
 from app.runtime.execution.shell_executor import PowerShellExecutor
 from app.runtime.execution.shell_output import ShellOutputCapture
 from app.runtime.tool_artifacts import delete_run_artifacts
+from app.runtime.tool_contracts import ToolContext, ToolRegistry
+from app.runtime.tool_runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
 
@@ -191,3 +197,40 @@ async def test_powershell_executor_limits_model_tail_to_two_thousand_lines(
     assert len(result.stdout_tail.splitlines()) == 2_000
     assert result.stdout_tail.startswith("line 501")
     assert result.truncated is True
+
+
+@pytest.mark.asyncio
+async def test_shell_tool_executes_verified_plan_and_returns_nonzero_result(tmp_path: Path):
+    workspace = Workspace.open(str(tmp_path))
+    policy = default_shell_policy()
+    runtime = ToolRuntime(
+        ToolRegistry([shell_tool(workspace)]),
+        policy=ShellPermissionPolicy(
+            workspace,
+            policy,
+            policy_hash(policy),
+        ),
+    )
+    prepared = runtime.prepare(
+        "shell",
+        {"command": "Write-Output '工具输出'; Write-Error '错误输出'; exit 3"},
+    )
+    decision = (await runtime.preflight(
+        ToolContext("shell-tool-test"),
+        [("call", prepared)],
+    ))["call"]
+
+    try:
+        invoked = await runtime.invoke(
+            ToolContext("shell-tool-test"),
+            prepared,
+            artifact_call_id="call",
+            preflight_context=decision.execution_context,
+        )
+
+        assert invoked.result.data["exit_code"] == 3
+        assert "工具输出" in invoked.result.data["stdout_tail"]
+        assert "错误输出" in invoked.result.data["stderr_tail"]
+        assert (get_settings().data_dir / invoked.result.artifact_path).is_file()
+    finally:
+        delete_run_artifacts(["shell-tool-test"])

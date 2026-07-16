@@ -32,7 +32,7 @@ describe('RunDisclosure', () => {
       pending_approvals: [{
         id: 'approval-1',
         call_id: 'call-1',
-        tool_name: 'execute_command',
+        tool_name: 'shell',
         status: 'pending',
         decision: '',
         reason: '命令需要用户批准',
@@ -63,7 +63,7 @@ describe('RunDisclosure', () => {
       mode: 'chat',
       status: 'awaiting_approval',
       pending_approvals: [{
-        id: 'approval-1', call_id: 'call-1', tool_name: 'execute_command', status: 'pending', decision: '',
+        id: 'approval-1', call_id: 'call-1', tool_name: 'shell', status: 'pending', decision: '',
         reason: '命令需要用户批准', risk_types: ['network'], targets: [], command: 'tool', cwd: '.',
         permission_requests: [{ permission: 'shell', reason: '需要批准', patterns: ['tool'], always_patterns: ['tool *'], risk_types: ['network'], targets: [], details: {} }],
         plan_hash: 'plan', policy_hash: 'policy', can_grant_conversation: true,
@@ -82,7 +82,7 @@ describe('RunDisclosure', () => {
       mode: 'chat',
       status: 'awaiting_approval',
       pending_approvals: [{
-        id: 'approval-1', call_id: 'call-1', tool_name: 'execute_command', status: 'pending', decision: '',
+        id: 'approval-1', call_id: 'call-1', tool_name: 'shell', status: 'pending', decision: '',
         reason: '命令需要用户批准', risk_types: ['network'], targets: [], command: 'tool', cwd: '.',
         permission_requests: [{ permission: 'shell', reason: '需要批准', patterns: ['tool'], always_patterns: ['tool *'], risk_types: ['network'], targets: [], details: {} }],
         plan_hash: 'plan', policy_hash: 'policy', can_grant_conversation: true,

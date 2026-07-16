@@ -177,6 +177,7 @@ def _context_parts(
     )
     if extra_tools:
         can_change = any(tool.effect == "mutating" for tool in extra_tools)
+        can_execute = any(tool.name == "shell" for tool in extra_tools)
         system_messages.append(
             {
                 "role": "system",
@@ -186,11 +187,13 @@ def _context_parts(
                     "read_file 或 git_diff。"
                     + (
                         "需要修改时使用 apply_patch，修改后先用 git_diff 审查。"
-                        "用户要求运行代码、查看输出或计算结果时使用 run_python；"
-                        "明确要求项目测试或回归验证时才使用 run_tests，存在多个测试候选时"
-                        "必须明确 candidate_id。相同工具请求失败后不得用相同方式重复调用。"
-                        "execute_command 只能在这些语义工具无法完成任务时使用，"
-                        "高风险调用会暂停等待用户批准。"
+                        + (
+                            "运行代码、构建、测试和其他终端操作统一使用 shell。shell 支持"
+                            "PowerShell 管道、重定向和顺序命令；必须根据真实退出码与输出"
+                            "判断结果。工作区外访问、不透明命令和重复循环可能暂停等待批准。"
+                            if can_execute
+                            else "本轮未提供 shell，不得声称运行了代码、构建或测试。"
+                        )
                         if can_change
                         else "不得声称修改或执行了代码。"
                     )

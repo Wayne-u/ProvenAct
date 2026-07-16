@@ -121,7 +121,10 @@ def _approval_checkpoint(completed_call_ids: list[str], pending_call_id: str) ->
         "tool_calls": [
             {
                 "id": pending_call_id,
-                "function": {"name": "execute_command", "arguments": "{}"},
+                "function": {
+                    "name": "shell",
+                    "arguments": '{"command":"Write-Output ok"}',
+                },
             }
         ],
     }
@@ -130,7 +133,7 @@ def _approval_checkpoint(completed_call_ids: list[str], pending_call_id: str) ->
         {
             "version": 1,
             "state": state.to_dict(),
-            "tool_names": ["apply_patch", "execute_command"],
+            "tool_names": ["apply_patch", "shell"],
             "tool_policy": "auto",
             "required_first_tool_names": [],
             "max_rounds": 8,

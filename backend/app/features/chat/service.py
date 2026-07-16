@@ -16,9 +16,8 @@ from ...runtime.tool_loop import run_tool_loop
 from ...runtime.tool_runtime import ToolRuntime
 from ...runtime.tool_state import ToolLoopState
 from ..models.client import ModelClient
-from ..tools.command_policy import CommandToolPolicy
 from ..projects.shell_policy import ShellPolicyDocument
-from ..tools.shell_permission import group_conversation_grants
+from ..tools.shell_permission import ShellPermissionPolicy, group_conversation_grants
 from .citations import used_citations
 from .memory import maintain_conversation_memory, record_memory_maintenance
 from .models import ConversationPermissionGrant, ConversationRun, ToolApproval
@@ -120,14 +119,24 @@ async def process_chat_run(run_id: str) -> None:
         session.commit()
 
     client = ModelClient(profile)
+    grant_patterns = group_conversation_grants(grants)
     runtime = ToolRuntime(
         registry,
         artifact_writer=artifact_writer(get_settings().chat_tool_result_max_tokens),
-        policy=CommandToolPolicy(workspace),
+        policy=(
+            ShellPermissionPolicy(
+                workspace,
+                policy_document,
+                run.shell_policy_hash,
+                grant_patterns,
+            )
+            if policy_document
+            else None
+        ),
         call_guard=(
             DoomLoopGuard(
                 policy_document.permission.doom_loop,
-                group_conversation_grants(grants).get("doom_loop", ()),
+                grant_patterns.get("doom_loop", ()),
                 run.shell_policy_hash,
             )
             if policy_document

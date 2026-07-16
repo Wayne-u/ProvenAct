@@ -10,7 +10,11 @@ from ...persistence.models import Conversation, Message, ModelProfile, utcnow
 from ...runtime.context import serialized_tokens
 from ..research.scope_context import scope_instruction
 from ..projects.locking import claim_project_write
-from ..projects.shell_policy import canonical_policy_json, load_shell_policy
+from ..projects.shell_policy import (
+    ShellPolicyFileError,
+    canonical_policy_json,
+    load_shell_policy,
+)
 from ..research.tools import research_registry
 from ..tools.code_read import code_read_tools
 from ..tools.knowledge import knowledge_tools
@@ -47,7 +51,12 @@ def create_conversation_run(
     memory_revision = conversation.memory_revision
     profile = _profile(session, conversation, body.chat_profile_id)
     resolved = resolve_run_scope(session, conversation.project_id, body.references)
-    shell_policy = load_shell_policy(project)
+    shell_policy = None
+    if body.mode == "chat":
+        try:
+            shell_policy = load_shell_policy(project)
+        except ShellPolicyFileError:
+            pass
     snapshot = resolved.snapshot
     knowledge_scopes = knowledge_tool_scopes(snapshot, profile.id)
     if body.mode == "chat":
@@ -63,7 +72,12 @@ def create_conversation_run(
             ],
             knowledge_required=snapshot.knowledge_explicit,
             workspace_paths=tuple(snapshot.workspace_paths),
-            extra_tools=tuple(chat_workspace_tools(resolved.workspace)),
+            extra_tools=tuple(
+                chat_workspace_tools(
+                    resolved.workspace,
+                    shell_enabled=bool(shell_policy and shell_policy.status == "valid"),
+                )
+            ),
         )
     else:
         registry = research_registry(
@@ -117,10 +131,10 @@ def create_conversation_run(
         workspace_root=str(resolved.workspace.root),
         shell_policy_json=(
             canonical_policy_json(shell_policy.policy)
-            if shell_policy.status == "valid" and shell_policy.policy
+            if shell_policy and shell_policy.status == "valid" and shell_policy.policy
             else ""
         ),
-        shell_policy_hash=shell_policy.policy_hash,
+        shell_policy_hash=shell_policy.policy_hash if shell_policy else "",
         max_parallel_agents=body.max_parallel_agents,
         max_tool_calls=(
             settings.chat_tool_max_calls if body.mode == "chat" else body.max_tool_calls

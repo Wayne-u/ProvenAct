@@ -14,6 +14,7 @@ from ...runtime.tool_contracts import (
 )
 from ...runtime.workspace.patcher import PatchOperation, apply_workspace_patch
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
+from ..projects.shell_policy import POLICY_RELATIVE_PATH
 
 
 class ReplaceOperation(BaseModel):
@@ -40,6 +41,16 @@ async def apply_patch(
     workspace: Workspace, _context: ToolContext, value: BaseModel
 ) -> ToolResult:
     params = ApplyPatchInput.model_validate(value)
+    try:
+        changes_policy = any(
+            workspace.validate_relative(item.path).casefold()
+            == POLICY_RELATIVE_PATH.casefold()
+            for item in params.operations
+        )
+    except WorkspacePathError as exc:
+        raise ToolInputError(str(exc)) from exc
+    if changes_policy:
+        raise ToolInputError(".my-rag/permissions.json 只能通过项目设置修改")
     operations = [
         PatchOperation(
             operation=item.operation,

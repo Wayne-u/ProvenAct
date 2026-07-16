@@ -14,6 +14,7 @@ from ...persistence.models import (
     utcnow,
 )
 from ..projects.models import Project
+from ..projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from ..projects.locking import claim_project_write
 from ..research.scope_context import scope_instruction
 from .models import ACTIVE_RUN_STATUSES, ConversationPermissionGrant, ConversationRun
@@ -168,15 +169,22 @@ def get_context_preview(
             *knowledge_tools(knowledge_scopes),
             *code_read_tools(resolved.workspace),
         ]
-        preview = (
-            preview_deep_research_context(
+        if body.mode == "deep_research":
+            preview = preview_deep_research_context(
                 profile,
                 body.thinking_effort,
                 research_registry(tuple(research_tools)),
                 scope_instruction(resolved.snapshot),
             )
-            if body.mode == "deep_research"
-            else preview_chat_context(
+        else:
+            project = session.get(Project, project_id)
+            if not project:
+                raise ScopeError(404, "project_not_found", "项目不存在")
+            try:
+                shell_enabled = load_shell_policy(project).status == "valid"
+            except ShellPolicyFileError:
+                shell_enabled = False
+            preview = preview_chat_context(
                 session,
                 knowledge_scopes=knowledge_scopes,
                 conversation=conversation,
@@ -185,9 +193,13 @@ def get_context_preview(
                 folder_ids=folder_ids,
                 knowledge_required=resolved.snapshot.knowledge_explicit,
                 workspace_paths=tuple(resolved.snapshot.workspace_paths),
-                extra_tools=tuple(chat_workspace_tools(resolved.workspace)),
+                extra_tools=tuple(
+                    chat_workspace_tools(
+                        resolved.workspace,
+                        shell_enabled=shell_enabled,
+                    )
+                ),
             )
-        )
     except ScopeError as exc:
         raise HTTPException(
             exc.status_code,

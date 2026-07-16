@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+from functools import partial
+
+from pydantic import BaseModel, Field, ValidationError
+
+from ...runtime.execution.powershell_analyzer import normalized_shell_command
+from ...runtime.execution.shell_executor import PowerShellExecutor
+from ...runtime.execution.shell_models import ShellPlan
+from ...runtime.execution.shell_output import ShellOutputCapture
+from ...runtime.tool_contracts import (
+    DisplayField,
+    ToolContext,
+    ToolInputError,
+    ToolResult,
+    ToolSpec,
+)
+from ...runtime.workspace.paths import Workspace
+
+
+class ShellInput(BaseModel):
+    command: str = Field(min_length=1, max_length=100_000)
+    cwd: str = Field(default=".", min_length=1, max_length=500)
+    timeout_seconds: int = Field(default=120, ge=1, le=600)
+
+
+async def run_shell(
+    workspace: Workspace,
+    context: ToolContext,
+    value: BaseModel,
+) -> ToolResult:
+    params = ShellInput.model_validate(value)
+    raw_plan = context.preflight.get("shell_plan")
+    if not isinstance(raw_plan, dict):
+        raise RuntimeError("Shell 缺少已验证的 preflight 计划")
+    try:
+        plan = ShellPlan.model_validate(raw_plan)
+    except ValidationError as exc:
+        raise RuntimeError("Shell preflight 计划无效") from exc
+    if plan.command != normalized_shell_command(params.command):
+        raise RuntimeError("Shell 命令与 preflight 计划不一致")
+    if not context.call_id:
+        raise RuntimeError("Shell 调用缺少产物标识")
+
+    async with ShellOutputCapture(
+        context.run_id,
+        context.call_id,
+        progress_sink=context.report_progress if context.progress_sink else None,
+    ) as capture:
+        try:
+            result = await PowerShellExecutor().run(
+                workspace,
+                plan,
+                timeout_seconds=params.timeout_seconds,
+                output_sink=capture.write,
+            )
+        except ValueError as exc:
+            raise ToolInputError(str(exc)) from exc
+        artifact_path = capture.artifact_path
+
+    data = {
+        "command": result.command,
+        "cwd": plan.cwd,
+        "exit_code": result.exit_code,
+        "stdout_tail": result.stdout_tail,
+        "stderr_tail": result.stderr_tail,
+        "elapsed_ms": result.elapsed_ms,
+        "timed_out": result.timed_out,
+        "truncated": result.truncated,
+        "artifact_path": artifact_path,
+    }
+    summary = (
+        "Shell 命令执行超时"
+        if result.timed_out
+        else f"Shell 命令退出码 {result.exit_code}"
+    )
+    return ToolResult(
+        data,
+        summary,
+        [
+            DisplayField("命令", result.command),
+            DisplayField("工作目录", plan.cwd),
+            DisplayField("退出码", str(result.exit_code)),
+            DisplayField("耗时", f"{result.elapsed_ms / 1000:.1f} 秒"),
+        ],
+        model_payload=data,
+        context_key="workspace:shell",
+        artifact_path=artifact_path,
+    )
+
+
+def _fields(value: BaseModel) -> list[DisplayField]:
+    params = ShellInput.model_validate(value)
+    return [
+        DisplayField("命令", params.command),
+        DisplayField("工作目录", params.cwd),
+        DisplayField("超时", f"{params.timeout_seconds} 秒"),
+    ]
+
+
+def shell_tool(workspace: Workspace) -> ToolSpec:
+    return ToolSpec(
+        "shell",
+        "运行 Shell 命令",
+        (
+            "在项目目录内以前台非交互 PowerShell 7 运行命令。支持管道、重定向和多个"
+            "顺序命令；返回真实退出码和输出尾部，完整输出保存为日志。工作区外访问、"
+            "不透明命令和重复循环可能暂停等待用户批准。"
+        ),
+        ShellInput,
+        partial(run_shell, workspace),
+        _fields,
+        effect="mutating",
+        result_kind="execution",
+        capabilities=frozenset({"process_execute"}),
+        concurrency="workspace",
+    )

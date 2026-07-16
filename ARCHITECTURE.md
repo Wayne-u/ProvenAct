@@ -31,14 +31,16 @@ Product capabilities belong under `backend/app/features/<feature>/` and expose a
 
 `ToolLoop` only orchestrates model decisions and serializable state. `ToolRuntime` validates and
 invokes registered tools, while `ToolPolicy` performs a side-effect-free preflight for the complete
-batch before execution. Semantic tools and `execute_command` share `CommandExecutor`; only the
-semantic tools may bypass per-call approval under their declared capability.
+batch before execution. Chat exposes one PowerShell 7 `shell` tool for terminal work. Its command
+is parsed into a persisted AST plan before policy evaluation, then executed by the shared
+`CommandExecutor` only after the complete permission bundle is allowed.
 
 Workspace paths are canonicalized by the backend and model tool inputs remain relative. Chat can
-receive read, transactional patch, test, and restricted command tools. Deep Research receives only
+receive read, transactional patch, and Shell tools. Deep Research receives only
 `inspect_repository`, `search_code`, `read_file`, and `git_diff`, and treats their output as code
 evidence. Approval checkpoints and decisions are persisted, so waiting does not occupy the worker
-and execution resumes from the original tool batch after a restart or user decision.
+and execution resumes from the original analyzed tool batch after a restart or user decision.
+Project rules live in `.my-rag/permissions.json`; invalid rules disable only Shell.
 
 ## Frontend
 

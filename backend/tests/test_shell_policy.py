@@ -2,12 +2,20 @@ import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
+from app.features.chat.models import ConversationRun
+from app.features.chat.run_creation import create_conversation_run
+from app.features.chat.schemas import RunCreate
+from app.features.projects.models import Project
 from app.features.projects.shell_policy import (
     ShellPermissionRule,
     matching_action,
 )
 from app.main import app
+from app.persistence.database import SessionLocal, init_database
+from app.persistence.models import Conversation, ModelProfile
+from app.runtime.workspace.paths import Workspace
 from tests.api_client import authenticate
 
 
@@ -140,3 +148,38 @@ def test_project_shell_policy_rejects_invalid_schema_and_control_path(tmp_path: 
         assert blocked.status_code == 422
         assert blocked.json()["detail"]["code"] == "invalid_shell_policy_path"
         _cleanup_project(client, project_id)
+
+
+def test_invalid_project_policy_creates_chat_run_without_shell(tmp_path: Path):
+    init_database()
+    workspace = Workspace.open(str(tmp_path))
+    (tmp_path / ".my-rag").write_text("not a directory", encoding="utf-8")
+
+    with SessionLocal() as session:
+        profile = session.scalar(
+            select(ModelProfile).where(
+                ModelProfile.kind == "chat",
+                ModelProfile.is_enabled.is_(True),
+            )
+        )
+        project = Project(
+            name=f"invalid-policy-{tmp_path.name}",
+            root_path=str(workspace.root),
+            root_key=str(workspace.root).casefold(),
+        )
+        session.add(project)
+        session.flush()
+        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
+        session.add(conversation)
+        session.flush()
+
+        run = create_conversation_run(
+            session,
+            conversation,
+            RunCreate(content="读取项目文件"),
+        )
+
+        assert isinstance(run, ConversationRun)
+        assert run.shell_policy_json == ""
+        assert run.shell_policy_hash == ""
+        session.rollback()

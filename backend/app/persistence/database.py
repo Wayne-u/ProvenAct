@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import shutil
 from collections.abc import Generator
@@ -26,6 +27,9 @@ def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
 
 
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+SHELL_TOOL_CUTOVER = "20260716_shell_tool_cutover_v1"
+OBSOLETE_EXECUTION_TOOLS = {"run_python", "run_tests", "execute_command"}
 
 
 def get_session() -> Generator[Session, None, None]:
@@ -132,6 +136,62 @@ def _reset_chat_tables(connection) -> None:
         table.drop(connection, checkfirst=True)
     for table in tables:
         table.create(connection)
+
+
+def _checkpoint_uses_obsolete_execution_tool(raw: str) -> bool:
+    try:
+        checkpoint = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(checkpoint, dict):
+        return False
+    names = {
+        name for name in checkpoint.get("tool_names") or []
+        if isinstance(name, str)
+    }
+    state = checkpoint.get("state") or {}
+    if not isinstance(state, dict):
+        return bool(names.intersection(OBSOLETE_EXECUTION_TOOLS))
+    for call in state.get("pending_calls") or []:
+        function = call.get("function") if isinstance(call, dict) else {}
+        if isinstance(function, dict):
+            names.add(function.get("name"))
+    return bool(names.intersection(OBSOLETE_EXECUTION_TOOLS))
+
+
+def _cancel_obsolete_execution_checkpoints(connection) -> int:
+    rows = connection.exec_driver_sql(
+        "SELECT id, assistant_message_id, tool_checkpoint_json "
+        "FROM conversation_runs WHERE status IN "
+        "('queued', 'running', 'canceling', 'awaiting_approval')"
+    ).mappings()
+    obsolete = [
+        row for row in rows
+        if _checkpoint_uses_obsolete_execution_tool(row["tool_checkpoint_json"])
+    ]
+    for row in obsolete:
+        reason = "运行使用已移除的旧执行工具，请重新发送任务"
+        connection.exec_driver_sql(
+            "UPDATE conversation_runs SET status = 'canceled', stage = 'canceled', "
+            "current_activity = ?, error = ?, tool_checkpoint_json = '{}', "
+            "finished_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (reason, reason, row["id"]),
+        )
+        connection.exec_driver_sql(
+            "UPDATE messages SET status = 'canceled', error = ? WHERE id = ?",
+            (reason, row["assistant_message_id"]),
+        )
+        connection.exec_driver_sql(
+            "UPDATE tool_approvals SET status = 'canceled', decision = 'cutover', "
+            "decided_at = CURRENT_TIMESTAMP WHERE run_id = ? AND status = 'pending'",
+            (row["id"],),
+        )
+        connection.exec_driver_sql(
+            "UPDATE tool_executions SET status = 'failed', error = ? "
+            "WHERE run_id = ? AND status IN ('queued', 'running')",
+            (reason, row["id"]),
+        )
+    return len(obsolete)
 
 
 def migrate_database() -> None:
@@ -282,6 +342,16 @@ def migrate_database() -> None:
                     connection.exec_driver_sql(
                         f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
                     )
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (SHELL_TOOL_CUTOVER,),
+        ).first()
+        if not migrated:
+            _cancel_obsolete_execution_checkpoints(connection)
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (SHELL_TOOL_CUTOVER,),
+            )
         obsolete_columns = {
             "messages": ("failure_stage", "locally_retryable"),
             "research_steps": ("messages_json",),

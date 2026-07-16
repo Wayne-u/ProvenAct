@@ -94,7 +94,10 @@ def prepare_chat_tool_session(
     folder_ids = [
         folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
     ]
-    workspace_specs = chat_workspace_tools(workspace)
+    workspace_specs = chat_workspace_tools(
+        workspace,
+        shell_enabled=bool(run.shell_policy_json),
+    )
     raw_checkpoint = json.loads(run.tool_checkpoint_json or "{}")
     if raw_checkpoint:
         checkpoint = _Checkpoint.model_validate(raw_checkpoint)

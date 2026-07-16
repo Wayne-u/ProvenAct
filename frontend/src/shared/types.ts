@@ -454,6 +454,17 @@ export interface ProjectDirectoryListing {
   directories: { name: string; path: string }[]
 }
 
+export interface ProjectShellPolicy {
+  path: string
+  source: 'default' | 'file'
+  status: 'valid' | 'invalid'
+  raw: string
+  file_sha256: string
+  policy_hash: string
+  policy: Record<string, unknown> | null
+  errors: string[]
+}
+
 export type RunReference =
   | { kind: 'workspace_path'; path: string }
   | { kind: 'knowledge_base'; knowledge_base_id: string }

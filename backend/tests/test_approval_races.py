@@ -79,7 +79,7 @@ def _awaiting_run(tmp_path: Path, approval_count: int = 1) -> dict[str, object]:
             ToolApproval(
                 run_id=run.id,
                 call_id=f"call-{index}",
-                tool_name="execute_command",
+                tool_name="shell",
                 rule_key=f"rule-{index}",
                 reason="并发审批",
             )
