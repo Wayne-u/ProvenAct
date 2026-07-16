@@ -11,14 +11,17 @@ from ...persistence.models import Conversation, Message, ModelProfile, utcnow
 from ...runtime.internal_protocol import contains_internal_tool_protocol
 from ...runtime.tool_artifacts import artifact_writer
 from ...runtime.tool_contracts import ToolContext
+from ...runtime.doom_loop import DoomLoopGuard
 from ...runtime.tool_loop import run_tool_loop
 from ...runtime.tool_runtime import ToolRuntime
 from ...runtime.tool_state import ToolLoopState
 from ..models.client import ModelClient
 from ..tools.command_policy import CommandToolPolicy
+from ..projects.shell_policy import ShellPolicyDocument
+from ..tools.shell_permission import group_conversation_grants
 from .citations import used_citations
 from .memory import maintain_conversation_memory, record_memory_maintenance
-from .models import ConversationRun, ToolApproval
+from .models import ConversationPermissionGrant, ConversationRun, ToolApproval
 from .run_events import add_event, tool_observer
 from .run_lifecycle import mark_run_canceled
 from .scope import RunScopeSnapshot, knowledge_tool_scopes, validate_persisted_scope
@@ -80,12 +83,25 @@ async def process_chat_run(run_id: str) -> None:
         approvals = list(
             session.scalars(select(ToolApproval).where(ToolApproval.run_id == run.id))
         )
-        approved_rules = frozenset(
-            item.rule_key for item in approvals if item.status == "approved"
+        approved_call_ids = frozenset(
+            item.call_id for item in approvals if item.status == "approved"
         )
         rejected_call_ids = frozenset(
             item.call_id for item in approvals if item.status == "rejected"
         )
+        policy_document = (
+            ShellPolicyDocument.model_validate_json(run.shell_policy_json)
+            if run.shell_policy_json
+            else None
+        )
+        grants = list(
+            session.scalars(
+                select(ConversationPermissionGrant).where(
+                    ConversationPermissionGrant.conversation_id == conversation.id,
+                    ConversationPermissionGrant.policy_hash == run.shell_policy_hash,
+                )
+            )
+        ) if policy_document else []
         context = ToolContext(run.id)
         run.status = "running"
         run.stage = "chatting"
@@ -108,6 +124,15 @@ async def process_chat_run(run_id: str) -> None:
         registry,
         artifact_writer=artifact_writer(get_settings().chat_tool_result_max_tokens),
         policy=CommandToolPolicy(workspace),
+        call_guard=(
+            DoomLoopGuard(
+                policy_document.permission.doom_loop,
+                group_conversation_grants(grants).get("doom_loop", ()),
+                run.shell_policy_hash,
+            )
+            if policy_document
+            else None
+        ),
     )
     loop = await run_tool_loop(
         client,
@@ -123,7 +148,7 @@ async def process_chat_run(run_id: str) -> None:
         observer=tool_observer(run_id, registry),
         tool_policy=tool_session.tool_policy,
         required_first_tool_names=tool_session.required_first_tool_names,
-        approved_rules=approved_rules,
+        approved_call_ids=approved_call_ids,
         rejected_call_ids=rejected_call_ids,
     )
     if loop.stop_reason == "approval_required":
@@ -155,7 +180,13 @@ async def process_chat_run(run_id: str) -> None:
                         reason=item["reason"],
                         risk_types_json=json.dumps(item["risk_types"], ensure_ascii=False),
                         targets_json=json.dumps(item["targets"], ensure_ascii=False),
-                        details_json=json.dumps(item["details"], ensure_ascii=False),
+                        details_json=json.dumps(
+                            {
+                                "permission_requests": item["requests"],
+                                "execution_context": item["execution_context"],
+                            },
+                            ensure_ascii=False,
+                        ),
                     )
                 )
             run.status = "awaiting_approval"

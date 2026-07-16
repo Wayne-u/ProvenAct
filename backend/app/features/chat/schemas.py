@@ -202,16 +202,20 @@ class ToolApprovalRead(BaseModel):
     call_id: str
     tool_name: str
     status: str
+    decision: str = ""
     reason: str
     risk_types: list[str] = Field(default_factory=list)
     targets: list[str] = Field(default_factory=list)
-    argv: list[str] = Field(default_factory=list)
+    command: str = ""
     cwd: str = "."
-    rule_scope: str = ""
+    permission_requests: list[dict[str, Any]] = Field(default_factory=list)
+    plan_hash: str = ""
+    policy_hash: str = ""
+    can_grant_conversation: bool = False
 
 
 class ToolApprovalDecision(BaseModel):
-    decision: Literal["approve", "reject"]
+    decision: Literal["once", "conversation", "reject"]
 
 
 class ConversationRunRead(BaseModel):

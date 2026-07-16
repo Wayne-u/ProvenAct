@@ -127,6 +127,8 @@ def test_run_restart_and_project_archive_share_write_claim(monkeypatch, tmp_path
             conversation,
             RunCreate(content="重新检查项目"),
         )
+        assert run.shell_policy_json
+        assert len(run.shell_policy_hash) == 64
         run.status = "succeeded"
         run.stage = "done"
         session.get(Message, run.assistant_message_id).status = "succeeded"

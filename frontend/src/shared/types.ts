@@ -308,12 +308,24 @@ export interface ToolApproval {
   call_id: string
   tool_name: string
   status: string
+  decision: string
   reason: string
   risk_types: string[]
   targets: string[]
-  argv: string[]
+  command: string
   cwd: string
-  rule_scope: string
+  permission_requests: Array<{
+    permission: string
+    reason: string
+    patterns: string[]
+    always_patterns: string[]
+    risk_types: string[]
+    targets: string[]
+    details: Record<string, unknown>
+  }>
+  plan_hash: string
+  policy_hash: string
+  can_grant_conversation: boolean
 }
 
 export interface DisplayField {

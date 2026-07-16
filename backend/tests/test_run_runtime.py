@@ -32,6 +32,7 @@ def test_conversation_run_schema_is_created():
         "research_steps",
         "tool_executions",
         "tool_approvals",
+        "conversation_permission_grants",
         "run_events",
         "knowledge_base_cleanups",
     } <= names
@@ -51,6 +52,8 @@ def test_conversation_run_schema_is_created():
         "workspace_root",
         "tool_checkpoint_json",
         "attempt_revision",
+        "shell_policy_json",
+        "shell_policy_hash",
     } <= run_columns
     assert "code_tools_enabled" not in run_columns
     execution_columns = {

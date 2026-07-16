@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -71,7 +72,7 @@ def test_run_persists_project_workspace_and_code_scope(tmp_path: Path):
         assert client.post(f"/api/runs/{run['id']}/cancel").status_code == 200
 
 
-def test_approval_persists_reuses_rules_and_closes_pending_on_cancel(tmp_path: Path):
+def test_approval_is_call_scoped_and_closes_pending_on_cancel(tmp_path: Path):
     with TestClient(app) as client:
         authenticate(client)
         profile = next(
@@ -106,10 +107,15 @@ def test_approval_persists_reuses_rules_and_closes_pending_on_cancel(tmp_path: P
                 reason="命令需要用户批准",
                 risk_types_json='["unknown_program"]',
                 targets_json='["workspace"]',
-                details_json=(
-                    '{"argv":["custom-tool"],"cwd":".",'
-                    '"rule_scope":"本次运行内相同规则"}'
-                ),
+                details_json=json.dumps({
+                    "permission_requests": [{
+                        "permission": "shell",
+                        "patterns": ["custom-tool"],
+                        "always_patterns": ["custom-tool *"],
+                        "details": {"argv": ["custom-tool"], "cwd": "."},
+                    }],
+                    "execution_context": {},
+                }),
             )
             reused = ToolApproval(
                 run_id=run.id,
@@ -119,7 +125,15 @@ def test_approval_persists_reuses_rules_and_closes_pending_on_cancel(tmp_path: P
                 reason="命令需要用户批准",
                 risk_types_json='["unknown_program"]',
                 targets_json='["workspace"]',
-                details_json='{"argv":["custom-tool"],"cwd":"."}',
+                details_json=json.dumps({
+                    "permission_requests": [{
+                        "permission": "shell",
+                        "patterns": ["custom-tool"],
+                        "always_patterns": ["custom-tool *"],
+                        "details": {"argv": ["custom-tool"], "cwd": "."},
+                    }],
+                    "execution_context": {},
+                }),
             )
             session.add_all([approval, reused])
             session.commit()
@@ -128,21 +142,31 @@ def test_approval_persists_reuses_rules_and_closes_pending_on_cancel(tmp_path: P
         snapshot = client.get(f"/api/runs/{accepted['id']}").json()
         assert snapshot["status"] == "awaiting_approval"
         assert len(snapshot["pending_approvals"]) == 2
-        assert snapshot["pending_approvals"][0]["argv"] == ["custom-tool"]
+        assert snapshot["pending_approvals"][0]["command"] == "custom-tool"
         decided = client.post(
             f"/api/runs/{accepted['id']}/approvals/{approval_id}",
-            json={"decision": "approve"},
+            json={"decision": "once"},
+        )
+        assert decided.status_code == 200
+        assert decided.json()["status"] == "awaiting_approval"
+        assert [item["id"] for item in decided.json()["pending_approvals"]] == [
+            reused_id
+        ]
+        resumed = client.post(
+            f"/api/runs/{accepted['id']}/approvals/{reused_id}",
+            json={"decision": "once"},
         )
 
-    assert decided.status_code == 200
-    assert decided.json()["status"] == "queued"
-    assert decided.json()["pending_approvals"] == []
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "queued"
+    assert resumed.json()["pending_approvals"] == []
     with SessionLocal() as session:
         approval = session.get(ToolApproval, approval_id)
         reused = session.get(ToolApproval, reused_id)
         run = session.get(ConversationRun, accepted["id"])
         assert approval.status == "approved"
         assert reused.status == "approved"
+        assert approval.decision == reused.decision == "once"
         assert run.tool_checkpoint_json != "{}"
         run.status = "awaiting_approval"
         run.stage = "awaiting_approval"

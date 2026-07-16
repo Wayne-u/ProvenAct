@@ -11,7 +11,7 @@ from .tool_contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
 from .tool_state import ToolActivity, ToolObserver
 
 if TYPE_CHECKING:
-    from .tool_policy import PolicyEvaluation, ToolPolicy
+    from .tool_policy import PolicyEvaluation, ToolCallGuard, ToolPolicy
 
 
 ArtifactWriter = Callable[[str, str, dict[str, Any]], str]
@@ -36,6 +36,7 @@ class ToolRuntime:
         *,
         artifact_writer: ArtifactWriter | None = None,
         policy: ToolPolicy | None = None,
+        call_guard: ToolCallGuard | None = None,
     ) -> None:
         self.registry = registry
         self.artifact_writer = artifact_writer
@@ -44,6 +45,11 @@ class ToolRuntime:
 
             policy = AllowAllPolicy()
         self.policy = policy
+        if call_guard is None:
+            from .tool_policy import AllowAllCallGuard
+
+            call_guard = AllowAllCallGuard()
+        self.call_guard = call_guard
 
     def definitions(self, remaining_budget: int | None = None) -> list[dict[str, Any]]:
         return self.registry.definitions(remaining_budget)
@@ -57,8 +63,9 @@ class ToolRuntime:
         context: ToolContext,
         calls: list[tuple[str, PreparedToolCall]],
         *,
-        approved_rules: frozenset[str] = frozenset(),
+        approved_call_ids: frozenset[str] = frozenset(),
         rejected_call_ids: frozenset[str] = frozenset(),
+        expected_contexts: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, PolicyEvaluation]:
         from .tool_policy import PolicyEvaluation
 
@@ -71,15 +78,47 @@ class ToolRuntime:
                 continue
             evaluated = self.policy.evaluate(context, prepared)
             decision = await evaluated if inspect.isawaitable(evaluated) else evaluated
-            if decision.action == "approval" and decision.requests and (
-                decision.rule_key in approved_rules
-                or all(request.rule_key in approved_rules for request in decision.requests)
-            ):
+            expected = (expected_contexts or {}).get(call_id)
+            if expected is not None and decision.execution_context != expected:
+                decision = PolicyEvaluation(
+                    "deny",
+                    "工具调用在批准后的 preflight 计划已变化",
+                    execution_context=decision.execution_context,
+                )
+            elif decision.action == "approval" and call_id in approved_call_ids:
                 decision = PolicyEvaluation(
                     "allow",
                     requests=decision.requests,
                     execution_context=decision.execution_context,
                 )
+            decisions[call_id] = decision
+        return decisions
+
+    async def guard_calls(
+        self,
+        context: ToolContext,
+        calls: list[tuple[str, str, dict[str, Any], str, int]],
+        *,
+        approved_call_ids: frozenset[str] = frozenset(),
+        rejected_call_ids: frozenset[str] = frozenset(),
+    ) -> dict[str, PolicyEvaluation]:
+        from .tool_policy import PolicyEvaluation
+
+        decisions: dict[str, PolicyEvaluation] = {}
+        for call_id, tool_name, arguments, fingerprint, occurrence in calls:
+            if call_id in rejected_call_ids:
+                decisions[call_id] = PolicyEvaluation("deny", "用户拒绝了本次工具调用")
+                continue
+            evaluated = self.call_guard.evaluate(
+                context,
+                tool_name,
+                arguments,
+                fingerprint,
+                occurrence,
+            )
+            decision = await evaluated if inspect.isawaitable(evaluated) else evaluated
+            if decision.action == "approval" and call_id in approved_call_ids:
+                decision = PolicyEvaluation("allow", requests=decision.requests)
             decisions[call_id] = decision
         return decisions
 
@@ -91,6 +130,7 @@ class ToolRuntime:
         artifact_call_id: str,
         progress_observer: ToolObserver | None = None,
         progress_call_id: str | None = None,
+        preflight_context: dict[str, Any] | None = None,
     ) -> InvokedTool:
         async def report(channel: str, content: str) -> None:
             if progress_observer:
@@ -109,6 +149,7 @@ class ToolRuntime:
             context,
             call_id=artifact_call_id,
             progress_sink=report if progress_observer else None,
+            preflight=dict(preflight_context or {}),
         )
         result = await prepared.spec.handler(invocation_context, prepared.parameters)
         if result.terminal and not result.terminal_content.strip():

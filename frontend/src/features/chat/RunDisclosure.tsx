@@ -3,7 +3,6 @@ import { useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, ResearchStep, RunEvent } from '../../shared/types'
 import { ToolExecutionDetails } from './ToolExecutionDetails'
-import { ApprovalCard } from './ApprovalCard'
 import { citationKey } from './citations'
 
 const terminal = new Set(['canceled', 'succeeded', 'failed'])
@@ -88,7 +87,6 @@ export function RunDisclosure({
   onRestart,
   onLoadEvents,
   citationCount,
-  onApproval,
   actionBusy = false,
 }: {
   run: ConversationRun
@@ -97,7 +95,6 @@ export function RunDisclosure({
   onRestart: () => void
   onLoadEvents: () => void
   citationCount: number
-  onApproval: (approvalId: string, decision: 'approve' | 'reject') => Promise<void>
   actionBusy?: boolean
 }) {
   const active = !terminal.has(run.status)
@@ -117,7 +114,6 @@ export function RunDisclosure({
           <div><dt>单次输入峰值</dt><dd>{tokenLabel(run.peak_input_tokens)}</dd></div>
         </dl>
         {run.scope.warnings.length > 0 && <div className="scope-warning" role="alert">{run.scope.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
-        {run.pending_approvals.map((approval) => <ApprovalCard key={approval.id} approval={approval} disabled={actionBusy} onDecision={(decision) => onApproval(approval.id, decision)} />)}
         {run.mode === 'deep_research' && run.steps.length > 0
           ? <div className="research-steps">{run.steps.map((step) => (
             <StepDisclosure

@@ -346,11 +346,12 @@ class PowerShellAnalyzer:
                 ancestor_kinds=ancestors,
                 redirections=redirections,
                 paths=paths,
+                always_pattern=_always_pattern(name, arguments, opaque) if name else "",
             )
             command_plans.append(command_plan)
             if text and text not in patterns:
                 patterns.append(text)
-            always = _always_pattern(name, arguments, opaque) if name else ""
+            always = command_plan.always_pattern
             if always and always not in always_patterns:
                 always_patterns.append(always)
             if lowered in LOCATION_COMMANDS and not opaque and paths:

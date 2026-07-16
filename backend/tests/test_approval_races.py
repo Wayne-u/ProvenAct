@@ -1,13 +1,19 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
+import pytest
 from fastapi import HTTPException
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
-from app.features.chat.approval_routes import decide_tool_approval
-from app.features.chat.models import ConversationRun, ToolApproval
+from app.features.chat.approval_routes import decide_tool_approval, reset_shell_grants
+from app.features.chat.models import (
+    ConversationPermissionGrant,
+    ConversationRun,
+    ToolApproval,
+)
 from app.features.chat.router import cancel_run
 from app.features.chat.run_cleanup import delete_conversation_runs
 from app.features.chat.schemas import ToolApprovalDecision
@@ -64,6 +70,7 @@ def _awaiting_run(tmp_path: Path, approval_count: int = 1) -> dict[str, object]:
             model_profile_id=profile.id,
             scope_json=RunScopeSnapshot().model_dump_json(),
             workspace_root=str(workspace.root),
+            shell_policy_hash="a" * 64,
             tool_checkpoint_json='{"pending_calls":[]}',
         )
         session.add(run)
@@ -130,7 +137,7 @@ def test_duplicate_approval_decisions_have_exactly_one_winner(tmp_path: Path):
                     approval_id,
                     decision,
                 ),
-                ("approve", "reject"),
+                ("once", "reject"),
             ))
 
         assert sorted(results) == ["http-409", "queued"]
@@ -153,7 +160,7 @@ def test_independent_approvals_can_resolve_concurrently(tmp_path: Path):
                     barrier,
                     str(ids["run"]),
                     approval_id,
-                    "approve",
+                    "once",
                 ),
                 approval_ids,
             ))
@@ -189,7 +196,7 @@ def test_approval_and_cancel_are_serialized_without_server_error(tmp_path: Path)
                 barrier,
                 str(ids["run"]),
                 approval_id,
-                "approve",
+                "once",
             )
             cancel_future = executor.submit(cancel)
             results = {approval_future.result(), cancel_future.result()}
@@ -201,5 +208,97 @@ def test_approval_and_cancel_are_serialized_without_server_error(tmp_path: Path)
             approval = session.get(ToolApproval, approval_id)
             assert run.status == "canceled"
             assert approval.status in {"approved", "canceled"}
+    finally:
+        _cleanup(ids)
+
+
+def test_conversation_approval_persists_and_reset_clears_scoped_grants(tmp_path: Path):
+    ids = _awaiting_run(tmp_path)
+    approval_id = str(ids["approvals"][0])
+    try:
+        with SessionLocal() as session:
+            approval = session.get(ToolApproval, approval_id)
+            approval.details_json = json.dumps(
+                {
+                    "permission_requests": [
+                        {
+                            "permission": "shell",
+                            "always_patterns": ["python demo.py", "python demo.py *"],
+                        },
+                        {
+                            "permission": "shell",
+                            "always_patterns": [],
+                        },
+                    ],
+                    "execution_context": {"policy_hash": "a" * 64},
+                }
+            )
+            session.commit()
+        with SessionLocal() as session:
+            result = decide_tool_approval(
+                str(ids["run"]),
+                approval_id,
+                ToolApprovalDecision(decision="conversation"),
+                session,
+            )
+            assert result.status == "queued"
+        with SessionLocal() as session:
+            grants = list(
+                session.scalars(
+                    select(ConversationPermissionGrant).where(
+                        ConversationPermissionGrant.conversation_id
+                        == str(ids["conversation"])
+                    )
+                )
+            )
+            assert {item.pattern for item in grants} == {
+                "python demo.py",
+                "python demo.py *",
+            }
+            assert all(item.policy_hash == "a" * 64 for item in grants)
+            reset_shell_grants(str(ids["conversation"]), session)
+        with SessionLocal() as session:
+            assert not session.scalar(
+                select(ConversationPermissionGrant).where(
+                    ConversationPermissionGrant.conversation_id
+                    == str(ids["conversation"])
+                )
+            )
+    finally:
+        _cleanup(ids)
+
+
+def test_conversation_approval_rejects_mismatched_policy_snapshot(tmp_path: Path):
+    ids = _awaiting_run(tmp_path)
+    approval_id = str(ids["approvals"][0])
+    try:
+        with SessionLocal() as session:
+            approval = session.get(ToolApproval, approval_id)
+            approval.details_json = json.dumps(
+                {
+                    "permission_requests": [
+                        {"permission": "doom_loop", "always_patterns": ["fingerprint"]}
+                    ],
+                    "execution_context": {"policy_hash": "b" * 64},
+                }
+            )
+            session.commit()
+        with SessionLocal() as session, pytest.raises(HTTPException) as caught:
+            decide_tool_approval(
+                str(ids["run"]),
+                approval_id,
+                ToolApprovalDecision(decision="conversation"),
+                session,
+            )
+
+        assert caught.value.status_code == 422
+        with SessionLocal() as session:
+            assert session.get(ToolApproval, approval_id).status == "pending"
+            assert not session.scalar(
+                select(ConversationPermissionGrant).where(
+                    ConversationPermissionGrant.conversation_id
+                    == str(ids["conversation"])
+                )
+            )
     finally:
         _cleanup(ids)

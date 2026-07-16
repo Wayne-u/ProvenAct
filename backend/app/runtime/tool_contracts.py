@@ -36,6 +36,7 @@ class ToolContext:
         repr=False,
         compare=False,
     )
+    preflight: dict[str, Any] = field(default_factory=dict)
 
     async def report_progress(self, channel: str, text: str) -> None:
         if self.progress_sink and text:

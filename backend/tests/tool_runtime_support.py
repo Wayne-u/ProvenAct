@@ -43,6 +43,9 @@ class FakeRuntime:
     async def preflight(self, _context, calls, **_kwargs):
         return {call_id: PolicyEvaluation("allow") for call_id, _prepared in calls}
 
+    async def guard_calls(self, _context, calls, **_kwargs):
+        return {call_id: PolicyEvaluation("allow") for call_id, *_rest in calls}
+
     async def invoke(
         self,
         context,
@@ -51,10 +54,12 @@ class FakeRuntime:
         artifact_call_id,
         progress_observer=None,
         progress_call_id=None,
+        preflight_context=None,
     ):
         del artifact_call_id
         del progress_observer
         del progress_call_id
+        del preflight_context
         return (
             await self.invoker.invoke_many(
                 None,

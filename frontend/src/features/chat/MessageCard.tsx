@@ -35,7 +35,6 @@ export function MessageCard({
   onCancel,
   onRestart,
   onLoadEvents,
-  onApproval,
   actionBusy = false,
 }: {
   message: Message
@@ -44,7 +43,6 @@ export function MessageCard({
   onCancel: () => void
   onRestart: () => void
   onLoadEvents: () => void
-  onApproval: (approvalId: string, decision: 'approve' | 'reject') => Promise<void>
   actionBusy?: boolean
 }) {
   const [fullReport, setFullReport] = useState(false)
@@ -81,7 +79,7 @@ export function MessageCard({
         ) : null}
         {!report && citations}
         {message.role === 'assistant' && run && (
-          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onLoadEvents={onLoadEvents} onApproval={onApproval} actionBusy={actionBusy} />
+          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
         )}
         {message.role === 'assistant' && message.model_label && <small className="message-model">{message.model_label}</small>}
       </div>

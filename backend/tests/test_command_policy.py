@@ -79,7 +79,7 @@ def test_policy_does_not_auto_allow_a_path_shadow_inside_workspace(
 
     assert result.action == "approval"
     assert "unknown_program" in result.risk_types
-    assert result.details["resolved_program"] == str(executable.resolve())
+    assert result.requests[0].details["resolved_program"] == str(executable.resolve())
 
 
 def test_policy_does_not_trust_a_user_writable_absolute_path_entry(
@@ -109,7 +109,7 @@ def test_policy_does_not_trust_a_user_writable_absolute_path_entry(
 
     assert result.action == "approval"
     assert "unknown_program" in result.risk_types
-    assert result.details["resolved_program"] == str(executable.resolve())
+    assert result.requests[0].details["resolved_program"] == str(executable.resolve())
 
 
 def test_policy_denies_shell_wrappers_and_semantic_duplicates(tmp_path: Path):
@@ -211,8 +211,8 @@ def test_policy_reapproves_when_command_timeout_changes(tmp_path: Path):
     long = decision(tmp_path, ["custom-tool", "target.txt"], timeout_seconds=600)
 
     assert short.rule_key != long.rule_key
-    assert short.details["timeout_seconds"] == 1
-    assert long.details["timeout_seconds"] == 600
+    assert short.requests[0].details["timeout_seconds"] == 1
+    assert long.requests[0].details["timeout_seconds"] == 600
 
 
 def test_policy_resolves_targets_from_the_command_cwd(tmp_path: Path):
@@ -223,7 +223,7 @@ def test_policy_resolves_targets_from_the_command_cwd(tmp_path: Path):
 
     assert scoped.action == "approval"
     assert scoped.targets == ("sub/config/file.txt",)
-    assert scoped.details["cwd"] == "sub"
+    assert scoped.requests[0].details["cwd"] == "sub"
 
 
 def test_policy_denies_a_non_directory_cwd_before_approval(tmp_path: Path):
@@ -313,7 +313,9 @@ def test_sensitive_paths_cannot_be_approved(tmp_path: Path):
     assert mysqldump_credential.action == sqlcmd_credential.action == "deny"
     assert docker_credential.action == podman_credential.action == "deny"
     assert uploaded_env.action == curl_config.action == curl_upload.action == "deny"
-    assert query_credential.details == header_credential.details == user_credential.details == {}
+    assert not query_credential.requests
+    assert not header_credential.requests
+    assert not user_credential.requests
     assert "TOPSECRET" not in json.dumps(
         [
             query_credential.to_dict(),

@@ -17,6 +17,8 @@ import type {
   RunMode,
   RunReference,
 } from '../../shared/types'
+import { ApprovalPopover } from './ApprovalPopover'
+import { approvalActions } from './approvalActions'
 import { ChatComposer } from './ChatComposer'
 import { isActiveRunStatus, loadConversationHistory } from './conversationHistory'
 import { ContextPanel } from './ContextPanel'
@@ -82,6 +84,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     setCommandFeedback(message)
     if (key === 'clear') setClearError(message)
   }, () => setCommandFeedback(''))
+  const { decideApproval, resetShellGrants } = approvalActions(conversation?.id, setRuns, performChatAction)
 
   const loadMessages = useCallback(async (conversationId: string) => {
     const request = ++requestSequence.current
@@ -438,12 +441,6 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       setCommandFeedback(`加载运行轨迹失败：${(error as Error).message}`)
     }
   }
-  const decideApproval = async (run: ConversationRun, approvalId: string, decision: 'approve' | 'reject') => {
-    await performChatAction(`approval:${approvalId}`, '提交审批', async () => {
-      const updated = await api<ConversationRun>(`/runs/${run.id}/approvals/${approvalId}`, { method: 'POST', body: JSON.stringify({ decision }) })
-      setRuns((current) => ({ ...current, [updated.id]: updated }))
-    }, { rethrow: true })
-  }
   const changeProfile = async (value: string) => {
     if (isActionBusy()) return
     const previous = profileId
@@ -488,10 +485,18 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
           {!historyLoading && !historyFailed && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>开始处理这个项目</h2><p>助手始终可以检查和修改项目；挂载知识库后会按需增加资料检索。</p><div className="prompt-suggestions">{['检查项目结构并说明如何运行', '查找当前项目中最需要关注的代码', '运行测试并分析失败原因'].map((text) => <button key={text} onClick={() => updateInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
           {messages.map((message, index) => {
             const run = message.id ? runByMessage[message.id] : undefined
-            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} actionBusy={Boolean(actionBusy)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} onApproval={(approvalId, decision) => run ? decideApproval(run, approvalId, decision) : Promise.resolve()} />
+            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} actionBusy={Boolean(actionBusy)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} />
           })}
           <div ref={bottom} />
         </div>
+        {activeRun?.pending_approvals.length ? (
+          <ApprovalPopover
+            approvals={activeRun.pending_approvals}
+            disabled={Boolean(actionBusy)}
+            onDecision={(approvalId, decision) => decideApproval(activeRun, approvalId, decision)}
+            onResetGrants={resetShellGrants}
+          />
+        ) : null}
         <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} deepResearch={deepResearch} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} mode={deepResearch ? 'deep_research' : 'chat'} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} onCompact={compactMemory} />} />
       </section>
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" busy={actionBusy === 'clear'} error={clearError} onClose={() => { if (!actionBusy) setConfirmClear(false) }} onConfirm={() => void clearConversation()} />}

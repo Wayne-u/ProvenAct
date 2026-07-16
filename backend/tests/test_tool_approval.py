@@ -140,6 +140,85 @@ async def test_runtime_routes_handler_progress_through_the_generic_observer():
     assert observed[0].progress_text == "partial output"
 
 
+@pytest.mark.asyncio
+async def test_runtime_passes_verified_preflight_context_to_handler():
+    seen = {}
+
+    class PlanPolicy:
+        def evaluate(self, _context, _prepared):
+            return PolicyEvaluation("allow", execution_context={"plan": {"hash": "abc"}})
+
+    async def handler(context, _value):
+        seen.update(context.preflight)
+        return ToolResult({"ok": True}, "done")
+
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("planned", "Planned", "", EmptyInput, handler, fields)]),
+        policy=PlanPolicy(),
+    )
+    prepared = runtime.prepare("planned", {})
+    decision = (await runtime.preflight(context(), [("call", prepared)]))["call"]
+    await runtime.invoke(
+        context(),
+        prepared,
+        artifact_call_id="call",
+        preflight_context=decision.execution_context,
+    )
+
+    assert seen == {"plan": {"hash": "abc"}}
+
+
+@pytest.mark.asyncio
+async def test_approved_call_does_not_authorize_another_call_with_same_rule():
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("risky", "Risky", "", EmptyInput, lambda *_: None, fields)]),
+        policy=ApprovalPolicy(),
+    )
+    prepared = runtime.prepare("risky", {})
+
+    decisions = await runtime.preflight(
+        context(),
+        [("first", prepared), ("second", prepared)],
+        approved_call_ids=frozenset({"first"}),
+    )
+
+    assert decisions["first"].action == "allow"
+    assert decisions["second"].action == "approval"
+
+
+@pytest.mark.asyncio
+async def test_changed_preflight_context_is_denied_after_approval():
+    class ChangingPolicy:
+        calls = 0
+
+        def evaluate(self, _context, _prepared):
+            self.calls += 1
+            return PolicyEvaluation(
+                "approval",
+                "approval needed",
+                requests=(PermissionRequest("shell", "approval", "rule"),),
+                execution_context={"plan_sha256": str(self.calls)},
+            )
+
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("risky", "Risky", "", EmptyInput, lambda *_: None, fields)]),
+        policy=ChangingPolicy(),
+    )
+    prepared = runtime.prepare("risky", {})
+    first = (await runtime.preflight(context(), [("call", prepared)]))["call"]
+    changed = (
+        await runtime.preflight(
+            context(),
+            [("call", prepared)],
+            approved_call_ids=frozenset({"call"}),
+            expected_contexts={"call": first.execution_context},
+        )
+    )["call"]
+
+    assert changed.action == "deny"
+    assert "计划已变化" in changed.reason
+
+
 def loop_kwargs():
     return {
         "max_rounds": 3,
@@ -183,7 +262,7 @@ async def test_approval_pauses_before_side_effect_and_resumes_without_new_decisi
         restored,
         runtime,
         context(),
-        approved_rules=frozenset({"same-rule"}),
+        approved_call_ids=frozenset({"call-risky"}),
         **loop_kwargs(),
     )
 
@@ -308,6 +387,6 @@ async def test_preflight_serializes_multiple_permission_requests_and_combined_gr
     allowed = await runtime.preflight(
         context(),
         [("call", prepared)],
-        approved_rules=frozenset({evaluation.rule_key}),
+        approved_call_ids=frozenset({"call"}),
     )
     assert allowed["call"].action == "allow"

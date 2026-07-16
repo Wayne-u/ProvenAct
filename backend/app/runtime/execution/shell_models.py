@@ -39,6 +39,7 @@ class ShellCommandPlan(BaseModel):
     ancestor_kinds: list[str] = Field(default_factory=list)
     redirections: list[str] = Field(default_factory=list)
     paths: list[ShellPathAccess] = Field(default_factory=list)
+    always_pattern: str = ""
 
 
 class ShellPlan(BaseModel):

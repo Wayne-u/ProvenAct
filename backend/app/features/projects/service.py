@@ -5,7 +5,11 @@ from sqlalchemy.orm import Session
 
 from ...persistence.models import Conversation, KnowledgeBase, Message, utcnow
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
-from ..chat.models import ACTIVE_RUN_STATUSES, ConversationRun
+from ..chat.models import (
+    ACTIVE_RUN_STATUSES,
+    ConversationPermissionGrant,
+    ConversationRun,
+)
 from ..chat.run_cleanup import delete_conversation_runs
 from .locking import claim_project_write
 from .models import Project, ProjectKnowledgeBase
@@ -110,6 +114,14 @@ def archive_project(session: Session, project_id: str) -> Project:
     if _active_run_id(session, project_id):
         raise ProjectError(409, "project_run_active", "请先结束或取消项目中的活动运行")
     if project.archived_at is None:
+        conversation_ids = select(Conversation.id).where(
+            Conversation.project_id == project_id
+        )
+        session.execute(
+            delete(ConversationPermissionGrant).where(
+                ConversationPermissionGrant.conversation_id.in_(conversation_ids)
+            )
+        )
         project.archived_at = utcnow()
         session.flush()
     return project
@@ -142,6 +154,11 @@ def permanently_delete_project(session: Session, project_id: str) -> None:
     )
     delete_conversation_runs(session, conversation_ids)
     if conversation_ids:
+        session.execute(
+            delete(ConversationPermissionGrant).where(
+                ConversationPermissionGrant.conversation_id.in_(conversation_ids)
+            )
+        )
         session.execute(
             delete(Message).where(Message.conversation_id.in_(conversation_ids))
         )

@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import hashlib
+import re
+from collections import defaultdict
+from fnmatch import fnmatchcase
+
+from ...runtime.execution.powershell_analyzer import PowerShellAnalyzer
+from ...runtime.tool_contracts import ToolContext
+from ...runtime.tool_policy import PermissionRequest, PolicyEvaluation
+from ...runtime.tool_runtime import PreparedToolCall
+from ...runtime.workspace.paths import Workspace
+from ..projects.shell_policy import ShellPolicyDocument, matching_action
+
+
+_CREDENTIAL_ARGUMENT = re.compile(
+    r"(?i)(?:--?(?:api[-_]?key|access[-_]?token|auth[-_]?token|password|passwd|secret|credential)"
+    r"(?:\s+|=)|\$env:[A-Z0-9_]*(?:KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)[A-Z0-9_]*\s*=)"
+)
+_POLICY_PATH = re.compile(r"(?i)(?:^|[\\/])\.my-rag[\\/]permissions\.json(?:$|[\s'\"])")
+_POLICY_READ_COMMANDS = {"cat", "gc", "get-content", "get-item", "gi", "test-path"}
+
+
+def _rule_key(permission: str, policy_hash: str, patterns: tuple[str, ...]) -> str:
+    material = f"{permission}\0{policy_hash}\0" + "\0".join(patterns)
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+class ShellPermissionPolicy:
+    def __init__(
+        self,
+        workspace: Workspace,
+        policy: ShellPolicyDocument,
+        policy_hash: str,
+        grants: dict[str, tuple[str, ...]] | None = None,
+    ) -> None:
+        self.workspace = workspace
+        self.policy = policy
+        self.policy_hash = policy_hash
+        self.grants = grants or {}
+        self.analyzer = PowerShellAnalyzer()
+
+    def _granted(self, permission: str, value: str) -> bool:
+        return any(
+            fnmatchcase(value.casefold(), pattern.casefold())
+            for pattern in self.grants.get(permission, ())
+        )
+
+    def _request(
+        self,
+        permission: str,
+        reason: str,
+        value: str,
+        *,
+        always_patterns: tuple[str, ...],
+        risk_types: tuple[str, ...],
+        targets: tuple[str, ...] = (),
+        details: dict[str, object] | None = None,
+    ) -> PermissionRequest:
+        patterns = (value,)
+        return PermissionRequest(
+            permission,
+            reason,
+            _rule_key(permission, self.policy_hash, patterns),
+            patterns=patterns,
+            always_patterns=always_patterns,
+            risk_types=risk_types,
+            targets=targets,
+            details=details or {},
+        )
+
+    async def evaluate(
+        self,
+        _context: ToolContext,
+        prepared: PreparedToolCall,
+    ) -> PolicyEvaluation:
+        if prepared.spec.name != "shell":
+            return PolicyEvaluation("allow")
+        arguments = prepared.arguments
+        plan = await self.analyzer.analyze(
+            self.workspace,
+            str(arguments["command"]),
+            str(arguments.get("cwd") or "."),
+        )
+        execution_context = {
+            "shell_plan": plan.model_dump(mode="json"),
+            "policy_hash": self.policy_hash,
+        }
+        hard_denial = self._hard_denial(plan)
+        if hard_denial:
+            return PolicyEvaluation("deny", hard_denial, execution_context=execution_context)
+
+        requests: list[PermissionRequest] = []
+        denied: list[str] = []
+        for command in plan.commands:
+            action, matched = matching_action(self.policy.permission.shell, command.text)
+            if action == "deny":
+                denied.append(f"Shell 规则拒绝子命令：{command.text}")
+                continue
+            must_ask = command.opaque or action != "allow"
+            if not must_ask or (
+                not command.opaque and self._granted("shell", command.text)
+            ):
+                continue
+            always = () if command.opaque else tuple(
+                dict.fromkeys((command.text, command.always_pattern))
+            )
+            requests.append(
+                self._request(
+                    "shell",
+                    "子命令无法自动授权" if command.opaque else "Shell 规则要求询问",
+                    command.text,
+                    always_patterns=tuple(item for item in always if item),
+                    risk_types=("opaque_execution",) if command.opaque else ("shell_rule",),
+                    details={
+                        "command": command.text,
+                        "cwd": command.cwd,
+                        "matched_rule": matched,
+                        "opaque": command.opaque,
+                    },
+                )
+            )
+
+        external_paths = {
+            path.resolved: path for path in plan.paths if path.external
+        }
+        for resolved, path in external_paths.items():
+            action, matched = matching_action(
+                self.policy.permission.external_directory,
+                resolved,
+            )
+            if action == "deny":
+                denied.append(f"外部路径规则拒绝：{resolved}")
+            elif action != "allow" and not self._granted("external_directory", resolved):
+                requests.append(
+                    self._request(
+                        "external_directory",
+                        "命令将访问项目工作区之外的路径",
+                        resolved,
+                        always_patterns=(resolved,),
+                        risk_types=("outside_workspace",),
+                        targets=(resolved,),
+                        details={"matched_rule": matched, "write": path.write},
+                    )
+                )
+
+        if denied:
+            return PolicyEvaluation("deny", "；".join(denied), execution_context=execution_context)
+        if requests:
+            reasons = list(dict.fromkeys(request.reason for request in requests))
+            return PolicyEvaluation(
+                "approval",
+                "；".join(reasons),
+                tuple(requests),
+                execution_context,
+            )
+        return PolicyEvaluation("allow", execution_context=execution_context)
+
+    @staticmethod
+    def _hard_denial(plan) -> str:
+        if _CREDENTIAL_ARGUMENT.search(plan.command):
+            return "Shell 命令不能包含凭据或密钥参数"
+        if any(path.sensitive for path in plan.paths):
+            return "Shell 命令不能访问敏感路径"
+        if any(path.policy_file and path.write for path in plan.paths):
+            return "Shell 不能直接修改 .my-rag/permissions.json"
+        if _POLICY_PATH.search(plan.command) and any(
+            command.name.casefold() not in _POLICY_READ_COMMANDS
+            for command in plan.commands
+            if _POLICY_PATH.search(command.text)
+        ):
+            return "Shell 不能直接修改 .my-rag/permissions.json"
+        return ""
+
+
+def group_conversation_grants(rows) -> dict[str, tuple[str, ...]]:
+    grouped: dict[str, list[str]] = defaultdict(list)
+    for row in rows:
+        if row.pattern not in grouped[row.permission]:
+            grouped[row.permission].append(row.pattern)
+    return {permission: tuple(patterns) for permission, patterns in grouped.items()}

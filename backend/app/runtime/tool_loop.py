@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass
 from typing import Any, Literal
 
 from ..ingestion.chunking import token_count
 from .tool_artifacts import render_tool_payload
+from .tool_call_planning import assistant_tool_message, plan_tool_call
 from .tool_citations import citation_key, merge_citations
 from .tool_context import ToolContextBuffer
 from .tool_contracts import (
@@ -13,16 +12,12 @@ from .tool_contracts import (
     ToolDecisionClient,
     ToolInputError,
     ToolResultKind,
-    ToolSpec,
     ToolStopReason,
 )
 from .tool_memo import RunToolMemo
-from .tool_failures import (
-    clear_tool_failures,
-    record_tool_failure,
-    render_failure_payload,
-)
-from .tool_runtime import PreparedToolCall, ToolRuntime
+from .tool_failures import render_failure_payload
+from .tool_policy import canonical_call_fingerprint, merge_policy_evaluations
+from .tool_runtime import ToolRuntime
 from .tool_state import (
     AfterTool,
     ToolActivity,
@@ -33,22 +28,6 @@ from .tool_state import (
 )
 from .usage import add_model_usage
 ToolPolicy = Literal["disabled", "auto", "required"]
-
-
-@dataclass(frozen=True)
-class _ToolCallPlan:
-    raw: dict[str, Any]
-    call_id: str
-    name: str
-    arguments: dict[str, Any]
-    error: str
-    prepared: PreparedToolCall | None
-    cache_key: str | None
-    cached: bool
-
-    @property
-    def spec(self) -> ToolSpec | None:
-        return self.prepared.spec if self.prepared else None
 
 
 def _build_buffer(
@@ -70,60 +49,6 @@ def _build_buffer(
             kind=group["kind"],
         )
     return buffer
-
-
-def _plan_tool_call(
-    call: dict[str, Any],
-    runtime: ToolRuntime,
-    context: ToolContext,
-    memo: RunToolMemo,
-) -> _ToolCallPlan:
-    call_id = str(call.get("id") or "")
-    function = call.get("function") or {}
-    name = str(function.get("name") or "")
-    if not call_id or not name:
-        raise RuntimeError("模型返回了不完整的工具调用")
-    error = ""
-    try:
-        arguments = json.loads(function.get("arguments") or "{}")
-        if not isinstance(arguments, dict):
-            arguments = {}
-            error = "工具参数必须是 JSON 对象"
-    except (json.JSONDecodeError, TypeError):
-        arguments = {}
-        error = "工具参数不是有效 JSON"
-    prepared = None
-    if not error:
-        try:
-            prepared = runtime.prepare(name, arguments)
-        except ToolInputError as exc:
-            error = str(exc)
-    cache_key = memo.key(context, prepared.spec, prepared.parameters) if prepared else None
-    if prepared:
-        arguments = prepared.arguments
-    return _ToolCallPlan(
-        call,
-        call_id,
-        name,
-        arguments,
-        error,
-        prepared,
-        cache_key,
-        memo.contains(cache_key),
-    )
-
-
-def _assistant_tool_message(
-    decision: dict[str, Any], plans: list[_ToolCallPlan]
-) -> dict[str, Any]:
-    message: dict[str, Any] = {
-        "role": "assistant",
-        "content": decision.get("content") or "",
-        "tool_calls": [plan.raw for plan in plans],
-    }
-    if decision.get("reasoning_content"):
-        message["reasoning_content"] = decision["reasoning_content"]
-    return message
 
 
 def _group_kind(current: ToolResultKind, candidate: ToolResultKind) -> ToolResultKind:
@@ -172,7 +97,7 @@ async def run_tool_loop(
     required_first_tool_names: frozenset[str] = frozenset(),
     max_calls_per_round: int | None = None,
     after_tool: AfterTool | None = None,
-    approved_rules: frozenset[str] = frozenset(),
+    approved_call_ids: frozenset[str] = frozenset(),
     rejected_call_ids: frozenset[str] = frozenset(),
 ) -> ToolLoopOutcome:
     buffer = _build_buffer(
@@ -197,7 +122,8 @@ async def run_tool_loop(
         current_choice = (
             "required" if tool_policy == "required" and state.round_index == 0 else tool_choice
         )
-        if state.pending_calls:
+        resuming_pending_batch = bool(state.pending_calls)
+        if resuming_pending_batch:
             decision = state.pending_assistant or {"role": "assistant", "content": ""}
             calls = state.pending_calls
             finish_reason = state.pending_finish_reason
@@ -230,7 +156,7 @@ async def run_tool_loop(
 
         if max_calls_per_round is not None:
             calls = calls[:max_calls_per_round]
-        plans = [_plan_tool_call(call, runtime, context, memo) for call in calls]
+        plans = [plan_tool_call(call, runtime, context, memo) for call in calls]
         if state.round_index == 0 and required_first_tool_names:
             valid_required_calls = all(
                 plan.prepared
@@ -243,7 +169,7 @@ async def run_tool_loop(
         contains_mutation = any(
             plan.spec and plan.spec.effect == "mutating" for plan in plans
         )
-        allowed: list[_ToolCallPlan] = []
+        allowed = []
         for plan in plans:
             cost = plan.spec.budget_cost if plan.spec else 1
             cache_available = plan.cached and not contains_mutation
@@ -260,17 +186,67 @@ async def run_tool_loop(
                 stop_reason="budget_exhausted",
             )
 
-        assistant_message = _assistant_tool_message(decision, allowed)
-        policy_decisions = await runtime.preflight(
+        assistant_message = assistant_tool_message(decision, allowed)
+        fingerprints = {
+            plan.call_id: canonical_call_fingerprint(plan.name, plan.arguments)
+            for plan in allowed
+        }
+        if resuming_pending_batch:
+            missing_occurrences = {
+                plan.call_id for plan in allowed
+                if plan.call_id not in state.pending_occurrences
+            }
+            if missing_occurrences:
+                raise RuntimeError("审批检查点缺少调用计数")
+            occurrences = dict(state.pending_occurrences)
+        else:
+            occurrences: dict[str, int] = {}
+            for plan in allowed:
+                fingerprint = fingerprints[plan.call_id]
+                occurrence = state.call_counts.get(fingerprint, 0) + 1
+                state.call_counts[fingerprint] = occurrence
+                occurrences[plan.call_id] = occurrence
+
+        guard_decisions = await runtime.guard_calls(
+            context,
+            [
+                (
+                    plan.call_id,
+                    plan.name,
+                    plan.arguments,
+                    fingerprints[plan.call_id],
+                    occurrences[plan.call_id],
+                )
+                for plan in allowed
+            ],
+            approved_call_ids=approved_call_ids,
+            rejected_call_ids=rejected_call_ids,
+        )
+        tool_policy_decisions = await runtime.preflight(
             context,
             [
                 (plan.call_id, plan.prepared)
                 for plan in allowed
                 if plan.prepared and not plan.error
             ],
-            approved_rules=approved_rules,
+            approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
+            expected_contexts={
+                call_id: item.get("execution_context") or {}
+                for call_id, item in state.pending_preflights.items()
+            } if resuming_pending_batch else None,
         )
+        policy_decisions = {
+            plan.call_id: merge_policy_evaluations(
+                guard_decisions[plan.call_id],
+                *(
+                    [tool_policy_decisions[plan.call_id]]
+                    if plan.call_id in tool_policy_decisions
+                    else []
+                ),
+            )
+            for plan in allowed
+        }
         approvals = [
             {
                 "call_id": plan.call_id,
@@ -285,6 +261,11 @@ async def run_tool_loop(
             state.pending_assistant = assistant_message
             state.pending_calls = [plan.raw for plan in allowed]
             state.pending_approvals = approvals
+            state.pending_occurrences = occurrences
+            state.pending_preflights = {
+                call_id: evaluation.to_dict()
+                for call_id, evaluation in policy_decisions.items()
+            }
             state.pending_finish_reason = finish_reason
             return _outcome(
                 state,
@@ -295,6 +276,8 @@ async def run_tool_loop(
         state.pending_assistant = None
         state.pending_calls = []
         state.pending_approvals = []
+        state.pending_occurrences = {}
+        state.pending_preflights = {}
         state.pending_finish_reason = ""
         tool_messages: list[dict[str, Any]] = []
         context_keys: set[str] = set()
@@ -309,9 +292,6 @@ async def run_tool_loop(
             policy_decision = policy_decisions.get(plan.call_id)
             if policy_decision and policy_decision.action == "deny":
                 error = policy_decision.reason or "工具策略拒绝了本次调用"
-                repeated = record_tool_failure(state, plan.name, error)
-                if repeated:
-                    policy_detail = policy_detail or f"repeated_tool_failure:{plan.name}"
                 await observer(
                     ToolActivity("failed", plan.call_id, plan.name, plan.arguments, error=error)
                 )
@@ -319,18 +299,13 @@ async def run_tool_loop(
                     {
                         "role": "tool",
                         "tool_call_id": plan.call_id,
-                        "content": render_failure_payload(
-                            error, repeated=repeated, status="denied"
-                        ),
+                        "content": render_failure_payload(error, status="denied"),
                     }
                 )
                 state.tool_calls_used += cost
                 charged = charged or cost > 0
                 continue
             if plan.error or not plan.prepared:
-                repeated = record_tool_failure(state, plan.name, plan.error)
-                if repeated:
-                    policy_detail = policy_detail or f"repeated_tool_failure:{plan.name}"
                 await observer(
                     ToolActivity("failed", plan.call_id, plan.name, plan.arguments, error=plan.error)
                 )
@@ -338,7 +313,7 @@ async def run_tool_loop(
                     {
                         "role": "tool",
                         "tool_call_id": plan.call_id,
-                        "content": render_failure_payload(plan.error, repeated=repeated),
+                        "content": render_failure_payload(plan.error),
                     }
                 )
                 state.tool_calls_used += cost
@@ -361,12 +336,14 @@ async def run_tool_loop(
                         artifact_call_id=artifact_id,
                         progress_observer=observer,
                         progress_call_id=plan.call_id,
+                        preflight_context=(
+                            policy_decision.execution_context
+                            if policy_decision
+                            else None
+                        ),
                     )
                 except ToolInputError as exc:
                     error = str(exc)
-                    repeated = record_tool_failure(state, plan.name, error)
-                    if repeated:
-                        policy_detail = policy_detail or f"repeated_tool_failure:{plan.name}"
                     await observer(
                         ToolActivity(
                             "failed", plan.call_id, plan.name, plan.arguments, error=error
@@ -376,7 +353,7 @@ async def run_tool_loop(
                         {
                             "role": "tool",
                             "tool_call_id": plan.call_id,
-                            "content": render_failure_payload(error, repeated=repeated),
+                            "content": render_failure_payload(error),
                         }
                     )
                     continue
@@ -393,12 +370,6 @@ async def run_tool_loop(
                 memo.store(plan.cache_key, invoked)
             if invoked is None:
                 raise RuntimeError("工具运行时未返回结果")
-            if plan.spec.effect == "mutating":
-                state.failure_counts.clear()
-                if policy_detail.startswith("repeated_tool_failure:"):
-                    policy_detail = ""
-            else:
-                clear_tool_failures(state, plan.name)
 
             for citation in invoked.result.citations:
                 key = citation_key(citation)

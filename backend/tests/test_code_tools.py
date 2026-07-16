@@ -55,6 +55,7 @@ def test_tool_context_contains_only_orchestration_identity():
         "step_id",
         "call_id",
         "progress_sink",
+        "preflight",
     ]
 
 

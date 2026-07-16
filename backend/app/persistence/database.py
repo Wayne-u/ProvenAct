@@ -108,6 +108,7 @@ def _make_knowledge_base_embedding_nullable() -> None:
 
 def _reset_chat_tables(connection) -> None:
     from ..features.chat.models import (
+        ConversationPermissionGrant,
         ConversationRun,
         ResearchStep,
         RunEvent,
@@ -119,6 +120,7 @@ def _reset_chat_tables(connection) -> None:
     connection.exec_driver_sql("DELETE FROM ingestion_jobs WHERE job_type = 'chat'")
     tables = (
         Conversation.__table__,
+        ConversationPermissionGrant.__table__,
         Message.__table__,
         ConversationRun.__table__,
         ResearchStep.__table__,
@@ -174,10 +176,15 @@ def migrate_database() -> None:
             "workspace_root": "TEXT",
             "tool_checkpoint_json": "TEXT NOT NULL DEFAULT '{}'",
             "attempt_revision": "INTEGER NOT NULL DEFAULT 0",
+            "shell_policy_json": "TEXT NOT NULL DEFAULT ''",
+            "shell_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
         },
         "tool_executions": {
             "effect": "VARCHAR(24) NOT NULL DEFAULT 'mutating'",
             "side_effect_started": "BOOLEAN NOT NULL DEFAULT 1",
+        },
+        "tool_approvals": {
+            "decision": "VARCHAR(24) NOT NULL DEFAULT ''",
         },
     }
     with engine.begin() as connection:

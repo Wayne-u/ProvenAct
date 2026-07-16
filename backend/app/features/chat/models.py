@@ -30,6 +30,8 @@ class ConversationRun(Base, TimestampMixin):
     thinking_effort: Mapped[str] = mapped_column(String(16), default="off")
     scope_json: Mapped[str] = mapped_column(Text)
     workspace_root: Mapped[str] = mapped_column(Text)
+    shell_policy_json: Mapped[str] = mapped_column(Text, default="")
+    shell_policy_hash: Mapped[str] = mapped_column(String(64), default="")
     max_parallel_agents: Mapped[int] = mapped_column(Integer, default=1)
     max_tool_calls: Mapped[int] = mapped_column(Integer, default=8)
     tool_calls_used: Mapped[int] = mapped_column(Integer, default=0)
@@ -68,6 +70,7 @@ class ToolApproval(Base):
     call_id: Mapped[str] = mapped_column(String(160))
     tool_name: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
+    decision: Mapped[str] = mapped_column(String(24), default="")
     rule_key: Mapped[str] = mapped_column(String(64), index=True)
     reason: Mapped[str] = mapped_column(Text, default="")
     risk_types_json: Mapped[str] = mapped_column(Text, default="[]")
@@ -75,6 +78,28 @@ class ToolApproval(Base):
     details_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ConversationPermissionGrant(Base):
+    __tablename__ = "conversation_permission_grants"
+    __table_args__ = (
+        UniqueConstraint(
+            "conversation_id",
+            "permission",
+            "pattern",
+            "policy_hash",
+            name="uq_conversation_permission_grant",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    permission: Mapped[str] = mapped_column(String(64))
+    pattern: Mapped[str] = mapped_column(Text)
+    policy_hash: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class ResearchStep(Base, TimestampMixin):

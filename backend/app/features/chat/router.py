@@ -113,17 +113,29 @@ def _event_read(session: Session, event: RunEvent) -> RunEventRead:
 
 def _approval_read(approval: ToolApproval) -> ToolApprovalRead:
     details = _json(approval.details_json, {})
+    requests = details.get("permission_requests") or []
+    execution_context = details.get("execution_context") or {}
+    shell_plan = execution_context.get("shell_plan") or {}
+    first_details = requests[0].get("details") if requests else {}
+    command = shell_plan.get("command") or " ".join(first_details.get("argv") or [])
     return ToolApprovalRead(
         id=approval.id,
         call_id=approval.call_id,
         tool_name=approval.tool_name,
         status=approval.status,
+        decision=approval.decision,
         reason=approval.reason,
         risk_types=_json(approval.risk_types_json, []),
         targets=_json(approval.targets_json, []),
-        argv=details.get("argv", []),
-        cwd=details.get("cwd", "."),
-        rule_scope=details.get("rule_scope", ""),
+        command=command,
+        cwd=shell_plan.get("cwd") or first_details.get("cwd") or ".",
+        permission_requests=requests,
+        plan_hash=shell_plan.get("plan_sha256") or "",
+        policy_hash=execution_context.get("policy_hash") or "",
+        can_grant_conversation=(
+            len(str(execution_context.get("policy_hash") or "")) == 64
+            and any(request.get("always_patterns") for request in requests)
+        ),
     )
 
 

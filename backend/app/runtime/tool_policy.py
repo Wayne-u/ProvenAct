@@ -65,16 +65,6 @@ class PolicyEvaluation:
             sorted({target for request in self.requests for target in request.targets})
         )
 
-    @property
-    def details(self) -> dict[str, Any]:
-        if not self.requests and not self.execution_context:
-            return {}
-        details = dict(self.requests[0].details) if len(self.requests) == 1 else {}
-        details["permission_requests"] = [request.to_dict() for request in self.requests]
-        if self.execution_context:
-            details["execution_context"] = self.execution_context
-        return details
-
     def to_dict(self) -> dict[str, Any]:
         return {
             "action": self.action,
@@ -82,10 +72,44 @@ class PolicyEvaluation:
             "rule_key": self.rule_key,
             "risk_types": self.risk_types,
             "targets": self.targets,
-            "details": self.details,
             "requests": [request.to_dict() for request in self.requests],
             "execution_context": self.execution_context,
         }
+
+
+def merge_policy_evaluations(*evaluations: PolicyEvaluation) -> PolicyEvaluation:
+    actions = {evaluation.action for evaluation in evaluations}
+    action: PolicyAction = (
+        "deny" if "deny" in actions else "approval" if "approval" in actions else "allow"
+    )
+    requests: dict[str, PermissionRequest] = {}
+    execution_context: dict[str, Any] = {}
+    reasons: list[str] = []
+    for evaluation in evaluations:
+        if evaluation.reason and evaluation.reason not in reasons:
+            reasons.append(evaluation.reason)
+        for request in evaluation.requests:
+            requests.setdefault(request.rule_key, request)
+        for key, value in evaluation.execution_context.items():
+            if key in execution_context and execution_context[key] != value:
+                raise ValueError(f"工具 preflight 上下文冲突：{key}")
+            execution_context[key] = value
+    return PolicyEvaluation(
+        action,
+        "；".join(reasons),
+        tuple(requests.values()),
+        execution_context,
+    )
+
+
+def canonical_call_fingerprint(tool_name: str, arguments: dict[str, Any]) -> str:
+    payload = json.dumps(
+        {"tool": tool_name, "arguments": arguments},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 class ToolPolicy(Protocol):
@@ -96,10 +120,33 @@ class ToolPolicy(Protocol):
     ) -> PolicyEvaluation | Awaitable[PolicyEvaluation]: ...
 
 
+class ToolCallGuard(Protocol):
+    def evaluate(
+        self,
+        context: ToolContext,
+        tool_name: str,
+        arguments: dict[str, Any],
+        fingerprint: str,
+        occurrence: int,
+    ) -> PolicyEvaluation | Awaitable[PolicyEvaluation]: ...
+
+
 class AllowAllPolicy:
     def evaluate(
         self,
         _context: ToolContext,
         _prepared: PreparedToolCall,
+    ) -> PolicyEvaluation:
+        return PolicyEvaluation("allow")
+
+
+class AllowAllCallGuard:
+    def evaluate(
+        self,
+        _context: ToolContext,
+        _tool_name: str,
+        _arguments: dict[str, Any],
+        _fingerprint: str,
+        _occurrence: int,
     ) -> PolicyEvaluation:
         return PolicyEvaluation("allow")

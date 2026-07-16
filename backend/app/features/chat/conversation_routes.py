@@ -16,7 +16,7 @@ from ...persistence.models import (
 from ..projects.models import Project
 from ..projects.locking import claim_project_write
 from ..research.scope_context import scope_instruction
-from .models import ACTIVE_RUN_STATUSES, ConversationRun
+from .models import ACTIVE_RUN_STATUSES, ConversationPermissionGrant, ConversationRun
 from .context_budget import (
     preview_chat_context,
     preview_deep_research_context,
@@ -345,6 +345,11 @@ def delete_conversation(conversation_id: str, session: Session = Depends(get_ses
         raise HTTPException(404, "对话不存在")
     _ensure_no_active_run(session, conversation_id)
     delete_conversation_runs(session, [conversation_id])
+    session.execute(
+        delete(ConversationPermissionGrant).where(
+            ConversationPermissionGrant.conversation_id == conversation_id
+        )
+    )
     session.execute(delete(Message).where(Message.conversation_id == conversation_id))
     session.delete(conversation)
     session.commit()

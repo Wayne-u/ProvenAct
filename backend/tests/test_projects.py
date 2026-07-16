@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
-from app.features.chat.models import ConversationRun
+from app.features.chat.models import ConversationPermissionGrant, ConversationRun
 from app.main import app
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Document, IngestionJob, Message
@@ -224,6 +224,16 @@ def test_project_archive_and_delete_clean_chat_metadata_and_artifacts(tmp_path: 
         ).json()["run"]
         assert client.post(f"/api/projects/{project['id']}/archive").status_code == 409
         assert client.post(f"/api/runs/{run['id']}/cancel").status_code == 200
+        with SessionLocal() as session:
+            session.add(
+                ConversationPermissionGrant(
+                    conversation_id=conversation["id"],
+                    permission="shell",
+                    pattern="python *",
+                    policy_hash="a" * 64,
+                )
+            )
+            session.commit()
         artifact = persist_large_tool_output(
             run["id"],
             "cleanup-test",
@@ -240,11 +250,14 @@ def test_project_archive_and_delete_clean_chat_metadata_and_artifacts(tmp_path: 
         assert client.get(f"/api/runs/{run['id']}/events").status_code == 404
         assert client.get(f"/api/runs/{run['id']}/stream").status_code == 404
         assert client.post(f"/api/runs/{run['id']}/cancel").status_code == 404
+        with SessionLocal() as session:
+            assert session.query(ConversationPermissionGrant).count() == 0
         assert client.delete(f"/api/projects/{project['id']}").status_code == 204
 
     with SessionLocal() as session:
         assert session.get(Conversation, conversation["id"]) is None
         assert session.get(ConversationRun, run["id"]) is None
+        assert session.query(ConversationPermissionGrant).count() == 0
     assert not artifact_path.exists()
     assert sentinel.read_text(encoding="utf-8") == "print('keep')"
 
