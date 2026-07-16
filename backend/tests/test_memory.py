@@ -139,7 +139,10 @@ async def test_memory_update_keeps_six_recent_complete_turns(monkeypatch):
         assert result.status == "compacted"
         assert result.usage["input_tokens"] == 120
         assert len(calls) == 1
-        assert len(json.loads(calls[0][0][1]["content"])["new_dialogue"]) == 20
+        request = json.loads(calls[0][0][1]["content"])
+        assert len(request["new_dialogue"]) == 20
+        assert request["allowed_user_source_message_ids"] == user_ids
+        assert request["allowed_assistant_source_message_ids"] == assistant_ids
         assert calls[0][1]["thinking_enabled"] is False
         assert calls[0][1]["thinking_effort"] == "off"
         assert calls[0][1]["response_format"] == {"type": "json_object"}
