@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
 from .tool_contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
+from .tool_state import ToolActivity, ToolObserver
 
 if TYPE_CHECKING:
     from .tool_policy import PolicyEvaluation, ToolPolicy
@@ -88,8 +89,28 @@ class ToolRuntime:
         prepared: PreparedToolCall,
         *,
         artifact_call_id: str,
+        progress_observer: ToolObserver | None = None,
+        progress_call_id: str | None = None,
     ) -> InvokedTool:
-        result = await prepared.spec.handler(context, prepared.parameters)
+        async def report(channel: str, content: str) -> None:
+            if progress_observer:
+                await progress_observer(
+                    ToolActivity(
+                        "progress",
+                        progress_call_id or artifact_call_id,
+                        prepared.spec.name,
+                        prepared.arguments,
+                        progress_channel=channel,
+                        progress_text=content,
+                    )
+                )
+
+        invocation_context = replace(
+            context,
+            call_id=artifact_call_id,
+            progress_sink=report if progress_observer else None,
+        )
+        result = await prepared.spec.handler(invocation_context, prepared.parameters)
         if result.terminal and not result.terminal_content.strip():
             raise RuntimeError(f"终止工具 {prepared.spec.name} 未提供最终内容")
         if self.artifact_writer and not result.artifact_path:

@@ -245,6 +245,24 @@ describe('RunDisclosure', () => {
     expect(finishedRow).toHaveAttribute('open')
   })
 
+  it('shows the latest live output for a running tool', () => {
+    const progressEvent: RunEvent = {
+      ...events[0],
+      event_type: 'tool_progress',
+      detail: '程序输出：你好',
+      tool: { ...events[0].tool!, status: 'running', summary: '', elapsed_ms: 0 },
+    }
+    render(
+      <RunDisclosure run={run} events={[progressEvent]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />,
+    )
+
+    fireEvent.click(screen.getByText(/研究完成/))
+    fireEvent.click(screen.getByText('查找证据'))
+    fireEvent.click(screen.getByText('搜索知识库'))
+
+    expect(screen.getByText('程序输出：你好')).toBeInTheDocument()
+  })
+
   it('keeps parallel progress in the research header only', () => {
     const parallelEvent: RunEvent = {
       id: 5, event_type: 'stage', status: 'running', title: '并行执行 3 个 Agent 动作', detail: '', step_id: null,

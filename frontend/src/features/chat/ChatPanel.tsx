@@ -208,20 +208,22 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         const prior = current[activeRunId] || []
         return prior.some((item) => item.id === event.id) ? current : { ...current, [activeRunId]: [...prior, event] }
       })
-      if (event.event_type === 'tool_started' || event.event_type === 'tool_finished') {
-        setRuns((current) => {
-          const run = current[activeRunId]
-          if (!run) return current
-          const counted = event.event_type === 'tool_finished' && event.tool?.tool_name !== 'submit_research_step'
-          return {
-            ...current,
-            [activeRunId]: {
-              ...run,
-              current_activity: event.event_type === 'tool_started' ? `正在${event.title}` : `${event.title}已完成`,
-              tool_calls_used: Math.min(run.max_tool_calls, run.tool_calls_used + Number(counted)),
-            },
-          }
-        })
+      if (event.event_type.startsWith('tool_')) {
+        if (event.event_type !== 'tool_progress') {
+          setRuns((current) => {
+            const run = current[activeRunId]
+            if (!run) return current
+            const counted = event.event_type === 'tool_finished' && event.tool?.tool_name !== 'submit_research_step'
+            return {
+              ...current,
+              [activeRunId]: {
+                ...run,
+                current_activity: event.event_type === 'tool_started' ? `正在${event.title}` : `${event.title}已完成`,
+                tool_calls_used: Math.min(run.max_tool_calls, run.tool_calls_used + Number(counted)),
+              },
+            }
+          })
+        }
         return
       }
       window.clearTimeout(snapshotTimer)

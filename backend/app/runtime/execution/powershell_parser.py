@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+
+# This fixed program only parses command text received over stdin. It never evaluates it.
+PARSER_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$source = [Console]::In.ReadToEnd()
+$tokens = $null
+$parseErrors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseInput(
+    $source,
+    [ref]$tokens,
+    [ref]$parseErrors
+)
+
+function Convert-Element($element) {
+    $value = $null
+    $static = $false
+    $parameterName = $null
+    if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+        $value = $element.Value
+        $static = $true
+    }
+    elseif ($element -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) {
+        if ($element.NestedExpressions.Count -eq 0) {
+            $value = $element.Value
+            $static = $true
+        }
+    }
+    elseif ($element -is [System.Management.Automation.Language.ConstantExpressionAst]) {
+        $value = [string]$element.Value
+        $static = $true
+    }
+    elseif ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+        $parameterName = $element.ParameterName
+        if ($null -ne $element.Argument) {
+            $converted = Convert-Element $element.Argument
+            $value = $converted.value
+            $static = $converted.static
+        }
+        else {
+            $value = $element.Extent.Text
+            $static = $true
+        }
+    }
+    [pscustomobject]@{
+        kind = $element.GetType().Name
+        text = $element.Extent.Text
+        value = $value
+        static = $static
+        parameter_name = $parameterName
+    }
+}
+
+$commands = @(
+    $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) |
+        ForEach-Object {
+            $command = $_
+            $ancestors = @()
+            $parent = $command.Parent
+            while ($null -ne $parent -and $ancestors.Count -lt 24) {
+                $ancestors += $parent.GetType().Name
+                $parent = $parent.Parent
+            }
+            $redirections = @(
+                $command.Redirections | ForEach-Object {
+                    $location = $null
+                    $static = $false
+                    if ($_ -is [System.Management.Automation.Language.FileRedirectionAst]) {
+                        $converted = Convert-Element $_.Location
+                        $location = $converted.value
+                        $static = $converted.static
+                    }
+                    [pscustomobject]@{
+                        text = $_.Extent.Text
+                        location = $location
+                        static = $static
+                    }
+                }
+            )
+            [pscustomobject]@{
+                text = $command.Extent.Text
+                start = $command.Extent.StartOffset
+                end = $command.Extent.EndOffset
+                name = $command.GetCommandName()
+                invocation_operator = [string]$command.InvocationOperator
+                ancestors = $ancestors
+                elements = @($command.CommandElements | ForEach-Object { Convert-Element $_ })
+                redirections = $redirections
+            }
+        }
+)
+
+$connectors = @(
+    $tokens | Where-Object {
+        [string]$_.Kind -in @('Pipe', 'AndAnd', 'OrOr', 'Semi', 'NewLine', 'Ampersand')
+    } | ForEach-Object {
+        [pscustomobject]@{
+            kind = [string]$_.Kind
+            text = $_.Text
+            start = $_.Extent.StartOffset
+            end = $_.Extent.EndOffset
+        }
+    }
+)
+
+$backgroundPipelines = @(
+    $ast.FindAll(
+        { param($node) $node -is [System.Management.Automation.Language.PipelineAst] -and $node.Background },
+        $true
+    ) | ForEach-Object {
+        [pscustomobject]@{
+            text = $_.Extent.Text
+            start = $_.Extent.StartOffset
+            end = $_.Extent.EndOffset
+        }
+    }
+)
+
+$errors = @(
+    $parseErrors | ForEach-Object {
+        [pscustomobject]@{
+            message = $_.Message
+            start = $_.Extent.StartOffset
+            end = $_.Extent.EndOffset
+        }
+    }
+)
+
+[pscustomobject]@{
+    version = $PSVersionTable.PSVersion.ToString()
+    commands = $commands
+    connectors = $connectors
+    background_pipelines = $backgroundPipelines
+    errors = $errors
+} | ConvertTo-Json -Depth 10 -Compress
+"""

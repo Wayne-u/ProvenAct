@@ -30,6 +30,16 @@ class ToolInputError(ValueError):
 class ToolContext:
     run_id: str
     step_id: str | None = None
+    call_id: str | None = None
+    progress_sink: Callable[[str, str], Awaitable[None]] | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
+
+    async def report_progress(self, channel: str, text: str) -> None:
+        if self.progress_sink and text:
+            await self.progress_sink(channel, text)
 
 
 @dataclass(frozen=True)

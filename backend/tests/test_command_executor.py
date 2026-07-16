@@ -49,6 +49,33 @@ async def test_command_executor_returns_nonzero_and_caps_combined_output(tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_command_executor_closes_stdin_and_streams_full_output_before_tail(
+    tmp_path: Path,
+):
+    chunks: list[tuple[str, bytes]] = []
+
+    async def output_sink(channel: str, chunk: bytes) -> None:
+        chunks.append((channel, chunk))
+
+    result = await CommandExecutor().run(
+        python_request(
+            tmp_path,
+            "import sys; data=sys.stdin.buffer.read(); "
+            "sys.stdout.buffer.write(data + b'x' * 5000)",
+            stdin_bytes=b"prefix-",
+            max_output_bytes=1024,
+            output_sink=output_sink,
+        )
+    )
+
+    streamed = b"".join(chunk for channel, chunk in chunks if channel == "stdout")
+    assert streamed.startswith(b"prefix-")
+    assert len(streamed) > len(result.stdout.encode("utf-8"))
+    assert result.stdout == "x" * 1024
+    assert result.truncated is True
+
+
+@pytest.mark.asyncio
 async def test_timeout_terminates_the_entire_process_tree(tmp_path: Path):
     marker = tmp_path / "child-finished"
     child = (
@@ -204,7 +231,7 @@ async def test_cancellation_closes_both_output_readers_after_process_exit(
     started = 0
     canceled = 0
 
-    async def blocked_reader(_stream, _budget):
+    async def blocked_reader(_stream, _tail, _stream_name, _output_sink):
         nonlocal started, canceled
         started += 1
         if started == 2:

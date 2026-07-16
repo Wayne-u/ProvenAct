@@ -4,12 +4,17 @@ import asyncio
 import os
 import sys
 import time
+from collections import deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..workspace.locks import workspace_lock
 from .process_tree import ProcessTree
 from .trusted_programs import resolved_argv
+
+
+OutputSink = Callable[[str, bytes], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -20,6 +25,8 @@ class CommandRequest:
     max_output_bytes: int = 2 * 1024 * 1024
     exclusive: bool = False
     lock_root: Path | None = None
+    stdin_bytes: bytes | None = None
+    output_sink: OutputSink | None = None
 
     def __post_init__(self) -> None:
         if not self.argv or not self.argv[0].strip():
@@ -30,6 +37,8 @@ class CommandRequest:
             raise ValueError("命令输出上限过小")
         if any("\x00" in value for value in self.argv):
             raise ValueError("命令 argv 包含空字符")
+        if self.stdin_bytes is not None and len(self.stdin_bytes) > 2 * 1024 * 1024:
+            raise ValueError("命令 stdin 超过 2 MiB 上限")
 
 
 @dataclass(frozen=True)
@@ -60,32 +69,69 @@ def _clean_environment() -> dict[str, str]:
     return environment
 
 
-class _OutputBudget:
+class _OutputTail:
     def __init__(self, limit: int) -> None:
-        self.remaining = limit
+        self.limit = limit
+        self.chunks: deque[tuple[str, bytes]] = deque()
+        self.size = 0
+        self.seen = 0
         self.lock = asyncio.Lock()
 
-    async def take(self, chunk: bytes) -> tuple[bytes, bool]:
+    async def append(self, stream_name: str, chunk: bytes) -> None:
         async with self.lock:
-            kept = chunk[: self.remaining]
-            self.remaining -= len(kept)
-            return kept, len(kept) < len(chunk)
+            self.seen += len(chunk)
+            self.chunks.append((stream_name, chunk))
+            self.size += len(chunk)
+            while self.size > self.limit and self.chunks:
+                name, oldest = self.chunks.popleft()
+                overflow = self.size - self.limit
+                if len(oldest) > overflow:
+                    kept = oldest[overflow:]
+                    self.chunks.appendleft((name, kept))
+                    self.size -= overflow
+                    break
+                self.size -= len(oldest)
+
+    def stream_bytes(self, stream_name: str) -> bytes:
+        return b"".join(chunk for name, chunk in self.chunks if name == stream_name)
+
+    @property
+    def truncated(self) -> bool:
+        return self.seen > self.limit
 
 
 async def _read_stream(
     stream: asyncio.StreamReader | None,
-    budget: _OutputBudget,
-) -> tuple[bytes, bool]:
+    tail: _OutputTail,
+    stream_name: str,
+    output_sink: OutputSink | None,
+) -> None:
     if stream is None:
-        return b"", False
-    chunks: list[bytes] = []
-    truncated = False
+        return
     while chunk := await stream.read(64 * 1024):
-        kept, chunk_truncated = await budget.take(chunk)
-        if kept:
-            chunks.append(kept)
-        truncated = truncated or chunk_truncated
-    return b"".join(chunks), truncated
+        if output_sink:
+            await output_sink(stream_name, chunk)
+        await tail.append(stream_name, chunk)
+
+
+async def _write_stdin(
+    stream: asyncio.StreamWriter | None,
+    content: bytes | None,
+) -> None:
+    if stream is None:
+        return
+    try:
+        if content:
+            stream.write(content)
+            await stream.drain()
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        stream.close()
+        try:
+            await stream.wait_closed()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
 
 async def _claim_process(
@@ -137,6 +183,11 @@ class CommandExecutor:
         options = {
             "cwd": cwd,
             "env": _clean_environment(),
+            "stdin": (
+                asyncio.subprocess.PIPE
+                if request.stdin_bytes is not None
+                else asyncio.subprocess.DEVNULL
+            ),
             "stdout": asyncio.subprocess.PIPE,
             "stderr": asyncio.subprocess.PIPE,
         }
@@ -153,33 +204,48 @@ class CommandExecutor:
             cleanup_task = asyncio.create_task(_terminate_and_close(process_tree))
             await _finish_shielded(cleanup_task)
             raise canceled
-        output_budget = _OutputBudget(request.max_output_bytes)
-        stdout_task = asyncio.create_task(_read_stream(process.stdout, output_budget))
-        stderr_task = asyncio.create_task(_read_stream(process.stderr, output_budget))
+        output_tail = _OutputTail(request.max_output_bytes)
+        stdin_task = asyncio.create_task(_write_stdin(process.stdin, request.stdin_bytes))
+        stdout_task = asyncio.create_task(
+            _read_stream(process.stdout, output_tail, "stdout", request.output_sink)
+        )
+        stderr_task = asyncio.create_task(
+            _read_stream(process.stderr, output_tail, "stderr", request.output_sink)
+        )
         wait_task = asyncio.create_task(process.wait())
         timed_out = False
         try:
-            tasks = {wait_task, stdout_task, stderr_task}
-            _done, pending = await asyncio.wait(
+            tasks = {wait_task, stdin_task, stdout_task, stderr_task}
+            done, pending = await asyncio.wait(
                 tasks,
                 timeout=request.timeout_seconds,
                 return_when=asyncio.FIRST_EXCEPTION,
             )
-            if pending:
+            failure = next(
+                (
+                    task.exception()
+                    for task in done
+                    if not task.cancelled() and task.exception() is not None
+                ),
+                None,
+            )
+            if failure is not None:
+                await process_tree.terminate()
+            elif pending:
                 timed_out = True
                 await process_tree.terminate()
             await asyncio.gather(*tasks)
-            stdout, stdout_truncated = stdout_task.result()
-            stderr, stderr_truncated = stderr_task.result()
         except asyncio.CancelledError:
             try:
                 await process_tree.terminate()
             finally:
                 stdout_task.cancel()
                 stderr_task.cancel()
+                stdin_task.cancel()
                 wait_task.cancel()
                 await asyncio.gather(
                     wait_task,
+                    stdin_task,
                     stdout_task,
                     stderr_task,
                     return_exceptions=True,
@@ -193,9 +259,9 @@ class CommandExecutor:
         return CommandResult(
             argv,
             process.returncode if process.returncode is not None else -1,
-            stdout.decode("utf-8", errors="replace"),
-            stderr.decode("utf-8", errors="replace"),
+            output_tail.stream_bytes("stdout").decode("utf-8", errors="replace"),
+            output_tail.stream_bytes("stderr").decode("utf-8", errors="replace"),
             int((time.perf_counter() - started) * 1000),
             timed_out,
-            stdout_truncated or stderr_truncated,
+            output_tail.truncated,
         )

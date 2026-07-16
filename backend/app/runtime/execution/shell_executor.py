@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import os
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..workspace.paths import Workspace, WorkspacePathError
+from .command_executor import CommandExecutor, CommandRequest
+from .powershell_analyzer import powershell_path, verify_shell_plan
+from .shell_models import ShellPlan
+
+
+ShellOutputSink = Callable[[str, bytes], Awaitable[None]]
+MAX_MODEL_OUTPUT_LINES = 2_000
+
+
+@dataclass(frozen=True)
+class ShellExecutionResult:
+    command: str
+    exit_code: int
+    stdout_tail: str
+    stderr_tail: str
+    elapsed_ms: int
+    timed_out: bool
+    truncated: bool
+
+
+def _bounded_lines(stdout: str, stderr: str) -> tuple[str, str, bool]:
+    streams = [stdout.splitlines(keepends=True), stderr.splitlines(keepends=True)]
+    total = sum(len(lines) for lines in streams)
+    if total <= MAX_MODEL_OUTPUT_LINES:
+        return stdout, stderr, False
+    stdout_limit = min(
+        len(streams[0]),
+        round(MAX_MODEL_OUTPUT_LINES * len(streams[0]) / total),
+    )
+    stderr_limit = MAX_MODEL_OUTPUT_LINES - stdout_limit
+    if stderr_limit > len(streams[1]):
+        stdout_limit += stderr_limit - len(streams[1])
+        stderr_limit = len(streams[1])
+    bounded = [
+        "".join(lines[-limit:]) if limit else ""
+        for lines, limit in zip(streams, (stdout_limit, stderr_limit), strict=True)
+    ]
+    return bounded[0], bounded[1], True
+
+
+class PowerShellExecutor:
+    async def run(
+        self,
+        workspace: Workspace,
+        plan: ShellPlan,
+        *,
+        timeout_seconds: float,
+        output_sink: ShellOutputSink | None = None,
+        max_output_bytes: int = 50 * 1024,
+    ) -> ShellExecutionResult:
+        if not verify_shell_plan(plan):
+            raise ValueError("Shell plan 校验失败")
+        expected_shell = powershell_path(workspace)
+        planned_shell = Path(plan.shell_path)
+        if os.path.normcase(str(expected_shell)) != os.path.normcase(str(planned_shell)):
+            raise ValueError("PowerShell 可执行文件在分析后发生变化")
+        try:
+            cwd = workspace.resolve(plan.cwd)
+        except WorkspacePathError as exc:
+            raise ValueError(str(exc)) from exc
+        if not cwd.is_dir():
+            raise ValueError("Shell cwd 不是目录")
+        result = await CommandExecutor().run(
+            CommandRequest(
+                (
+                    str(expected_shell),
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    plan.command,
+                ),
+                cwd,
+                timeout_seconds=timeout_seconds,
+                max_output_bytes=max_output_bytes,
+                exclusive=True,
+                lock_root=workspace.root,
+                output_sink=output_sink,
+            )
+        )
+        stdout, stderr, line_truncated = _bounded_lines(result.stdout, result.stderr)
+        return ShellExecutionResult(
+            plan.command,
+            result.exit_code,
+            stdout,
+            stderr,
+            result.elapsed_ms,
+            result.timed_out,
+            result.truncated or line_truncated,
+        )

@@ -10,7 +10,7 @@ import pytest
 from pydantic import BaseModel
 from sqlalchemy import delete, select
 
-from app.features.chat.models import ConversationRun, ToolExecution
+from app.features.chat.models import ConversationRun, RunEvent, ToolExecution
 from app.features.chat.router import cancel_run
 from app.features.chat.run_cleanup import delete_conversation_runs
 from app.features.chat.run_events import tool_observer
@@ -181,6 +181,16 @@ async def test_finished_side_effect_and_cancel_are_serialized(
 
     observe = tool_observer(ids["run"], registry)
     await observe(ToolActivity("started", "call-1", "mutate", {}))
+    await observe(
+        ToolActivity(
+            "progress",
+            "call-1",
+            "mutate",
+            {},
+            progress_channel="stdout",
+            progress_text="partial output",
+        )
+    )
     finished_has_lock = Event()
     release_finished = Event()
     cancel_claiming = Event()
@@ -237,10 +247,20 @@ async def test_finished_side_effect_and_cancel_are_serialized(
             execution = session.scalar(
                 select(ToolExecution).where(ToolExecution.run_id == ids["run"])
             )
+            progress = session.scalar(
+                select(RunEvent).where(
+                    RunEvent.run_id == ids["run"],
+                    RunEvent.event_type == "tool_progress",
+                )
+            )
             assert run.status == "canceled"
             assert run.current_activity == "已取消"
             assert execution.status == "succeeded"
             assert json.loads(execution.result_json)["data"] == {"changed": True}
+            assert progress.detail == "partial output"
+            assert json.loads(progress.fields_json) == [
+                {"label": "输出通道", "value": "stdout"}
+            ]
     finally:
         with SessionLocal() as session:
             delete_conversation_runs(session, [ids["conversation"]])

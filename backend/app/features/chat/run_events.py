@@ -120,6 +120,29 @@ def tool_observer(
                     tool_execution_id=execution.id,
                     fields=fields,
                 )
+            elif activity.phase == "progress":
+                if not execution or not activity.progress_text:
+                    return
+                try:
+                    display_name = registry.get(activity.tool_name).display_name
+                except ValueError:
+                    display_name = activity.tool_name
+                add_event(
+                    session,
+                    run_id,
+                    "tool_progress",
+                    display_name,
+                    status="running",
+                    detail=activity.progress_text[-8_000:],
+                    step_id=step_id,
+                    tool_execution_id=execution.id,
+                    fields=[
+                        {
+                            "label": "输出通道",
+                            "value": activity.progress_channel,
+                        }
+                    ],
+                )
             elif activity.phase == "finished" and activity.invoked:
                 if not execution:
                     return

@@ -111,6 +111,35 @@ async def test_runtime_validates_once_and_policy_handler_share_normalized_parame
     assert invoked.result.data == {"value": "mixed case"}
 
 
+@pytest.mark.asyncio
+async def test_runtime_routes_handler_progress_through_the_generic_observer():
+    observed = []
+
+    async def handler(context, _value):
+        await context.report_progress("stdout", "partial output")
+        return ToolResult({"ok": True}, "done")
+
+    async def progress_observer(activity):
+        observed.append(activity)
+
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("progress", "Progress", "", EmptyInput, handler, fields)])
+    )
+    prepared = runtime.prepare("progress", {})
+    await runtime.invoke(
+        context(),
+        prepared,
+        artifact_call_id="call-progress",
+        progress_observer=progress_observer,
+    )
+
+    assert len(observed) == 1
+    assert observed[0].phase == "progress"
+    assert observed[0].call_id == "call-progress"
+    assert observed[0].progress_channel == "stdout"
+    assert observed[0].progress_text == "partial output"
+
+
 def loop_kwargs():
     return {
         "max_rounds": 3,

@@ -10,13 +10,15 @@ from .tool_contracts import InvokedTool, ToolStopReason
 
 @dataclass(frozen=True)
 class ToolActivity:
-    phase: Literal["started", "finished", "failed"]
+    phase: Literal["started", "progress", "finished", "failed"]
     call_id: str
     tool_name: str
     arguments: dict[str, Any]
     invoked: InvokedTool | None = None
     error: str = ""
     cached: bool = False
+    progress_channel: str = ""
+    progress_text: str = ""
 
 
 @dataclass

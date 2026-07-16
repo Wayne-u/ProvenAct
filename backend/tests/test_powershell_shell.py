@@ -1,0 +1,193 @@
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from app.runtime.execution.powershell_analyzer import (
+    PowerShellAnalyzer,
+    ShellAnalysisError,
+    verify_shell_plan,
+)
+from app.runtime.execution.shell_executor import PowerShellExecutor
+from app.runtime.execution.shell_output import ShellOutputCapture
+from app.runtime.tool_artifacts import delete_run_artifacts
+from app.runtime.workspace.paths import Workspace
+
+
+pytestmark = pytest.mark.skipif(
+    os.name != "nt" or shutil.which("pwsh") is None,
+    reason="PowerShell 7 shell is Windows-only",
+)
+
+
+@pytest.mark.asyncio
+async def test_powershell_analyzer_tracks_commands_cwd_paths_and_redirections(tmp_path: Path):
+    root = tmp_path / "workspace"
+    sub = root / "sub"
+    sub.mkdir(parents=True)
+    (sub / "input.txt").write_text("input", encoding="utf-8")
+    (root / "script.py").write_text("print('ok')", encoding="utf-8")
+    workspace = Workspace.open(str(root))
+
+    plan = await PowerShellAnalyzer().analyze(
+        workspace,
+        "Set-Location sub; Get-Content input.txt; python ..\\script.py > result.txt",
+    )
+
+    assert [command.name for command in plan.commands] == [
+        "Set-Location",
+        "Get-Content",
+        "python",
+    ]
+    assert [command.cwd for command in plan.commands] == [".", "sub", "sub"]
+    assert plan.commands[-1].redirections == ["> result.txt"]
+    assert [connector.kind for connector in plan.connectors] == ["Semi", "Semi"]
+    assert any(path.resolved.endswith("/sub/result.txt") and path.write for path in plan.paths)
+    assert plan.opaque is False
+    assert verify_shell_plan(plan)
+
+
+@pytest.mark.asyncio
+async def test_powershell_analyzer_marks_dynamic_and_rejects_invalid_syntax(tmp_path: Path):
+    workspace = Workspace.open(str(tmp_path))
+    dynamic = await PowerShellAnalyzer().analyze(
+        workspace,
+        "$command = 'Get-Item'; & $command README.md",
+    )
+    expression = await PowerShellAnalyzer().analyze(
+        workspace,
+        "Invoke-Expression 'Get-Item README.md'",
+    )
+
+    assert dynamic.opaque is True
+    assert expression.opaque is True
+    assert dynamic.always_patterns == []
+    with pytest.raises(ShellAnalysisError, match="语法无效"):
+        await PowerShellAnalyzer().analyze(workspace, "if (")
+
+
+@pytest.mark.asyncio
+async def test_powershell_analyzer_records_pipeline_and_rejects_background(tmp_path: Path):
+    workspace = Workspace.open(str(tmp_path))
+    plan = await PowerShellAnalyzer().analyze(
+        workspace,
+        "Get-ChildItem | Select-Object Name && Write-Output done",
+    )
+
+    assert [item.kind for item in plan.connectors] == ["Pipe", "AndAnd"]
+    assert all(item.end > item.start for item in plan.connectors)
+    with pytest.raises(ShellAnalysisError, match="后台运算符"):
+        await PowerShellAnalyzer().analyze(workspace, "Start-Sleep 2 &")
+
+
+@pytest.mark.asyncio
+async def test_powershell_analyzer_identifies_external_sensitive_and_policy_paths(
+    tmp_path: Path,
+):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / ".env").write_text("SECRET=value", encoding="utf-8")
+    workspace = Workspace.open(str(root))
+
+    plan = await PowerShellAnalyzer().analyze(
+        workspace,
+        "Get-Content ..\\outside\\.env; Set-Content .my-rag\\permissions.json '{}'",
+    )
+
+    external = next(path for path in plan.paths if path.raw.endswith(".env"))
+    policy = next(path for path in plan.paths if path.policy_file)
+    assert external.external is True
+    assert external.sensitive is True
+    assert policy.write is True
+    assert policy.external is False
+
+
+@pytest.mark.asyncio
+async def test_powershell_analyzer_tracks_external_location_and_provider_access(
+    tmp_path: Path,
+):
+    root = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "outside.txt").write_text("outside", encoding="utf-8")
+    workspace = Workspace.open(str(root))
+
+    plan = await PowerShellAnalyzer().analyze(
+        workspace,
+        "Set-Location ..\\outside; Get-Content outside.txt; Get-Item HKLM:\\Software",
+    )
+
+    assert plan.commands[1].cwd == outside.as_posix()
+    assert any(path.external and path.raw == "outside.txt" for path in plan.paths)
+    provider = next(path for path in plan.paths if path.raw.startswith("HKLM:"))
+    assert provider.external is True
+    assert provider.sensitive is True
+
+
+@pytest.mark.asyncio
+async def test_powershell_executor_returns_tails_and_persists_full_streams(tmp_path: Path):
+    workspace = Workspace.open(str(tmp_path))
+    plan = await PowerShellAnalyzer().analyze(
+        workspace,
+        "Write-Output ('汉' * 6000); Write-Error ('错' * 6000); exit 7",
+    )
+    progress: list[tuple[str, str]] = []
+
+    async def report(channel: str, text: str) -> None:
+        progress.append((channel, text))
+
+    run_id = "shell-output-test"
+    try:
+        async with ShellOutputCapture(
+            run_id,
+            "call-1",
+            progress_sink=report,
+            interval_seconds=0,
+        ) as capture:
+            result = await PowerShellExecutor().run(
+                workspace,
+                plan,
+                timeout_seconds=30,
+                output_sink=capture.write,
+                max_output_bytes=4_096,
+            )
+            artifact_path = capture.log.path
+
+        assert result.exit_code == 7
+        assert result.truncated is True
+        assert len(result.stdout_tail.encode("utf-8")) + len(
+            result.stderr_tail.encode("utf-8")
+        ) <= 4_104
+        artifact = artifact_path.read_bytes()
+        assert len(artifact) > 20_000
+        assert b"--- stdout ---" in artifact
+        assert b"--- stderr ---" in artifact
+        assert {channel for channel, _text in progress} == {"stdout", "stderr"}
+    finally:
+        delete_run_artifacts([run_id])
+
+
+@pytest.mark.asyncio
+async def test_powershell_executor_limits_model_tail_to_two_thousand_lines(
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+    plan = await PowerShellAnalyzer().analyze(
+        workspace,
+        "1..2500 | ForEach-Object { Write-Output \"line $_\" }",
+    )
+
+    result = await PowerShellExecutor().run(
+        workspace,
+        plan,
+        timeout_seconds=30,
+    )
+
+    assert result.exit_code == 0
+    assert len(result.stdout_tail.splitlines()) == 2_000
+    assert result.stdout_tail.startswith("line 501")
+    assert result.truncated is True

@@ -1,0 +1,385 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from .command_executor import CommandExecutor, CommandRequest
+from .shell_models import ShellCommandPlan, ShellConnector, ShellPathAccess, ShellPlan
+from .powershell_parser import PARSER_SCRIPT
+from .trusted_programs import resolve_trusted_executable
+from ..workspace.paths import Workspace
+
+
+MAX_SHELL_COMMAND_CHARS = 100_000
+
+READ_COMMANDS = {
+    "cat",
+    "dir",
+    "gc",
+    "get-childitem",
+    "get-content",
+    "get-item",
+    "get-itemproperty",
+    "gi",
+    "gci",
+    "ls",
+    "test-path",
+}
+WRITE_COMMANDS = {
+    "add-content",
+    "clear-content",
+    "del",
+    "erase",
+    "mkdir",
+    "new-item",
+    "ni",
+    "out-file",
+    "remove-item",
+    "rename-item",
+    "ri",
+    "rm",
+    "sc",
+    "set-content",
+    "set-itemproperty",
+}
+COPY_COMMANDS = {"copy", "copy-item", "cp", "cpi"}
+MOVE_COMMANDS = {"move", "move-item", "mi", "mv", "rename", "ren"}
+LOCATION_COMMANDS = {"cd", "chdir", "set-location", "sl"}
+PATH_PARAMETERS = {"path", "literalpath", "filepath", "targetpath"}
+DESTINATION_PARAMETERS = {"destination", "dest", "output", "outfile", "newname"}
+CONTROL_ANCESTORS = {
+    "CatchClauseAst",
+    "DoUntilStatementAst",
+    "DoWhileStatementAst",
+    "ForEachStatementAst",
+    "ForStatementAst",
+    "IfStatementAst",
+    "ScriptBlockExpressionAst",
+    "SubExpressionAst",
+    "SwitchStatementAst",
+    "TrapStatementAst",
+    "TryStatementAst",
+    "WhileStatementAst",
+}
+OPAQUE_COMMANDS = {"iex", "invoke-expression"}
+ENCODED_FLAGS = {"-e", "-ec", "-enc", "-encodedcommand"}
+
+
+class ShellAnalysisError(ValueError):
+    pass
+
+
+def normalized_shell_command(command: str) -> str:
+    normalized = command.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        raise ShellAnalysisError("Shell command 不能为空")
+    if len(normalized) > MAX_SHELL_COMMAND_CHARS:
+        raise ShellAnalysisError("Shell command 超过 100000 字符上限")
+    if "\x00" in normalized:
+        raise ShellAnalysisError("Shell command 不能包含空字符")
+    return normalized
+
+
+def powershell_path(workspace: Workspace) -> Path:
+    if os.name != "nt":
+        raise ShellAnalysisError("首版 Shell 仅支持 Windows PowerShell 7")
+    try:
+        return resolve_trusted_executable("pwsh", forbidden_roots=(workspace.root,))
+    except FileNotFoundError as exc:
+        raise ShellAnalysisError("未找到 PowerShell 7，请安装或配置 pwsh") from exc
+    except PermissionError as exc:
+        raise ShellAnalysisError(str(exc)) from exc
+
+
+def _static_arguments(elements: list[dict[str, Any]]) -> tuple[list[str], bool]:
+    arguments: list[str] = []
+    opaque = False
+    for index, element in enumerate(elements):
+        if index == 0:
+            continue
+        if not element.get("static"):
+            opaque = True
+            arguments.append(str(element.get("text") or ""))
+            continue
+        arguments.append(str(element.get("value") or element.get("text") or ""))
+    return arguments, opaque
+
+
+def _looks_like_path(value: str, cwd: Path) -> bool:
+    if not value or value.startswith("-") or "://" in value:
+        return False
+    if "$" in value or "`" in value:
+        return False
+    if value.startswith((".", "~", "\\\\", "//")) or any(mark in value for mark in ("/", "\\")):
+        return True
+    candidate = cwd / value
+    return candidate.exists() or bool(Path(value).suffix)
+
+
+def _argument_paths(
+    name: str,
+    elements: list[dict[str, Any]],
+    cwd: Path,
+) -> list[tuple[str, bool]]:
+    lowered = name.casefold()
+    candidates: list[tuple[str, bool]] = []
+    positional: list[str] = []
+    pending_parameter: str | None = None
+    for index, element in enumerate(elements):
+        if index == 0:
+            continue
+        parameter = str(element.get("parameter_name") or "").casefold()
+        value = str(element.get("value") or "") if element.get("static") else ""
+        if parameter:
+            if parameter in PATH_PARAMETERS | DESTINATION_PARAMETERS:
+                if value and not value.startswith("-"):
+                    candidates.append((value, parameter in DESTINATION_PARAMETERS))
+                else:
+                    pending_parameter = parameter
+            else:
+                pending_parameter = None
+            continue
+        if not value:
+            pending_parameter = None
+            continue
+        if pending_parameter:
+            candidates.append((value, pending_parameter in DESTINATION_PARAMETERS))
+            pending_parameter = None
+            continue
+        if not value.startswith("-"):
+            positional.append(value)
+
+    if lowered in LOCATION_COMMANDS and positional:
+        candidates.append((positional[0], False))
+    elif lowered in READ_COMMANDS:
+        candidates.extend((value, False) for value in positional if _looks_like_path(value, cwd))
+    elif lowered in WRITE_COMMANDS:
+        candidates.extend((value, True) for value in positional if _looks_like_path(value, cwd))
+    elif lowered in COPY_COMMANDS:
+        candidates.extend(
+            (value, index > 0)
+            for index, value in enumerate(positional)
+            if _looks_like_path(value, cwd)
+        )
+    elif lowered in MOVE_COMMANDS:
+        candidates.extend((value, True) for value in positional if _looks_like_path(value, cwd))
+    else:
+        candidates.extend((value, False) for value in positional if _looks_like_path(value, cwd))
+    return candidates
+
+
+def _within(root: Path, candidate: Path) -> bool:
+    return candidate == root or root in candidate.parents
+
+
+def _display_cwd(workspace: Workspace, cwd: Path) -> str:
+    return workspace.relative(cwd) if _within(workspace.root, cwd) else cwd.as_posix()
+
+
+def _path_access(
+    workspace: Workspace,
+    cwd: Path,
+    raw: str,
+    *,
+    write: bool,
+) -> ShellPathAccess:
+    provider = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):", raw)
+    windows_drive = bool(re.match(r"^[A-Za-z]:[\\/]", raw))
+    if provider and not windows_drive:
+        return ShellPathAccess(
+            raw=raw,
+            resolved=raw,
+            external=True,
+            sensitive=provider.group(1).casefold() not in {"env", "variable"},
+            write=write,
+        )
+    expanded = Path(raw).expanduser()
+    candidate = expanded if expanded.is_absolute() else cwd / expanded
+    try:
+        resolved = candidate.resolve(strict=False)
+    except OSError:
+        resolved = Path(os.path.abspath(candidate))
+    external = not _within(workspace.root, resolved)
+    relative = workspace.relative(resolved) if not external else resolved.as_posix()
+    sensitive = Workspace.is_sensitive(relative)
+    policy_file = (
+        not external
+        and relative.casefold() == ".my-rag/permissions.json"
+    )
+    return ShellPathAccess(
+        raw=raw,
+        resolved=resolved.as_posix(),
+        external=external,
+        sensitive=sensitive,
+        write=write,
+        policy_file=policy_file,
+    )
+
+
+def _always_pattern(name: str, arguments: list[str], opaque: bool) -> str:
+    if opaque:
+        return ""
+    first = next((item for item in arguments if item and not item.startswith("-")), "")
+    return f"{name} {first} *" if first else f"{name} *"
+
+
+def plan_hash(payload: dict[str, Any]) -> str:
+    encoded = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+class PowerShellAnalyzer:
+    async def analyze(
+        self,
+        workspace: Workspace,
+        command: str,
+        cwd: str = ".",
+    ) -> ShellPlan:
+        normalized = normalized_shell_command(command)
+        try:
+            cwd_path = workspace.resolve(cwd)
+        except ValueError as exc:
+            raise ShellAnalysisError(str(exc)) from exc
+        if not cwd_path.is_dir():
+            raise ShellAnalysisError("Shell cwd 不是目录")
+        shell_path = powershell_path(workspace)
+        parsed = await CommandExecutor().run(
+            CommandRequest(
+                (
+                    str(shell_path),
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    PARSER_SCRIPT,
+                ),
+                workspace.root,
+                timeout_seconds=10,
+                max_output_bytes=4 * 1024 * 1024,
+                stdin_bytes=normalized.encode("utf-8"),
+            )
+        )
+        if parsed.timed_out:
+            raise ShellAnalysisError("PowerShell command 解析超时")
+        if parsed.exit_code != 0:
+            detail = parsed.stderr.strip() or "PowerShell AST parser 执行失败"
+            raise ShellAnalysisError(detail[-2_000:])
+        if parsed.truncated:
+            raise ShellAnalysisError("PowerShell AST parser 输出超过上限")
+        try:
+            payload = json.loads(parsed.stdout)
+        except (json.JSONDecodeError, TypeError) as exc:
+            raise ShellAnalysisError("PowerShell AST parser 返回无效 JSON") from exc
+        errors = payload.get("errors") or []
+        if errors:
+            messages = "; ".join(str(item.get("message") or "语法错误") for item in errors[:5])
+            raise ShellAnalysisError(f"PowerShell command 语法无效：{messages}")
+        version = str(payload.get("version") or "")
+        try:
+            major = int(version.split(".", 1)[0])
+        except ValueError as exc:
+            raise ShellAnalysisError("无法识别 PowerShell 版本") from exc
+        if major < 7:
+            raise ShellAnalysisError("Shell 需要 PowerShell 7 或更高版本")
+        if payload.get("background_pipelines"):
+            raise ShellAnalysisError("Shell 仅支持前台命令，不支持后台运算符 &")
+
+        current_cwd = cwd_path
+        command_plans: list[ShellCommandPlan] = []
+        all_paths: dict[tuple[str, bool], ShellPathAccess] = {}
+        patterns: list[str] = []
+        always_patterns: list[str] = []
+        raw_commands = sorted(payload.get("commands") or [], key=lambda item: item.get("start", 0))
+        for raw_command in raw_commands:
+            text = str(raw_command.get("text") or "").strip()
+            name = str(raw_command.get("name") or "").strip()
+            elements = list(raw_command.get("elements") or [])
+            arguments, element_opaque = _static_arguments(elements)
+            ancestors = [str(item) for item in raw_command.get("ancestors") or []]
+            control_opaque = bool(CONTROL_ANCESTORS.intersection(ancestors))
+            lowered = name.casefold()
+            encoded = lowered in {"pwsh", "powershell", "powershell.exe", "pwsh.exe"} and any(
+                argument.casefold() in ENCODED_FLAGS for argument in arguments
+            )
+            opaque = (
+                not name
+                or element_opaque
+                or control_opaque
+                or lowered in OPAQUE_COMMANDS
+                or encoded
+            )
+            paths: list[ShellPathAccess] = []
+            for raw_path, write in _argument_paths(name, elements, current_cwd):
+                access = _path_access(workspace, current_cwd, raw_path, write=write)
+                paths.append(access)
+                all_paths[(access.resolved.casefold(), access.write)] = access
+            redirections: list[str] = []
+            for redirection in raw_command.get("redirections") or []:
+                redirections.append(str(redirection.get("text") or ""))
+                location = str(redirection.get("location") or "")
+                if redirection.get("static") and location:
+                    access = _path_access(workspace, current_cwd, location, write=True)
+                    paths.append(access)
+                    all_paths[(access.resolved.casefold(), True)] = access
+                else:
+                    opaque = True
+            command_plan = ShellCommandPlan(
+                text=text,
+                name=name,
+                start=int(raw_command.get("start") or 0),
+                end=int(raw_command.get("end") or 0),
+                invocation_operator=str(
+                    raw_command.get("invocation_operator") or "Unknown"
+                ),
+                arguments=arguments,
+                cwd=_display_cwd(workspace, current_cwd),
+                opaque=opaque,
+                ancestor_kinds=ancestors,
+                redirections=redirections,
+                paths=paths,
+            )
+            command_plans.append(command_plan)
+            if text and text not in patterns:
+                patterns.append(text)
+            always = _always_pattern(name, arguments, opaque) if name else ""
+            if always and always not in always_patterns:
+                always_patterns.append(always)
+            if lowered in LOCATION_COMMANDS and not opaque and paths:
+                target = Path(paths[0].resolved)
+                if target.is_dir():
+                    current_cwd = target
+
+        if not command_plans:
+            raise ShellAnalysisError("PowerShell command 未包含可执行命令")
+        connectors = [
+            ShellConnector.model_validate(item)
+            for item in payload.get("connectors") or []
+        ]
+        plan_payload = {
+            "version": 1,
+            "shell_path": shell_path.as_posix(),
+            "shell_version": version,
+            "command": normalized,
+            "cwd": workspace.relative(cwd_path),
+            "commands": [item.model_dump(mode="json") for item in command_plans],
+            "connectors": [item.model_dump(mode="json") for item in connectors],
+            "paths": [item.model_dump(mode="json") for item in all_paths.values()],
+            "opaque": any(item.opaque for item in command_plans),
+            "patterns": patterns,
+            "always_patterns": always_patterns,
+        }
+        return ShellPlan(**plan_payload, plan_sha256=plan_hash(plan_payload))
+
+
+def verify_shell_plan(plan: ShellPlan) -> bool:
+    payload = plan.model_dump(mode="json", exclude={"plan_sha256"})
+    return plan.plan_sha256 == plan_hash(payload)

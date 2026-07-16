@@ -32,7 +32,7 @@ function FieldList({ title, fields }: { title: string; fields: DisplayField[] })
   )
 }
 
-export function ToolExecutionDetails({ tool }: { tool: ToolExecution }) {
+export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecution; progress?: string }) {
   const running = tool.status === 'running'
   const failed = tool.status === 'failed'
   return (
@@ -45,6 +45,7 @@ export function ToolExecutionDetails({ tool }: { tool: ToolExecution }) {
       <div className="tool-execution-body">
         <FieldList title="调用参数" fields={tool.parameters} />
         <FieldList title="执行结果" fields={tool.results} />
+        {running && progress && <pre className="tool-live-output">{progress}</pre>}
         {tool.error && <p className="tool-error">{tool.error}</p>}
         {tool.citations.length > 0 && (
           <section className="tool-field-section">

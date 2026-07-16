@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import asyncio
 import hashlib
 import json
 import os
@@ -9,7 +10,7 @@ import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from ..core.config import get_settings
 from ..ingestion.chunking import token_count
@@ -31,6 +32,54 @@ def _artifact_path(run_id: str, call_id: str) -> Path:
         / "tools"
         / f"{_safe_segment(call_id)}.json"
     )
+
+
+def _log_path(run_id: str, call_id: str) -> Path:
+    return (
+        get_settings().artifact_dir
+        / "runs"
+        / _safe_segment(run_id)
+        / "tools"
+        / f"{_safe_segment(call_id)}.log"
+    )
+
+
+class RunToolLog:
+    def __init__(self, run_id: str, call_id: str) -> None:
+        self.path = _log_path(run_id, call_id)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._stream: BinaryIO = self.path.open("xb")
+        self._lock = asyncio.Lock()
+        self._last_channel = ""
+
+    @property
+    def artifact_path(self) -> str:
+        return self.path.relative_to(get_settings().data_dir).as_posix()
+
+    async def write(self, channel: str, chunk: bytes) -> None:
+        if channel not in {"stdout", "stderr"}:
+            raise ValueError("未知的命令输出通道")
+        if not chunk:
+            return
+        async with self._lock:
+            if channel != self._last_channel:
+                self._stream.write(f"\n--- {channel} ---\n".encode("ascii"))
+                self._last_channel = channel
+            self._stream.write(chunk)
+            self._stream.flush()
+
+    def close(self) -> None:
+        if self._stream.closed:
+            return
+        self._stream.flush()
+        os.fsync(self._stream.fileno())
+        self._stream.close()
+
+    def __enter__(self) -> "RunToolLog":
+        return self
+
+    def __exit__(self, _type, _value, _traceback) -> None:
+        self.close()
 
 
 def persist_large_tool_output(

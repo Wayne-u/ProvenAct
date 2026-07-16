@@ -359,6 +359,8 @@ async def run_tool_loop(
                         context,
                         plan.prepared,
                         artifact_call_id=artifact_id,
+                        progress_observer=observer,
+                        progress_call_id=plan.call_id,
                     )
                 except ToolInputError as exc:
                     error = str(exc)

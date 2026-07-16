@@ -50,7 +50,12 @@ async def test_workspace_tool_bindings_do_not_cross_roots(tmp_path: Path):
 
 
 def test_tool_context_contains_only_orchestration_identity():
-    assert [item.name for item in fields(ToolContext)] == ["run_id", "step_id"]
+    assert [item.name for item in fields(ToolContext)] == [
+        "run_id",
+        "step_id",
+        "call_id",
+        "progress_sink",
+    ]
 
 
 def test_code_registry_is_read_only_and_has_expected_tools(tmp_path: Path):

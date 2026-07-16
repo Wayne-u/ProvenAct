@@ -45,7 +45,7 @@ function visibleEvents(events: RunEvent[]) {
 }
 
 function EventRow({ event }: { event: RunEvent }) {
-  if (event.tool) return <ToolExecutionDetails tool={event.tool} />
+  if (event.tool) return <ToolExecutionDetails tool={event.tool} progress={event.event_type === 'tool_progress' ? event.detail : ''} />
   return (
     <div className={`run-event ${event.status}`}>
       <span className="run-event-marker">{event.status === 'running' ? <LoaderCircle className="spin" size={13} /> : event.status === 'failed' ? <CircleAlert size={13} /> : <i />}</span>
@@ -128,7 +128,7 @@ export function RunDisclosure({
             />
           ))}</div>
           : null}
-        {displayedGlobalEvents.map((event) => <EventRow key={event.id} event={event} />)}
+        {displayedGlobalEvents.map((event) => <EventRow key={event.tool?.id ?? event.id} event={event} />)}
         <div className="run-actions">
           {active && <button type="button" disabled={actionBusy || run.status === 'canceling'} onClick={onCancel}>取消{run.mode === 'deep_research' ? '研究' : '回答'}</button>}
           {!active && <button type="button" disabled={actionBusy} onClick={onRestart}>重新{run.mode === 'deep_research' ? '研究' : '回答'}</button>}
