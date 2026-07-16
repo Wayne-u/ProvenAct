@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import partial
+
 from pydantic import BaseModel, Field
 
 from ...runtime.execution.command_executor import CommandExecutor, CommandRequest
@@ -11,21 +13,12 @@ from ...runtime.tool_contracts import (
     ToolResult,
     ToolSpec,
 )
-from ...runtime.workspace.paths import Workspace, WorkspacePathError
+from ...runtime.workspace.paths import Workspace
 
 
 class RunTestsInput(BaseModel):
     candidate_id: str | None = Field(default=None, max_length=500)
     timeout_seconds: float = Field(default=300, gt=0, le=600)
-
-
-def _workspace(context: ToolContext) -> Workspace:
-    if not context.workspace_root:
-        raise ToolInputError("当前运行未配置工作区")
-    try:
-        return Workspace.open(context.workspace_root)
-    except WorkspacePathError as exc:
-        raise ToolInputError(str(exc)) from exc
 
 
 def _select_candidate(
@@ -41,9 +34,10 @@ def _select_candidate(
     return candidates[0] if len(candidates) == 1 else None
 
 
-async def run_tests(context: ToolContext, value: BaseModel) -> ToolResult:
+async def run_tests(
+    workspace: Workspace, _context: ToolContext, value: BaseModel
+) -> ToolResult:
     params = RunTestsInput.model_validate(value)
-    workspace = _workspace(context)
     candidates = detect_test_candidates(workspace)
     if not candidates:
         raise ToolInputError("未识别到 pytest、ctest 或 npm test 配置")
@@ -106,7 +100,7 @@ def _fields(value: BaseModel) -> list[DisplayField]:
     )
 
 
-def run_tests_tool() -> ToolSpec:
+def run_tests_tool(workspace: Workspace) -> ToolSpec:
     return ToolSpec(
         "run_tests",
         "运行项目测试",
@@ -115,7 +109,7 @@ def run_tests_tool() -> ToolSpec:
             "必须用 candidate_id 明确选择；非零退出码会作为结构化测试结果返回。"
         ),
         RunTestsInput,
-        run_tests,
+        partial(run_tests, workspace),
         _fields,
         effect="mutating",
         result_kind="execution",

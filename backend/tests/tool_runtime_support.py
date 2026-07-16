@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pydantic import BaseModel, ConfigDict
+
 from app.runtime.tool_contracts import ToolContext
 from app.runtime.tool_runtime import PreparedToolCall
 from app.runtime.tool_policy import PolicyDecision
@@ -36,7 +38,7 @@ class FakeRuntime:
         spec = self.registry.get(name)
         if not hasattr(spec, "name"):
             spec.name = name
-        return PreparedToolCall(spec, arguments)
+        return PreparedToolCall(spec, FakeParameters.model_validate(arguments))
 
     def preflight(self, _context, calls, **_kwargs):
         return {call_id: PolicyDecision("allow") for call_id, _prepared in calls}
@@ -53,4 +55,8 @@ class FakeRuntime:
 
 
 def tool_context() -> ToolContext:
-    return ToolContext("test-run", "kb", [], "model", "chat")
+    return ToolContext("test-run")
+
+
+class FakeParameters(BaseModel):
+    model_config = ConfigDict(extra="allow")

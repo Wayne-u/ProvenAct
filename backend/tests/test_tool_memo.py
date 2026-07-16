@@ -32,7 +32,7 @@ def tool_call(call_id: str, name: str, value: str) -> dict:
 
 
 def tool_context(run_id: str) -> ToolContext:
-    return ToolContext(run_id, "kb", [], "model", "chat")
+    return ToolContext(run_id)
 
 
 @pytest.mark.asyncio

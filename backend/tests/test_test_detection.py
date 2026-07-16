@@ -8,8 +8,8 @@ from app.runtime.tool_contracts import ToolContext
 from app.runtime.workspace.paths import Workspace
 
 
-def context(root: Path) -> ToolContext:
-    return ToolContext("run", "kb", [], "profile", "chat", workspace_root=str(root))
+def context() -> ToolContext:
+    return ToolContext("run")
 
 
 def test_detector_returns_explicit_candidates_for_multiple_runners(tmp_path: Path):
@@ -36,7 +36,9 @@ async def test_run_tests_requires_selection_for_ambiguous_project(tmp_path: Path
         '{"scripts":{"test":"vitest run"}}', encoding="utf-8"
     )
 
-    result = await run_tests(context(tmp_path), RunTestsInput())
+    result = await run_tests(
+        Workspace.open(str(tmp_path)), context(), RunTestsInput()
+    )
 
     assert result.data["status"] == "selection_required"
     assert len(result.data["candidates"]) == 2
@@ -56,7 +58,9 @@ async def test_run_tests_returns_structured_pytest_result(tmp_path: Path, passin
         encoding="utf-8",
     )
 
-    result = await run_tests(context(tmp_path), RunTestsInput(timeout_seconds=30))
+    result = await run_tests(
+        Workspace.open(str(tmp_path)), context(), RunTestsInput(timeout_seconds=30)
+    )
 
     assert result.data["status"] == "completed"
     assert result.data["exit_code"] == (0 if passing else 1)

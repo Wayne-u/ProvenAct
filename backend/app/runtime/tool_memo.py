@@ -3,7 +3,8 @@ from __future__ import annotations
 import copy
 import json
 from dataclasses import dataclass, field
-from typing import Any
+
+from pydantic import BaseModel
 
 from .tool_contracts import InvokedTool, ToolContext, ToolSpec
 
@@ -16,11 +17,11 @@ class RunToolMemo:
         self,
         context: ToolContext,
         spec: ToolSpec,
-        arguments: dict[str, Any],
+        parameters: BaseModel,
     ) -> str | None:
         if spec.effect != "read_only" or spec.cache_scope != "run":
             return None
-        normalized = spec.validate(arguments).model_dump(mode="json")
+        normalized = parameters.model_dump(mode="json")
         payload = json.dumps(
             normalized,
             ensure_ascii=False,

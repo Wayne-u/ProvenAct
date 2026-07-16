@@ -1,18 +1,21 @@
 import json
-import sys
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, inspect, select
 
 from app.features.chat.capabilities import resolve_chat_capability
+from app.features.chat.context_budget import prepare_chat_context
 from app.features.chat.models import ConversationRun, RunEvent, ToolApproval, ToolExecution
 from app.features.chat.prompts import build_chat_system_messages
 from app.features.chat.citations import used_citations
 from app.features.chat.service import process_chat_run
+from app.features.tools.workspace_tools import chat_workspace_tools
 from app.persistence.database import SessionLocal, engine, init_database
 from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
+from app.runtime.execution.command_executor import CommandResult
 from app.runtime.rag_runtime import rag_runtime
+from app.runtime.workspace.paths import Workspace
 
 
 def test_only_citations_used_in_answer_are_persisted():
@@ -67,7 +70,7 @@ def test_chat_tool_policy_comes_from_capability_and_current_scope(monkeypatch):
         monkeypatch.setattr(rag_runtime, "_state", "failed")
         disabled = resolve_chat_capability(session, unbound, [])
         assert disabled.tool_policy == "disabled"
-        assert not disabled.tools_enabled
+        assert not disabled.rag_tools_enabled
 
         monkeypatch.setattr(rag_runtime, "_state", "ready")
         automatic = resolve_chat_capability(session, bound, [])
@@ -98,6 +101,51 @@ def test_chat_prompt_separates_memory_from_knowledge_evidence(monkeypatch):
     assert "仅用于保持对话连续性，不是知识库证据" in prompt
     assert messages[0]["content"].startswith("你是知识库应用中的智能助手")
     assert "conversation_memory" in messages[1]["content"]
+
+
+def test_workspace_tools_do_not_claim_knowledge_tools_are_available(
+    monkeypatch, tmp_path
+):
+    init_database()
+    monkeypatch.setattr(rag_runtime, "_state", "failed")
+    with SessionLocal() as session:
+        profile = session.scalar(
+            select(ModelProfile).where(ModelProfile.kind == "chat", ModelProfile.is_enabled)
+        )
+        knowledge_base = KnowledgeBase(name=f"workspace-only-{uuid4()}")
+        session.add(knowledge_base)
+        session.flush()
+        conversation = Conversation(
+            knowledge_base_id=knowledge_base.id,
+            chat_profile_id=profile.id,
+        )
+        session.add(conversation)
+        session.flush()
+        prepared = prepare_chat_context(
+            session,
+            knowledge_base=knowledge_base,
+            conversation=conversation,
+            profile=profile,
+            current_content="检查项目",
+            thinking_effort="off",
+            folder_ids=[],
+            extra_tools=tuple(chat_workspace_tools(Workspace.open(str(tmp_path)))),
+        )
+
+    prompt = "\n".join(message["content"] for message in prepared.messages)
+    assert prepared.tool_policy == "auto"
+    assert prepared.registry.names == {
+        "inspect_repository",
+        "search_code",
+        "read_file",
+        "git_diff",
+        "apply_patch",
+        "run_tests",
+        "execute_command",
+    }
+    assert "本轮未提供知识工具" in prompt
+    assert "本轮已提供代码工作区工具" in prompt
+    assert "本轮可使用知识工具" not in prompt
 
 
 @pytest.mark.asyncio
@@ -177,29 +225,46 @@ async def test_chat_run_can_answer_without_tools(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("initial_rag_state", "resume_rag_state"),
+    [("ready", "failed"), ("failed", "ready")],
+)
 async def test_chat_command_approval_resumes_checkpoint_without_replanning(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, initial_rag_state, resume_rag_state
 ):
     init_database()
     marker = tmp_path / "approved-command"
+    monkeypatch.setattr(rag_runtime, "_state", initial_rag_state)
+
+    async def fake_command(_executor, request):
+        marker.write_text("done", encoding="utf-8")
+        return CommandResult(request.argv, 0, "", "", 1, False, False)
+
+    monkeypatch.setattr(
+        "app.features.tools.command_execution.CommandExecutor.run",
+        fake_command,
+    )
 
     class ApprovalClient:
         calls = 0
+        offered_tools = []
 
         def __init__(self, _profile):
             pass
 
-        async def tool_decision_with_usage(self, _messages, _tools, **_kwargs):
+        async def tool_decision_with_usage(self, _messages, tools, **_kwargs):
             type(self).calls += 1
+            type(self).offered_tools.append(
+                {item["function"]["name"] for item in tools}
+            )
             if type(self).calls == 1:
-                source = f"from pathlib import Path; Path({str(marker)!r}).write_text('done')"
                 return {
                     "content": "",
                     "tool_calls": [{
                         "id": "approval-call",
                         "function": {
                             "name": "execute_command",
-                            "arguments": json.dumps({"argv": [sys.executable, "-c", source]}),
+                            "arguments": json.dumps({"argv": ["custom-tool"]}),
                         },
                     }],
                 }, {"input_tokens": 10, "output_tokens": 2}
@@ -253,6 +318,7 @@ async def test_chat_command_approval_resumes_checkpoint_without_replanning(
         run.status = "queued"
         session.commit()
 
+    monkeypatch.setattr(rag_runtime, "_state", resume_rag_state)
     await process_chat_run(ids[0])
 
     with SessionLocal() as session:
@@ -263,6 +329,10 @@ async def test_chat_command_approval_resumes_checkpoint_without_replanning(
         assert assistant.content == "命令已完成"
         assert marker.read_text() == "done"
         assert ApprovalClient.calls == 2
+        if initial_rag_state == "ready":
+            assert "search_knowledge_base" in ApprovalClient.offered_tools[1]
+        else:
+            assert "search_knowledge_base" not in ApprovalClient.offered_tools[1]
         execution = session.scalar(
             select(ToolExecution).where(ToolExecution.run_id == run.id)
         )

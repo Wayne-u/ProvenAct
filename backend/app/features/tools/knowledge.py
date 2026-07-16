@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -18,7 +19,6 @@ from ...runtime.tool_contracts import (
     DisplayField,
     ToolContext,
     ToolInputError,
-    ToolRegistry,
     ToolResult,
     ToolSpec,
 )
@@ -62,19 +62,26 @@ class ReadSectionInput(BaseModel):
         return self
 
 
-def _allowed_document_ids(session: Session, context: ToolContext) -> set[str]:
+@dataclass(frozen=True)
+class KnowledgeScope:
+    knowledge_base_id: str
+    retrieval_folder_ids: tuple[str, ...]
+    model_profile_id: str
+
+
+def _allowed_document_ids(session: Session, scope: KnowledgeScope) -> set[str]:
     return set(
         scoped_document_ids(
             session,
-            context.knowledge_base_id,
-            context.retrieval_folder_ids,
+            scope.knowledge_base_id,
+            list(scope.retrieval_folder_ids),
         )
         or []
     )
 
 
-async def _wait_for_rag(session: Session, context: ToolContext) -> None:
-    knowledge_base = session.get(KnowledgeBase, context.knowledge_base_id)
+async def _wait_for_rag(session: Session, scope: KnowledgeScope) -> None:
+    knowledge_base = session.get(KnowledgeBase, scope.knowledge_base_id)
     if not knowledge_base:
         raise ToolInputError("知识库不存在")
     if not retrieval_capability(session, knowledge_base).embedding_configured:
@@ -85,11 +92,11 @@ async def _wait_for_rag(session: Session, context: ToolContext) -> None:
         raise RuntimeError(str(exc)) from exc
 
 
-def _document(session: Session, context: ToolContext, document_id: str) -> Document:
+def _document(session: Session, scope: KnowledgeScope, document_id: str) -> Document:
     document = session.get(Document, document_id)
-    if not document or document.knowledge_base_id != context.knowledge_base_id:
+    if not document or document.knowledge_base_id != scope.knowledge_base_id:
         raise ToolInputError("文档不属于当前知识库")
-    if document_id not in _allowed_document_ids(session, context):
+    if document_id not in _allowed_document_ids(session, scope):
         raise ToolInputError("文档不属于当前检索范围")
     return document
 
@@ -121,14 +128,16 @@ def _context_key(name: str, value: BaseModel) -> str:
     return f"{name}:{arguments}"
 
 
-async def list_documents(session: Session, context: ToolContext, value: BaseModel) -> ToolResult:
-    await _wait_for_rag(session, context)
+async def list_documents(
+    session: Session, scope: KnowledgeScope, value: BaseModel
+) -> ToolResult:
+    await _wait_for_rag(session, scope)
     params = ListDocumentsInput.model_validate(value)
     query = select(Document).where(
-        Document.knowledge_base_id == context.knowledge_base_id,
+        Document.knowledge_base_id == scope.knowledge_base_id,
         Document.status == "succeeded",
         Document.deleted_at.is_(None),
-        Document.id.in_(_allowed_document_ids(session, context)),
+        Document.id.in_(_allowed_document_ids(session, scope)),
     )
     if params.name_contains:
         query = query.where(Document.name.contains(params.name_contains))
@@ -152,17 +161,19 @@ async def list_documents(session: Session, context: ToolContext, value: BaseMode
     )
 
 
-async def search_knowledge(session: Session, context: ToolContext, value: BaseModel) -> ToolResult:
-    await _wait_for_rag(session, context)
+async def search_knowledge(
+    session: Session, scope: KnowledgeScope, value: BaseModel
+) -> ToolResult:
+    await _wait_for_rag(session, scope)
     params = SearchKnowledgeInput.model_validate(value)
     for document_id in params.document_ids:
-        _document(session, context, document_id)
+        _document(session, scope, document_id)
     trace = await retrieve(
         session,
-        context.knowledge_base_id,
+        scope.knowledge_base_id,
         params.query,
-        chat_profile_id=context.model_profile_id,
-        retrieval_folder_ids=context.retrieval_folder_ids,
+        chat_profile_id=scope.model_profile_id,
+        retrieval_folder_ids=list(scope.retrieval_folder_ids),
         deterministic=True,
         document_ids=params.document_ids or None,
         evidence_budget=get_settings().chat_tool_result_max_tokens,
@@ -188,12 +199,14 @@ async def search_knowledge(session: Session, context: ToolContext, value: BaseMo
     )
 
 
-async def list_sections(session: Session, context: ToolContext, value: BaseModel) -> ToolResult:
-    await _wait_for_rag(session, context)
+async def list_sections(
+    session: Session, scope: KnowledgeScope, value: BaseModel
+) -> ToolResult:
+    await _wait_for_rag(session, scope)
     params = DocumentInput.model_validate(value)
-    document = _document(session, context, params.document_id)
+    document = _document(session, scope, params.document_id)
     store = VectorStore(get_settings().lance_dir)
-    chunks = await asyncio.to_thread(store.document_chunks, context.knowledge_base_id, document.id)
+    chunks = await asyncio.to_thread(store.document_chunks, scope.knowledge_base_id, document.id)
     sections = []
     seen = set()
     for row in chunks:
@@ -210,17 +223,19 @@ async def list_sections(session: Session, context: ToolContext, value: BaseModel
     )
 
 
-async def search_document(session: Session, context: ToolContext, value: BaseModel) -> ToolResult:
-    await _wait_for_rag(session, context)
+async def search_document(
+    session: Session, scope: KnowledgeScope, value: BaseModel
+) -> ToolResult:
+    await _wait_for_rag(session, scope)
     params = SearchDocumentInput.model_validate(value)
-    documents = [_document(session, context, document_id) for document_id in params.document_ids]
+    documents = [_document(session, scope, document_id) for document_id in params.document_ids]
     if params.mode == "semantic":
         trace = await retrieve(
             session,
-            context.knowledge_base_id,
+            scope.knowledge_base_id,
             params.query,
-            chat_profile_id=context.model_profile_id,
-            retrieval_folder_ids=context.retrieval_folder_ids,
+            chat_profile_id=scope.model_profile_id,
+            retrieval_folder_ids=list(scope.retrieval_folder_ids),
             deterministic=True,
             document_ids=params.document_ids,
             evidence_budget=get_settings().chat_tool_result_max_tokens,
@@ -234,7 +249,7 @@ async def search_document(session: Session, context: ToolContext, value: BaseMod
         citations = []
         for document in documents:
             chunks = await asyncio.to_thread(
-                store.document_chunks, context.knowledge_base_id, document.id
+                store.document_chunks, scope.knowledge_base_id, document.id
             )
             for row in chunks:
                 if needle in row["text"].casefold():
@@ -256,12 +271,14 @@ async def search_document(session: Session, context: ToolContext, value: BaseMod
     )
 
 
-async def read_section(session: Session, context: ToolContext, value: BaseModel) -> ToolResult:
-    await _wait_for_rag(session, context)
+async def read_section(
+    session: Session, scope: KnowledgeScope, value: BaseModel
+) -> ToolResult:
+    await _wait_for_rag(session, scope)
     params = ReadSectionInput.model_validate(value)
-    document = _document(session, context, params.document_id)
+    document = _document(session, scope, params.document_id)
     store = VectorStore(get_settings().lance_dir)
-    chunks = await asyncio.to_thread(store.document_chunks, context.knowledge_base_id, document.id)
+    chunks = await asyncio.to_thread(store.document_chunks, scope.knowledge_base_id, document.id)
     selected = [
         row
         for row in chunks
@@ -300,25 +317,25 @@ def _fields(*names: tuple[str, str]):
     return formatter
 
 
-SessionToolHandler = Callable[[Session, ToolContext, BaseModel], Awaitable[ToolResult]]
+SessionToolHandler = Callable[[Session, KnowledgeScope, BaseModel], Awaitable[ToolResult]]
 
 
-def _session_handler(handler: SessionToolHandler):
-    async def invoke(context: ToolContext, value: BaseModel) -> ToolResult:
+def _session_handler(scope: KnowledgeScope, handler: SessionToolHandler):
+    async def invoke(_context: ToolContext, value: BaseModel) -> ToolResult:
         with SessionLocal() as session:
-            return await handler(session, context, value)
+            return await handler(session, scope, value)
 
     return invoke
 
 
-def knowledge_tools() -> list[ToolSpec]:
+def knowledge_tools(scope: KnowledgeScope) -> list[ToolSpec]:
     return [
             ToolSpec(
                 "list_documents",
                 "列出文档",
                 "需要确认当前范围有哪些文档或按名称、来源筛选文档时使用；不返回正文证据。",
                 ListDocumentsInput,
-                _session_handler(list_documents),
+                _session_handler(scope, list_documents),
                 _fields(("name_contains", "名称包含"), ("source_type", "资料类型")),
                 cache_scope="run",
             ),
@@ -327,7 +344,7 @@ def knowledge_tools() -> list[ToolSpec]:
                 "搜索知识库",
                 "问题依赖知识库事实但尚未锁定文档时使用，返回可引用的候选证据。",
                 SearchKnowledgeInput,
-                _session_handler(search_knowledge),
+                _session_handler(scope, search_knowledge),
                 _fields(("query", "检索词"), ("document_ids", "限定文档")),
                 result_kind="evidence",
                 cache_scope="run",
@@ -337,7 +354,7 @@ def knowledge_tools() -> list[ToolSpec]:
                 "查看文档章节",
                 "已知文档且需要定位可读取的章节或页码时使用；不返回正文证据。",
                 DocumentInput,
-                _session_handler(list_sections),
+                _session_handler(scope, list_sections),
                 _fields(("document_id", "文档 ID")),
                 cache_scope="run",
             ),
@@ -346,7 +363,7 @@ def knowledge_tools() -> list[ToolSpec]:
                 "搜索指定文档",
                 "已锁定一篇或多篇文档，需要在其中精确匹配或语义检索证据时使用。",
                 SearchDocumentInput,
-                _session_handler(search_document),
+                _session_handler(scope, search_document),
                 _fields(
                     ("query", "检索词"),
                     ("mode", "检索方式"),
@@ -360,7 +377,7 @@ def knowledge_tools() -> list[ToolSpec]:
                 "读取文档章节",
                 "已知文档和页码或章节，需要读取该位置的连续正文证据时使用。",
                 ReadSectionInput,
-                _session_handler(read_section),
+                _session_handler(scope, read_section),
                 _fields(
                     ("document_id", "文档 ID"),
                     ("page", "页码"),
@@ -370,7 +387,3 @@ def knowledge_tools() -> list[ToolSpec]:
                 cache_scope="run",
             ),
     ]
-
-
-def knowledge_registry() -> ToolRegistry:
-    return ToolRegistry(knowledge_tools())

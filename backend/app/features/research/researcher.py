@@ -17,9 +17,12 @@ from ...runtime.tool_loop import run_tool_loop
 from ...runtime.tool_runtime import ToolRuntime
 from ...runtime.tool_state import ToolLoopOutcome, ToolLoopState
 from ...runtime.usage import add_model_usage, add_usage_totals
+from ...runtime.workspace.paths import Workspace
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.service import add_event, tool_observer
 from ..models.client import ModelClient
+from ..tools.code_read import code_read_tools
+from ..tools.knowledge import KnowledgeScope, knowledge_tools
 from .evidence import deduplicate_evidence, evidence_key
 from .planner import parse_json_model
 from .protocol import contains_internal_tool_protocol
@@ -136,7 +139,18 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
         conversation = session.get(Conversation, run.conversation_id)
         if not profile or not objective or not conversation:
             raise RuntimeError("研究步骤缺少必要数据")
-        registry = research_registry(include_code=run.code_tools_enabled)
+        scope = KnowledgeScope(
+            conversation.knowledge_base_id,
+            tuple(json.loads(run.retrieval_folder_ids_json or "[]")),
+            profile.id,
+        )
+        if run.code_tools_enabled and not run.workspace_root:
+            raise RuntimeError("代码工具运行缺少工作区")
+        workspace = Workspace.reopen(run.workspace_root) if run.code_tools_enabled else None
+        scoped_tools = [*knowledge_tools(scope)]
+        if workspace is not None:
+            scoped_tools.extend(code_read_tools(workspace))
+        registry = research_registry(tuple(scoped_tools))
         runtime = ToolRuntime(
             registry,
             artifact_writer=artifact_writer(get_settings().chat_tool_result_max_tokens),
@@ -173,15 +187,7 @@ async def research_step(step_id: str, tool_allowance: int) -> None:
                 ),
             },
         ]
-        context = ToolContext(
-            run_id=run.id,
-            knowledge_base_id=conversation.knowledge_base_id,
-            retrieval_folder_ids=json.loads(run.retrieval_folder_ids_json or "[]"),
-            model_profile_id=profile.id,
-            mode=run.mode,
-            step_id=step.id,
-            workspace_root=run.workspace_root,
-        )
+        context = ToolContext(run.id, step.id)
         client = ModelClient(profile)
 
     result = await run_tool_loop(

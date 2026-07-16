@@ -21,7 +21,7 @@ class ChatCapability:
     unavailable_reason: str | None
 
     @property
-    def tools_enabled(self) -> bool:
+    def rag_tools_enabled(self) -> bool:
         return self.tool_policy != "disabled"
 
 

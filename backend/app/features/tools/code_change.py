@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
@@ -35,16 +36,9 @@ class ApplyPatchInput(BaseModel):
     ] = Field(min_length=1, max_length=30)
 
 
-def _workspace(context: ToolContext) -> Workspace:
-    if not context.workspace_root:
-        raise ToolInputError("当前运行未配置工作区")
-    try:
-        return Workspace.open(context.workspace_root)
-    except WorkspacePathError as exc:
-        raise ToolInputError(str(exc)) from exc
-
-
-async def apply_patch(context: ToolContext, value: BaseModel) -> ToolResult:
+async def apply_patch(
+    workspace: Workspace, _context: ToolContext, value: BaseModel
+) -> ToolResult:
     params = ApplyPatchInput.model_validate(value)
     operations = [
         PatchOperation(
@@ -59,7 +53,7 @@ async def apply_patch(context: ToolContext, value: BaseModel) -> ToolResult:
         for item in params.operations
     ]
     try:
-        results = await apply_workspace_patch(_workspace(context), operations)
+        results = await apply_workspace_patch(workspace, operations)
     except WorkspacePathError as exc:
         raise ToolInputError(str(exc)) from exc
     files = [
@@ -106,7 +100,7 @@ def _fields(value: BaseModel) -> list[DisplayField]:
     return [DisplayField("目标文件", [item.path for item in params.operations])]
 
 
-def apply_patch_tool() -> ToolSpec:
+def apply_patch_tool(workspace: Workspace) -> ToolSpec:
     return ToolSpec(
         "apply_patch",
         "应用代码补丁",
@@ -115,7 +109,7 @@ def apply_patch_tool() -> ToolSpec:
             "当前 sha256，old_text 必须恰好匹配一次；任一步失败则不保留本次任何变更。"
         ),
         ApplyPatchInput,
-        apply_patch,
+        partial(apply_patch, workspace),
         _fields,
         effect="mutating",
         result_kind="file_change",

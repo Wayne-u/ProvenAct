@@ -132,7 +132,7 @@ async def test_runtime_persists_full_data_instead_of_model_projection():
     )
     prepared = runtime.prepare("sample", {})
     invoked = await runtime.invoke(
-        ToolContext("run", "kb", [], "profile", "chat"),
+        ToolContext("run"),
         prepared,
         artifact_call_id="call",
     )

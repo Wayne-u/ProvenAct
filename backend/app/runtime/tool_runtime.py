@@ -4,6 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from pydantic import BaseModel
+
 from .tool_contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
 
 if TYPE_CHECKING:
@@ -16,7 +18,11 @@ ArtifactWriter = Callable[[str, str, dict[str, Any]], str]
 @dataclass(frozen=True)
 class PreparedToolCall:
     spec: ToolSpec
-    arguments: dict[str, Any]
+    parameters: BaseModel
+
+    @property
+    def arguments(self) -> dict[str, Any]:
+        return self.parameters.model_dump(mode="json")
 
 
 class ToolRuntime:
@@ -42,8 +48,7 @@ class ToolRuntime:
 
     def prepare(self, name: str, arguments: dict[str, Any]) -> PreparedToolCall:
         spec = self.registry.get(name)
-        spec.validate(arguments)
-        return PreparedToolCall(spec, arguments)
+        return PreparedToolCall(spec, spec.validate(arguments))
 
     def preflight(
         self,
@@ -75,8 +80,7 @@ class ToolRuntime:
         *,
         artifact_call_id: str,
     ) -> InvokedTool:
-        params = prepared.spec.validate(prepared.arguments)
-        result = await prepared.spec.handler(context, params)
+        result = await prepared.spec.handler(context, prepared.parameters)
         if result.terminal and not result.terminal_content.strip():
             raise RuntimeError(f"终止工具 {prepared.spec.name} 未提供最终内容")
         if self.artifact_writer and not result.artifact_path:
@@ -88,6 +92,6 @@ class ToolRuntime:
         return InvokedTool(
             prepared.spec.name,
             prepared.spec.display_name,
-            prepared.spec.format_parameters(params),
+            prepared.spec.format_parameters(prepared.parameters),
             result,
         )

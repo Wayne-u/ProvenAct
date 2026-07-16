@@ -4,15 +4,19 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from urllib.parse import urlparse
 
 from ...runtime.tool_contracts import ToolContext
 from ...runtime.tool_policy import PolicyDecision
 from ...runtime.tool_runtime import PreparedToolCall
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
+from .command_safety import (
+    command_path_targets,
+    contains_sensitive_argument,
+    is_shell_wrapper,
+    program_name,
+)
 
 
-SHELL_PROGRAMS = {"bash", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "sh", "zsh"}
 SEARCH_PROGRAMS = {"cat", "findstr", "grep", "rg", "type"}
 TEST_PROGRAMS = {"ctest", "pytest"}
 INSTALL_PROGRAMS = {"apt", "apt-get", "brew", "choco", "dnf", "pip", "pip3", "winget", "yum"}
@@ -31,18 +35,22 @@ DESTRUCTIVE_PROGRAMS = {
     "xcopy",
 }
 PRIVILEGE_PROGRAMS = {"doas", "runas", "sudo"}
-SERVICE_PROGRAMS = {"launchctl", "net", "sc", "sc.exe", "service", "systemctl", "taskkill", "taskkill.exe"}
-VERSION_FLAGS = {"--version", "-v", "-version", "/?"}
-SAFE_GIT = {"log", "ls-files", "rev-parse", "show"}
-SENSITIVE_OPTIONS = {
-    "--api-key",
-    "--apikey",
-    "--client-secret",
-    "--credential",
-    "--credentials",
-    "--password",
-    "--secret",
-    "--token",
+SERVICE_PROGRAMS = {"launchctl", "net", "sc", "service", "systemctl", "taskkill"}
+SAFE_GIT = {"ls-files", "rev-parse"}
+SAFE_GIT_LOG_FLAGS = {
+    "--all",
+    "--branches",
+    "--date-order",
+    "--decorate",
+    "--first-parent",
+    "--merges",
+    "--no-decorate",
+    "--no-merges",
+    "--oneline",
+    "--remotes",
+    "--reverse",
+    "--tags",
+    "--topo-order",
 }
 MUTATING_GIT = {
     "add",
@@ -66,75 +74,132 @@ MUTATING_GIT = {
 }
 
 
-def _program(argv: list[str]) -> str:
-    return Path(argv[0]).name.casefold()
+def _command_arguments(argv: list[str]) -> list[str]:
+    value_options = {
+        "git": {"-c", "--config-env", "--exec-path", "--git-dir", "--namespace", "--work-tree"},
+        "npm": {"--cache", "--prefix", "--userconfig", "--workspace", "-w"},
+        "npm.cmd": {"--cache", "--prefix", "--userconfig", "--workspace", "-w"},
+    }.get(program_name(argv), set())
+    index = 1
+    while index < len(argv):
+        value = argv[index]
+        option = value.split("=", 1)[0].casefold()
+        if value == "--":
+            return argv[index + 1 :]
+        if not value.startswith("-"):
+            return argv[index:]
+        index += 2 if option in value_options and "=" not in value else 1
+    return []
 
 
 def _subcommand(argv: list[str]) -> str:
-    return next((item.casefold() for item in argv[1:] if not item.startswith("-")), "")
+    arguments = _command_arguments(argv)
+    return arguments[0].casefold() if arguments else ""
 
 
-def _shell_wrapper(argv: list[str]) -> bool:
-    program = _program(argv)
-    flags = {item.casefold() for item in argv[1:]}
-    if program in {"cmd", "cmd.exe"}:
-        return bool(flags & {"/c", "/k"})
-    if program in {"powershell", "powershell.exe", "pwsh"}:
-        return bool(flags & {"-c", "-command", "-encodedcommand", "-enc"})
-    return program in {"bash", "sh", "zsh"} and "-c" in flags
+def _git_global_options(argv: list[str]) -> list[str]:
+    if program_name(argv) != "git":
+        return []
+    options: list[str] = []
+    value_options = {
+        "-c",
+        "--config-env",
+        "--exec-path",
+        "--git-dir",
+        "--namespace",
+        "--work-tree",
+    }
+    index = 1
+    while index < len(argv) and argv[index].startswith("-"):
+        value = argv[index]
+        options.append(value)
+        option = value.split("=", 1)[0].casefold()
+        index += 2 if option in value_options and "=" not in value else 1
+    return options
+
+
+def _safe_git_log(argv: list[str]) -> bool:
+    arguments = _command_arguments(argv)[1:]
+    index = 0
+    while index < len(arguments):
+        value = arguments[index].casefold()
+        if value in {"-n", "--max-count"}:
+            index += 1
+            if index >= len(arguments) or not arguments[index].isdigit():
+                return False
+        elif value not in SAFE_GIT_LOG_FLAGS and not value.startswith(
+            ("--after=", "--before=", "--max-count=", "--since=", "--until=")
+        ):
+            return False
+        index += 1
+    return True
+
+
+def _safe_git_branch(argv: list[str]) -> bool:
+    arguments = _command_arguments(argv)[1:]
+    if not arguments or arguments == ["--show-current"]:
+        return True
+    return arguments[0] in {"-l", "--list"} and all(
+        not value.startswith("-") for value in arguments[1:]
+    )
+
+
+def _safe_version_query(program: str, argv: list[str]) -> bool:
+    if len(argv) != 2:
+        return False
+    flag = argv[1]
+    allowed = {
+        "cmake": {"--version"},
+        "ctest": {"--version"},
+        "git": {"--version", "-v"},
+        "node": {"--version", "-v"},
+        "npm": {"--version", "-v"},
+        "npm.cmd": {"--version", "-v"},
+        "py": {"--version", "-V", "-VV"},
+        "pytest": {"--version"},
+        "python": {"--version", "-V", "-VV"},
+    }
+    return flag in allowed.get(program, set())
 
 
 def _semantic_denial(argv: list[str]) -> str:
-    program = _program(argv)
+    program = program_name(argv)
     subcommand = _subcommand(argv)
+    command_arguments = [item.casefold() for item in _command_arguments(argv)]
+    raw_arguments = [item.casefold() for item in argv[1:]]
+    if (
+        program == "git"
+        and _git_global_options(argv)
+        and not _safe_version_query(program, argv)
+    ):
+        return "Git 全局作用域和配置参数不能通过通用命令使用；请改用受控 cwd"
     if program in SEARCH_PROGRAMS:
         return "代码搜索和读取必须使用 search_code 或 read_file"
     if program == "git" and subcommand in {"diff", "status"}:
         return "Git 状态与差异必须使用 inspect_repository 或 git_diff"
-    if program in TEST_PROGRAMS or (program in {"npm", "npm.cmd"} and subcommand == "test"):
+    if program == "git" and subcommand in {"archive", "cat-file", "grep", "show"}:
+        return "Git 中的文件内容必须使用 search_code、read_file 或 git_diff"
+    if program == "git" and subcommand == "log" and not _safe_git_log(argv):
+        return "Git log 仅允许明确的提交元数据参数，不能读取历史补丁或文件内容"
+    python_pytest = program in {"py", "python"} and any(
+        raw_arguments[index : index + 2] == ["-m", "pytest"]
+        for index in range(len(raw_arguments) - 1)
+    )
+    npm_test = program in {"npm", "npm.cmd"} and (
+        subcommand == "test" or command_arguments[:2] == ["run", "test"]
+    )
+    if (program in TEST_PROGRAMS and not _safe_version_query(program, argv)) or python_pytest or npm_test:
         return "项目测试必须使用 run_tests"
     return ""
 
 
-def _path_targets(workspace: Workspace, argv: list[str]) -> tuple[list[str], bool, bool]:
-    targets: list[str] = []
-    outside = False
-    sensitive = False
-    for raw in argv[1:]:
-        option = raw.split("=", 1)[0].casefold()
-        if option in SENSITIVE_OPTIONS:
-            sensitive = True
-        value = raw.split("=", 1)[-1] if raw.startswith("-") and "=" in raw else raw
-        if not value or value.startswith("-"):
-            continue
-        if Workspace.is_sensitive(value):
-            sensitive = True
-        parsed_url = urlparse(value)
-        if parsed_url.scheme in {"http", "https"}:
-            if parsed_url.username or parsed_url.password:
-                sensitive = True
-            targets.append(value)
-            continue
-        looks_like_path = Path(value).is_absolute() or any(mark in value for mark in ("/", "\\"))
-        if not looks_like_path:
-            continue
-        candidate = Path(value)
-        resolved = candidate.resolve(strict=False) if candidate.is_absolute() else (
-            workspace.root / candidate
-        ).resolve(strict=False)
-        if resolved == workspace.root or workspace.root in resolved.parents:
-            targets.append(workspace.relative(resolved))
-        else:
-            targets.append(str(resolved))
-            outside = True
-    return sorted(set(targets)), outside, sensitive
-
-
-def _operand_targets(argv: list[str], subcommand: str) -> list[str]:
+def _operand_targets(
+    argv: list[str], subcommand: str, path_operands: set[str]
+) -> list[str]:
     targets: list[str] = []
     consumed_subcommand = False
     for value in argv[1:]:
-        if value.startswith("-"):
+        if value.startswith("-") or value in path_operands:
             continue
         if not consumed_subcommand and value.casefold() == subcommand:
             consumed_subcommand = True
@@ -168,26 +233,33 @@ def _risk_types(program: str, subcommand: str, argv: list[str]) -> set[str]:
 
 
 def _known_read_only(program: str, subcommand: str, argv: list[str]) -> bool:
-    if len(argv) == 2 and argv[1].casefold() in VERSION_FLAGS:
-        return program in {"cmake", "ctest", "git", "node", "npm", "npm.cmd", "python", "python.exe", "pytest"}
+    if _safe_version_query(program, argv):
+        return True
     if program == "git" and subcommand in SAFE_GIT:
         return True
+    if program == "git" and subcommand == "log":
+        return _safe_git_log(argv)
     if program == "git" and subcommand == "branch":
-        branch_index = next(
-            index for index, value in enumerate(argv) if value.casefold() == "branch"
-        )
-        return all(value.startswith("-") for value in argv[branch_index + 1 :])
+        return _safe_git_branch(argv)
     return program in {"where", "which"} and len(argv) == 2 and not re.search(r"[/\\]", argv[1])
 
 
 def _rule_key(
-    risks: set[str], program: str, subcommand: str, cwd: str, targets: list[str]
+    workspace_id: str,
+    risks: set[str],
+    program: str,
+    subcommand: str,
+    argv: list[str],
+    cwd: str,
+    targets: list[str],
 ) -> str:
     payload = json.dumps(
         {
+            "workspace_id": workspace_id,
             "risks": sorted(risks),
             "program": program,
             "subcommand": subcommand,
+            "argv": argv,
             "cwd": cwd,
             "targets": targets or ["workspace"],
         },
@@ -199,33 +271,45 @@ def _rule_key(
 
 
 class CommandToolPolicy:
+    def __init__(self, workspace: Workspace) -> None:
+        self.workspace = workspace
+
     def evaluate(
         self,
-        context: ToolContext,
+        _context: ToolContext,
         prepared: PreparedToolCall,
     ) -> PolicyDecision:
         if prepared.spec.name != "execute_command":
             return PolicyDecision("allow")
         argv = list(prepared.arguments.get("argv") or [])
-        if _shell_wrapper(argv):
+        if is_shell_wrapper(argv):
             return PolicyDecision("deny", "首版禁止通过 Shell 解释器执行命令字符串")
+        if contains_sensitive_argument(argv):
+            return PolicyDecision("deny", "凭据和认证参数不能通过工具调用传递")
         semantic_denial = _semantic_denial(argv)
         if semantic_denial:
             return PolicyDecision("deny", semantic_denial)
-        if not context.workspace_root:
-            return PolicyDecision("deny", "当前运行未配置工作区")
         try:
-            workspace = Workspace.open(context.workspace_root)
             requested_cwd = str(prepared.arguments.get("cwd") or ".")
-            cwd = workspace.relative(workspace.resolve(requested_cwd))
+            cwd_path = self.workspace.resolve(requested_cwd)
         except WorkspacePathError as exc:
             return PolicyDecision("deny", str(exc))
-        targets, outside, sensitive = _path_targets(workspace, argv)
+        if not cwd_path.is_dir():
+            return PolicyDecision("deny", "命令 cwd 不是目录")
+        cwd = self.workspace.relative(cwd_path)
+        targets, outside, sensitive, path_operands = command_path_targets(
+            self.workspace, cwd_path, argv
+        )
         if sensitive:
             return PolicyDecision("deny", "敏感路径不能通过批准访问")
-        program = _program(argv)
+        program = program_name(argv)
         subcommand = _subcommand(argv)
         risks = _risk_types(program, subcommand, argv)
+        program_is_path = Path(argv[0]).is_absolute() or any(
+            mark in argv[0] for mark in ("/", "\\")
+        )
+        if program_is_path:
+            risks.add("unknown_program")
         known_read_only = _known_read_only(program, subcommand, argv)
         if known_read_only:
             risks.discard("git_mutation")
@@ -235,8 +319,18 @@ class CommandToolPolicy:
             return PolicyDecision("allow")
         if not risks:
             risks.add("unknown_program")
-        targets = sorted(set([*targets, *_operand_targets(argv, subcommand)]))
-        rule_key = _rule_key(risks, program, subcommand, cwd, targets)
+        targets = sorted(
+            set([*targets, *_operand_targets(argv, subcommand, path_operands)])
+        )
+        rule_key = _rule_key(
+            self.workspace.workspace_id,
+            risks,
+            program,
+            subcommand,
+            argv,
+            cwd,
+            targets,
+        )
         return PolicyDecision(
             "approval",
             "命令需要用户批准",
@@ -248,6 +342,6 @@ class CommandToolPolicy:
                 "cwd": cwd,
                 "program": program,
                 "subcommand": subcommand,
-                "rule_scope": "本次运行内相同风险、程序、子命令、cwd 与目标范围",
+                "rule_scope": "本次运行内相同完整 argv、风险、cwd 与目标范围",
             },
         )

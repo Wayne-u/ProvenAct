@@ -1,6 +1,11 @@
+from pathlib import Path
+
 from app.features.research.evidence import deduplicate_evidence
 from app.features.research.tools import research_registry
 from app.features.research.writer import _evidence_context, finalize_citations
+from app.features.tools.code_read import code_read_tools
+from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
+from app.runtime.workspace.paths import Workspace
 
 
 def code_evidence(locator: str = "L4-L6") -> dict:
@@ -30,9 +35,12 @@ def test_writer_renders_and_finalizes_code_citations_without_absolute_paths():
     assert citations[0]["path"] == "src/service.py"
 
 
-def test_research_registry_adds_only_read_only_code_tools_when_enabled():
-    default = research_registry()
-    with_code = research_registry(include_code=True)
+def test_research_registry_adds_only_read_only_code_tools_when_enabled(tmp_path: Path):
+    knowledge_specs = tuple(knowledge_tools(KnowledgeScope("kb", (), "profile")))
+    default = research_registry(knowledge_specs)
+    with_code = research_registry(
+        (*knowledge_specs, *code_read_tools(Workspace.open(str(tmp_path))))
+    )
 
     assert default.names == {
         "search_knowledge_base",
@@ -49,3 +57,17 @@ def test_research_registry_adds_only_read_only_code_tools_when_enabled():
         "git_diff",
     }
     assert all(with_code.get(name).effect == "read_only" for name in with_code.names)
+
+
+def test_research_registry_can_be_code_only(tmp_path: Path):
+    registry = research_registry(
+        tuple(code_read_tools(Workspace.open(str(tmp_path))))
+    )
+
+    assert registry.names == {
+        "inspect_repository",
+        "search_code",
+        "read_file",
+        "git_diff",
+        "submit_research_step",
+    }

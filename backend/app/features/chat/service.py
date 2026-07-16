@@ -22,14 +22,14 @@ from ...runtime.tool_loop import run_tool_loop
 from ...runtime.tool_runtime import ToolRuntime
 from ...runtime.tool_state import ToolActivity, ToolLoopState
 from ...runtime.usage import add_model_usage
+from ...runtime.workspace.paths import Workspace
 from ..models.client import ModelClient
 from ..tools.command_policy import CommandToolPolicy
-from ..tools.workspace_tools import chat_workspace_tools
 from .citations import used_citations
-from .context_budget import prepare_chat_context
 from .memory import MemoryMaintenanceResult, maintain_conversation_memory
 from .models import ConversationRun, ResearchStep, RunEvent, ToolApproval, ToolExecution
 from .tool_finalizer import finalize_chat_answer
+from .tool_session import prepare_chat_tool_session
 
 logger = logging.getLogger(__name__)
 
@@ -312,29 +312,20 @@ async def process_chat_run(run_id: str) -> None:
         ):
             raise RuntimeError("聊天运行缺少必要数据")
         conversation_id = conversation.id
-        knowledge_base_id = conversation.knowledge_base_id
-        folder_ids = json.loads(run.retrieval_folder_ids_json or "[]")
-        run_mode = run.mode
+        if run.code_tools_enabled and not run.workspace_root:
+            raise RuntimeError("代码工具运行缺少工作区")
+        workspace = Workspace.reopen(run.workspace_root) if run.code_tools_enabled else None
         thinking_effort = run.thinking_effort
-        profile_id = profile.id
-        prepared = prepare_chat_context(
+        tool_session = prepare_chat_tool_session(
             session,
-            knowledge_base=knowledge_base,
+            run=run,
             conversation=conversation,
+            knowledge_base=knowledge_base,
             profile=profile,
-            current_content=user_message.content,
-            current_message_id=user_message.id,
-            thinking_effort=run.thinking_effort,
-            folder_ids=folder_ids,
-            extra_tools=tuple(chat_workspace_tools()) if run.code_tools_enabled else (),
+            user_message=user_message,
+            workspace=workspace,
         )
-        registry = prepared.registry
-        checkpoint = json.loads(run.tool_checkpoint_json or "{}")
-        loop_state = (
-            ToolLoopState.from_dict(checkpoint)
-            if checkpoint
-            else ToolLoopState(prepared.messages)
-        )
+        registry = tool_session.registry
         approvals = list(
             session.scalars(select(ToolApproval).where(ToolApproval.run_id == run.id))
         )
@@ -344,20 +335,13 @@ async def process_chat_run(run_id: str) -> None:
         rejected_call_ids = frozenset(
             item.call_id for item in approvals if item.status == "rejected"
         )
-        context = ToolContext(
-            run_id=run.id,
-            knowledge_base_id=knowledge_base_id,
-            retrieval_folder_ids=folder_ids,
-            model_profile_id=profile_id,
-            mode=run_mode,
-            workspace_root=run.workspace_root,
-        )
+        context = ToolContext(run.id)
         run.status = "running"
         run.stage = "chatting"
         run.started_at = run.started_at or utcnow()
         run.current_activity = (
             "模型正在判断是否需要工具"
-            if prepared.capability.tools_enabled
+            if registry.names
             else "模型正在回答"
         )
         assistant.status = "running"
@@ -365,7 +349,7 @@ async def process_chat_run(run_id: str) -> None:
             session,
             run.id,
             "stage",
-            "审批后继续执行" if checkpoint else "开始智能聊天",
+            "审批后继续执行" if tool_session.resumed else "开始智能聊天",
             status="running",
         )
         session.commit()
@@ -374,21 +358,22 @@ async def process_chat_run(run_id: str) -> None:
     runtime = ToolRuntime(
         registry,
         artifact_writer=artifact_writer(get_settings().chat_tool_result_max_tokens),
-        policy=CommandToolPolicy(),
+        policy=CommandToolPolicy(workspace) if workspace is not None else None,
     )
     loop = await run_tool_loop(
         client,
-        loop_state,
+        tool_session.state,
         runtime,
         context,
-        max_rounds=get_settings().chat_tool_max_rounds,
-        max_tool_calls=get_settings().chat_tool_max_calls,
-        max_output_tokens=prepared.limits.output_tokens,
-        max_tool_result_tokens=prepared.limits.tool_hard_tokens,
-        max_context_tokens=prepared.limits.input_tokens - prepared.tool_schema_tokens,
+        max_rounds=tool_session.max_rounds,
+        max_tool_calls=tool_session.max_tool_calls,
+        max_output_tokens=tool_session.max_output_tokens,
+        max_tool_result_tokens=tool_session.max_tool_result_tokens,
+        max_context_tokens=tool_session.max_context_tokens,
         thinking_effort=thinking_effort,
         observer=tool_observer(run_id, registry),
-        tool_policy=prepared.capability.tool_policy,
+        tool_policy=tool_session.tool_policy,
+        required_first_tool_names=tool_session.required_first_tool_names,
         approved_rules=approved_rules,
         rejected_call_ids=rejected_call_ids,
     )
@@ -427,7 +412,7 @@ async def process_chat_run(run_id: str) -> None:
             run.status = "awaiting_approval"
             run.stage = "awaiting_approval"
             run.current_activity = "等待用户批准命令"
-            run.tool_checkpoint_json = json.dumps(loop.state.to_dict(), ensure_ascii=False)
+            run.tool_checkpoint_json = tool_session.checkpoint_json(loop.state)
             run.tool_current_tokens = loop.tool_current_tokens
             _set_loop_usage(run, loop.state)
             assistant.status = "running"
@@ -442,7 +427,7 @@ async def process_chat_run(run_id: str) -> None:
             session.commit()
         return
     if loop.stop_reason not in {"completed", "terminal_tool"}:
-        loop = await finalize_chat_answer(client, loop, prepared.limits.output_tokens)
+        loop = await finalize_chat_answer(client, loop, tool_session.max_output_tokens)
     answer, citations = used_citations(loop.content, loop.citations)
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)

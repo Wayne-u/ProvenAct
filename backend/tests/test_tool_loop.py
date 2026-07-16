@@ -1,13 +1,26 @@
 import json
 
 import pytest
+from pydantic import BaseModel, Field
 
 from app.features.chat.tool_finalizer import finalize_chat_answer
 from app.runtime.tool_artifacts import render_tool_payload
-from app.runtime.tool_contracts import DisplayField, InvokedTool, ToolResult
+from app.runtime.tool_contracts import (
+    DisplayField,
+    InvokedTool,
+    ToolContext,
+    ToolRegistry,
+    ToolResult,
+    ToolSpec,
+)
 from app.runtime.tool_loop import run_tool_loop
+from app.runtime.tool_runtime import ToolRuntime
 from app.runtime.tool_state import ToolLoopState
 from tests.tool_runtime_support import FakeRuntime, fake_spec, tool_context
+
+
+def test_tool_context_only_carries_runtime_identity():
+    assert set(ToolContext.__dataclass_fields__) == {"run_id", "step_id"}
 
 
 def test_tool_payload_truncation_keeps_valid_complete_entries():
@@ -24,6 +37,174 @@ def test_tool_payload_truncation_keeps_valid_complete_entries():
     )
     payload = json.loads(content)
     assert all(set(item) == {"evidence_id", "excerpt"} for item in payload["evidence"])
+
+
+@pytest.mark.asyncio
+async def test_required_first_tool_names_reject_an_unrelated_tool():
+    class Registry:
+        @staticmethod
+        def definitions(**_kwargs):
+            return [{"type": "function", "function": {"name": "inspect_repository"}}]
+
+        @staticmethod
+        def get(_name):
+            return fake_spec()
+
+    class Invoker:
+        registry = Registry()
+
+    class Client:
+        @staticmethod
+        async def tool_decision_with_usage(*_args, **_kwargs):
+            return {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "function": {
+                            "name": "inspect_repository",
+                            "arguments": "{}",
+                        },
+                    }
+                ],
+            }, {}
+
+    async def observe(_activity):
+        return None
+
+    with pytest.raises(RuntimeError, match="要求的工具"):
+        await run_tool_loop(
+            Client(),
+            ToolLoopState([{"role": "user", "content": "限定知识库范围"}]),
+            FakeRuntime(Invoker()),
+            tool_context(),
+            max_rounds=1,
+            max_tool_calls=1,
+            max_output_tokens=1000,
+            max_tool_result_tokens=1000,
+            max_context_tokens=100_000,
+            thinking_effort="off",
+            observer=observe,
+            tool_policy="required",
+            required_first_tool_names=frozenset({"search_knowledge_base"}),
+        )
+
+
+class RequiredKnowledgeInput(BaseModel):
+    query: str = Field(min_length=1)
+
+
+async def _unused_tool(_context, _value):
+    return ToolResult({}, "unused")
+
+
+def _required_registry() -> ToolRegistry:
+    return ToolRegistry(
+        [
+            ToolSpec(
+                "search_knowledge",
+                "搜索知识库",
+                "",
+                RequiredKnowledgeInput,
+                _unused_tool,
+                lambda _value: [],
+            ),
+            ToolSpec(
+                "inspect_repository",
+                "检查仓库",
+                "",
+                RequiredKnowledgeInput,
+                _unused_tool,
+                lambda _value: [],
+            ),
+        ]
+    )
+
+
+@pytest.mark.asyncio
+async def test_required_first_tool_rejects_invalid_parameters_and_hides_other_tools():
+    offered_names = []
+
+    class Client:
+        @staticmethod
+        async def tool_decision_with_usage(_messages, tools, **_kwargs):
+            offered_names.extend(item["function"]["name"] for item in tools)
+            return {
+                "tool_calls": [
+                    {
+                        "id": "invalid-required",
+                        "function": {"name": "search_knowledge", "arguments": "{}"},
+                    }
+                ]
+            }, {}
+
+    async def observe(_activity):
+        return None
+
+    with pytest.raises(RuntimeError, match="未有效调用"):
+        await run_tool_loop(
+            Client(),
+            ToolLoopState([{"role": "user", "content": "限定知识库范围"}]),
+            ToolRuntime(_required_registry()),
+            tool_context(),
+            max_rounds=1,
+            max_tool_calls=2,
+            max_output_tokens=1000,
+            max_tool_result_tokens=1000,
+            max_context_tokens=100_000,
+            thinking_effort="off",
+            observer=observe,
+            tool_policy="required",
+            required_first_tool_names=frozenset({"search_knowledge"}),
+        )
+
+    assert offered_names == ["search_knowledge"]
+
+
+@pytest.mark.asyncio
+async def test_required_first_tool_rejects_a_mixed_batch():
+    class Client:
+        @staticmethod
+        async def tool_decision_with_usage(*_args, **_kwargs):
+            arguments = json.dumps({"query": "valid"})
+            return {
+                "tool_calls": [
+                    {
+                        "id": "workspace-first",
+                        "function": {
+                            "name": "inspect_repository",
+                            "arguments": arguments,
+                        },
+                    },
+                    {
+                        "id": "knowledge-second",
+                        "function": {
+                            "name": "search_knowledge",
+                            "arguments": arguments,
+                        },
+                    },
+                ]
+            }, {}
+
+    async def observe(_activity):
+        return None
+
+    with pytest.raises(RuntimeError, match="未有效调用"):
+        await run_tool_loop(
+            Client(),
+            ToolLoopState([{"role": "user", "content": "限定知识库范围"}]),
+            ToolRuntime(_required_registry()),
+            tool_context(),
+            max_rounds=1,
+            max_tool_calls=2,
+            max_output_tokens=1000,
+            max_tool_result_tokens=1000,
+            max_context_tokens=100_000,
+            thinking_effort="off",
+            observer=observe,
+            tool_policy="required",
+            required_first_tool_names=frozenset({"search_knowledge"}),
+        )
 
 
 @pytest.mark.asyncio

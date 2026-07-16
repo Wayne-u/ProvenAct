@@ -219,11 +219,13 @@ def create_run(conversation_id: str, body: RunCreate, session: Session = Depends
         raise HTTPException(422, "对话模型配置无效")
     folder_ids = _folder_ids(session, conversation, body.retrieval_folder_ids)
     workspace_root = None
+    workspace = None
     if body.code_tools_enabled:
         if not body.workspace_root:
             raise HTTPException(422, "启用代码工具时必须选择工作区")
         try:
-            workspace_root = str(Workspace.open(body.workspace_root).root)
+            workspace = Workspace.open(body.workspace_root)
+            workspace_root = str(workspace.root)
         except WorkspacePathError as exc:
             raise HTTPException(422, str(exc)) from exc
     elif body.workspace_root:
@@ -242,7 +244,9 @@ def create_run(conversation_id: str, body: RunCreate, session: Session = Depends
                 thinking_effort=body.thinking_effort,
                 folder_ids=folder_ids,
                 require_tools_available=False,
-                extra_tools=tuple(chat_workspace_tools()) if workspace_root else (),
+                extra_tools=(
+                    tuple(chat_workspace_tools(workspace)) if workspace is not None else ()
+                ),
             )
         else:
             input_limit = context_limits(

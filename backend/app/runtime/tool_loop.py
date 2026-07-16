@@ -115,7 +115,9 @@ def _plan_tool_call(
             prepared = runtime.prepare(name, arguments)
         except ToolInputError as exc:
             error = str(exc)
-    cache_key = memo.key(context, prepared.spec, arguments) if prepared else None
+    cache_key = memo.key(context, prepared.spec, prepared.parameters) if prepared else None
+    if prepared:
+        arguments = prepared.arguments
     return _ToolCallPlan(
         call,
         call_id,
@@ -184,6 +186,7 @@ async def run_tool_loop(
     observer: ToolObserver,
     tool_choice: str = "auto",
     tool_policy: ToolPolicy = "auto",
+    required_first_tool_names: frozenset[str] = frozenset(),
     max_calls_per_round: int | None = None,
     after_tool: AfterTool | None = None,
     approved_rules: frozenset[str] = frozenset(),
@@ -200,6 +203,12 @@ async def run_tool_loop(
     while state.round_index < max_rounds:
         remaining_budget = max(0, max_tool_calls - state.tool_calls_used)
         definitions = runtime.definitions(remaining_budget)
+        if state.round_index == 0 and required_first_tool_names:
+            definitions = [
+                definition
+                for definition in definitions
+                if definition["function"]["name"] in required_first_tool_names
+            ]
         if tool_policy == "disabled" and definitions:
             raise RuntimeError("禁用工具的运行不应包含工具定义")
         current_choice = (
@@ -239,6 +248,15 @@ async def run_tool_loop(
         if max_calls_per_round is not None:
             calls = calls[:max_calls_per_round]
         plans = [_plan_tool_call(call, runtime, context, memo) for call in calls]
+        if state.round_index == 0 and required_first_tool_names:
+            valid_required_calls = all(
+                plan.prepared
+                and not plan.error
+                and plan.name in required_first_tool_names
+                for plan in plans
+            )
+            if not valid_required_calls:
+                raise RuntimeError("模型首轮未有效调用要求的工具")
         contains_mutation = any(
             plan.spec and plan.spec.effect == "mutating" for plan in plans
         )

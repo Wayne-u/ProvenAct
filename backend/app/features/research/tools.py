@@ -11,10 +11,6 @@ from ...runtime.tool_contracts import (
     ToolResult,
     ToolSpec,
 )
-from ..tools.code_read import code_read_tools
-from ..tools.knowledge import knowledge_tools
-
-
 class SubmitStepInput(BaseModel):
     outcome: Literal["completed", "insufficient"]
     summary: str = Field(min_length=4, max_length=3000)
@@ -39,7 +35,7 @@ def _submit_fields(value: BaseModel) -> list[DisplayField]:
     ]
 
 
-def research_registry(*, include_code: bool = False) -> ToolRegistry:
+def research_registry(scoped_tools: tuple[ToolSpec, ...] = ()) -> ToolRegistry:
     submit = ToolSpec(
         name="submit_research_step",
         display_name="提前结束检索并提交评审",
@@ -53,6 +49,4 @@ def research_registry(*, include_code: bool = False) -> ToolRegistry:
         result_kind="control",
         budget_cost=0,
     )
-    return ToolRegistry(
-        [*knowledge_tools(), *(code_read_tools() if include_code else []), submit]
-    )
+    return ToolRegistry([*scoped_tools, submit])

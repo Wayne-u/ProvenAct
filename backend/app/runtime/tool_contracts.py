@@ -29,12 +29,7 @@ class ToolInputError(ValueError):
 @dataclass(frozen=True)
 class ToolContext:
     run_id: str
-    knowledge_base_id: str
-    retrieval_folder_ids: list[str]
-    model_profile_id: str
-    mode: str
     step_id: str | None = None
-    workspace_root: str | None = None
 
 
 @dataclass(frozen=True)

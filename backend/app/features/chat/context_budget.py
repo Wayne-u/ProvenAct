@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,8 +18,8 @@ from ...persistence.models import (
 )
 from ...runtime.context import ContextLimits, context_limits, pack_history, serialized_tokens
 from ...runtime.tool_contracts import ToolRegistry, ToolSpec
-from ..tools.knowledge import knowledge_registry
-from .capabilities import ChatCapability, resolve_chat_capability
+from ..tools.knowledge import KnowledgeScope, knowledge_tools
+from .capabilities import ToolPolicy, resolve_chat_capability
 from .memory import complete_turns, messages_after_boundary
 from .prompts import build_chat_system_messages
 
@@ -29,7 +29,8 @@ class PreparedChatContext:
     messages: list[dict[str, str]]
     limits: ContextLimits
     registry: ToolRegistry
-    capability: ChatCapability
+    tool_policy: ToolPolicy
+    required_first_tool_names: frozenset[str]
     fixed_tokens: int
     system_tokens: int
     memory_tokens: int
@@ -51,8 +52,9 @@ class ContextBudgetPreview:
 
 @dataclass(frozen=True)
 class _ChatContextParts:
-    capability: ChatCapability
     registry: ToolRegistry
+    tool_policy: ToolPolicy
+    required_first_tool_names: frozenset[str]
     system_messages: list[dict[str, str]]
     system_tokens: int
     memory_tokens: int
@@ -126,6 +128,7 @@ def _tool_schema_tokens(registry: ToolRegistry) -> int:
 def _context_parts(
     session: Session,
     knowledge_base: KnowledgeBase,
+    profile: ModelProfile,
     conversation: Conversation | None,
     folder_ids: list[str],
     *,
@@ -138,10 +141,25 @@ def _context_parts(
         folder_ids,
         require_available=require_tools_available,
     )
-    knowledge_specs = knowledge_registry().specs if capability.tools_enabled else ()
+    knowledge_scope = KnowledgeScope(
+        knowledge_base.id,
+        tuple(folder_ids),
+        profile.id,
+    )
+    knowledge_specs = (
+        tuple(knowledge_tools(knowledge_scope)) if capability.rag_tools_enabled else ()
+    )
     registry = ToolRegistry([*knowledge_specs, *extra_tools])
-    if extra_tools and not capability.tools_enabled:
-        capability = replace(capability, tool_policy="auto")
+    tool_policy: ToolPolicy = (
+        "required"
+        if capability.tool_policy == "required"
+        else "auto" if registry.names else "disabled"
+    )
+    required_first_tool_names = (
+        frozenset(spec.name for spec in knowledge_specs)
+        if capability.tool_policy == "required"
+        else frozenset()
+    )
     memory = (
         conversation.memory_json
         if conversation and conversation.memory_json != EMPTY_CONVERSATION_MEMORY
@@ -174,8 +192,9 @@ def _context_parts(
         )
     memory_tokens = serialized_tokens(system_messages[1:2]) if memory else 0
     return _ChatContextParts(
-        capability=capability,
         registry=registry,
+        tool_policy=tool_policy,
+        required_first_tool_names=required_first_tool_names,
         system_messages=system_messages,
         system_tokens=serialized_tokens(system_messages) - memory_tokens,
         memory_tokens=memory_tokens,
@@ -218,6 +237,7 @@ def preview_chat_context(
     parts = _context_parts(
         session,
         knowledge_base,
+        profile,
         conversation,
         folder_ids,
         require_tools_available=False,
@@ -229,7 +249,7 @@ def preview_chat_context(
         "fact",
         thinking_effort,
         fixed_tokens,
-        tools_enabled=parts.capability.tools_enabled,
+        tools_enabled=bool(parts.registry.names),
     )
 
     history_tokens = 0
@@ -240,7 +260,7 @@ def preview_chat_context(
     actual_remaining = max(0, limits.input_tokens - used_tokens)
     tool_hard_tokens = (
         min(get_settings().chat_tool_hard_max_tokens, actual_remaining)
-        if parts.capability.tools_enabled
+        if parts.registry.names
         else 0
     )
     tool_current_tokens = 0
@@ -281,6 +301,7 @@ def prepare_chat_context(
     parts = _context_parts(
         session,
         knowledge_base,
+        profile,
         conversation,
         folder_ids,
         require_tools_available=require_tools_available,
@@ -291,7 +312,7 @@ def prepare_chat_context(
         profile,
         "fact",
         thinking_effort,
-        tools_enabled=parts.capability.tools_enabled,
+        tools_enabled=bool(parts.registry.names),
     )
     if serialized_tokens([user_message]) > bare_limits.input_tokens:
         raise ValueError("当前消息超过模型输入上限")
@@ -304,12 +325,12 @@ def prepare_chat_context(
         "fact",
         thinking_effort,
         fixed_tokens,
-        tools_enabled=parts.capability.tools_enabled,
+        tools_enabled=bool(parts.registry.names),
     )
     settings = get_settings()
     if fixed_tokens > limits.input_tokens:
         raise ValueError("当前消息与固定上下文超过模型输入上限")
-    if parts.capability.tools_enabled and limits.tool_min_tokens < settings.chat_tool_min_tokens:
+    if parts.registry.names and limits.tool_min_tokens < settings.chat_tool_min_tokens:
         raise ValueError("当前消息未给工具结果留下最小上下文空间")
 
     history, history_tokens = _recent_history(
@@ -327,7 +348,8 @@ def prepare_chat_context(
         messages=messages,
         limits=limits,
         registry=parts.registry,
-        capability=parts.capability,
+        tool_policy=parts.tool_policy,
+        required_first_tool_names=parts.required_first_tool_names,
         fixed_tokens=fixed_tokens,
         system_tokens=parts.system_tokens,
         memory_tokens=parts.memory_tokens,

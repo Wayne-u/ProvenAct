@@ -76,10 +76,20 @@ class Workspace:
         if not root.is_dir():
             raise WorkspacePathError("工作区目录不存在")
         root_parts = {part.casefold() for part in root.parts}
-        if cls.is_sensitive(root.name) or root_parts.intersection(SENSITIVE_DIRECTORIES):
+        forbidden_ancestors = SENSITIVE_DIRECTORIES | {".git", ".hg", ".svn"}
+        if cls.is_sensitive(root.name) or root_parts.intersection(forbidden_ancestors):
             raise WorkspacePathError("敏感目录不能作为工作区")
         identifier = hashlib.sha256(str(root).casefold().encode("utf-8")).hexdigest()[:16]
         return cls(root, identifier)
+
+    @classmethod
+    def reopen(cls, canonical_root: str) -> "Workspace":
+        workspace = cls.open(canonical_root)
+        expected = os.path.normcase(os.path.normpath(canonical_root))
+        actual = os.path.normcase(os.path.normpath(str(workspace.root)))
+        if actual != expected:
+            raise WorkspacePathError("工作区 canonical 根路径已发生变化")
+        return workspace
 
     def resolve(self, relative: str, *, require_file: bool = False) -> Path:
         self.validate_relative(relative)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import partial
+
 from pydantic import BaseModel, Field, field_validator
 
 from ...runtime.execution.command_executor import CommandExecutor, CommandRequest
@@ -26,18 +28,10 @@ class ExecuteCommandInput(BaseModel):
         return value
 
 
-def _workspace(context: ToolContext) -> Workspace:
-    if not context.workspace_root:
-        raise ToolInputError("当前运行未配置工作区")
-    try:
-        return Workspace.open(context.workspace_root)
-    except WorkspacePathError as exc:
-        raise ToolInputError(str(exc)) from exc
-
-
-async def execute_command(context: ToolContext, value: BaseModel) -> ToolResult:
+async def execute_command(
+    workspace: Workspace, _context: ToolContext, value: BaseModel
+) -> ToolResult:
     params = ExecuteCommandInput.model_validate(value)
-    workspace = _workspace(context)
     try:
         cwd = workspace.resolve(params.cwd)
     except WorkspacePathError as exc:
@@ -85,7 +79,7 @@ def _fields(value: BaseModel) -> list[DisplayField]:
     return [DisplayField("命令", params.argv), DisplayField("工作目录", params.cwd)]
 
 
-def execute_command_tool() -> ToolSpec:
+def execute_command_tool(workspace: Workspace) -> ToolSpec:
     return ToolSpec(
         "execute_command",
         "执行受限命令",
@@ -95,7 +89,7 @@ def execute_command_tool() -> ToolSpec:
             "不得传入 Shell 命令字符串；高风险命令会暂停等待用户批准。"
         ),
         ExecuteCommandInput,
-        execute_command,
+        partial(execute_command, workspace),
         _fields,
         effect="mutating",
         result_kind="execution",

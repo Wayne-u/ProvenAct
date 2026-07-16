@@ -37,12 +37,15 @@ from app.features.research.writer import WRITER_PROMPT, _evidence_context
 from app.features.research.scheduler import cancel_research_action, process_research_run
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
+from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
 from app.runtime.tool_contracts import ToolContext
 from app.runtime.tool_state import ToolLoopOutcome, ToolLoopState
 
 
 def test_submit_action_does_not_consume_the_knowledge_budget():
-    registry = research_registry()
+    registry = research_registry(
+        tuple(knowledge_tools(KnowledgeScope("kb", (), "model")))
+    )
 
     names = {item["function"]["name"] for item in registry.definitions(remaining_budget=0)}
 
@@ -50,7 +53,7 @@ def test_submit_action_does_not_consume_the_knowledge_budget():
     assert registry.get("submit_research_step").budget_cost == 0
     assert all(
         registry.get(name).cache_scope == "run"
-        for name in names - {"submit_research_step"}
+        for name in registry.names - {"submit_research_step"}
     )
 
 
@@ -164,7 +167,7 @@ async def test_submit_step_separates_status_from_research_content():
     params = spec.validate({"outcome": "completed", "summary": "## 研究结论\n\n完整的证据分析。"})
 
     result = await spec.handler(
-        ToolContext("run", "kb", [], "model", "deep_research"),
+        ToolContext("run"),
         params,
     )
 

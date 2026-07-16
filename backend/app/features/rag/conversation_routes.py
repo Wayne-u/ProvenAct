@@ -14,12 +14,15 @@ from ...persistence.models import (
     ModelProfile,
     utcnow,
 )
+from ...runtime.workspace.paths import Workspace
 from ..chat.models import ConversationRun
 from ..chat.context_budget import (
     preview_chat_context,
     preview_deep_research_context,
 )
 from ..research.tools import research_registry
+from ..tools.code_read import code_read_tools
+from ..tools.knowledge import KnowledgeScope, knowledge_tools
 from ..tools.workspace_tools import chat_workspace_tools
 from ..chat.memory import (
     MemoryConflictError,
@@ -114,6 +117,7 @@ def get_context_preview(
     ),
     retrieval_folder_ids: list[str] = Query(default=[]),
     code_tools_enabled: bool = False,
+    workspace_root: str | None = Query(default=None, max_length=1000),
     session: Session = Depends(get_session),
 ):
     knowledge_base = session.get(KnowledgeBase, knowledge_base_id)
@@ -130,11 +134,26 @@ def get_context_preview(
     try:
         folder_ids = list(dict.fromkeys(retrieval_folder_ids))
         descendant_folder_ids(session, knowledge_base_id, folder_ids)
+        workspace = None
+        if code_tools_enabled:
+            if not workspace_root:
+                raise ValueError("启用代码工具时必须选择工作区")
+            workspace = Workspace.open(workspace_root)
+        elif workspace_root:
+            raise ValueError("未启用代码工具时不能设置工作区")
+        knowledge_scope = KnowledgeScope(
+            knowledge_base.id,
+            tuple(folder_ids),
+            profile.id,
+        )
+        research_tools = [*knowledge_tools(knowledge_scope)]
+        if workspace is not None:
+            research_tools.extend(code_read_tools(workspace))
         preview = (
             preview_deep_research_context(
                 profile,
                 thinking_effort,
-                research_registry(include_code=code_tools_enabled),
+                research_registry(tuple(research_tools)),
             )
             if mode == "deep_research"
             else preview_chat_context(
@@ -144,7 +163,9 @@ def get_context_preview(
                 profile=profile,
                 thinking_effort=thinking_effort,
                 folder_ids=folder_ids,
-                extra_tools=tuple(chat_workspace_tools()) if code_tools_enabled else (),
+                extra_tools=(
+                    tuple(chat_workspace_tools(workspace)) if workspace is not None else ()
+                ),
             )
         )
     except (RuntimeError, ValueError) as exc:

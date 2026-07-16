@@ -33,6 +33,32 @@ def test_workspace_rejects_link_escape(tmp_path: Path):
         Workspace.open(str(workspace_root)).resolve("linked/secret.txt", require_file=True)
 
 
+def test_workspace_rejects_a_root_nested_inside_vcs_metadata(tmp_path: Path):
+    nested = tmp_path / ".git" / "objects" / "nested"
+    nested.mkdir(parents=True)
+
+    with pytest.raises(WorkspacePathError, match="敏感目录"):
+        Workspace.open(str(nested))
+
+
+def test_reopening_a_persisted_workspace_rejects_canonical_drift(tmp_path: Path):
+    canonical_root = tmp_path / "workspace"
+    replacement = tmp_path / "replacement"
+    moved = tmp_path / "moved"
+    canonical_root.mkdir()
+    replacement.mkdir()
+    Workspace.open(str(canonical_root))
+    canonical_root.rename(moved)
+    try:
+        canonical_root.symlink_to(replacement, target_is_directory=True)
+    except OSError:
+        moved.rename(canonical_root)
+        pytest.skip("当前系统不允许创建测试符号链接")
+
+    with pytest.raises(WorkspacePathError, match="canonical"):
+        Workspace.reopen(str(canonical_root))
+
+
 def test_text_reader_rejects_binary_and_large_files(tmp_path: Path):
     binary = tmp_path / "binary.dat"
     binary.write_bytes(b"a\x00b")

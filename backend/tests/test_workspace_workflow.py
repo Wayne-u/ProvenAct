@@ -11,6 +11,7 @@ from app.runtime.tool_contracts import ToolContext, ToolRegistry
 from app.runtime.tool_loop import run_tool_loop
 from app.runtime.tool_runtime import ToolRuntime
 from app.runtime.tool_state import ToolActivity, ToolLoopState
+from app.runtime.workspace.paths import Workspace
 
 
 def _tool_call(call_id: str, name: str, arguments: dict) -> dict:
@@ -93,17 +94,11 @@ def _create_project(root: Path) -> str:
 @pytest.mark.asyncio
 async def test_chat_workspace_tools_complete_reviewed_and_tested_change(tmp_path: Path):
     expected_hash = _create_project(tmp_path)
-    registry = ToolRegistry(chat_workspace_tools())
-    runtime = ToolRuntime(registry, policy=CommandToolPolicy())
+    workspace = Workspace.open(str(tmp_path))
+    registry = ToolRegistry(chat_workspace_tools(workspace))
+    runtime = ToolRuntime(registry, policy=CommandToolPolicy(workspace))
     client = WorkflowClient(expected_hash)
-    context = ToolContext(
-        "workflow-run",
-        "kb",
-        [],
-        "profile",
-        "chat",
-        workspace_root=str(tmp_path),
-    )
+    context = ToolContext("workflow-run")
     activities: list[tuple[str, str]] = []
 
     async def observe(activity: ToolActivity) -> None:

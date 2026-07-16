@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from app.runtime.tool_contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from app.runtime.tool_loop import run_tool_loop
@@ -58,7 +58,51 @@ async def observe(_activity):
 
 
 def context() -> ToolContext:
-    return ToolContext("run", "kb", [], "profile", "chat")
+    return ToolContext("run")
+
+
+@pytest.mark.asyncio
+async def test_runtime_validates_once_and_policy_handler_share_normalized_parameters():
+    validation_calls = 0
+    policy_arguments = None
+    handled_value = None
+
+    class NormalizedInput(BaseModel):
+        value: str
+
+        @field_validator("value")
+        @classmethod
+        def normalize(cls, value: str) -> str:
+            nonlocal validation_calls
+            validation_calls += 1
+            return value.strip().casefold()
+
+    class CapturePolicy:
+        def evaluate(self, _context, prepared):
+            nonlocal policy_arguments
+            policy_arguments = prepared.arguments
+            return PolicyDecision("allow")
+
+    async def handler(_context, value):
+        nonlocal handled_value
+        handled_value = value.value
+        return ToolResult({"value": value.value}, "done")
+
+    runtime = ToolRuntime(
+        ToolRegistry(
+            [ToolSpec("normalize", "Normalize", "", NormalizedInput, handler, fields)]
+        ),
+        policy=CapturePolicy(),
+    )
+    prepared = runtime.prepare("normalize", {"value": "  Mixed CASE  "})
+    decisions = runtime.preflight(context(), [("call", prepared)])
+    invoked = await runtime.invoke(context(), prepared, artifact_call_id="call")
+
+    assert decisions["call"].action == "allow"
+    assert validation_calls == 1
+    assert policy_arguments == {"value": "mixed case"}
+    assert handled_value == "mixed case"
+    assert invoked.result.data == {"value": "mixed case"}
 
 
 def loop_kwargs():
