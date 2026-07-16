@@ -9,6 +9,8 @@ from .schemas import (
     ProjectDirectoryListing,
     ProjectKnowledgeBasesUpdate,
     ProjectRead,
+    ProjectShellPolicyRead,
+    ProjectShellPolicyUpdate,
     ProjectUpdate,
 )
 from .service import (
@@ -19,9 +21,19 @@ from .service import (
     list_projects,
     mounted_knowledge_bases,
     permanently_delete_project,
+    require_project,
+    require_project_settings_write,
     rename_project,
     replace_knowledge_bases,
     restore_project,
+)
+from .shell_policy import (
+    POLICY_RELATIVE_PATH,
+    ShellPolicyFileError,
+    ShellPolicySnapshot,
+    delete_shell_policy,
+    load_shell_policy,
+    save_shell_policy,
 )
 
 
@@ -33,6 +45,26 @@ def _raise_http(exc: ProjectError) -> None:
         exc.status_code,
         {"code": exc.code, "message": str(exc)},
     ) from exc
+
+
+def _raise_policy_http(exc: ShellPolicyFileError) -> None:
+    raise HTTPException(
+        exc.status_code,
+        {"code": exc.code, "message": str(exc)},
+    ) from exc
+
+
+def _shell_policy_read(snapshot: ShellPolicySnapshot) -> ProjectShellPolicyRead:
+    return ProjectShellPolicyRead(
+        path=POLICY_RELATIVE_PATH,
+        source=snapshot.source,
+        status=snapshot.status,
+        raw=snapshot.raw,
+        file_sha256=snapshot.file_sha256,
+        policy_hash=snapshot.policy_hash,
+        policy=snapshot.policy,
+        errors=list(snapshot.errors),
+    )
 
 
 def _project_reads(session: Session, projects: list[Project]) -> list[ProjectRead]:
@@ -153,3 +185,56 @@ def get_project_directories(
         return browse_project_directories(session, project_id, path)
     except ProjectError as exc:
         _raise_http(exc)
+
+
+@router.get("/{project_id}/shell-policy", response_model=ProjectShellPolicyRead)
+def get_project_shell_policy(
+    project_id: str,
+    session: Session = Depends(get_session),
+) -> ProjectShellPolicyRead:
+    try:
+        project = require_project(session, project_id)
+        return _shell_policy_read(load_shell_policy(project))
+    except ProjectError as exc:
+        _raise_http(exc)
+    except ShellPolicyFileError as exc:
+        _raise_policy_http(exc)
+
+
+@router.put("/{project_id}/shell-policy", response_model=ProjectShellPolicyRead)
+def put_project_shell_policy(
+    project_id: str,
+    body: ProjectShellPolicyUpdate,
+    session: Session = Depends(get_session),
+) -> ProjectShellPolicyRead:
+    try:
+        project = require_project_settings_write(session, project_id)
+        snapshot = save_shell_policy(project, body.policy, body.expected_sha256)
+    except ProjectError as exc:
+        _raise_http(exc)
+    except ShellPolicyFileError as exc:
+        _raise_policy_http(exc)
+    session.commit()
+    return _shell_policy_read(snapshot)
+
+
+@router.delete("/{project_id}/shell-policy", response_model=ProjectShellPolicyRead)
+def delete_project_shell_policy(
+    project_id: str,
+    expected_sha256: str = Query(default="", max_length=64),
+    session: Session = Depends(get_session),
+) -> ProjectShellPolicyRead:
+    if expected_sha256 and (
+        len(expected_sha256) != 64
+        or any(character not in "0123456789abcdef" for character in expected_sha256)
+    ):
+        raise HTTPException(422, "expected_sha256 必须为空或 64 位小写十六进制")
+    try:
+        project = require_project_settings_write(session, project_id)
+        snapshot = delete_shell_policy(project, expected_sha256)
+    except ProjectError as exc:
+        _raise_http(exc)
+    except ShellPolicyFileError as exc:
+        _raise_policy_http(exc)
+    session.commit()
+    return _shell_policy_read(snapshot)

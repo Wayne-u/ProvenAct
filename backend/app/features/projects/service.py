@@ -54,6 +54,16 @@ def require_project(session: Session, project_id: str) -> Project:
     return project
 
 
+def require_project_settings_write(session: Session, project_id: str) -> Project:
+    project = claim_project_write(session, project_id)
+    if not project:
+        raise ProjectError(404, "project_not_found", "项目不存在")
+    project = _active(project)
+    if _active_run_id(session, project_id):
+        raise ProjectError(409, "project_run_active", "活动运行期间不能修改项目设置")
+    return project
+
+
 def list_projects(session: Session, *, archived: bool) -> list[Project]:
     condition = Project.archived_at.is_not(None) if archived else Project.archived_at.is_(None)
     return list(session.scalars(select(Project).where(condition).order_by(Project.updated_at.desc())))

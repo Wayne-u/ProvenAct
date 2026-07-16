@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -9,7 +10,7 @@ from pydantic import BaseModel
 from .tool_contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
 
 if TYPE_CHECKING:
-    from .tool_policy import PolicyDecision, ToolPolicy
+    from .tool_policy import PolicyEvaluation, ToolPolicy
 
 
 ArtifactWriter = Callable[[str, str, dict[str, Any]], str]
@@ -50,26 +51,34 @@ class ToolRuntime:
         spec = self.registry.get(name)
         return PreparedToolCall(spec, spec.validate(arguments))
 
-    def preflight(
+    async def preflight(
         self,
         context: ToolContext,
         calls: list[tuple[str, PreparedToolCall]],
         *,
         approved_rules: frozenset[str] = frozenset(),
         rejected_call_ids: frozenset[str] = frozenset(),
-    ) -> dict[str, PolicyDecision]:
-        from .tool_policy import PolicyDecision
+    ) -> dict[str, PolicyEvaluation]:
+        from .tool_policy import PolicyEvaluation
 
-        decisions: dict[str, PolicyDecision] = {}
+        decisions: dict[str, PolicyEvaluation] = {}
         for call_id, prepared in calls:
             if call_id in rejected_call_ids:
-                decisions[call_id] = PolicyDecision(
+                decisions[call_id] = PolicyEvaluation(
                     "deny", "用户拒绝了本次工具调用"
                 )
                 continue
-            decision = self.policy.evaluate(context, prepared)
-            if decision.action == "approval" and decision.rule_key in approved_rules:
-                decision = PolicyDecision("allow")
+            evaluated = self.policy.evaluate(context, prepared)
+            decision = await evaluated if inspect.isawaitable(evaluated) else evaluated
+            if decision.action == "approval" and decision.requests and (
+                decision.rule_key in approved_rules
+                or all(request.rule_key in approved_rules for request in decision.requests)
+            ):
+                decision = PolicyEvaluation(
+                    "allow",
+                    requests=decision.requests,
+                    execution_context=decision.execution_context,
+                )
             decisions[call_id] = decision
         return decisions
 

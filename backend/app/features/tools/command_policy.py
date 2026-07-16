@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ...runtime.execution.trusted_programs import is_trusted_executable, resolve_executable
 from ...runtime.tool_contracts import ToolContext
-from ...runtime.tool_policy import PolicyDecision
+from ...runtime.tool_policy import PermissionRequest, PolicyEvaluation
 from ...runtime.tool_runtime import PreparedToolCall
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from .command_safety import (
@@ -289,30 +289,30 @@ class CommandToolPolicy:
         self,
         _context: ToolContext,
         prepared: PreparedToolCall,
-    ) -> PolicyDecision:
+    ) -> PolicyEvaluation:
         if prepared.spec.name != "execute_command":
-            return PolicyDecision("allow")
+            return PolicyEvaluation("allow")
         argv = list(prepared.arguments.get("argv") or [])
         if is_shell_wrapper(argv):
-            return PolicyDecision("deny", "首版禁止通过 Shell 解释器执行命令字符串")
+            return PolicyEvaluation("deny", "首版禁止通过 Shell 解释器执行命令字符串")
         if contains_sensitive_argument(argv):
-            return PolicyDecision("deny", "凭据和认证参数不能通过工具调用传递")
+            return PolicyEvaluation("deny", "凭据和认证参数不能通过工具调用传递")
         semantic_denial = _semantic_denial(argv)
         if semantic_denial:
-            return PolicyDecision("deny", semantic_denial)
+            return PolicyEvaluation("deny", semantic_denial)
         try:
             requested_cwd = str(prepared.arguments.get("cwd") or ".")
             cwd_path = self.workspace.resolve(requested_cwd)
         except WorkspacePathError as exc:
-            return PolicyDecision("deny", str(exc))
+            return PolicyEvaluation("deny", str(exc))
         if not cwd_path.is_dir():
-            return PolicyDecision("deny", "命令 cwd 不是目录")
+            return PolicyEvaluation("deny", "命令 cwd 不是目录")
         cwd = self.workspace.relative(cwd_path)
         targets, outside, sensitive, path_operands = command_path_targets(
             self.workspace, cwd_path, argv
         )
         if sensitive:
-            return PolicyDecision("deny", "敏感路径不能通过批准访问")
+            return PolicyEvaluation("deny", "敏感路径不能通过批准访问")
         program = program_name(argv)
         subcommand = _subcommand(argv)
         risks = _risk_types(program, subcommand, argv)
@@ -335,7 +335,7 @@ class CommandToolPolicy:
         if outside:
             risks.add("outside_workspace")
         if not risks and known_read_only and trusted_program and not program_is_path:
-            return PolicyDecision("allow")
+            return PolicyEvaluation("allow")
         if not risks:
             risks.add("unknown_program")
         targets = sorted(
@@ -353,13 +353,15 @@ class CommandToolPolicy:
             str(resolved_program or ""),
             timeout_seconds,
         )
-        return PolicyDecision(
-            "approval",
+        request = PermissionRequest(
+            "execute_command",
             "命令需要用户批准",
             rule_key,
-            tuple(sorted(risks)),
-            tuple(targets),
-            {
+            patterns=(json.dumps(argv, ensure_ascii=False),),
+            always_patterns=(json.dumps(argv, ensure_ascii=False),),
+            risk_types=tuple(sorted(risks)),
+            targets=tuple(targets),
+            details={
                 "argv": argv,
                 "cwd": cwd,
                 "program": program,
@@ -368,4 +370,9 @@ class CommandToolPolicy:
                 "timeout_seconds": timeout_seconds,
                 "rule_scope": "本次运行内相同完整 argv、程序、超时、风险、cwd 与目标范围",
             },
+        )
+        return PolicyEvaluation(
+            "approval",
+            "命令需要用户批准",
+            requests=(request,),
         )

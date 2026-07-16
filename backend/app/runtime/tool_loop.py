@@ -261,7 +261,7 @@ async def run_tool_loop(
             )
 
         assistant_message = _assistant_tool_message(decision, allowed)
-        policy_decisions = runtime.preflight(
+        policy_decisions = await runtime.preflight(
             context,
             [
                 (plan.call_id, plan.prepared)

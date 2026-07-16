@@ -1,7 +1,9 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+
+from .shell_policy import ShellPolicyDocument
 
 
 def _normalize_project_name(value: str) -> str:
@@ -63,3 +65,30 @@ class ProjectDirectoryListing(BaseModel):
     path: str
     parent: str | None
     directories: list[ProjectDirectoryRead]
+
+
+class ProjectShellPolicyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    policy: ShellPolicyDocument
+    expected_sha256: str = Field(max_length=64)
+
+    @model_validator(mode="after")
+    def validate_expected_sha256(self) -> "ProjectShellPolicyUpdate":
+        if self.expected_sha256 and (
+            len(self.expected_sha256) != 64
+            or any(character not in "0123456789abcdef" for character in self.expected_sha256)
+        ):
+            raise ValueError("expected_sha256 必须为空或 64 位小写十六进制")
+        return self
+
+
+class ProjectShellPolicyRead(BaseModel):
+    path: str
+    source: Literal["default", "file"]
+    status: Literal["valid", "invalid"]
+    raw: str
+    file_sha256: str
+    policy_hash: str
+    policy: ShellPolicyDocument | None
+    errors: list[str] = Field(default_factory=list)

@@ -5,7 +5,7 @@ from pydantic import BaseModel, field_validator
 
 from app.runtime.tool_contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from app.runtime.tool_loop import run_tool_loop
-from app.runtime.tool_policy import PolicyDecision
+from app.runtime.tool_policy import PermissionRequest, PolicyEvaluation
 from app.runtime.tool_runtime import ToolRuntime
 from app.runtime.tool_state import ToolLoopState
 
@@ -19,17 +19,23 @@ def fields(_value: BaseModel):
 
 
 class ApprovalPolicy:
-    def evaluate(self, _context, prepared):
+    async def evaluate(self, _context, prepared):
         if prepared.spec.name == "risky":
-            return PolicyDecision(
+            return PolicyEvaluation(
                 "approval",
                 "approval needed",
-                "same-rule",
-                ("unknown_program",),
-                ("workspace",),
-                {"argv": ["unknown"], "cwd": "."},
+                requests=(
+                    PermissionRequest(
+                        "risky",
+                        "approval needed",
+                        "same-rule",
+                        risk_types=("unknown_program",),
+                        targets=("workspace",),
+                        details={"argv": ["unknown"], "cwd": "."},
+                    ),
+                ),
             )
-        return PolicyDecision("allow")
+        return PolicyEvaluation("allow")
 
 
 class Client:
@@ -78,10 +84,10 @@ async def test_runtime_validates_once_and_policy_handler_share_normalized_parame
             return value.strip().casefold()
 
     class CapturePolicy:
-        def evaluate(self, _context, prepared):
+        async def evaluate(self, _context, prepared):
             nonlocal policy_arguments
             policy_arguments = prepared.arguments
-            return PolicyDecision("allow")
+            return PolicyEvaluation("allow")
 
     async def handler(_context, value):
         nonlocal handled_value
@@ -95,7 +101,7 @@ async def test_runtime_validates_once_and_policy_handler_share_normalized_parame
         policy=CapturePolicy(),
     )
     prepared = runtime.prepare("normalize", {"value": "  Mixed CASE  "})
-    decisions = runtime.preflight(context(), [("call", prepared)])
+    decisions = await runtime.preflight(context(), [("call", prepared)])
     invoked = await runtime.invoke(context(), prepared, artifact_call_id="call")
 
     assert decisions["call"].action == "allow"
@@ -230,3 +236,49 @@ async def test_batch_preflight_prevents_safe_mutation_before_risky_approval():
 
     assert result.stop_reason == "approval_required"
     assert invoked == []
+
+
+@pytest.mark.asyncio
+async def test_preflight_serializes_multiple_permission_requests_and_combined_grant():
+    class BundlePolicy:
+        async def evaluate(self, _context, _prepared):
+            return PolicyEvaluation(
+                "approval",
+                "multiple permissions",
+                requests=(
+                    PermissionRequest(
+                        "shell",
+                        "shell command",
+                        "shell-rule",
+                        patterns=("Get-Item *",),
+                    ),
+                    PermissionRequest(
+                        "external_directory",
+                        "outside workspace",
+                        "external-rule",
+                        patterns=("C:/shared/**",),
+                    ),
+                ),
+                execution_context={"plan_sha256": "a" * 64},
+            )
+
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("risky", "Risky", "", EmptyInput, lambda *_: None, fields)]),
+        policy=BundlePolicy(),
+    )
+    prepared = runtime.prepare("risky", {})
+    pending = await runtime.preflight(context(), [("call", prepared)])
+    evaluation = pending["call"]
+
+    assert evaluation.action == "approval"
+    assert [item["permission"] for item in evaluation.to_dict()["requests"]] == [
+        "shell",
+        "external_directory",
+    ]
+    assert evaluation.to_dict()["execution_context"]["plan_sha256"] == "a" * 64
+    allowed = await runtime.preflight(
+        context(),
+        [("call", prepared)],
+        approved_rules=frozenset({evaluation.rule_key}),
+    )
+    assert allowed["call"].action == "allow"
