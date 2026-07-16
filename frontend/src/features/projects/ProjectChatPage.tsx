@@ -1,8 +1,9 @@
-import { Database, FolderCode, Plus } from 'lucide-react'
+import { Archive, Database, FolderCode, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Modal } from '../../app/AppPrimitives'
 import { useApp } from '../../app/AppContext'
+import { ConfirmDialog } from '../../shared/Dialog'
 import { api } from '../../shared/api'
 import type { Project } from '../../shared/types'
 import { ChatPanel } from '../chat/ChatPanel'
@@ -40,10 +41,14 @@ function MountKnowledgeBases({ project, onClose }: { project: Project; onClose: 
 export function ProjectChatPage() {
   const { projectId = '', conversationId } = useParams()
   const {
-    projects, knowledgeBases, conversations, refreshConversations,
+    projects, knowledgeBases, conversations, refreshConversations, refreshProjects,
     upsertConversation, modelProfiles,
   } = useApp()
   const [mountOpen, setMountOpen] = useState(false)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [archiveBusy, setArchiveBusy] = useState(false)
+  const [archiveError, setArchiveError] = useState('')
+  const navigate = useNavigate()
   const project = projects.find((item) => item.id === projectId)
   const chatProfiles = useMemo(
     () => modelProfiles.filter((item) => item.kind === 'chat' && item.is_enabled),
@@ -59,6 +64,20 @@ export function ProjectChatPage() {
     mounted,
     knowledgeBase: knowledgeBases.find((item) => item.id === mounted.id),
   }))
+  const archiveProject = async () => {
+    setArchiveBusy(true)
+    setArchiveError('')
+    try {
+      await api(`/projects/${project.id}/archive`, { method: 'POST' })
+      await Promise.all([refreshProjects(), refreshConversations()])
+      setArchiveOpen(false)
+      navigate('/projects/archived', { replace: true })
+    } catch (reason) {
+      setArchiveError((reason as Error).message)
+    } finally {
+      setArchiveBusy(false)
+    }
+  }
   return (
     <div className="workspace-page">
       <div className="workspace-topbar project-topbar">
@@ -69,11 +88,13 @@ export function ProjectChatPage() {
             {!mountedKnowledgeBases.length && <span>未挂载知识库</span>}
           </div>
           <button className="button-link" type="button" onClick={() => setMountOpen(true)}><Database size={15} />管理挂载</button>
+          <button className="button-link" type="button" onClick={() => { setArchiveError(''); setArchiveOpen(true) }}><Archive size={15} />归档项目</button>
           <Link className="button-link primary" to={`/projects/${project.id}/chat`}><Plus size={15} />新建任务</Link>
         </div>
       </div>
       <ChatPanel project={project} knowledgeBases={knowledgeBases} conversationId={conversationId} conversations={projectConversations} profiles={chatProfiles} refreshConversations={refreshConversations} upsertConversation={upsertConversation} />
       {mountOpen && <MountKnowledgeBases project={project} onClose={() => setMountOpen(false)} />}
+      {archiveOpen && <ConfirmDialog title="归档项目" description={`归档“${project.name}”后将暂时隐藏其聊天，但不会修改本地文件。`} confirmLabel="确认归档" busy={archiveBusy} error={archiveError} onClose={() => { if (!archiveBusy) setArchiveOpen(false) }} onConfirm={() => void archiveProject()} />}
     </div>
   )
 }

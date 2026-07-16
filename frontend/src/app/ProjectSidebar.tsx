@@ -1,8 +1,7 @@
 import {
+  Archive,
   ChevronRight,
   Database,
-  FileSearch,
-  FlaskConical,
   Folder,
   Gauge,
   LogOut,
@@ -58,8 +57,7 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
   const activeConversationId = chatMatch?.params.conversationId
   const navigation = [
     { to: '/knowledge-bases', label: '知识库', icon: Database },
-    { to: '/retrieval', label: '检索调试', icon: FileSearch },
-    { to: '/evaluations', label: '评测实验', icon: FlaskConical },
+    { to: '/projects/archived', label: '归档项目', icon: Archive },
     { to: '/settings', label: '模型设置', icon: Settings },
   ]
 

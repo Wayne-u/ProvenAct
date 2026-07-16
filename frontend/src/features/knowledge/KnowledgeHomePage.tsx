@@ -1,12 +1,21 @@
-import { Activity, ArrowRight, BookOpen, Check, CircleAlert, Database, HardDrive, Plus, Trash2 } from 'lucide-react'
+import { Activity, ArrowRight, BookOpen, Check, CircleAlert, Database, HardDrive, LoaderCircle, Plus, Trash2 } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../../shared/Dialog'
 import { api } from '../../shared/api'
 import type { Health, KnowledgeBase } from '../../shared/types'
 import { ErrorNote, Modal, PageHeader } from '../../app/AppPrimitives'
+import type { KnowledgeBasesLoadState } from '../../app/AppContext'
 
-export function KnowledgeHomePage({ knowledgeBases, refreshKnowledgeBases, refreshProjects, health }: { knowledgeBases: KnowledgeBase[]; refreshKnowledgeBases: () => Promise<void>; refreshProjects: () => Promise<void>; health: Health | null }) {
+interface KnowledgeHomePageProps {
+  knowledgeBases: KnowledgeBase[]
+  loadState: KnowledgeBasesLoadState
+  refreshKnowledgeBases: () => Promise<void>
+  refreshProjects: () => Promise<void>
+  health: Health | null
+}
+
+export function KnowledgeHomePage({ knowledgeBases, loadState, refreshKnowledgeBases, refreshProjects, health }: KnowledgeHomePageProps) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [showCreate, setShowCreate] = useState(false)
@@ -42,8 +51,12 @@ export function KnowledgeHomePage({ knowledgeBases, refreshKnowledgeBases, refre
         </div>
       </section>
       <section className="section-block">
-        <div className="section-title"><div><span className="eyebrow">LIBRARIES</span><h2>知识库</h2></div><span className="muted">{knowledgeBases.length} 个</span></div>
-        {knowledgeBases.length ? (
+        <div className="section-title"><div><span className="eyebrow">LIBRARIES</span><h2>知识库</h2></div><span className="muted">{loadState.status === 'ready' ? `${knowledgeBases.length} 个` : '—'}</span></div>
+        {loadState.status === 'loading' ? (
+          <div className="blank-canvas compact" role="status"><LoaderCircle className="spin" /><p>正在读取知识库…</p></div>
+        ) : loadState.status === 'error' ? (
+          <ErrorNote>{loadState.message}</ErrorNote>
+        ) : knowledgeBases.length ? (
           <div className="kb-grid">
             {knowledgeBases.map((kb) => <KnowledgeCard key={kb.id} kb={kb} refreshKnowledgeBases={refreshKnowledgeBases} refreshProjects={refreshProjects} />)}
           </div>

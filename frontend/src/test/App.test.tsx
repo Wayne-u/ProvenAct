@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../app/App'
@@ -8,6 +8,7 @@ describe('App', () => {
   let projects: object[]
   let conversations: object[]
   let knowledgeBaseDeleteStatus: number
+  let knowledgeBasesRequest: Promise<object[]> | null
 
   beforeEach(() => {
     localStorage.clear()
@@ -15,19 +16,23 @@ describe('App', () => {
     projects = []
     conversations = []
     knowledgeBaseDeleteStatus = 204
+    knowledgeBasesRequest = null
     vi.stubGlobal('fetch', vi.fn((input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'DELETE' && url.includes('/knowledge-bases/')) {
         const body = knowledgeBaseDeleteStatus === 204 ? null : JSON.stringify({ detail: { message: '知识库仍被活动运行使用' } })
         return Promise.resolve(new Response(body, { status: knowledgeBaseDeleteStatus, headers: body ? { 'Content-Type': 'application/json' } : undefined }))
       }
+      if (url.endsWith('/knowledge-bases') && (init?.method || 'GET') === 'GET') {
+        return (knowledgeBasesRequest || Promise.resolve(knowledgeBases)).then((items) => new Response(JSON.stringify(items), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }
       const data = url.includes('/auth/me')
         ? { username: 'admin', is_admin: true, must_change_password: false }
+        : url.includes('/retrieval/debug')
+          ? { original_query: '测试问题', standalone_question: '测试问题', route: 'hybrid', intent: 'fact', subqueries: [], candidates: [], selected_evidence: [], model_calls: [], timings: {}, elapsed_ms: 5 }
         : url.includes('/health')
           ? { status: 'ok', database: true, ollama: false, ollama_enabled: false, chat_model: 'qwen3.5:4b', embedding_model: 'qwen3-embedding:0.6b-rag', rag_state: 'ready', rag_error: '', embedding_ready: true, reranker_ready: true }
-          : url.endsWith('/knowledge-bases')
-            ? knowledgeBases
-            : url.endsWith('/projects')
+          : url.endsWith('/projects')
               ? projects
             : url.endsWith('/conversations')
               ? conversations
@@ -45,6 +50,39 @@ describe('App', () => {
     expect(screen.queryByText(/Ollama 已连接/)).not.toBeInTheDocument()
   })
 
+  it('does not report an empty library before the initial list has loaded', async () => {
+    let resolveKnowledgeBases!: (items: object[]) => void
+    knowledgeBasesRequest = new Promise((resolve) => { resolveKnowledgeBases = resolve })
+    render(<MemoryRouter><App /></MemoryRouter>)
+
+    expect(await screen.findByText('正在读取知识库…')).toBeInTheDocument()
+    expect(screen.queryByText('创建第一个知识库')).not.toBeInTheDocument()
+    await act(async () => { resolveKnowledgeBases([]); await knowledgeBasesRequest })
+    expect(await screen.findByText('创建第一个知识库')).toBeInTheDocument()
+  })
+
+  it('shows a missing knowledge base only after the initial list resolves', async () => {
+    let resolveKnowledgeBases!: (items: object[]) => void
+    knowledgeBasesRequest = new Promise((resolve) => { resolveKnowledgeBases = resolve })
+    render(<MemoryRouter initialEntries={['/knowledge-bases/deleted/documents']}><App /></MemoryRouter>)
+
+    expect(await screen.findByText('正在读取知识库')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '知识库不存在' })).not.toBeInTheDocument()
+    await act(async () => { resolveKnowledgeBases([]); await knowledgeBasesRequest })
+    expect(await screen.findByRole('heading', { name: '知识库不存在' })).toBeInTheDocument()
+  })
+
+  it('surfaces an initial knowledge-base list failure instead of loading forever', async () => {
+    let rejectKnowledgeBases!: (reason: Error) => void
+    knowledgeBasesRequest = new Promise((_, reject) => { rejectKnowledgeBases = reject })
+    render(<MemoryRouter initialEntries={['/knowledge-bases/deleted/documents']}><App /></MemoryRouter>)
+
+    expect(await screen.findByText('正在读取知识库')).toBeInTheDocument()
+    await act(async () => { rejectKnowledgeBases(new Error('知识库列表加载失败')); await Promise.resolve() })
+    expect(await screen.findByRole('heading', { name: '无法读取知识库' })).toBeInTheDocument()
+    expect(screen.getByText('知识库列表加载失败')).toBeInTheDocument()
+  })
+
   it('keeps knowledge global and nests conversations under projects', async () => {
     knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', embedding_profile_id: 'embedding-1', evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null, rag_state: 'ready', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     projects = [{ id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null, knowledge_bases: [{ id: 'kb-1', name: '项目资料' }], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
@@ -57,6 +95,28 @@ describe('App', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '展开 my-rag' }))
     expect(screen.getByRole('link', { name: '部署步骤' })).toHaveAttribute('href', '/projects/project-1/chat/chat-1')
+  })
+
+  it('keeps retrieval and evaluation scoped to the knowledge-base route', async () => {
+    knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', embedding_profile_id: 'embedding-1', evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null, rag_state: 'ready', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    const { unmount } = render(<MemoryRouter initialEntries={['/knowledge-bases/kb-1/retrieval']}><App /></MemoryRouter>)
+
+    expect(await screen.findByRole('heading', { name: '检索调试' })).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: '知识库功能' })).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: '知识库' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '评测' })).toHaveAttribute('href', '/knowledge-bases/kb-1/evaluations')
+    fireEvent.change(screen.getByRole('textbox', { name: '检索问题' }), { target: { value: '测试问题' } })
+    fireEvent.click(screen.getByRole('button', { name: '运行检索' }))
+    await waitFor(() => {
+      const debugCall = vi.mocked(fetch).mock.calls.find(([input]) => String(input).includes('/retrieval/debug'))
+      expect(JSON.parse(String(debugCall?.[1]?.body))).toMatchObject({ knowledge_base_id: 'kb-1', query: '测试问题' })
+    })
+    unmount()
+
+    render(<MemoryRouter initialEntries={['/knowledge-bases/kb-1/evaluations']}><App /></MemoryRouter>)
+    expect(await screen.findByRole('heading', { name: '评测实验' })).toBeInTheDocument()
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes('/evaluations/datasets?knowledge_base_id=kb-1'))).toBe(true))
+    expect(screen.queryByRole('combobox', { name: '知识库' })).not.toBeInTheDocument()
   })
 
   it('keeps chat selection exclusive and closes search after navigation', async () => {
