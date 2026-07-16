@@ -23,13 +23,13 @@ from ..chat.scope import (
     knowledge_tool_scopes,
     validate_persisted_scope,
 )
-from ..chat.service import add_event, tool_observer
+from ..chat.run_events import add_event, tool_observer
 from ..models.client import ModelClient
 from ..tools.code_read import code_read_tools
 from ..tools.knowledge import knowledge_tools
 from .evidence import deduplicate_evidence, evidence_key
 from .planner import parse_json_model
-from .protocol import contains_internal_tool_protocol
+from ...runtime.internal_protocol import contains_internal_tool_protocol
 from .scope_context import research_context, scope_instruction
 from .tools import research_registry
 

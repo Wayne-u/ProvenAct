@@ -25,14 +25,14 @@ export function ProjectDirectoryPicker({ onClose, onSelect }: {
   }, [])
 
   const select = async () => {
-    if (!listing) return
+    if (!listing || busy) return
     setBusy(true); setError('')
     try { await onSelect(listing.path) }
     catch (reason) { setError((reason as Error).message); setBusy(false) }
   }
 
   return (
-    <Modal title="选择项目文件夹" onClose={onClose}>
+    <Modal title="选择项目文件夹" onClose={() => { if (!busy) onClose() }}>
       <div className="workspace-picker">
         {listing ? (
           <>

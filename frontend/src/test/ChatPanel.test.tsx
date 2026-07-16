@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatPanel } from '../features/chat/ChatPanel'
-import type { Conversation, KnowledgeBase, ModelProfile } from '../shared/types'
+import { api, getRun, getRunEvents, streamRun } from '../shared/api'
+import type { Conversation, ConversationRun, KnowledgeBase, Message, ModelProfile } from '../shared/types'
 
 vi.mock('../shared/api', () => ({
   api: vi.fn(() => Promise.resolve([])),
@@ -41,8 +42,25 @@ const profile: ModelProfile = {
   context_window: 128000, max_output_tokens: 16000, is_enabled: true, is_default: true,
   has_api_key: true, is_local: false, created_at: '2026-07-14T00:00:00Z',
 }
+const activeRun: ConversationRun = {
+  id: 'run-1', conversation_id: conversation.id, user_message_id: 'user-1', assistant_message_id: 'assistant-1',
+  mode: 'chat', status: 'running', stage: 'answer', model_profile_id: profile.id, thinking_effort: 'off',
+  scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
+  workspace_root: project.root_path, max_parallel_agents: 1, max_tool_calls: 24, tool_calls_used: 0,
+  current_activity: '正在回答', report_summary: '', has_evidence_gaps: false,
+  input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, cached_input_tokens: 0, model_calls: 1, peak_input_tokens: 0,
+  error: null, active_agent_count: 1, pending_approvals: [], steps: [],
+  created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:01Z', started_at: '2026-07-14T00:00:00Z', finished_at: null,
+}
 
 describe('ChatPanel model selection', () => {
+  beforeEach(() => {
+    vi.mocked(api).mockReset(); vi.mocked(api).mockResolvedValue([] as never)
+    vi.mocked(getRun).mockReset()
+    vi.mocked(getRunEvents).mockReset(); vi.mocked(getRunEvents).mockResolvedValue([])
+    vi.mocked(streamRun).mockReset()
+  })
+
   it('requires reselection for a disabled current model without silently switching', async () => {
     const props = {
       project,
@@ -60,5 +78,57 @@ describe('ChatPanel model selection', () => {
     rerender(<MemoryRouter><ChatPanel {...props} profiles={[profile]} /></MemoryRouter>)
     await waitFor(() => expect(screen.queryByText('当前会话使用的模型已被禁用，请重新选择模型。')).not.toBeInTheDocument())
     expect(screen.getByLabelText('模型')).toHaveTextContent('API 模型')
+  })
+
+  it('shows a history load failure instead of an empty-conversation welcome', async () => {
+    vi.mocked(api).mockRejectedValue(new Error('历史服务暂时不可用'))
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+
+    expect(await screen.findByText('加载对话失败：历史服务暂时不可用')).toBeInTheDocument()
+    expect(screen.queryByText('开始处理这个项目')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toBeDisabled()
+  })
+
+  it('shares a terminal refresh between the SSE result and delayed snapshot without losing the final message', async () => {
+    const initialMessage: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], run_id: activeRun.id }
+    const finalMessage: Message = { ...initialMessage, content: '最终答案已持久化', status: 'succeeded', run_status: 'succeeded' }
+    let messageLoads = 0
+    vi.mocked(api).mockImplementation((path) => {
+      if (!path.includes('/messages')) return Promise.resolve([] as never)
+      messageLoads += 1
+      if (messageLoads === 1) return Promise.resolve([initialMessage] as never)
+      return new Promise((resolve) => window.setTimeout(() => resolve([finalMessage] as never), 120))
+    })
+    vi.mocked(getRun).mockResolvedValueOnce(activeRun).mockResolvedValue({ ...activeRun, status: 'succeeded', finished_at: '2026-07-14T00:00:02Z' })
+    vi.mocked(streamRun).mockImplementation(async (_runId, _afterId, onEvent) => {
+      onEvent({ id: 1, event_type: 'progress', status: 'running', title: '生成回答', detail: '', step_id: null, fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:01Z' })
+      await new Promise((resolve) => window.setTimeout(resolve, 90))
+      return 1
+    })
+
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+
+    expect(await screen.findByText('最终答案已持久化')).toBeInTheDocument()
+    expect(messageLoads).toBe(2)
+  })
+
+  it('keeps the composer locked while a slash-command mutation is pending', async () => {
+    let resolveCompact!: (value: { status: 'refreshed'; boundary_message_id: null }) => void
+    const compact = new Promise<{ status: 'refreshed'; boundary_message_id: null }>((resolve) => { resolveCompact = resolve })
+    vi.mocked(api).mockImplementation((path) => (
+      path.endsWith('/compact') ? compact : Promise.resolve([])
+    ) as never)
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+    const composer = await screen.findByRole('textbox')
+    await waitFor(() => expect(composer).toBeEnabled())
+
+    fireEvent.change(composer, { target: { value: '/compact' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => expect(composer).toBeDisabled())
+    expect(screen.getByRole('button', { name: '模型' })).toBeDisabled()
+    await act(async () => { resolveCompact({ status: 'refreshed', boundary_message_id: null }); await compact })
+    expect(await screen.findByText('记忆已刷新。')).toBeInTheDocument()
+    await waitFor(() => expect(composer).toBeEnabled())
   })
 })

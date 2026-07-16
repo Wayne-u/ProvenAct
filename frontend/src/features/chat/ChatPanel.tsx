@@ -18,6 +18,7 @@ import type {
   RunReference,
 } from '../../shared/types'
 import { ChatComposer } from './ChatComposer'
+import { isActiveRunStatus, loadConversationHistory } from './conversationHistory'
 import { ContextPanel } from './ContextPanel'
 import { MessageCard } from './MessageCard'
 import { parseAgentCommand, parseSlashCommand, slashCommands } from './commands'
@@ -29,24 +30,12 @@ import {
   type MentionOption,
   type MentionToken,
 } from './mentions'
-import type { ResearchPreferences } from './ResearchSettingsPopover'
+import { storedResearchPreferences, type ResearchPreferences } from './researchPreferences'
+import { useChatAction } from './useChatAction'
 import { useMentionOptions } from './useMentionOptions'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
-const activeStatuses = new Set(['queued', 'running', 'awaiting_approval', 'canceling'])
 const disabledProfileMessage = '当前会话使用的模型已被禁用，请重新选择模型。'
-
-function storedResearchPreferences(): ResearchPreferences {
-  try {
-    const value = JSON.parse(localStorage.getItem('research-preferences') || '{}')
-    return {
-      parallel: [1, 2, 3].includes(value.parallel) ? value.parallel : 3,
-      tools: Number.isInteger(value.tools) && value.tools >= 16 && value.tools <= 64 ? value.tools : 24,
-    }
-  } catch {
-    return { parallel: 3, tools: 24 }
-  }
-}
 
 export function ChatPanel({ project, knowledgeBases, conversationId, conversations, profiles, refreshConversations, upsertConversation }: {
   project: Project
@@ -70,35 +59,41 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [preferences, setPreferences] = useState(storedResearchPreferences)
   const [submitting, setSubmitting] = useState(false)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyFailed, setHistoryFailed] = useState(false)
   const [commandFeedback, setCommandFeedback] = useState('')
   const [newConversationTitle, setNewConversationTitle] = useState('新对话')
   const [confirmClear, setConfirmClear] = useState(false)
+  const [clearError, setClearError] = useState('')
   const [contextOpen, setContextOpen] = useState(false)
   const [contextRefreshVersion, setContextRefreshVersion] = useState(0)
   const requestSequence = useRef(0)
+  const submitLock = useRef(false)
   const eventCursor = useRef<Record<string, number>>({})
   const loadedRunEvents = useRef(new Set<string>())
   const refreshedTerminalRuns = useRef(new Set<string>())
+  const refreshingTerminalRuns = useRef(new Map<string, Promise<void>>())
   const bottom = useRef<HTMLDivElement>(null)
   const chatScroll = useRef<HTMLDivElement>(null)
   const followLatest = useRef(true)
   const navigate = useNavigate()
   const { options: mentionOptions, error: mentionError } = useMentionOptions(project, knowledgeBases, folders, input)
+  const { busy: actionBusy, isBusy: isActionBusy, run: performChatAction } = useChatAction((key, message) => {
+    setCommandFeedback(message)
+    if (key === 'clear') setClearError(message)
+  }, () => setCommandFeedback(''))
 
   const loadMessages = useCallback(async (conversationId: string) => {
     const request = ++requestSequence.current
-    const history = await api<Message[]>(`/conversations/${conversationId}/messages`)
-    const runIds = [...new Set(history.flatMap((message) => message.run_id ? [message.run_id] : []))]
-    const runSnapshots = await Promise.all(runIds.map(getRun))
-    const activeSnapshots = await Promise.all(runSnapshots.filter((run) => activeStatuses.has(run.status)).map(async (run) => ({ run, events: await getRunEvents(run.id) })))
+    const snapshot = await loadConversationHistory(conversationId)
     if (request !== requestSequence.current) return
-    activeSnapshots.forEach((item) => {
+    snapshot.activeEvents.forEach((item) => {
       eventCursor.current[item.run.id] = Math.max(0, ...item.events.map((event) => event.id))
       loadedRunEvents.current.add(item.run.id)
     })
-    setMessages(history)
-    setRuns((current) => ({ ...current, ...Object.fromEntries(runSnapshots.map((run) => [run.id, run])) }))
-    setEvents((current) => ({ ...current, ...Object.fromEntries(activeSnapshots.map((item) => [item.run.id, item.events])) }))
+    setMessages(snapshot.messages)
+    setRuns((current) => ({ ...current, ...Object.fromEntries(snapshot.runs.map((run) => [run.id, run])) }))
+    setEvents((current) => ({ ...current, ...Object.fromEntries(snapshot.activeEvents.map((item) => [item.run.id, item.events])) }))
   }, [])
 
   const indexedConversation = conversationId ? conversations.find((item) => item.id === conversationId) : undefined
@@ -123,12 +118,33 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     eventCursor.current = {}
     loadedRunEvents.current.clear()
     refreshedTerminalRuns.current.clear()
-    setMessages([]); setRuns({}); setEvents({}); setInput(''); setMentionTokens([])
+    refreshingTerminalRuns.current.clear()
+    setMessages([]); setRuns({}); setEvents({}); setInput(''); setMentionTokens([]); setHistoryLoading(false); setHistoryFailed(false)
     if (!indexedConversationId) { setConversation(null); return }
     followLatest.current = true
+    let active = true
+    setHistoryLoading(true)
     void loadMessages(indexedConversationId)
-    return () => { requestSequence.current += 1 }
+      .then(() => { if (active) setHistoryFailed(false) })
+      .catch((reason) => { if (active) { setHistoryFailed(true); setCommandFeedback(`加载对话失败：${(reason as Error).message}`) } })
+      .finally(() => { if (active) setHistoryLoading(false) })
+    return () => { active = false; requestSequence.current += 1 }
   }, [indexedConversationId, loadMessages, project.id])
+
+  const retryHistory = async () => {
+    if (!indexedConversationId || historyLoading) return
+    setHistoryLoading(true)
+    setHistoryFailed(false)
+    setCommandFeedback('')
+    try {
+      await loadMessages(indexedConversationId)
+    } catch (reason) {
+      setHistoryFailed(true)
+      setCommandFeedback(`加载对话失败：${(reason as Error).message}`)
+    } finally {
+      setHistoryLoading(false)
+    }
+  }
 
   useEffect(() => {
     if (indexedConversation) {
@@ -156,7 +172,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   useEffect(() => { if (followLatest.current) bottom.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages, events])
 
   const runByMessage = useMemo(() => Object.fromEntries(Object.values(runs).map((run) => [run.assistant_message_id, run])), [runs])
-  const activeRun = Object.values(runs).find((run) => run.conversation_id === conversation?.id && activeStatuses.has(run.status))
+  const activeRun = Object.values(runs).find((run) => run.conversation_id === conversation?.id && isActiveRunStatus(run.status))
   const activeRunId = activeRun?.id
   useEffect(() => {
     if (!activeRunId) return
@@ -165,12 +181,24 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     let snapshotTimer: number | undefined
     const applyRunSnapshot = async (run: ConversationRun) => {
       if (controller.signal.aborted) return
-      setRuns((current) => ({ ...current, [run.id]: run }))
-      if (!activeStatuses.has(run.status) && !refreshedTerminalRuns.current.has(run.id)) {
-        refreshedTerminalRuns.current.add(run.id)
-        await loadMessages(run.conversation_id)
-        setContextRefreshVersion((value) => value + 1)
+      if (!isActiveRunStatus(run.status) && !refreshedTerminalRuns.current.has(run.id)) {
+        let refresh = refreshingTerminalRuns.current.get(run.id)
+        if (!refresh) {
+          refresh = loadMessages(run.conversation_id).then(() => {
+            if (controller.signal.aborted) return
+            refreshedTerminalRuns.current.add(run.id)
+            setContextRefreshVersion((value) => value + 1)
+          })
+          refreshingTerminalRuns.current.set(run.id, refresh)
+        }
+        try {
+          await refresh
+          return
+        } finally {
+          if (refreshingTerminalRuns.current.get(run.id) === refresh) refreshingTerminalRuns.current.delete(run.id)
+        }
       }
+      setRuns((current) => ({ ...current, [run.id]: run }))
     }
     const updateEvent = (event: RunEvent) => {
       if (event.id <= lastId) return
@@ -198,20 +226,30 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       }
       window.clearTimeout(snapshotTimer)
       snapshotTimer = window.setTimeout(() => {
-        void getRun(activeRunId).then(applyRunSnapshot)
+        void getRun(activeRunId).then(applyRunSnapshot).catch((error) => {
+          if (!controller.signal.aborted) setCommandFeedback(`刷新运行状态失败：${(error as Error).message}`)
+        })
       }, 75)
     }
     const consume = async () => {
       while (!controller.signal.aborted) {
+        let run: ConversationRun
         try {
           lastId = await streamRun(activeRunId, lastId, updateEvent, controller.signal)
-          const run = await getRun(activeRunId)
-          if (controller.signal.aborted) return
-          await applyRunSnapshot(run)
-          if (!activeStatuses.has(run.status)) return
         } catch (error) {
           if ((error as Error).name === 'AbortError' || controller.signal.aborted) return
           setCommandFeedback(`事件流正在重连：${(error as Error).message}`)
+          await new Promise((resolve) => window.setTimeout(resolve, 600))
+          continue
+        }
+        try {
+          run = await getRun(activeRunId)
+          if (controller.signal.aborted) return
+          await applyRunSnapshot(run)
+          if (!isActiveRunStatus(run.status)) return
+        } catch (error) {
+          if ((error as Error).name === 'AbortError' || controller.signal.aborted) return
+          setCommandFeedback(`刷新运行结果失败：${(error as Error).message}`)
           await new Promise((resolve) => window.setTimeout(resolve, 600))
         }
       }
@@ -240,6 +278,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     const ids = Object.values(runs).filter((run) => run.conversation_id === conversationId).map((run) => run.id)
     ids.forEach((id) => { delete eventCursor.current[id]; loadedRunEvents.current.delete(id) })
     ids.forEach((id) => refreshedTerminalRuns.current.delete(id))
+    ids.forEach((id) => refreshingTerminalRuns.current.delete(id))
     setRuns((current) => Object.fromEntries(Object.entries(current).filter(([, run]) => run.conversation_id !== conversationId)))
     setEvents((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))))
   }
@@ -250,8 +289,10 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     references: RunReference[],
     overrides?: Partial<ResearchPreferences>,
   ) => {
+    if (submitLock.current) return
     if (!profileId) { setCommandFeedback('请先在模型设置中启用对话模型。'); return }
     if (!content.trim()) { setCommandFeedback('请输入研究目标或实际问题。'); return }
+    submitLock.current = true
     const currentPreferences = { ...preferences, ...overrides }
     followLatest.current = true
     setSubmitting(true); setCommandFeedback('')
@@ -271,28 +312,39 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       refreshedTerminalRuns.current.delete(accepted.run.id)
       setInput(''); setMentionTokens([])
       if (mode === 'deep_research') { setDeepResearch(false); setSettingsOpen(false) }
-      await Promise.all([loadMessages(target.id), refreshConversations()])
+      const refreshes = await Promise.allSettled([loadMessages(target.id), refreshConversations()])
+      const refreshErrors = refreshes.flatMap((result) => (
+        result.status === 'rejected'
+          ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
+          : []
+      ))
+      if (refreshErrors.length) setCommandFeedback(`运行已创建，但界面刷新失败：${refreshErrors.join('；')}`)
     } catch (error) {
       setCommandFeedback(`创建运行失败：${(error as Error).message}`)
     } finally {
+      submitLock.current = false
       setSubmitting(false)
     }
   }
-
   const compactMemory = async () => {
     if (!conversation) throw new Error('当前还没有可更新的会话')
-    return api<MemoryCompactResult>(`/conversations/${conversation.id}/compact`, { method: 'POST' })
+    let result!: MemoryCompactResult
+    await performChatAction('compact', '更新记忆', async () => {
+      result = await api<MemoryCompactResult>(`/conversations/${conversation.id}/compact`, { method: 'POST' })
+      setContextRefreshVersion((value) => value + 1)
+    }, { rethrow: true })
+    return result
   }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     const references = draftReferences({ text: input, tokens: mentionTokens })
     const value = stripStructuredMentions({ text: input, tokens: mentionTokens })
-    if (!value || submitting || activeRun) return
+    if (!value || submitting || activeRun || isActionBusy()) return
     const slash = parseSlashCommand(value)
     if (!slash) { await startRun(value, deepResearch ? 'deep_research' : 'chat', references); return }
     try {
-      if (slash.name === '/clear') { setConfirmClear(true); return }
+      if (slash.name === '/clear') { setClearError(''); setConfirmClear(true); return }
       if (slash.name === '/new') {
         setInput(''); setMentionTokens([]); setNewConversationTitle(slash.argument || '新对话')
         setConversation(null); setMessages([]); setRuns({}); setEvents({})
@@ -300,22 +352,24 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       }
       if (slash.name === '/rename') {
         if (!conversation || !slash.argument) throw new Error('用法：/rename <名称>')
-        setInput(''); setMentionTokens([]); await patchConversation({ title: slash.argument }); return
+        setInput(''); setMentionTokens([])
+        await performChatAction('rename', '重命名会话', () => patchConversation({ title: slash.argument })); return
       }
       if (slash.name === '/model') { setCommandFeedback('请在输入框下方选择模型。'); return }
       if (slash.name === '/thinking') {
         const level = slash.argument as ThinkingEffort
         if (!['off', 'low', 'medium', 'high', 'xhigh'].includes(level)) throw new Error('用法：/thinking <off|low|medium|high|xhigh>')
         setInput(''); setMentionTokens([]); setThinking(level)
-        await patchConversation({ thinking_enabled: level !== 'off', ...(level === 'off' ? {} : { thinking_effort: level }) }); return
+        const updated = await performChatAction('thinking', '更新 Thinking', () => patchConversation({ thinking_enabled: level !== 'off', ...(level === 'off' ? {} : { thinking_effort: level }) }))
+        if (!updated) setThinking(conversation?.thinking_enabled ? conversation.thinking_effort : 'off')
+        return
       }
       if (slash.name === '/context') { setInput(''); setMentionTokens([]); setContextOpen(true); return }
       if (slash.name === '/compact') {
         setInput(''); setMentionTokens([])
-        const result = await compactMemory()
-        setContextRefreshVersion((value) => value + 1)
-        const labels = { compacted: '记忆已更新，旧历史已压缩。', refreshed: '记忆已刷新。', not_needed: '当前没有需要更新的内容。' }
-        setCommandFeedback(labels[result.status]); return
+        const result = await compactMemory().catch(() => null)
+        if (result) setCommandFeedback({ compacted: '记忆已更新，旧历史已压缩。', refreshed: '记忆已刷新。', not_needed: '当前没有需要更新的内容。' }[result.status])
+        return
       }
       if (slash.name === '/help') { setCommandFeedback(slashCommands.map((item) => `- \`${item.usage}\` — ${item.description}`).join('\n')); return }
       if (slash.name === '/agent') {
@@ -334,23 +388,41 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
 
   const clearConversation = async () => {
     if (!conversation) return
-    await api(`/conversations/${conversation.id}/messages`, { method: 'DELETE' })
-    dropConversationRuns(conversation.id); setMessages([]); setConfirmClear(false)
-    setContextRefreshVersion((value) => value + 1)
-    await refreshConversations()
+    setClearError('')
+    const cleared = await performChatAction('clear', '清空会话', async () => {
+      await api(`/conversations/${conversation.id}/messages`, { method: 'DELETE' })
+      dropConversationRuns(conversation.id); setMessages([]); setConfirmClear(false)
+      setContextRefreshVersion((value) => value + 1)
+    })
+    if (!cleared) return
+    try {
+      await refreshConversations()
+    } catch (error) {
+      setCommandFeedback(`会话已清空，但侧栏刷新失败：${(error as Error).message}`)
+    }
   }
   const cancelRun = async (run: ConversationRun) => {
-    const updated = await api<ConversationRun>(`/runs/${run.id}/cancel`, { method: 'POST' })
-    setRuns((current) => ({ ...current, [updated.id]: updated }))
+    await performChatAction(`cancel:${run.id}`, '取消运行', async () => {
+      const updated = await api<ConversationRun>(`/runs/${run.id}/cancel`, { method: 'POST' })
+      setRuns((current) => ({ ...current, [updated.id]: updated }))
+    })
   }
   const restartRun = async (run: ConversationRun) => {
-    const updated = await api<ConversationRun>(`/runs/${run.id}/restart`, { method: 'POST' })
-    setRuns((current) => ({ ...current, [updated.id]: updated }))
-    setEvents((current) => ({ ...current, [updated.id]: [] }))
-    eventCursor.current[updated.id] = 0
-    loadedRunEvents.current.delete(updated.id)
-    refreshedTerminalRuns.current.delete(updated.id)
-    await loadMessages(run.conversation_id)
+    let restarted: ConversationRun | null = null
+    const succeeded = await performChatAction(`restart:${run.id}`, '重新运行', async () => {
+      restarted = await api<ConversationRun>(`/runs/${run.id}/restart`, { method: 'POST' })
+      setRuns((current) => ({ ...current, [restarted!.id]: restarted! }))
+      setEvents((current) => ({ ...current, [restarted!.id]: [] }))
+      eventCursor.current[restarted!.id] = 0
+      loadedRunEvents.current.delete(restarted!.id)
+      refreshedTerminalRuns.current.delete(restarted!.id)
+    })
+    if (!succeeded || !restarted) return
+    try {
+      await loadMessages(run.conversation_id)
+    } catch (error) {
+      setCommandFeedback(`运行已重新开始，但消息刷新失败：${(error as Error).message}`)
+    }
   }
   const loadRunEvents = async (runId: string) => {
     if (loadedRunEvents.current.has(runId)) return
@@ -365,8 +437,29 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     }
   }
   const decideApproval = async (run: ConversationRun, approvalId: string, decision: 'approve' | 'reject') => {
-    const updated = await api<ConversationRun>(`/runs/${run.id}/approvals/${approvalId}`, { method: 'POST', body: JSON.stringify({ decision }) })
-    setRuns((current) => ({ ...current, [updated.id]: updated }))
+    await performChatAction(`approval:${approvalId}`, '提交审批', async () => {
+      const updated = await api<ConversationRun>(`/runs/${run.id}/approvals/${approvalId}`, { method: 'POST', body: JSON.stringify({ decision }) })
+      setRuns((current) => ({ ...current, [updated.id]: updated }))
+    }, { rethrow: true })
+  }
+  const changeProfile = async (value: string) => {
+    if (isActionBusy()) return
+    const previous = profileId
+    setProfileId(value)
+    if (!conversation) return
+    const updated = await performChatAction('profile', '更新模型', () => patchConversation({ chat_profile_id: value }))
+    if (!updated) setProfileId(previous)
+  }
+  const changeThinking = async (value: ThinkingEffort) => {
+    if (isActionBusy()) return
+    const previous = thinking
+    setThinking(value)
+    if (!conversation) return
+    const updated = await performChatAction('thinking', '更新 Thinking', () => patchConversation({
+      thinking_enabled: value !== 'off',
+      ...(value === 'off' ? {} : { thinking_effort: value }),
+    }))
+    if (!updated) setThinking(previous)
   }
   const contextReferences = useMemo(
     () => draftReferences({ text: input, tokens: mentionTokens }),
@@ -388,16 +481,18 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       <section className="chat-main">
         {commandFeedback && <div className="command-feedback"><MarkdownContent enabled text={commandFeedback} /><button type="button" aria-label="关闭命令提示" onClick={() => setCommandFeedback('')}><X size={14} /></button></div>}
         <div className="chat-scroll" ref={chatScroll} onScroll={() => { const element = chatScroll.current; if (element) followLatest.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80 }}>
-          {!messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>开始处理这个项目</h2><p>助手始终可以检查和修改项目；挂载知识库后会按需增加资料检索。</p><div className="prompt-suggestions">{['检查项目结构并说明如何运行', '查找当前项目中最需要关注的代码', '运行测试并分析失败原因'].map((text) => <button key={text} onClick={() => updateInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
+          {historyLoading && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>正在读取对话</h2><p>历史消息和运行状态加载完成后即可继续。</p></div>}
+          {historyFailed && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>对话加载失败</h2><p>当前没有把失败误判为空会话；可在服务恢复后重试。</p><button type="button" onClick={() => void retryHistory()}>重新加载对话</button></div>}
+          {!historyLoading && !historyFailed && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>开始处理这个项目</h2><p>助手始终可以检查和修改项目；挂载知识库后会按需增加资料检索。</p><div className="prompt-suggestions">{['检查项目结构并说明如何运行', '查找当前项目中最需要关注的代码', '运行测试并分析失败原因'].map((text) => <button key={text} onClick={() => updateInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
           {messages.map((message, index) => {
             const run = message.id ? runByMessage[message.id] : undefined
-            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} onApproval={(approvalId, decision) => run ? decideApproval(run, approvalId, decision) : Promise.resolve()} />
+            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} actionBusy={Boolean(actionBusy)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} onApproval={(approvalId, decision) => run ? decideApproval(run, approvalId, decision) : Promise.resolve()} />
           })}
           <div ref={bottom} />
         </div>
-        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} disabled={submitting || Boolean(activeRun)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); setProfileId(value); void patchConversation({ chat_profile_id: value }) }} thinking={thinking} onThinking={(value) => { setThinking(value); void patchConversation({ thinking_enabled: value !== 'off', ...(value === 'off' ? {} : { thinking_effort: value }) }) }} mentionOptions={mentionOptions} onMention={selectMention} deepResearch={deepResearch} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} mode={deepResearch ? 'deep_research' : 'chat'} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} onCompact={compactMemory} />} />
+        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} deepResearch={deepResearch} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} mode={deepResearch ? 'deep_research' : 'chat'} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} onCompact={compactMemory} />} />
       </section>
-      {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" onClose={() => setConfirmClear(false)} onConfirm={() => void clearConversation()} />}
+      {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" busy={actionBusy === 'clear'} error={clearError} onClose={() => { if (!actionBusy) setConfirmClear(false) }} onConfirm={() => void clearConversation()} />}
     </div>
   )
 }

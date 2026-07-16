@@ -33,6 +33,7 @@ def test_conversation_run_schema_is_created():
         "tool_executions",
         "tool_approvals",
         "run_events",
+        "knowledge_base_cleanups",
     } <= names
     assert not {"agent_tasks", "agent_research_subtasks", "agent_tool_executions"} & names
     knowledge_columns = {item["name"] for item in inspect(engine).get_columns("knowledge_bases")}
@@ -52,11 +53,23 @@ def test_conversation_run_schema_is_created():
         "attempt_revision",
     } <= run_columns
     assert "code_tools_enabled" not in run_columns
+    execution_columns = {
+        item["name"] for item in inspect(engine).get_columns("tool_executions")
+    }
+    assert {"effect", "side_effect_started"} <= execution_columns
+    research_columns = {
+        item["name"] for item in inspect(engine).get_columns("research_steps")
+    }
+    assert "messages_json" not in research_columns
 
 
 def test_migration_drops_multiple_obsolete_columns_in_one_transaction():
     init_database()
     with engine.begin() as connection:
+        assert connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations "
+            "WHERE version = '20260716_project_scoped_chat_v1'"
+        ).first()
         message_columns = {
             item["name"] for item in inspect(connection).get_columns("messages")
         }

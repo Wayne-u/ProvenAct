@@ -57,6 +57,35 @@ def is_fixed_drive(path: Path) -> bool:
     return bool(path.drive) and kernel32.GetDriveTypeW(root) == 3
 
 
+def _is_protected_root(path: Path) -> bool:
+    normalized = Path(os.path.normcase(os.path.normpath(str(path))))
+    anchor = Path(os.path.normcase(os.path.normpath(path.anchor)))
+    if normalized == anchor:
+        return True
+    home = Path(os.path.normcase(os.path.normpath(str(Path.home().resolve()))))
+    if normalized == home:
+        return True
+    if os.name != "nt":
+        return normalized in {Path("/etc"), Path("/usr"), Path("/var")}
+
+    protected_trees = {
+        value
+        for name in ("SystemRoot", "ProgramData", "ProgramFiles", "ProgramFiles(x86)")
+        if (value := os.environ.get(name))
+    }
+    protected_exact = {
+        value for name in ("PUBLIC",) if (value := os.environ.get(name))
+    }
+    protected_exact.add(str(home.parent))
+    for value in protected_trees:
+        candidate = Path(os.path.normcase(os.path.normpath(value)))
+        if normalized == candidate or candidate in normalized.parents:
+            return True
+    return normalized in {
+        Path(os.path.normcase(os.path.normpath(value))) for value in protected_exact
+    }
+
+
 @dataclass(frozen=True)
 class Workspace:
     root: Path
@@ -75,6 +104,8 @@ class Workspace:
             raise WorkspacePathError("工作区目录不存在或不可访问") from exc
         if not root.is_dir():
             raise WorkspacePathError("工作区目录不存在")
+        if _is_protected_root(root):
+            raise WorkspacePathError("磁盘根目录、系统目录或用户主目录不能作为工作区")
         root_parts = {part.casefold() for part in root.parts}
         forbidden_ancestors = SENSITIVE_DIRECTORIES | {".git", ".hg", ".svn"}
         if cls.is_sensitive(root.name) or root_parts.intersection(forbidden_ancestors):

@@ -4,7 +4,8 @@ import type { ModelProfile } from '../../shared/types'
 import { CommandMenu } from './CommandMenu'
 import { matchingCommands } from './commands'
 import { activeMention, type MentionOption } from './mentions'
-import { ResearchSettingsPopover, type ResearchPreferences } from './ResearchSettingsPopover'
+import { type ResearchPreferences } from './researchPreferences'
+import { ResearchSettingsPopover } from './ResearchSettingsPopover'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
 

@@ -2,30 +2,25 @@ from __future__ import annotations
 
 import json
 import logging
-import time
-from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import select
 
 from ...core.config import get_settings
 from ...persistence.database import SessionLocal
-from ...persistence.models import (
-    Conversation,
-    Message,
-    ModelProfile,
-    utcnow,
-)
-from ...runtime.tool_artifacts import artifact_writer, delete_run_artifacts
-from ...runtime.tool_contracts import DisplayField, ToolContext
+from ...persistence.models import Conversation, Message, ModelProfile, utcnow
+from ...runtime.internal_protocol import contains_internal_tool_protocol
+from ...runtime.tool_artifacts import artifact_writer
+from ...runtime.tool_contracts import ToolContext
 from ...runtime.tool_loop import run_tool_loop
 from ...runtime.tool_runtime import ToolRuntime
-from ...runtime.tool_state import ToolActivity, ToolLoopState
-from ...runtime.usage import add_model_usage
+from ...runtime.tool_state import ToolLoopState
 from ..models.client import ModelClient
 from ..tools.command_policy import CommandToolPolicy
 from .citations import used_citations
-from .memory import MemoryMaintenanceResult, maintain_conversation_memory
-from .models import ConversationRun, ResearchStep, RunEvent, ToolApproval, ToolExecution
+from .memory import maintain_conversation_memory, record_memory_maintenance
+from .models import ConversationRun, ToolApproval
+from .run_events import add_event, tool_observer
+from .run_lifecycle import mark_run_canceled
 from .scope import RunScopeSnapshot, knowledge_tool_scopes, validate_persisted_scope
 from .tool_finalizer import finalize_chat_answer
 from .tool_session import prepare_chat_tool_session
@@ -40,262 +35,6 @@ def _set_loop_usage(run: ConversationRun, state: ToolLoopState) -> None:
     run.cached_input_tokens = state.cached_input_tokens
     run.model_calls = state.model_calls
     run.peak_input_tokens = state.peak_input_tokens
-
-
-def _field_dicts(fields: list[DisplayField]) -> list[dict[str, Any]]:
-    return [{"label": item.label, "value": item.value} for item in fields]
-
-
-def add_event(
-    session,
-    run_id: str,
-    event_type: str,
-    title: str,
-    *,
-    status: str = "succeeded",
-    detail: str = "",
-    step_id: str | None = None,
-    tool_execution_id: str | None = None,
-    fields: list[dict[str, Any]] | None = None,
-    citations: list[dict[str, Any]] | None = None,
-) -> RunEvent:
-    event = RunEvent(
-        run_id=run_id,
-        event_type=event_type,
-        status=status,
-        title=title,
-        detail=detail,
-        step_id=step_id,
-        tool_execution_id=tool_execution_id,
-        fields_json=json.dumps(fields or [], ensure_ascii=False),
-        citations_json=json.dumps(citations or [], ensure_ascii=False),
-    )
-    session.add(event)
-    return event
-
-
-def record_memory_maintenance(
-    run_id: str,
-    *,
-    expected_attempt_revision: int,
-    result: MemoryMaintenanceResult | None = None,
-    error: Exception | None = None,
-) -> None:
-    usage = result.usage if result else getattr(error, "usage", {})
-    with SessionLocal() as session:
-        claimed = session.execute(
-            update(ConversationRun)
-            .where(
-                ConversationRun.id == run_id,
-                ConversationRun.attempt_revision == expected_attempt_revision,
-            )
-            .values(attempt_revision=ConversationRun.attempt_revision)
-        )
-        if claimed.rowcount != 1:
-            session.rollback()
-            return
-        run = session.get(ConversationRun, run_id)
-        if usage:
-            add_model_usage(run, usage)
-        if error:
-            add_event(
-                session,
-                run.id,
-                "memory",
-                "对话记忆维护失败",
-                status="failed",
-                detail=str(error),
-            )
-        elif result and result.status != "not_needed":
-            title = "对话记忆已压缩" if result.status == "compacted" else "对话记忆已刷新"
-            add_event(session, run.id, "memory", title)
-        session.commit()
-
-
-def delete_conversation_runs(session, conversation_ids: list[str]) -> None:
-    run_ids = list(
-        session.scalars(
-            select(ConversationRun.id).where(
-                ConversationRun.conversation_id.in_(conversation_ids)
-            )
-        )
-    )
-    if not run_ids:
-        return
-    delete_run_artifacts(run_ids)
-    session.execute(delete(RunEvent).where(RunEvent.run_id.in_(run_ids)))
-    session.execute(delete(ToolExecution).where(ToolExecution.run_id.in_(run_ids)))
-    session.execute(delete(ToolApproval).where(ToolApproval.run_id.in_(run_ids)))
-    session.execute(delete(ResearchStep).where(ResearchStep.run_id.in_(run_ids)))
-    session.execute(delete(ConversationRun).where(ConversationRun.id.in_(run_ids)))
-
-
-def tool_observer(run_id: str, registry, step_id: str | None = None):
-    executions: dict[str, tuple[str, float]] = {}
-
-    def counts_toward_budget(tool_name: str) -> bool:
-        try:
-            return registry.get(tool_name).budget_cost > 0
-        except ValueError:
-            return True
-
-    async def observe(activity: ToolActivity) -> None:
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            if not run or run.status in {"canceling", "canceled", "failed"}:
-                return
-            execution_id, started = executions.get(activity.call_id, ("", time.perf_counter()))
-            execution = session.get(ToolExecution, execution_id) if execution_id else None
-            if activity.phase == "started":
-                display_name = activity.tool_name
-                try:
-                    spec = registry.get(activity.tool_name)
-                    display_name = spec.display_name
-                    params = spec.validate(activity.arguments)
-                    fields = _field_dicts(spec.format_parameters(params))
-                except ValueError:
-                    fields = []
-                execution = ToolExecution(
-                    run_id=run_id,
-                    step_id=step_id,
-                    call_id=(
-                        f"{step_id}:{activity.call_id}" if step_id else activity.call_id
-                    ),
-                    tool_name=activity.tool_name,
-                    arguments_json=json.dumps(fields, ensure_ascii=False),
-                )
-                session.add(execution)
-                session.flush()
-                executions[activity.call_id] = (execution.id, started)
-                run.current_activity = f"正在{display_name}"
-                if step_id:
-                    session.execute(
-                        update(ResearchStep)
-                        .where(ResearchStep.id == step_id)
-                        .values(current_activity=f"正在{display_name}")
-                    )
-                add_event(
-                    session,
-                    run_id,
-                    "tool_started",
-                    display_name,
-                    status="running",
-                    step_id=step_id,
-                    tool_execution_id=execution.id,
-                    fields=fields,
-                )
-            elif activity.phase == "finished" and activity.invoked:
-                if not execution:
-                    return
-                elapsed = int((time.perf_counter() - started) * 1000)
-                fields = _field_dicts(activity.invoked.result.fields)
-                if activity.cached:
-                    fields.insert(0, {"label": "缓存", "value": "运行内命中"})
-                execution.status = "succeeded"
-                persisted = {
-                    "display_name": activity.invoked.display_name,
-                    "summary": activity.invoked.result.summary,
-                    "fields": fields,
-                    "cache_hit": activity.cached,
-                    "artifact_path": activity.invoked.result.artifact_path,
-                }
-                if not activity.invoked.result.artifact_path:
-                    persisted["data"] = activity.invoked.result.data
-                execution.result_json = json.dumps(persisted, ensure_ascii=False)
-                execution.citations_json = json.dumps(
-                    activity.invoked.result.citations, ensure_ascii=False
-                )
-                execution.elapsed_ms = elapsed
-                execution.finished_at = utcnow()
-                run.current_activity = activity.invoked.result.summary
-                if counts_toward_budget(activity.tool_name) and not activity.cached:
-                    session.execute(
-                        update(ConversationRun)
-                        .where(ConversationRun.id == run_id)
-                        .values(tool_calls_used=ConversationRun.tool_calls_used + 1)
-                    )
-                    if step_id:
-                        session.execute(
-                            update(ResearchStep)
-                            .where(ResearchStep.id == step_id)
-                            .values(tool_calls_used=ResearchStep.tool_calls_used + 1)
-                        )
-                add_event(
-                    session,
-                    run_id,
-                    "tool_finished",
-                    activity.invoked.display_name,
-                    detail=(
-                        f"{activity.invoked.result.summary}（缓存命中）"
-                        if activity.cached
-                        else activity.invoked.result.summary
-                    ),
-                    step_id=step_id,
-                    tool_execution_id=execution.id,
-                    fields=fields,
-                    citations=activity.invoked.result.citations,
-                )
-            elif activity.phase == "failed":
-                try:
-                    display_name = registry.get(activity.tool_name).display_name
-                except ValueError:
-                    display_name = activity.tool_name
-                if not execution:
-                    execution = ToolExecution(
-                        run_id=run_id,
-                        step_id=step_id,
-                        call_id=(
-                            f"{step_id}:{activity.call_id}" if step_id else activity.call_id
-                        ),
-                        tool_name=activity.tool_name,
-                        arguments_json="[]",
-                    )
-                    session.add(execution)
-                    session.flush()
-                execution.status = "failed"
-                execution.error = activity.error
-                execution.elapsed_ms = int((time.perf_counter() - started) * 1000)
-                execution.finished_at = utcnow()
-                if counts_toward_budget(activity.tool_name):
-                    session.execute(
-                        update(ConversationRun)
-                        .where(ConversationRun.id == run_id)
-                        .values(tool_calls_used=ConversationRun.tool_calls_used + 1)
-                    )
-                    if step_id:
-                        session.execute(
-                            update(ResearchStep)
-                            .where(ResearchStep.id == step_id)
-                            .values(tool_calls_used=ResearchStep.tool_calls_used + 1)
-                        )
-                add_event(
-                    session,
-                    run_id,
-                    "tool_finished",
-                    display_name,
-                    status="failed",
-                    detail=activity.error,
-                    step_id=step_id,
-                    tool_execution_id=execution.id,
-                )
-            session.commit()
-
-    return observe
-
-
-def _finish_chat_cancellation(session, run: ConversationRun, assistant: Message) -> None:
-    run.status = "canceled"
-    run.stage = "canceled"
-    run.current_activity = "已取消"
-    run.finished_at = utcnow()
-    run.tool_checkpoint_json = "{}"
-    assistant.status = "canceled"
-    session.execute(
-        update(ToolApproval)
-        .where(ToolApproval.run_id == run.id, ToolApproval.status == "pending")
-        .values(status="canceled", decided_at=utcnow())
-    )
-    add_event(session, run.id, "done", "运行已取消", status="canceled")
 
 
 async def process_chat_run(run_id: str) -> None:
@@ -352,9 +91,7 @@ async def process_chat_run(run_id: str) -> None:
         run.stage = "chatting"
         run.started_at = run.started_at or utcnow()
         run.current_activity = (
-            "模型正在判断是否需要工具"
-            if registry.names
-            else "模型正在回答"
+            "模型正在判断是否需要工具" if registry.names else "模型正在回答"
         )
         assistant.status = "running"
         add_event(
@@ -396,7 +133,7 @@ async def process_chat_run(run_id: str) -> None:
             if not run or not assistant:
                 return
             if run.status == "canceling":
-                _finish_chat_cancellation(session, run, assistant)
+                mark_run_canceled(session, run, assistant)
                 session.commit()
                 return
             if run.status == "canceled":
@@ -440,14 +177,18 @@ async def process_chat_run(run_id: str) -> None:
         return
     if loop.stop_reason not in {"completed", "terminal_tool"}:
         loop = await finalize_chat_answer(client, loop, tool_session.max_output_tokens)
+    if contains_internal_tool_protocol(loop.content):
+        raise RuntimeError("聊天回答包含内部工具协议")
     answer, citations = used_citations(loop.content, loop.citations)
+    if not answer.strip():
+        raise RuntimeError("聊天回答在引用校验后为空")
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
         assistant = session.get(Message, run.assistant_message_id) if run else None
         if not run or not assistant:
             return
         if run.status == "canceling":
-            _finish_chat_cancellation(session, run, assistant)
+            mark_run_canceled(session, run, assistant)
             session.commit()
             return
         if run.status == "canceled":

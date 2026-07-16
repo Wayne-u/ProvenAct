@@ -1,23 +1,21 @@
+param([switch]$Quiet)
+
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "service-common.ps1")
+. (Join-Path $PSScriptRoot "ollama-models.ps1")
 
-Stop-ManagedService -Name "frontend-dev" -Port 5173
-Stop-ManagedService -Name "backend-dev" -Port 8000
-Stop-ManagedService -Name "backend" -Port 8000
-Stop-ManagedService -Name "backend-public" -Port 8000
+Invoke-CleanupSteps -Steps @(
+    @{ Label = "frontend-dev"; Action = { Stop-ManagedProcess -Name "frontend-dev" } }
+    @{ Label = "cloudflared"; Action = { Stop-ManagedProcess -Name "cloudflared" } }
+    @{ Label = "backend-dev"; Action = { Stop-ManagedProcess -Name "backend-dev" } }
+    @{ Label = "backend"; Action = { Stop-ManagedProcess -Name "backend" } }
+    @{ Label = "backend-public"; Action = { Stop-ManagedProcess -Name "backend-public" } }
+    @{ Label = "reranker-worker"; Action = { Stop-ManagedProcess -Name "reranker-worker" } }
+    @{ Label = "Ollama"; Action = { Release-LocalModelLeases } }
+    @{ Label = "端口 5173"; Action = { Assert-PortAvailable -Port 5173 } }
+    @{ Label = "端口 8000"; Action = { Assert-PortAvailable -Port 8000 } }
+)
 
-$tunnelPidFile = Join-Path $LogDir "cloudflared.pid"
-if (Test-Path $tunnelPidFile) {
-    $tunnelPid = [int](Get-Content $tunnelPidFile -Raw)
-    Stop-ProcessTree -RootProcessId $tunnelPid
-    Remove-Item -LiteralPath $tunnelPidFile -Force
+if (-not $Quiet) {
+    Write-Host "Local RAG 前后端已停止。" -ForegroundColor Green
 }
-
-$rerankerPidFile = Join-Path $LogDir "reranker-worker.pid"
-if (Test-Path $rerankerPidFile) {
-    $rerankerPid = [int](Get-Content $rerankerPidFile -Raw)
-    Stop-ProcessTree -RootProcessId $rerankerPid
-    Remove-Item -LiteralPath $rerankerPidFile -Force
-}
-
-Write-Host "Local RAG 前后端已停止。" -ForegroundColor Green

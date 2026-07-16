@@ -1,5 +1,5 @@
 import { ShieldAlert } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ToolApproval } from '../../shared/types'
 
 const riskLabels: Record<string, string> = {
@@ -15,16 +15,25 @@ const riskLabels: Record<string, string> = {
   unknown_program: '未知程序或操作',
 }
 
-export function ApprovalCard({ approval, onDecision }: {
+export function ApprovalCard({ approval, onDecision, disabled = false }: {
   approval: ToolApproval
   onDecision: (decision: 'approve' | 'reject') => Promise<void>
+  disabled?: boolean
 }) {
   const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+  const submitLock = useRef(false)
   const decide = async (decision: 'approve' | 'reject') => {
+    if (submitLock.current) return
+    submitLock.current = true
     setSubmitting(true)
+    setError('')
     try {
       await onDecision(decision)
+    } catch (reason) {
+      setError((reason as Error).message)
     } finally {
+      submitLock.current = false
       setSubmitting(false)
     }
   }
@@ -38,7 +47,8 @@ export function ApprovalCard({ approval, onDecision }: {
         <div><dt>目标</dt><dd>{approval.targets.length ? approval.targets.join('、') : '当前工作区'}</dd></div>
         <div><dt>复用范围</dt><dd>{approval.rule_scope}</dd></div>
       </dl>
-      <div><button type="button" disabled={submitting} onClick={() => void decide('reject')}>拒绝</button><button type="button" className="primary" disabled={submitting} onClick={() => void decide('approve')}>批准本次规则</button></div>
+      {error && <p className="tool-error">提交审批失败：{error}</p>}
+      <div><button type="button" disabled={submitting || disabled} onClick={() => void decide('reject')}>拒绝</button><button type="button" className="primary" disabled={submitting || disabled} onClick={() => void decide('approve')}>批准本次规则</button></div>
     </section>
   )
 }

@@ -3,13 +3,13 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ...core.config import get_settings
 from ...persistence.database import get_session
 from ...persistence.models import (
+    Conversation,
     Document,
     DocumentFolder,
     DocumentImportEntry,
@@ -24,22 +24,41 @@ from ...persistence.models import (
     EvaluationRun,
     IngestionJob,
     KnowledgeBase,
+    KnowledgeBaseCleanup,
     ModelProfile,
     StorageOperation,
 )
-from ...persistence.vector_store import VectorStore
 from ..chat.models import ACTIVE_RUN_STATUSES, ConversationRun
 from ..files.active_operations import active_knowledge_base_operation
-from ..files.managed_storage import delete_document_storage
 from ..projects.models import ProjectKnowledgeBase
-from ...persistence.models import Conversation
 from ..files.schemas import KnowledgeBaseCreate, KnowledgeBaseRead, KnowledgeBaseUpdate
 from .capabilities import default_embedding_profile, knowledge_base_read
 from .folders import system_folders
+from .knowledge_cleanup import (
+    new_knowledge_base_cleanup,
+    process_knowledge_base_cleanup,
+)
 
 logger = logging.getLogger(__name__)
-settings = get_settings()
 router = APIRouter(tags=["knowledge-bases"])
+
+
+def _finish_knowledge_base_cleanup(
+    session: Session, cleanup: KnowledgeBaseCleanup
+) -> None:
+    if cleanup.status == "failed":
+        cleanup.status = "queued"
+        session.commit()
+    try:
+        process_knowledge_base_cleanup(session, cleanup)
+    except Exception:
+        logger.exception(
+            "Knowledge base cleanup deferred after committed deletion",
+            extra={
+                "kb_id": cleanup.knowledge_base_id,
+                "cleanup_id": cleanup.id,
+            },
+        )
 
 
 @router.get("/knowledge-bases", response_model=list[KnowledgeBaseRead])
@@ -109,6 +128,21 @@ def update_knowledge_base(
 def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
     kb = session.get(KnowledgeBase, kb_id)
     if not kb:
+        cleanup = session.scalar(
+            select(KnowledgeBaseCleanup).where(
+                KnowledgeBaseCleanup.knowledge_base_id == kb_id
+            )
+        )
+        if cleanup:
+            _finish_knowledge_base_cleanup(session, cleanup)
+            return
+        raise HTTPException(404, "知识库不存在")
+    claimed = session.execute(
+        update(KnowledgeBase)
+        .where(KnowledgeBase.id == kb_id)
+        .values(updated_at=KnowledgeBase.updated_at)
+    )
+    if claimed.rowcount != 1:
         raise HTTPException(404, "知识库不存在")
     active_operation = active_knowledge_base_operation(session, kb_id)
     if active_operation:
@@ -133,6 +167,22 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
         )
         if active_run:
             raise HTTPException(409, "知识库仍被活动运行使用，请先结束相关运行")
+    import_sessions = list(
+        session.scalars(
+            select(DocumentImportSession).where(
+                DocumentImportSession.knowledge_base_id == kb_id
+            )
+        )
+    )
+    document_ids = [item.id for item in documents]
+    import_session_ids = [item.id for item in import_sessions]
+    cleanup = new_knowledge_base_cleanup(
+        kb_id,
+        document_ids,
+        import_session_ids,
+    )
+    session.add(cleanup)
+    if affected_project_ids:
         session.execute(
             delete(ProjectKnowledgeBase).where(
                 ProjectKnowledgeBase.knowledge_base_id == kb_id
@@ -163,14 +213,6 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
         session.execute(delete(EvaluationCase).where(EvaluationCase.dataset_id.in_(datasets)))
         session.execute(delete(EvaluationRun).where(EvaluationRun.dataset_id.in_(datasets)))
     session.execute(delete(EvaluationDataset).where(EvaluationDataset.knowledge_base_id == kb_id))
-    document_ids = [item.id for item in documents]
-    import_session_ids = list(
-        session.scalars(
-            select(DocumentImportSession.id).where(
-                DocumentImportSession.knowledge_base_id == kb_id
-            )
-        )
-    )
     if import_session_ids:
         session.execute(
             delete(DocumentImportEntry).where(
@@ -202,10 +244,9 @@ def delete_knowledge_base(kb_id: str, session: Session = Depends(get_session)):
     session.execute(delete(DocumentTag).where(DocumentTag.knowledge_base_id == kb_id))
     session.execute(delete(DocumentFolder).where(DocumentFolder.knowledge_base_id == kb_id))
     session.delete(kb)
-    session.commit()
     try:
-        VectorStore(settings.lance_dir).drop_knowledge_base(kb_id)
+        session.commit()
     except Exception:
-        logger.exception("Failed to remove knowledge base vector tables", extra={"kb_id": kb_id})
-    for document in documents:
-        delete_document_storage(document)
+        session.rollback()
+        raise
+    _finish_knowledge_base_cleanup(session, cleanup)

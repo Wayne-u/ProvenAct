@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from ..execution.command_executor import CommandExecutor, CommandRequest
+from ..execution.trusted_programs import resolve_trusted_executable
 from .paths import Workspace
 
 
@@ -20,16 +23,55 @@ class GitDiffResult:
 
 
 class GitReader:
-    def __init__(self, workspace: Workspace, executor: CommandExecutor | None = None) -> None:
+    def __init__(
+        self,
+        workspace: Workspace,
+        executor: CommandExecutor | None = None,
+        git_executable: Path | None = None,
+    ) -> None:
         self.workspace = workspace
         self.executor = executor or CommandExecutor()
+        self.git_executable = git_executable
+        self.git_error = ""
+        if self.git_executable is None:
+            try:
+                self.git_executable = resolve_trusted_executable(
+                    "git",
+                    forbidden_roots=(workspace.root,),
+                )
+            except (FileNotFoundError, PermissionError) as exc:
+                self.git_error = str(exc)
 
     async def _git(self, *arguments: str, timeout: float = 30):
+        if self.git_executable is None:
+            raise ValueError(self.git_error or "未找到可信 Git 可执行文件")
+        safe_config = (
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            f"core.hooksPath={os.devnull}",
+        )
         return await self.executor.run(
-            CommandRequest(("git", "-C", str(self.workspace.root), *arguments), self.workspace.root, timeout)
+            CommandRequest(
+                (
+                    str(self.git_executable),
+                    *safe_config,
+                    "-C",
+                    str(self.workspace.root),
+                    *arguments,
+                ),
+                self.workspace.root,
+                timeout,
+            )
         )
 
     async def status(self) -> dict:
+        if self.git_executable is None:
+            return {
+                "available": False,
+                "changed_files": [],
+                "error": self.git_error or "未找到可信 Git 可执行文件",
+            }
         result = await self._git("status", "--porcelain=v1", "-z", "--untracked-files=normal")
         if result.exit_code != 0:
             return {"available": False, "changed_files": [], "error": result.stderr.strip()}
@@ -52,7 +94,13 @@ class GitReader:
         staged_options = [False, True] if scope == "all" else [scope == "staged"]
         files: list[str] = []
         for staged in staged_options:
-            arguments = ["diff", "--name-only", "-z"]
+            arguments = [
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--name-only",
+                "-z",
+            ]
             if staged:
                 arguments.append("--cached")
             arguments.append("--")
@@ -71,7 +119,12 @@ class GitReader:
         citations: list[dict] = []
         for path in selected:
             for staged in staged_options:
-                arguments = ["diff", "--no-ext-diff", "--unified=3"]
+                arguments = [
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--unified=3",
+                ]
                 if staged:
                     arguments.append("--cached")
                 arguments.extend(("--", path))

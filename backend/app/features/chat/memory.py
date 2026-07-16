@@ -11,6 +11,7 @@ from ...core.config import get_settings
 from ...persistence.database import SessionLocal
 from ...persistence.models import Conversation, Message, ModelProfile
 from ...runtime.context import context_limits, serialized_tokens
+from ...runtime.usage import add_model_usage
 from ..models.client import ModelClient
 from .memory_schema import (
     MEMORY_CATEGORIES,
@@ -19,6 +20,8 @@ from .memory_schema import (
     canonical_memory_json,
     validate_memory,
 )
+from .models import ConversationRun
+from .run_events import add_event
 
 MEMORY_PROMPT = """你是对话记忆维护器。把已有记忆和新增完整对话合并为当前有效的 JSON 快照。
 严格输出 version=2，以及 goals、preferences、constraints、decisions、facts、entities、open_items、outcomes；
@@ -50,6 +53,44 @@ class MemoryMaintenanceResult:
     status: Literal["compacted", "refreshed", "not_needed"]
     usage: dict[str, Any]
     boundary_message_id: str | None
+
+
+def record_memory_maintenance(
+    run_id: str,
+    *,
+    expected_attempt_revision: int,
+    result: MemoryMaintenanceResult | None = None,
+    error: Exception | None = None,
+) -> None:
+    usage = result.usage if result else getattr(error, "usage", {})
+    with SessionLocal() as session:
+        claimed = session.execute(
+            update(ConversationRun)
+            .where(
+                ConversationRun.id == run_id,
+                ConversationRun.attempt_revision == expected_attempt_revision,
+            )
+            .values(attempt_revision=ConversationRun.attempt_revision)
+        )
+        if claimed.rowcount != 1:
+            session.rollback()
+            return
+        run = session.get(ConversationRun, run_id)
+        if usage:
+            add_model_usage(run, usage)
+        if error:
+            add_event(
+                session,
+                run.id,
+                "memory",
+                "对话记忆维护失败",
+                status="failed",
+                detail=str(error),
+            )
+        elif result and result.status != "not_needed":
+            title = "对话记忆已压缩" if result.status == "compacted" else "对话记忆已刷新"
+            add_event(session, run.id, "memory", title)
+        session.commit()
 
 
 def complete_turns(messages: list[Message]) -> list[list[Message]]:

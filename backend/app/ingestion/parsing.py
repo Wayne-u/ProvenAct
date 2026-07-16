@@ -10,14 +10,15 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-from bs4 import BeautifulSoup
-
 from ..core.config import get_settings
 from .chunking import CODE_EXTENSIONS, ParsedBlock, code_blocks, markdown_blocks
+from .html_parsing import html_blocks as _html_blocks
+from .html_parsing import markdown_table as _markdown_table
 
 TEXT_EXTENSIONS = {".txt", ".csv"}
 MARKUP_EXTENSIONS = {".md", ".markdown"}
 HTML_EXTENSIONS = {".html", ".htm"}
+SPECIAL_CODE_FILENAMES = {"dockerfile", "makefile", "gnumakefile"}
 
 # DocumentConverter / Docling 支持的常见 Office 与图片格式
 OFFICE_EXTENSIONS = {
@@ -43,13 +44,9 @@ def is_supported_document(path: Path) -> bool:
     """判断文件是否属于可解析的资料格式。"""
     if path.name.startswith("~$"):
         return False
-    suffix = path.suffix.lower()
-    if not suffix:
-        return False
-    # Dockerfile / Makefile 等无点后缀但常以特定文件名出现
-    if path.name.lower() in {"dockerfile", "makefile", "gnumakefile"}:
+    if path.name.lower() in SPECIAL_CODE_FILENAMES:
         return True
-    return suffix in SUPPORTED_EXTENSIONS
+    return path.suffix.lower() in SUPPORTED_EXTENSIONS
 
 
 settings = get_settings()
@@ -68,7 +65,7 @@ def _read_text(path: Path) -> str:
 
 def parse_document(path: Path, artifact_path: Path) -> list[ParsedBlock]:
     suffix = path.suffix.lower()
-    if suffix in CODE_EXTENSIONS:
+    if suffix in CODE_EXTENSIONS or path.name.lower() in SPECIAL_CODE_FILENAMES:
         return code_blocks(path, _read_text(path))
     if suffix in MARKUP_EXTENSIONS:
         return markdown_blocks(_read_text(path))
@@ -86,7 +83,10 @@ def parse_document(path: Path, artifact_path: Path) -> list[ParsedBlock]:
 
 def parse_document_isolated(path: Path, artifact_path: Path) -> list[ParsedBlock]:
     suffix = path.suffix.lower()
-    if suffix in CODE_EXTENSIONS | TEXT_EXTENSIONS | MARKUP_EXTENSIONS | HTML_EXTENSIONS:
+    if (
+        suffix in CODE_EXTENSIONS | TEXT_EXTENSIONS | MARKUP_EXTENSIONS | HTML_EXTENSIONS
+        or path.name.lower() in SPECIAL_CODE_FILENAMES
+    ):
         return parse_document(path, artifact_path)
     if suffix == ".pdf" and not _needs_ocr(path):
         return _pdf_text_blocks(path)
@@ -115,77 +115,6 @@ def parse_document_isolated(path: Path, artifact_path: Path) -> list[ParsedBlock
     if error := payload.get("error"):
         raise RuntimeError(error)
     return [ParsedBlock(**item) for item in payload["blocks"]]
-
-
-def _html_blocks(html: str) -> list[ParsedBlock]:
-    embedded_blocks = _embedded_html_blocks(html)
-    soup = BeautifulSoup(html, "html.parser")
-    for node in soup(["script", "style", "noscript"]):
-        node.decompose()
-    section: str | None = soup.title.string.strip() if soup.title and soup.title.string else None
-    blocks: list[ParsedBlock] = []
-    for node in soup.find_all(["h1", "h2", "h3", "h4", "p", "pre", "table", "li"]):
-        text = node.get_text(" ", strip=True)
-        if not text:
-            continue
-        if node.name and node.name.startswith("h"):
-            section = text
-            continue
-        if node.name == "table":
-            rows = [
-                [cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"])]
-                for row in node.find_all("tr")
-            ]
-            rows = [row for row in rows if row]
-            if not rows:
-                continue
-            width = max(len(row) for row in rows)
-            rows = [row + [""] * (width - len(row)) for row in rows]
-            columns = [value or f"列{index + 1}" for index, value in enumerate(rows[0])]
-            markdown = _markdown_table(columns, rows[1:])
-            blocks.append(
-                ParsedBlock(
-                    markdown,
-                    kind="table",
-                    section=section,
-                    locator=section,
-                    metadata={
-                        "table_markdown": markdown,
-                        "table_json": {"columns": columns, "data": rows[1:]},
-                    },
-                )
-            )
-            continue
-        kind = "code" if node.name == "pre" else "text"
-        blocks.append(ParsedBlock(text, kind=kind, section=section, locator=section))
-    return embedded_blocks + blocks
-
-
-def _embedded_html_blocks(html: str) -> list[ParsedBlock]:
-    blocks: list[ParsedBlock] = []
-    detail_match = re.search(
-        r"window\.__detail_data__\s*=\s*(\"(?:\\.|[^\"\\])*\")",
-        html,
-        flags=re.DOTALL,
-    )
-    if detail_match:
-        try:
-            detail = json.loads(json.loads(detail_match.group(1)))
-            readme = detail.get("ReadMeContent") or ""
-            if readme.strip():
-                blocks.extend(markdown_blocks(readme))
-            metadata = [
-                f"模型：{detail.get('Name') or detail.get('Path') or ''}",
-                f"架构：{', '.join(detail.get('Architectures') or [])}",
-                f"基础模型：{', '.join(detail.get('BaseModel') or [])}",
-                f"许可证：{detail.get('License') or ''}",
-            ]
-            text = "\n".join(item for item in metadata if not item.endswith("："))
-            if text:
-                blocks.insert(0, ParsedBlock(text, section="模型元数据", locator="模型元数据"))
-        except (json.JSONDecodeError, TypeError):
-            pass
-    return blocks
 
 
 def _needs_ocr(path: Path) -> bool:
@@ -328,16 +257,6 @@ def _pdf_text_blocks(path: Path) -> list[ParsedBlock]:
 def _pdf_table_cells(line: str) -> list[str] | None:
     cells = [item.strip() for item in re.split(r"\t+| {2,}", line.strip()) if item.strip()]
     return cells if len(cells) >= 2 else None
-
-
-def _markdown_table(columns: list[str], rows: list[list[str]]) -> str:
-    def escape(value: str) -> str:
-        return value.replace("|", "\\|").replace("\n", " ")
-
-    header = "| " + " | ".join(escape(value) for value in columns) + " |"
-    divider = "|" + "|".join("---" for _ in columns) + "|"
-    body = ["| " + " | ".join(escape(value) for value in row) + " |" for row in rows]
-    return "\n".join([header, divider, *body])
 
 
 def _looks_like_pdf_heading(line: str) -> bool:

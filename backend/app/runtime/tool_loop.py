@@ -17,7 +17,14 @@ from .tool_contracts import (
 )
 from .tool_memo import RunToolMemo
 from .tool_runtime import PreparedToolCall, ToolRuntime
-from .tool_state import AfterTool, ToolActivity, ToolLoopOutcome, ToolLoopState, ToolObserver
+from .tool_state import (
+    AfterTool,
+    ToolActivity,
+    ToolLoopOutcome,
+    ToolLoopState,
+    ToolObserver,
+    observe_finished_durably,
+)
 from .usage import add_model_usage
 ToolPolicy = Literal["disabled", "auto", "required"]
 
@@ -404,7 +411,8 @@ async def run_tool_loop(
             kind = _group_kind(kind, plan.spec.result_kind)
             if after_tool:
                 policy_detail = policy_detail or (after_tool(invoked, state) or "")
-            await observer(
+            await observe_finished_durably(
+                observer,
                 ToolActivity(
                     "finished",
                     plan.call_id,
@@ -412,7 +420,7 @@ async def run_tool_loop(
                     plan.arguments,
                     invoked=invoked,
                     cached=cache_hit,
-                )
+                ),
             )
             pending_tokens = sum(
                 token_count(str(message.get("content") or "")) for message in tool_messages

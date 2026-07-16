@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from ..core.config import get_settings
 from ..features.models.client import ModelClient
-from ..features.rag.retrieval import reranker
+from ..features.rag.local_reranker import reranker
 from ..persistence.database import SessionLocal
 from ..persistence.models import ModelProfile
 

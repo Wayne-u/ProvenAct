@@ -8,18 +8,13 @@ from types import SimpleNamespace
 import pytest
 
 from app.features.rag import reranker_worker
+from app.features.rag.local_reranker import LocalReranker
+from app.features.rag.query_planning import _standalone, _validate_plan
 from app.features.rag.retrieval import (
-    LocalReranker,
     _highly_repetitive,
     _select_evidence,
-    _standalone,
-    _validate_plan,
     fuse_results,
-    trim_trace_evidence,
 )
-from app.features.rag.schemas import RetrievalTrace, SelectedEvidence
-
-
 def test_rrf_rewards_hits_from_both_legs():
     vector = [
         {"chunk_id": "a", "text": "a", "_distance": 0.1},
@@ -138,8 +133,8 @@ def test_cuda_reranker_is_serialized_reused_and_released_when_idle(monkeypatch):
         time.sleep(0.01)
         return [0.5] * len(texts)
 
-    monkeypatch.setattr("app.features.rag.retrieval.ProcessPoolExecutor", Executor)
-    monkeypatch.setattr("app.features.rag.retrieval.score_in_worker", fake_score)
+    monkeypatch.setattr("app.features.rag.local_reranker.ProcessPoolExecutor", Executor)
+    monkeypatch.setattr("app.features.rag.local_reranker.score_in_worker", fake_score)
     local = LocalReranker("test", "cuda", 2, 0.6, 0, 0.05)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -183,8 +178,8 @@ def test_reranker_checks_commit_before_cold_start_and_reuses_hot_worker(monkeypa
         state["devices"].append(device)
         return [0.5] * len(texts)
 
-    monkeypatch.setattr("app.features.rag.retrieval.ProcessPoolExecutor", Executor)
-    monkeypatch.setattr("app.features.rag.retrieval.score_in_worker", fake_score)
+    monkeypatch.setattr("app.features.rag.local_reranker.ProcessPoolExecutor", Executor)
+    monkeypatch.setattr("app.features.rag.local_reranker.score_in_worker", fake_score)
 
     def create(commit_available):
         return LocalReranker(
@@ -270,31 +265,3 @@ def test_oversized_parent_does_not_hide_the_matched_child():
     selected = _select_evidence(Store(), "kb-1", [candidate], "fact", 1000)
 
     assert selected[0].support_text == child_text
-
-
-def test_local_retry_trace_is_trimmed_to_its_token_budget():
-    evidence = [
-        SelectedEvidence(
-            chunk_id=f"chunk-{index}",
-            parent_id=f"parent-{index}",
-            document_id=f"doc-{index}",
-            document_name=f"资料 {index}",
-            text="证据",
-            support_text="晶振误差校准方法。" * 1000,
-            token_count=1000,
-        )
-        for index in range(10)
-    ]
-    trace = RetrievalTrace(
-        original_query="问题",
-        standalone_question="问题",
-        route="multi",
-        intent="comparison",
-        subqueries=["问题"],
-        candidates=[],
-        selected_evidence=evidence,
-        elapsed_ms=1,
-    )
-    trimmed = trim_trace_evidence(trace, 5500)
-    assert sum(item.token_count for item in trimmed.selected_evidence) <= 5500
-    assert len(trimmed.selected_evidence) < len(evidence)

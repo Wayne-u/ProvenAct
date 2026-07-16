@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -11,14 +12,21 @@ from sqlalchemy.orm import Session
 
 from ...persistence.database import SessionLocal, get_session
 from ...persistence.models import Conversation, Message, ModelProfile, utcnow
-from ...runtime.tool_artifacts import delete_run_artifacts
+from ...runtime.tool_artifacts import stage_run_artifact_cleanup
 from ..projects.models import Project
 from .citations import mark_deleted_sources
 from .memory_schema import (
     ConversationMemoryV2,
     remove_memory_sources,
 )
-from .models import ConversationRun, ResearchStep, RunEvent, ToolApproval, ToolExecution
+from .models import (
+    ACTIVE_RUN_STATUSES,
+    ConversationRun,
+    ResearchStep,
+    RunEvent,
+    ToolApproval,
+    ToolExecution,
+)
 from .schemas import (
     ConversationRunRead,
     DisplayFieldRead,
@@ -30,11 +38,14 @@ from .schemas import (
     ToolApprovalRead,
 )
 from .run_creation import create_conversation_run
+from .run_lifecycle import mark_run_canceled
 from .scope import RunScopeSnapshot, ScopeError, validate_persisted_scope
-from .service import add_event
+from .run_events import add_event
+from .run_locking import claim_run_project_write
 
 router = APIRouter(tags=["conversation-runs"])
 TERMINAL_STATUSES = {"canceled", "succeeded", "failed"}
+logger = logging.getLogger(__name__)
 
 
 def _json(value: str, fallback):
@@ -279,24 +290,23 @@ def stream_run(run_id: str, after_id: int = Query(default=0, ge=0)):
 
 @router.post("/runs/{run_id}/cancel", response_model=ConversationRunRead)
 def cancel_run(run_id: str, session: Session = Depends(get_session)):
+    claim_run_project_write(session, run_id)
     run = _active_project_run(session, run_id)
     if run.status in TERMINAL_STATUSES:
         return run_read(session, run)
-    run.status = "canceling" if run.status == "running" else "canceled"
-    run.current_activity = "正在取消" if run.status == "canceling" else "已取消"
-    if run.status == "canceled":
-        run.finished_at = utcnow()
-        assistant = session.get(Message, run.assistant_message_id)
-        if assistant:
-            assistant.status = "canceled"
-        session.execute(
-            update(ToolApproval)
-            .where(ToolApproval.run_id == run.id, ToolApproval.status == "pending")
-            .values(status="canceled", decided_at=utcnow())
-        )
-        run.tool_checkpoint_json = "{}"
+    if run.status != "running":
+        mark_run_canceled(session, run, session.get(Message, run.assistant_message_id))
+    else:
+        run.status = "canceling"
+        run.current_activity = "正在取消"
     session.commit()
-    if run.mode == "deep_research" and run.status == "canceling":
+    if run.mode == "chat" and run.status == "canceling":
+        from ...runtime.worker import worker
+
+        if not worker.cancel_conversation_run(run.id):
+            mark_run_canceled(session, run, session.get(Message, run.assistant_message_id))
+            session.commit()
+    elif run.mode == "deep_research" and run.status == "canceling":
         from ..research.scheduler import cancel_research_action
 
         cancel_research_action(run.id)
@@ -305,12 +315,27 @@ def cancel_run(run_id: str, session: Session = Depends(get_session)):
 
 @router.post("/runs/{run_id}/restart", response_model=ConversationRunRead)
 def restart_run(run_id: str, session: Session = Depends(get_session)):
+    claim_run_project_write(session, run_id)
     run = _active_project_run(session, run_id)
+    conversation = session.get(Conversation, run.conversation_id)
+    if not conversation:
+        raise HTTPException(409, "运行所属项目或消息不存在")
+    session.refresh(run)
     if run.status not in TERMINAL_STATUSES:
         raise HTTPException(409, "运行中的任务不能重新开始")
-    conversation = session.get(Conversation, run.conversation_id)
+    other_active_run = session.scalar(
+        select(ConversationRun.id)
+        .where(
+            ConversationRun.conversation_id == run.conversation_id,
+            ConversationRun.id != run.id,
+            ConversationRun.status.in_(ACTIVE_RUN_STATUSES),
+        )
+        .limit(1)
+    )
+    if other_active_run:
+        raise HTTPException(409, "该对话已有活动运行，不能重新开始旧运行")
     user_message = session.get(Message, run.user_message_id)
-    if not conversation or not user_message:
+    if not user_message:
         raise HTTPException(409, "运行所属项目或消息不存在")
     profile = session.get(ModelProfile, run.model_profile_id)
     if not profile or profile.kind != "chat" or not profile.is_enabled:
@@ -360,7 +385,6 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
         raise HTTPException(409, "对话记忆在重启期间已更新，请重试")
     run.attempt_revision += 1
     session.flush()
-    delete_run_artifacts([run.id])
     session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
     session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
     session.execute(delete(ToolApproval).where(ToolApproval.run_id == run.id))
@@ -391,5 +415,19 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
     run.started_at = None
     run.finished_at = None
     add_event(session, run.id, "accepted", "运行已重新创建", status="queued")
-    session.commit()
+    session.flush()
+    artifact_cleanup = stage_run_artifact_cleanup(run.id, run.attempt_revision)
+    try:
+        session.commit()
+    except Exception:
+        session.rollback()
+        artifact_cleanup.restore()
+        raise
+    try:
+        artifact_cleanup.discard()
+    except OSError:
+        logger.exception(
+            "Run artifact cleanup deferred to startup recovery",
+            extra={"run_id": run.id, "revision": run.attempt_revision},
+        )
     return run_read(session, run)

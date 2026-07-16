@@ -1,6 +1,13 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelSettingsPage } from '../features/models/ModelSettingsPage'
+import type { ModelProfile } from '../shared/types'
+
+const profile: ModelProfile = {
+  id: 'profile-1', name: '远程模型', kind: 'chat', provider: 'openai', base_url: 'https://example.test/v1',
+  model: 'test-model', dimensions: null, context_window: 128000, max_output_tokens: 8000,
+  is_enabled: true, is_default: false, has_api_key: true, is_local: false, created_at: '2026-07-16T00:00:00Z',
+}
 
 describe('ModelSettingsPage', () => {
   afterEach(() => vi.unstubAllGlobals())
@@ -17,5 +24,25 @@ describe('ModelSettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '刷新本地模型列表' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
     expect(String(fetchMock.mock.calls[0][0])).toBe('/api/local-models')
+  })
+
+  it('locks a model mutation and surfaces its API error', async () => {
+    let resolveRequest!: (response: Response) => void
+    const request = new Promise<Response>((resolve) => { resolveRequest = resolve })
+    const fetchMock = vi.fn(() => request)
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ModelSettingsPage profiles={[profile]} refreshModelProfiles={vi.fn()} />)
+    const toggle = screen.getByRole('button', { name: '禁用' })
+
+    act(() => { toggle.click(); toggle.click() })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(toggle).toBeDisabled()
+    await act(async () => {
+      resolveRequest(new Response(JSON.stringify({ detail: '模型正在被运行使用' }), { status: 409, headers: { 'Content-Type': 'application/json' } }))
+      await request
+    })
+
+    expect(await screen.findByText('模型正在被运行使用')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: '禁用' })).toBeEnabled())
   })
 })

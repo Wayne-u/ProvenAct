@@ -8,13 +8,20 @@ from app.features.chat.capabilities import ChatCapability
 from app.features.chat.context_budget import prepare_chat_context
 from app.features.chat.models import ConversationRun, RunEvent, ToolApproval, ToolExecution
 from app.features.chat.prompts import build_chat_system_messages
-from app.features.chat.citations import used_citations
+from app.features.chat.citations import mark_deleted_sources, used_citations
 from app.features.chat.service import process_chat_run
 from app.features.chat.scope import resolve_run_scope
 from app.features.projects.models import Project, ProjectKnowledgeBase
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.persistence.database import SessionLocal, engine, init_database
-from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
+from app.persistence.models import (
+    Conversation,
+    Document,
+    KnowledgeBase,
+    Message,
+    ModelProfile,
+    utcnow,
+)
 from app.runtime.execution.command_executor import CommandResult
 from app.runtime.rag_runtime import rag_runtime
 from app.runtime.workspace.paths import Workspace
@@ -44,6 +51,36 @@ def test_only_citations_used_in_answer_are_persisted():
     assert answer == "结论一 [1]。重复引用 [1]，不存在的引用 。"
     assert [item["document_id"] for item in citations] == ["doc-2"]
     assert citations[0]["index"] == 1
+
+
+def test_deleted_document_marks_historical_citation_deleted():
+    init_database()
+    with SessionLocal() as session:
+        knowledge_base = KnowledgeBase(name=f"citation-{uuid4()}")
+        session.add(knowledge_base)
+        session.flush()
+        document = Document(
+            knowledge_base_id=knowledge_base.id,
+            name="source.md",
+            source_type="upload",
+            stored_path="source.md",
+            sha256="0" * 64,
+        )
+        session.add(document)
+        session.commit()
+        citation = {
+            "source_type": "document",
+            "knowledge_base_id": knowledge_base.id,
+            "document_id": document.id,
+        }
+        assert mark_deleted_sources(session, [citation])[0]["source_deleted"] is False
+
+        document.deleted_at = utcnow()
+        session.commit()
+        assert mark_deleted_sources(session, [citation])[0]["source_deleted"] is True
+        session.delete(document)
+        session.delete(knowledge_base)
+        session.commit()
 
 
 def test_rebuilt_chat_schema_contains_only_new_memory_and_current_run_scope():
@@ -221,6 +258,64 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_chat_run_rejects_internal_tool_protocol_answer(monkeypatch, tmp_path):
+    init_database()
+
+    class ProtocolClient:
+        def __init__(self, _profile):
+            pass
+
+        @staticmethod
+        async def tool_decision_with_usage(_messages, _tools, **_kwargs):
+            return {
+                "content": '<tool_calls><invoke name="git_diff"></invoke></tool_calls>',
+                "tool_calls": [],
+            }, {"input_tokens": 4, "output_tokens": 4}
+
+    monkeypatch.setattr("app.features.chat.service.ModelClient", ProtocolClient)
+    with SessionLocal() as session:
+        profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        project = _project(session, tmp_path, "protocol")
+        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
+        session.add(conversation)
+        session.flush()
+        user = Message(conversation_id=conversation.id, role="user", content="检查差异")
+        assistant = Message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content="",
+            status="queued",
+        )
+        session.add_all([user, assistant])
+        session.flush()
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            model_profile_id=profile.id,
+            scope_json=resolve_run_scope(session, project.id, []).snapshot.model_dump_json(),
+            workspace_root=project.root_path,
+            max_tool_calls=8,
+        )
+        session.add(run)
+        session.commit()
+        ids = run.id, assistant.id, conversation.id, project.id
+
+    with pytest.raises(RuntimeError, match="内部工具协议"):
+        await process_chat_run(ids[0])
+
+    with SessionLocal() as session:
+        assistant = session.get(Message, ids[1])
+        assert assistant.content == ""
+        session.execute(delete(RunEvent).where(RunEvent.run_id == ids[0]))
+        session.execute(delete(ConversationRun).where(ConversationRun.id == ids[0]))
+        session.execute(delete(Message).where(Message.conversation_id == ids[2]))
+        session.execute(delete(Conversation).where(Conversation.id == ids[2]))
+        session.execute(delete(Project).where(Project.id == ids[3]))
+        session.commit()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("initial_rag_state", "resume_rag_state"),
     [("ready", "failed"), ("failed", "ready")],
@@ -313,6 +408,9 @@ async def test_chat_command_approval_resumes_checkpoint_without_replanning(
         assert run.tool_checkpoint_json != "{}"
         assert not marker.exists()
         assert ApprovalClient.calls == 1
+        assert not session.scalar(
+            select(ToolExecution).where(ToolExecution.run_id == run.id)
+        )
         approval.status = "approved"
         run.status = "queued"
         session.commit()

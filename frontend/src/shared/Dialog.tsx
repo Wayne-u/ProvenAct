@@ -48,7 +48,7 @@ export function ConfirmDialog({
   onClose: () => void;
 }) {
   return (
-    <DialogFrame title={title} onClose={onClose}>
+    <DialogFrame title={title} onClose={() => { if (!busy) onClose(); }}>
       <p className="dialog-description">{description}</p>
       {error && <p className="tool-error">{error}</p>}
       <div className="button-row dialog-actions">
@@ -62,27 +62,32 @@ export function ConfirmDialog({
 export function TextInputDialog({
   title,
   value,
+  error,
+  busy = false,
   onChange,
   onConfirm,
   onClose,
 }: {
   title: string;
   value: string;
+  error?: string;
+  busy?: boolean;
   onChange: (value: string) => void;
   onConfirm: () => void;
   onClose: () => void;
 }) {
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (value.trim()) onConfirm();
+    if (!busy && value.trim()) onConfirm();
   };
   return (
-    <DialogFrame title={title} onClose={onClose}>
+    <DialogFrame title={title} onClose={() => { if (!busy) onClose(); }}>
       <form className="form-stack" onSubmit={submit}>
-        <label>名称<input autoFocus value={value} onChange={(event) => onChange(event.target.value)} /></label>
+        <label>名称<input autoFocus disabled={busy} value={value} onChange={(event) => onChange(event.target.value)} /></label>
+        {error && <p className="tool-error">{error}</p>}
         <div className="button-row dialog-actions">
-          <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" disabled={!value.trim()}>保存</button>
+          <button type="button" disabled={busy} onClick={onClose}>取消</button>
+          <button className="primary" disabled={busy || !value.trim()}>{busy ? "正在保存…" : "保存"}</button>
         </div>
       </form>
     </DialogFrame>

@@ -1,5 +1,8 @@
-from pathlib import Path
 import json
+import os
+from pathlib import Path
+
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -9,7 +12,22 @@ from app.main import app
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Document, IngestionJob, Message
 from app.runtime.tool_artifacts import persist_large_tool_output
+from app.runtime.workspace.paths import Workspace, WorkspacePathError
 from tests.api_client import authenticate
+
+
+def test_workspace_rejects_broad_security_boundaries(tmp_path: Path):
+    with pytest.raises(WorkspacePathError, match="根目录|主目录"):
+        Workspace.open(str(Path.home()))
+    with pytest.raises(WorkspacePathError, match="根目录|主目录"):
+        Workspace.open(str(Path(tmp_path.anchor)))
+    if os.name == "nt" and os.environ.get("SystemRoot"):
+        with pytest.raises(WorkspacePathError, match="系统目录"):
+            Workspace.open(os.environ["SystemRoot"])
+
+    project = tmp_path / "ordinary-project"
+    project.mkdir()
+    assert Workspace.open(str(project)).root == project.resolve()
 
 
 def test_project_lifecycle_preserves_local_directory(tmp_path: Path):

@@ -98,4 +98,24 @@ describe('EvaluationPage', () => {
     await act(async () => { runStarted.resolve({}); await Promise.resolve() })
     await waitFor(() => expect(screen.getByRole('button', { name: '运行评测' })).toBeEnabled())
   })
+
+  it('resets the import input after a failed upload so the same file can be retried', async () => {
+    vi.mocked(api).mockImplementation((path, init) => {
+      if (path.endsWith('/folders')) return Promise.resolve([])
+      if (path.includes('/evaluations/datasets?')) return Promise.resolve([datasets[1]])
+      if (path.includes('dataset-b/cases') && init?.method === 'POST') return Promise.reject(new Error('导入格式错误'))
+      if (path.includes('dataset-b/cases')) return Promise.resolve([caseFor('case-b', '问题 B')])
+      if (path.includes('dataset_id=dataset-b')) return Promise.resolve([])
+      throw new Error(`unexpected API call: ${path}`)
+    })
+    const { container } = render(<EvaluationPage />)
+    await screen.findByText('问题 B')
+    const input = container.querySelector<HTMLInputElement>('.eval-transfer input[type="file"]')!
+    Object.defineProperty(input, 'value', { configurable: true, writable: true, value: 'cases.json' })
+
+    fireEvent.change(input, { target: { files: [new File(['{}'], 'cases.json', { type: 'application/json' })] } })
+
+    expect(await screen.findByText('导入格式错误')).toBeInTheDocument()
+    expect(input.value).toBe('')
+  })
 })

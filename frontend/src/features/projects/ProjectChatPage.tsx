@@ -1,4 +1,4 @@
-import { Archive, Database, FolderCode, Plus } from 'lucide-react'
+import { Archive, Database, FolderCode, LoaderCircle, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Modal } from '../../app/AppPrimitives'
@@ -14,6 +14,7 @@ function MountKnowledgeBases({ project, onClose }: { project: Project; onClose: 
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const save = async () => {
+    if (saving) return
     setSaving(true); setError('')
     try {
       const updated = await api<Project>(`/projects/${project.id}/knowledge-bases`, {
@@ -24,10 +25,10 @@ function MountKnowledgeBases({ project, onClose }: { project: Project; onClose: 
     } catch (reason) { setError((reason as Error).message); setSaving(false) }
   }
   return (
-    <Modal title="挂载知识库" onClose={onClose}>
+    <Modal title="挂载知识库" onClose={() => { if (!saving) onClose() }}>
       <div className="project-mount-list">
         {knowledgeBases.map((knowledgeBase) => <label key={knowledgeBase.id}>
-          <input type="checkbox" checked={selected.includes(knowledgeBase.id)} onChange={() => setSelected((current) => current.includes(knowledgeBase.id) ? current.filter((id) => id !== knowledgeBase.id) : [...current, knowledgeBase.id])} />
+          <input type="checkbox" disabled={saving} checked={selected.includes(knowledgeBase.id)} onChange={() => setSelected((current) => current.includes(knowledgeBase.id) ? current.filter((id) => id !== knowledgeBase.id) : [...current, knowledgeBase.id])} />
           <span><strong>{knowledgeBase.name}</strong><small>{knowledgeBase.retrieval_available ? '可检索' : knowledgeBase.retrieval_unavailable_reason || 'RAG 不可用'}</small></span>
         </label>)}
         {!knowledgeBases.length && <p>还没有可挂载的知识库。</p>}
@@ -41,8 +42,9 @@ function MountKnowledgeBases({ project, onClose }: { project: Project; onClose: 
 export function ProjectChatPage() {
   const { projectId = '', conversationId } = useParams()
   const {
-    projects, knowledgeBases, conversations, refreshConversations, refreshProjects,
-    upsertConversation, modelProfiles,
+    projects, knowledgeBases, conversations, refreshConversations,
+    upsertConversation, removeProject, modelProfiles,
+    applicationDataLoadState, refreshApplicationData,
   } = useApp()
   const [mountOpen, setMountOpen] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
@@ -50,13 +52,27 @@ export function ProjectChatPage() {
   const [archiveError, setArchiveError] = useState('')
   const navigate = useNavigate()
   const project = projects.find((item) => item.id === projectId)
+  const resourceFailed = (resource: 'projects' | 'conversations') => applicationDataLoadState.status === 'error'
+    && applicationDataLoadState.errors.some((item) => item.resource === resource)
   const chatProfiles = useMemo(
     () => modelProfiles.filter((item) => item.kind === 'chat' && item.is_enabled),
     [modelProfiles],
   )
+  if (!project && applicationDataLoadState.status === 'loading') {
+    return <div className="blank-canvas"><LoaderCircle className="spin" size={34} /><h3>正在读取项目</h3></div>
+  }
+  if (!project && resourceFailed('projects')) {
+    return <div className="blank-canvas"><FolderCode size={34} /><h3>项目加载失败</h3><p>请重新加载项目和对话后再继续。</p><button className="primary" type="button" onClick={() => void refreshApplicationData()}>重新加载</button></div>
+  }
   if (!project) return <div className="blank-canvas"><FolderCode size={34} /><h3>项目不存在或已归档</h3><p>请从侧栏选择一个可用项目。</p></div>
   const projectConversations = conversations.filter((item) => item.project_id === project.id)
   const activeConversation = projectConversations.find((item) => item.id === conversationId)
+  if (conversationId && !activeConversation && applicationDataLoadState.status === 'loading') {
+    return <div className="blank-canvas"><LoaderCircle className="spin" size={34} /><h3>正在读取对话</h3></div>
+  }
+  if (conversationId && !activeConversation && resourceFailed('conversations')) {
+    return <div className="blank-canvas"><FolderCode size={34} /><h3>对话加载失败</h3><p>当前无法确认对话归属，请重新加载。</p><button className="primary" type="button" onClick={() => void refreshApplicationData()}>重新加载</button></div>
+  }
   if (conversationId && !activeConversation) {
     return <div className="blank-canvas"><FolderCode size={34} /><h3>对话不属于当前项目</h3><p>请从当前项目的会话列表重新选择。</p></div>
   }
@@ -65,11 +81,12 @@ export function ProjectChatPage() {
     knowledgeBase: knowledgeBases.find((item) => item.id === mounted.id),
   }))
   const archiveProject = async () => {
+    if (archiveBusy) return
     setArchiveBusy(true)
     setArchiveError('')
     try {
       await api(`/projects/${project.id}/archive`, { method: 'POST' })
-      await Promise.all([refreshProjects(), refreshConversations()])
+      removeProject(project.id)
       setArchiveOpen(false)
       navigate('/projects/archived', { replace: true })
     } catch (reason) {

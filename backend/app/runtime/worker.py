@@ -3,10 +3,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 
 from sqlalchemy import case, delete, func, select, update
 
 from ..features.chat.models import ConversationRun, ResearchStep, RunEvent, ToolExecution
+from ..features.chat.recovery import (
+    recover_canceling_runs,
+    recover_interrupted_chat_runs,
+    recover_staged_run_artifact_cleanups,
+)
+from ..features.chat.run_lifecycle import request_run_cancellation
 from ..features.chat.run_dispatcher import process_conversation_run
 from ..features.files.service import cancel_document_ingestion
 from ..features.files.storage_operations import (
@@ -16,9 +23,18 @@ from ..features.files.storage_operations import (
     queue_expired_trash,
 )
 from ..features.rag.evaluation import process_evaluation_run
+from ..features.rag.knowledge_cleanup import (
+    process_knowledge_base_cleanup,
+    requeue_knowledge_base_cleanups,
+)
 from ..ingestion.service import process_ingestion_job
 from ..persistence.database import SessionLocal
-from ..persistence.models import Document, IngestionJob, Message, StorageOperation
+from ..persistence.models import (
+    Document,
+    IngestionJob,
+    KnowledgeBaseCleanup,
+    StorageOperation,
+)
 from .rag_runtime import rag_runtime
 
 logger = logging.getLogger(__name__)
@@ -28,10 +44,16 @@ class JobWorker:
     def __init__(self) -> None:
         self.task: asyncio.Task | None = None
         self.stopping = False
+        self.active_run_id: str | None = None
+        self.active_run_task: asyncio.Task[None] | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._active_run_lock = threading.Lock()
 
     async def start(self) -> None:
         self.stopping = False
+        self._loop = asyncio.get_running_loop()
         with SessionLocal() as session:
+            recover_staged_run_artifact_cleanups(session)
             session.execute(
                 update(IngestionJob)
                 .where(IngestionJob.status == "running")
@@ -42,54 +64,7 @@ class JobWorker:
                 .where(IngestionJob.status == "canceling")
                 .values(status="canceled", error="服务重启，取消状态丢失", finished_at=func.now())
             )
-            interrupted_chat_runs = list(
-                session.scalars(
-                    select(ConversationRun).where(
-                        ConversationRun.mode == "chat",
-                        ConversationRun.status == "running",
-                    )
-                )
-            )
-            for run in interrupted_chat_runs:
-                has_checkpoint = bool(json.loads(run.tool_checkpoint_json or "{}"))
-                if has_checkpoint:
-                    running_execution_ids = list(
-                        session.scalars(
-                            select(ToolExecution.id).where(
-                                ToolExecution.run_id == run.id,
-                                ToolExecution.status == "running",
-                            )
-                        )
-                    )
-                    if running_execution_ids:
-                        session.execute(
-                            delete(RunEvent).where(
-                                RunEvent.tool_execution_id.in_(running_execution_ids)
-                            )
-                        )
-                        session.execute(
-                            delete(ToolExecution).where(
-                                ToolExecution.id.in_(running_execution_ids)
-                            )
-                        )
-                else:
-                    session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
-                    session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
-                    run.tool_calls_used = 0
-                run.status = "queued"
-                run.stage = "queued"
-                run.current_activity = (
-                    "服务重启后从审批检查点恢复"
-                    if has_checkpoint
-                    else "服务重启后重新执行"
-                )
-                if not has_checkpoint:
-                    run.started_at = None
-                assistant = session.get(Message, run.assistant_message_id)
-                if assistant:
-                    assistant.status = "queued"
-                    assistant.content = ""
-                    assistant.citations_json = "[]"
+            recover_interrupted_chat_runs(session)
             interrupted_research_runs = list(
                 session.scalars(
                     select(ConversationRun).where(
@@ -131,16 +106,13 @@ class JobWorker:
                 )
                 run.status = "queued"
                 run.current_activity = "服务重启后恢复研究"
-            session.execute(
-                update(ConversationRun)
-                .where(ConversationRun.status == "canceling")
-                .values(status="canceled", stage="canceled", finished_at=func.now())
-            )
+            recover_canceling_runs(session)
             session.execute(
                 update(StorageOperation)
                 .where(StorageOperation.status == "running")
                 .values(status="queued")
             )
+            requeue_knowledge_base_cleanups(session)
             deleted_documents = list(
                 session.scalars(
                     select(Document).where(
@@ -163,8 +135,42 @@ class JobWorker:
 
     async def stop(self) -> None:
         self.stopping = True
+        with self._active_run_lock:
+            active = self.active_run_task
+            active_run_id = self.active_run_id
+        if active and not active.done():
+            if active_run_id:
+                request_run_cancellation(active_run_id)
+            active.cancel()
         if self.task:
             await self.task
+
+    def cancel_conversation_run(self, run_id: str) -> bool:
+        with self._active_run_lock:
+            task = self.active_run_task
+            loop = self._loop
+            if self.active_run_id != run_id or not task or task.done() or not loop:
+                return False
+        loop.call_soon_threadsafe(task.cancel)
+        return True
+
+    async def _run_conversation(self, run_id: str) -> None:
+        if self._loop is None:
+            self._loop = asyncio.get_running_loop()
+        task = asyncio.create_task(
+            process_conversation_run(run_id),
+            name=f"conversation-run-{run_id}",
+        )
+        with self._active_run_lock:
+            self.active_run_id = run_id
+            self.active_run_task = task
+        try:
+            await task
+        finally:
+            with self._active_run_lock:
+                if self.active_run_task is task:
+                    self.active_run_id = None
+                    self.active_run_task = None
 
     async def run(self) -> None:
         while not self.stopping:
@@ -176,8 +182,24 @@ class JobWorker:
                     .limit(1)
                 )
             if run_id:
-                await process_conversation_run(run_id)
+                await self._run_conversation(run_id)
                 continue
+            with SessionLocal() as session:
+                cleanup = session.scalar(
+                    select(KnowledgeBaseCleanup)
+                    .where(KnowledgeBaseCleanup.status == "queued")
+                    .order_by(KnowledgeBaseCleanup.created_at)
+                    .limit(1)
+                )
+                if cleanup:
+                    try:
+                        process_knowledge_base_cleanup(session, cleanup)
+                    except Exception:
+                        logger.exception(
+                            "Knowledge base cleanup failed",
+                            extra={"cleanup_id": cleanup.id},
+                        )
+                    continue
             with SessionLocal() as session:
                 operation = session.scalar(
                     select(StorageOperation)

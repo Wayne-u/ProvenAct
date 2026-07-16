@@ -6,8 +6,9 @@ from ...persistence.database import get_session
 from ...persistence.models import utcnow
 from .models import ConversationRun, ToolApproval
 from .router import run_read
+from .run_locking import claim_run_project_write
 from .schemas import ConversationRunRead, ToolApprovalDecision
-from .service import add_event
+from .run_events import add_event
 
 router = APIRouter(tags=["tool-approvals"])
 
@@ -22,6 +23,8 @@ def decide_tool_approval(
     body: ToolApprovalDecision,
     session: Session = Depends(get_session),
 ):
+    if not claim_run_project_write(session, run_id):
+        raise HTTPException(404, "工具审批不存在")
     run = session.get(ConversationRun, run_id)
     approval = session.get(ToolApproval, approval_id)
     if not run or not approval or approval.run_id != run.id:
@@ -29,6 +32,19 @@ def decide_tool_approval(
     if run.status != "awaiting_approval" or approval.status != "pending":
         raise HTTPException(409, "工具审批已处理或运行状态已变化")
     decided_at = utcnow()
+    decided_status = "approved" if body.decision == "approve" else "rejected"
+    claimed = session.execute(
+        update(ToolApproval)
+        .where(
+            ToolApproval.id == approval.id,
+            ToolApproval.run_id == run.id,
+            ToolApproval.status == "pending",
+        )
+        .values(status=decided_status, decided_at=decided_at)
+    )
+    if claimed.rowcount != 1:
+        session.rollback()
+        raise HTTPException(409, "工具审批已处理或运行状态已变化")
     if body.decision == "approve":
         session.execute(
             update(ToolApproval)
@@ -39,9 +55,6 @@ def decide_tool_approval(
             )
             .values(status="approved", decided_at=decided_at)
         )
-    else:
-        approval.status = "rejected"
-        approval.decided_at = decided_at
     action = "已批准" if body.decision == "approve" else "已拒绝"
     add_event(
         session,
@@ -57,8 +70,21 @@ def decide_tool_approval(
         .where(ToolApproval.run_id == run.id, ToolApproval.status == "pending")
     )
     if not remaining:
-        run.status = "queued"
-        run.stage = "chatting"
-        run.current_activity = "审批已处理，等待继续执行"
+        transitioned = session.execute(
+            update(ConversationRun)
+            .where(
+                ConversationRun.id == run.id,
+                ConversationRun.status == "awaiting_approval",
+            )
+            .values(
+                status="queued",
+                stage="chatting",
+                current_activity="审批已处理，等待继续执行",
+            )
+        )
+        if transitioned.rowcount != 1:
+            session.rollback()
+            raise HTTPException(409, "运行状态已变化")
     session.commit()
+    session.refresh(run)
     return run_read(session, run)

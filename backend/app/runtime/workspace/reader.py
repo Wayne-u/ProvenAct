@@ -99,13 +99,17 @@ class WorkspaceReader:
     def read(self, relative: str, start_line: int, end_line: int | None) -> dict[str, Any]:
         path = self.workspace.resolve(relative, require_file=True)
         text, content_hash = read_text_file(path)
-        lines = text.splitlines()
+        lines = text.splitlines(keepends=True)
         if start_line > max(1, len(lines)):
             raise WorkspacePathError("start_line 超出文件范围")
         final_line = min(len(lines), end_line or min(start_line + 399, len(lines)))
         if final_line < start_line:
             raise WorkspacePathError("end_line 不能小于 start_line")
-        excerpt = "\n".join(lines[start_line - 1 : final_line])
+        excerpt = "".join(lines[start_line - 1 : final_line])
+        if excerpt.endswith("\r\n"):
+            excerpt = excerpt[:-2]
+        elif excerpt.endswith(("\r", "\n")):
+            excerpt = excerpt[:-1]
         citation = _code_citation(
             self.workspace,
             self.workspace.relative(path),

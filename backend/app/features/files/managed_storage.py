@@ -85,6 +85,15 @@ def delete_document_storage(document: Document) -> None:
         _delete_tree(root, document.id, field)
 
 
+def delete_document_storage_by_id(
+    knowledge_base_id: str, document_id: str
+) -> None:
+    for base in (settings.upload_dir, settings.artifact_dir):
+        root = _managed_root(base, knowledge_base_id, document_id)
+        if root is not None:
+            _delete_tree(root, document_id, "knowledge_base_cleanup")
+
+
 def delete_version_storage(document: Document, version: DocumentVersion) -> None:
     upload_root = _managed_root(
         settings.upload_dir, document.knowledge_base_id, document.id
@@ -129,9 +138,13 @@ def delete_import_staged_file(
 
 
 def delete_import_staging(import_session: DocumentImportSession) -> None:
-    root = _managed_root(settings.upload_dir / ".staging", import_session.id)
+    delete_import_staging_by_id(import_session.id)
+
+
+def delete_import_staging_by_id(import_session_id: str) -> None:
+    root = _managed_root(settings.upload_dir / ".staging", import_session_id)
     if root is not None:
-        _delete_tree(root, import_session.id, "staged_path")
+        _delete_tree(root, import_session_id, "staged_path")
 
 
 def _managed_root(base: Path, *segments: str) -> Path | None:

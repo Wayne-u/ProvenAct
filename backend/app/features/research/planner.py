@@ -12,7 +12,7 @@ from ...runtime.context import context_limits, serialized_tokens
 from ...runtime.usage import add_model_usage
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.scope import RunScopeSnapshot
-from ..chat.service import add_event
+from ..chat.run_events import add_event
 from ..models.client import ModelClient
 from .scope_context import explicit_comparison_scope_count, research_context
 
@@ -51,16 +51,28 @@ _WRITER_TASK = re.compile(
     r"\boverall\s+(?:conclusion|recommendation)s?\b)",
     re.IGNORECASE,
 )
-_COMPARISON = re.compile(
+_COMPARISON_PREFIX = re.compile(
     r"(?:(?:比较|对比|对照)\s*|(?:compare|comparison\s+of)\s+)(.+)",
     re.IGNORECASE,
+)
+_COMPARISON_OBJECT = re.compile(
+    r"(?:^|[，。；;])\s*对\s*(.{1,300}?)\s*(?:进行|作|做)?\s*(?:比较|对比|对照)",
+    re.IGNORECASE,
+)
+_COMPARISON_SUFFIX = re.compile(
+    r"^(.{1,300}?)\s*(?:(?:的)?(?:比较|对比|对照)(?:分析|报告)?|"
+    r"哪(?:个|种).{0,12}(?:更好|更优|更合适)|孰优孰劣)(?:[，。；;]|$)",
+    re.IGNORECASE,
+)
+_DECLARED_COUNT = re.compile(
+    r"(?P<count>[2-9]|两|二|三|四|五|六|七|八|九)\s*种(?:明确)?(?:方法|方案|技术|路径|模型|算法)?"
 )
 _COMPARISON_END = re.compile(
     r"(?:用于|应用于|的(?:适用性|性能|效果|优缺点|差异|实际表现)|\s+for\s+|\s+in\s+)",
     re.IGNORECASE,
 )
 _COMPARISON_SEPARATOR = re.compile(
-    r"\s*(?:、|,|，|;|；|以及|和|与|及|\b(?:vs\.?|versus|and)\b)\s*",
+    r"\s*(?:、|/|,|，|;|；|以及|和|与|及|\b(?:vs\.?|versus|and)\b)\s*",
     re.IGNORECASE,
 )
 
@@ -80,14 +92,37 @@ def _independent_steps(plan: ResearchPlan) -> list[PlanStep]:
 def _required_comparison_steps(
     objective: str, scope: RunScopeSnapshot | None = None
 ) -> int:
-    match = _COMPARISON.search(objective)
-    if not match:
-        return 1
-    subject = _COMPARISON_END.split(match.group(1), maxsplit=1)[0].strip(" ：:")
+    match = (
+        _COMPARISON_OBJECT.search(objective)
+        or _COMPARISON_PREFIX.search(objective)
+        or _COMPARISON_SUFFIX.search(objective)
+    )
+    versus = re.search(r"\b(?:vs\.?|versus)\b", objective, re.IGNORECASE)
+    if match:
+        subject = _COMPARISON_END.split(match.group(1), maxsplit=1)[0].strip(" ：:")
+    elif versus:
+        subject = objective
+    else:
+        subject = ""
     items = [item for item in _COMPARISON_SEPARATOR.split(subject) if item]
     textual_count = len(items) if len(items) >= 2 else 1
+    declared = _DECLARED_COUNT.search(objective)
+    declared_count = 1
+    if declared:
+        value = declared.group("count")
+        declared_count = int(value) if value.isdigit() else {
+            "两": 2,
+            "二": 2,
+            "三": 3,
+            "四": 4,
+            "五": 5,
+            "六": 6,
+            "七": 7,
+            "八": 8,
+            "九": 9,
+        }[value]
     scoped_count = explicit_comparison_scope_count(scope) if scope else 0
-    return min(3, max(textual_count, scoped_count))
+    return min(3, max(textual_count, declared_count, scoped_count))
 
 
 def parse_json_model(

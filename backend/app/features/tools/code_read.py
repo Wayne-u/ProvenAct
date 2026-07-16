@@ -176,7 +176,10 @@ def code_read_tools(workspace: Workspace) -> list[ToolSpec]:
         ToolSpec(
             "read_file",
             "读取代码文件",
-            "读取已定位文件的指定行，单次最多 400 行，返回可引用的代码证据。",
+            (
+                "读取已定位文件的指定行，单次最多 400 行，返回可引用的代码证据。"
+                "content 保留文件原始换行符；构造 apply_patch.old_text 时应直接复制其中的精确子串。"
+            ),
             ReadFileInput,
             partial(read_file, workspace),
             _fields,

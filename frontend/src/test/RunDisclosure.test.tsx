@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { MessageCard } from '../features/chat/MessageCard'
 import { RunDisclosure } from '../features/chat/RunDisclosure'
@@ -47,6 +47,52 @@ describe('RunDisclosure', () => {
     expect(screen.getByText('联网、工作区外路径')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '批准本次规则' }))
     expect(onApproval).toHaveBeenCalledWith('approval-1', 'approve')
+  })
+
+  it('keeps a failed approval retryable and displays the error in the card', async () => {
+    const approvalRun: ConversationRun = {
+      ...run,
+      mode: 'chat',
+      status: 'awaiting_approval',
+      pending_approvals: [{
+        id: 'approval-1', call_id: 'call-1', tool_name: 'execute_command', status: 'pending',
+        reason: '命令需要用户批准', risk_types: ['network'], targets: [], argv: ['tool'], cwd: '.',
+        rule_scope: '本次运行',
+      }],
+    }
+    render(<RunDisclosure run={approvalRun} events={[]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn().mockRejectedValue(new Error('审批状态已变化'))} />)
+    fireEvent.click(screen.getByText(/等待批准/))
+    fireEvent.click(screen.getByRole('button', { name: '批准本次规则' }))
+
+    expect(await screen.findByText('提交审批失败：审批状态已变化')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: '批准本次规则' })).toBeEnabled())
+  })
+
+  it('locks approval decisions and cancellation behind the same run action', () => {
+    const approvalRun: ConversationRun = {
+      ...run,
+      mode: 'chat',
+      status: 'awaiting_approval',
+      pending_approvals: [{
+        id: 'approval-1', call_id: 'call-1', tool_name: 'execute_command', status: 'pending',
+        reason: '命令需要用户批准', risk_types: ['network'], targets: [], argv: ['tool'], cwd: '.',
+        rule_scope: '本次运行',
+      }],
+    }
+    render(<RunDisclosure run={approvalRun} events={[]} citationCount={0} actionBusy onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />)
+    fireEvent.click(screen.getByText(/等待批准/))
+
+    expect(screen.getByRole('button', { name: '批准本次规则' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '拒绝' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '取消回答' })).toBeDisabled()
+  })
+
+  it('shows default-scope warnings once in the run disclosure', () => {
+    const warning = '知识库“旧资料”当前不可检索，本轮已跳过'
+    render(<RunDisclosure run={{ ...run, scope: { ...run.scope, warnings: [warning] } }} events={[]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onApproval={vi.fn()} />)
+
+    fireEvent.click(screen.getByText(/范围警告 1/))
+    expect(screen.getAllByText(warning)).toHaveLength(1)
   })
 
   it('renders code citations as relative paths without document links', () => {

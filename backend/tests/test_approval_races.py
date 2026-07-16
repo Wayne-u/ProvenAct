@@ -1,0 +1,205 @@
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import delete
+
+from app.features.chat.approval_routes import decide_tool_approval
+from app.features.chat.models import ConversationRun, ToolApproval
+from app.features.chat.router import cancel_run
+from app.features.chat.run_cleanup import delete_conversation_runs
+from app.features.chat.schemas import ToolApprovalDecision
+from app.features.chat.scope import RunScopeSnapshot
+from app.features.projects.models import Project
+from app.persistence.database import SessionLocal, init_database
+from app.persistence.models import Conversation, Message, ModelProfile
+from app.runtime.workspace.paths import Workspace
+
+
+def _awaiting_run(tmp_path: Path, approval_count: int = 1) -> dict[str, object]:
+    init_database()
+    workspace = Workspace.open(str(tmp_path))
+    with SessionLocal() as session:
+        profile = ModelProfile(
+            name=f"approval-race-{uuid4()}",
+            kind="chat",
+            provider="deepseek",
+            base_url="https://api.example.test",
+            model="approval-race",
+            context_window=64_000,
+            max_output_tokens=4_000,
+        )
+        project = Project(
+            name="approval-race",
+            root_path=str(workspace.root),
+            root_key=str(workspace.root).casefold(),
+        )
+        session.add_all([profile, project])
+        session.flush()
+        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
+        session.add(conversation)
+        session.flush()
+        user = Message(
+            conversation_id=conversation.id,
+            role="user",
+            content="执行命令",
+            status="succeeded",
+        )
+        assistant = Message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content="",
+            status="running",
+        )
+        session.add_all([user, assistant])
+        session.flush()
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            status="awaiting_approval",
+            stage="awaiting_approval",
+            model_profile_id=profile.id,
+            scope_json=RunScopeSnapshot().model_dump_json(),
+            workspace_root=str(workspace.root),
+            tool_checkpoint_json='{"pending_calls":[]}',
+        )
+        session.add(run)
+        session.flush()
+        approvals = [
+            ToolApproval(
+                run_id=run.id,
+                call_id=f"call-{index}",
+                tool_name="execute_command",
+                rule_key=f"rule-{index}",
+                reason="并发审批",
+            )
+            for index in range(approval_count)
+        ]
+        session.add_all(approvals)
+        session.commit()
+        return {
+            "profile": profile.id,
+            "project": project.id,
+            "conversation": conversation.id,
+            "run": run.id,
+            "approvals": [item.id for item in approvals],
+        }
+
+
+def _cleanup(ids: dict[str, object]) -> None:
+    conversation_id = str(ids["conversation"])
+    with SessionLocal() as session:
+        delete_conversation_runs(session, [conversation_id])
+        session.execute(delete(Message).where(Message.conversation_id == conversation_id))
+        session.execute(delete(Conversation).where(Conversation.id == conversation_id))
+        session.execute(delete(Project).where(Project.id == str(ids["project"])))
+        session.execute(
+            delete(ModelProfile).where(ModelProfile.id == str(ids["profile"]))
+        )
+        session.commit()
+
+
+def _decide(barrier: Barrier, run_id: str, approval_id: str, decision: str) -> str:
+    barrier.wait()
+    with SessionLocal() as session:
+        try:
+            result = decide_tool_approval(
+                run_id,
+                approval_id,
+                ToolApprovalDecision(decision=decision),
+                session,
+            )
+            return result.status
+        except HTTPException as exc:
+            return f"http-{exc.status_code}"
+
+
+def test_duplicate_approval_decisions_have_exactly_one_winner(tmp_path: Path):
+    ids = _awaiting_run(tmp_path)
+    approval_id = str(ids["approvals"][0])
+    barrier = Barrier(2)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(
+                lambda decision: _decide(
+                    barrier,
+                    str(ids["run"]),
+                    approval_id,
+                    decision,
+                ),
+                ("approve", "reject"),
+            ))
+
+        assert sorted(results) == ["http-409", "queued"]
+        with SessionLocal() as session:
+            approval = session.get(ToolApproval, approval_id)
+            assert approval.status in {"approved", "rejected"}
+            assert session.get(ConversationRun, str(ids["run"])).status == "queued"
+    finally:
+        _cleanup(ids)
+
+
+def test_independent_approvals_can_resolve_concurrently(tmp_path: Path):
+    ids = _awaiting_run(tmp_path, approval_count=2)
+    barrier = Barrier(2)
+    approval_ids = [str(item) for item in ids["approvals"]]
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(
+                lambda approval_id: _decide(
+                    barrier,
+                    str(ids["run"]),
+                    approval_id,
+                    "approve",
+                ),
+                approval_ids,
+            ))
+
+        assert sorted(results) == ["awaiting_approval", "queued"]
+        with SessionLocal() as session:
+            assert all(
+                session.get(ToolApproval, approval_id).status == "approved"
+                for approval_id in approval_ids
+            )
+            assert session.get(ConversationRun, str(ids["run"])).status == "queued"
+    finally:
+        _cleanup(ids)
+
+
+def test_approval_and_cancel_are_serialized_without_server_error(tmp_path: Path):
+    ids = _awaiting_run(tmp_path)
+    approval_id = str(ids["approvals"][0])
+    barrier = Barrier(2)
+
+    def cancel() -> str:
+        barrier.wait()
+        with SessionLocal() as session:
+            try:
+                return cancel_run(str(ids["run"]), session).status
+            except HTTPException as exc:
+                return f"http-{exc.status_code}"
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            approval_future = executor.submit(
+                _decide,
+                barrier,
+                str(ids["run"]),
+                approval_id,
+                "approve",
+            )
+            cancel_future = executor.submit(cancel)
+            results = {approval_future.result(), cancel_future.result()}
+
+        assert "canceled" in results
+        assert results <= {"queued", "canceled", "http-409"}
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, str(ids["run"]))
+            approval = session.get(ToolApproval, approval_id)
+            assert run.status == "canceled"
+            assert approval.status in {"approved", "canceled"}
+    finally:
+        _cleanup(ids)

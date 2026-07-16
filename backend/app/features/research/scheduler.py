@@ -4,14 +4,15 @@ import asyncio
 import threading
 from datetime import timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from ...core.config import get_settings
 from ...persistence.database import SessionLocal
 from ...persistence.models import Conversation, Message, ModelProfile, utcnow
-from ..chat.models import ConversationRun, ResearchStep, ToolExecution
+from ..chat.models import ConversationRun, ResearchStep
 from ..chat.scope import RunScopeSnapshot, validate_persisted_scope
-from ..chat.service import add_event
+from ..chat.run_events import add_event
+from ..chat.run_lifecycle import mark_run_canceled
 from .planner import create_plan
 from .researcher import research_step
 from .reviewer import global_review, review_step
@@ -41,37 +42,17 @@ def _elapsed_minutes(run: ConversationRun) -> float:
     return (utcnow() - started).total_seconds() / 60
 
 
-def _mark_canceled(session, run: ConversationRun) -> None:
-    run.status = "canceled"
-    run.stage = "canceled"
-    run.current_activity = "已取消"
-    run.finished_at = utcnow()
-    assistant = session.get(Message, run.assistant_message_id)
-    if assistant:
-        assistant.status = "canceled"
-    session.execute(
-        update(ResearchStep)
-        .where(
-            ResearchStep.run_id == run.id,
-            ResearchStep.status.in_({"running", "reviewing", "reviewing_active"}),
-        )
-        .values(status="canceled", current_activity="已取消", finished_at=utcnow())
-    )
-    session.execute(
-        update(ToolExecution)
-        .where(ToolExecution.run_id == run.id, ToolExecution.status == "running")
-        .values(status="canceled", error="运行已取消", finished_at=utcnow())
-    )
-    add_event(session, run.id, "done", "深度研究已取消", status="canceled")
-
-
 def _reconcile_cycle(run_id: str) -> None:
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
         if not run:
             return
         if run.status == "canceling":
-            _mark_canceled(session, run)
+            mark_run_canceled(
+                session,
+                run,
+                session.get(Message, run.assistant_message_id),
+            )
             session.commit()
             return
         steps = list(
@@ -165,7 +146,7 @@ async def _run_research_cycle(run_id: str) -> None:
             ),
             return_exceptions=True,
         )
-    failures = [result for result in results if isinstance(result, Exception)]
+    failures = [result for result in results if isinstance(result, BaseException)]
     if failures:
         raise failures[0]
     _reconcile_cycle(run_id)
@@ -227,14 +208,21 @@ async def process_research_run(run_id: str) -> None:
                 task.cancel()
         await task
     except asyncio.CancelledError:
-        pass
+        with SessionLocal() as session:
+            current = session.get(ConversationRun, run_id)
+            if not current or current.status not in {"canceling", "canceled"}:
+                raise
     finally:
         with _action_lock:
             if _active_actions.get(run_id, (None, None))[1] is task:
                 _active_actions.pop(run_id, None)
 
-    with SessionLocal() as session:
-        run = session.get(ConversationRun, run_id)
-        if run and run.status == "canceling":
-            _mark_canceled(session, run)
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, run_id)
+            if run and run.status == "canceling":
+                mark_run_canceled(
+                    session,
+                    run,
+                    session.get(Message, run.assistant_message_id),
+                )
             session.commit()

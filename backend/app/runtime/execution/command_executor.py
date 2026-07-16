@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import os
-import signal
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..workspace.locks import workspace_lock
+from .process_tree import ProcessTree
+from .trusted_programs import resolved_argv
 
 
 @dataclass(frozen=True)
@@ -87,30 +88,38 @@ async def _read_stream(
     return b"".join(chunks), truncated
 
 
-async def _kill_process_tree(process: asyncio.subprocess.Process) -> None:
-    if process.returncode is not None:
-        return
-    if sys.platform == "win32":
-        system_root = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
-        taskkill = system_root / "System32" / "taskkill.exe"
-        killer = await asyncio.create_subprocess_exec(
-            str(taskkill),
-            "/PID",
-            str(process.pid),
-            "/T",
-            "/F",
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await killer.wait()
-    else:
+async def _claim_process(
+    argv: tuple[str, ...],
+    options: dict[str, object],
+) -> tuple[asyncio.subprocess.Process, ProcessTree]:
+    process = await asyncio.create_subprocess_exec(*argv, **options)
+    try:
+        return process, ProcessTree(process, suspended=sys.platform == "win32")
+    except Exception:
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        await process.wait()
+        raise
+
+
+async def _finish_shielded(task: asyncio.Task):
+    """Wait for a cleanup-critical task even if cancellation is requested again."""
+    while True:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    if process.returncode is None:
-        process.kill()
-    await process.wait()
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if task.done():
+                return task.result()
+
+
+async def _terminate_and_close(process_tree: ProcessTree) -> None:
+    try:
+        await process_tree.terminate()
+    finally:
+        process_tree.close()
 
 
 class CommandExecutor:
@@ -124,6 +133,7 @@ class CommandExecutor:
         return await self._run(request, cwd)
 
     async def _run(self, request: CommandRequest, cwd: Path) -> CommandResult:
+        argv = resolved_argv(request.argv, cwd)
         options = {
             "cwd": cwd,
             "env": _clean_environment(),
@@ -131,27 +141,57 @@ class CommandExecutor:
             "stderr": asyncio.subprocess.PIPE,
         }
         if sys.platform == "win32":
-            options["creationflags"] = 0x00000200
+            options["creationflags"] = 0x00000200 | 0x00000004
         else:
             options["start_new_session"] = True
         started = time.perf_counter()
-        process = await asyncio.create_subprocess_exec(*request.argv, **options)
+        spawn_task = asyncio.create_task(_claim_process(argv, options))
+        try:
+            process, process_tree = await asyncio.shield(spawn_task)
+        except asyncio.CancelledError as canceled:
+            process, process_tree = await _finish_shielded(spawn_task)
+            cleanup_task = asyncio.create_task(_terminate_and_close(process_tree))
+            await _finish_shielded(cleanup_task)
+            raise canceled
         output_budget = _OutputBudget(request.max_output_bytes)
         stdout_task = asyncio.create_task(_read_stream(process.stdout, output_budget))
         stderr_task = asyncio.create_task(_read_stream(process.stderr, output_budget))
+        wait_task = asyncio.create_task(process.wait())
         timed_out = False
         try:
-            await asyncio.wait_for(process.wait(), timeout=request.timeout_seconds)
-        except TimeoutError:
-            timed_out = True
-            await _kill_process_tree(process)
+            tasks = {wait_task, stdout_task, stderr_task}
+            _done, pending = await asyncio.wait(
+                tasks,
+                timeout=request.timeout_seconds,
+                return_when=asyncio.FIRST_EXCEPTION,
+            )
+            if pending:
+                timed_out = True
+                await process_tree.terminate()
+            await asyncio.gather(*tasks)
+            stdout, stdout_truncated = stdout_task.result()
+            stderr, stderr_truncated = stderr_task.result()
         except asyncio.CancelledError:
-            await _kill_process_tree(process)
+            try:
+                await process_tree.terminate()
+            finally:
+                stdout_task.cancel()
+                stderr_task.cancel()
+                wait_task.cancel()
+                await asyncio.gather(
+                    wait_task,
+                    stdout_task,
+                    stderr_task,
+                    return_exceptions=True,
+                )
             raise
-        stdout, stdout_truncated = await stdout_task
-        stderr, stderr_truncated = await stderr_task
+        except Exception:
+            await process_tree.terminate()
+            raise
+        finally:
+            process_tree.close()
         return CommandResult(
-            request.argv,
+            argv,
             process.returncode if process.returncode is not None else -1,
             stdout.decode("utf-8", errors="replace"),
             stderr.decode("utf-8", errors="replace"),

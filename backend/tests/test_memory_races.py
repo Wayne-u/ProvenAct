@@ -18,7 +18,7 @@ from app.features.chat.router import restart_run
 from app.features.chat.run_creation import create_conversation_run
 from app.features.chat.schemas import RunCreate
 from app.features.chat.scope import RunScopeSnapshot, ScopeError
-from app.features.chat.service import record_memory_maintenance
+from app.features.chat.memory import record_memory_maintenance
 from app.features.projects.models import Project
 from app.core.config import get_settings
 from app.persistence.database import SessionLocal, init_database

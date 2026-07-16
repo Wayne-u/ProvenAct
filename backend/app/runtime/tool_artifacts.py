@@ -3,9 +3,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
 import shutil
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +74,81 @@ def delete_run_artifacts(run_ids: list[str]) -> None:
         directory = root / _safe_segment(run_id)
         if directory.parent == root and directory.is_dir():
             shutil.rmtree(directory)
+
+
+@dataclass
+class StagedRunArtifactCleanup:
+    run_id: str
+    revision: int
+    original: Path
+    staged: Path | None
+
+    def restore(self) -> None:
+        if self.staged is None or not self.staged.exists():
+            return
+        if self.original.exists():
+            raise RuntimeError(f"无法恢复运行产物，目标目录已存在：{self.run_id}")
+        os.replace(self.staged, self.original)
+        _remove_empty_parent(self.staged.parent)
+
+    def discard(self) -> None:
+        if self.staged is not None and self.staged.is_dir():
+            shutil.rmtree(self.staged)
+            _remove_empty_parent(self.staged.parent)
+
+
+def _remove_empty_parent(path: Path) -> None:
+    try:
+        path.rmdir()
+    except OSError:
+        pass
+
+
+def stage_run_artifact_cleanup(
+    run_id: str,
+    revision: int,
+) -> StagedRunArtifactCleanup:
+    safe_run_id = _safe_segment(run_id)
+    if safe_run_id != run_id or revision < 1:
+        raise ValueError("运行产物清理标识无效")
+    runs_root = get_settings().artifact_dir / "runs"
+    original = runs_root / safe_run_id
+    if not original.is_dir():
+        return StagedRunArtifactCleanup(run_id, revision, original, None)
+    cleanup_root = runs_root / ".cleanup"
+    cleanup_root.mkdir(parents=True, exist_ok=True)
+    staged = cleanup_root / f"{safe_run_id}--{revision}"
+    if staged.exists():
+        raise RuntimeError(f"运行产物清理暂存目录已存在：{run_id}")
+    os.replace(original, staged)
+    return StagedRunArtifactCleanup(run_id, revision, original, staged)
+
+
+def staged_run_artifact_cleanups() -> list[StagedRunArtifactCleanup]:
+    runs_root = get_settings().artifact_dir / "runs"
+    cleanup_root = runs_root / ".cleanup"
+    if not cleanup_root.is_dir():
+        return []
+    cleanups: list[StagedRunArtifactCleanup] = []
+    for staged in cleanup_root.iterdir():
+        if not staged.is_dir() or "--" not in staged.name:
+            continue
+        run_id, raw_revision = staged.name.rsplit("--", 1)
+        try:
+            revision = int(raw_revision)
+        except ValueError:
+            continue
+        if _safe_segment(run_id) != run_id or revision < 1:
+            continue
+        cleanups.append(
+            StagedRunArtifactCleanup(
+                run_id,
+                revision,
+                runs_root / run_id,
+                staged,
+            )
+        )
+    return cleanups
 
 
 def _bounded_json(payload: dict[str, Any], max_tokens: int) -> str:

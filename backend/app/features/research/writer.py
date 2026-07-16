@@ -13,13 +13,13 @@ from ...persistence.database import SessionLocal
 from ...persistence.models import Message, ModelProfile, utcnow
 from ...runtime.context import context_limits, serialized_tokens
 from ...runtime.usage import add_model_usage
-from ..chat.memory import merge_research_outcome
+from ..chat.memory import merge_research_outcome, record_memory_maintenance
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.scope import RunScopeSnapshot
-from ..chat.service import add_event, record_memory_maintenance
+from ..chat.run_events import add_event
 from ..models.client import ModelClient
 from .evidence import collect_step_evidence
-from .protocol import contains_internal_tool_protocol
+from ...runtime.internal_protocol import contains_internal_tool_protocol
 from .scope_context import research_context
 
 logger = logging.getLogger(__name__)

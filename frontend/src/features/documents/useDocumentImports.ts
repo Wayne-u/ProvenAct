@@ -37,9 +37,13 @@ export function useDocumentImports({
   const [selectedCollections, setSelectedCollections] = useState<string[]>([])
   const [url, setUrl] = useState('')
   const [importPreview, setImportPreview] = useState<DirectoryImportPreview | null>(null)
+  const [applyingDirectoryImport, setApplyingDirectoryImport] = useState(false)
   const [cancelingDirectoryImport, setCancelingDirectoryImport] = useState(false)
   const [pendingUpload, setPendingUpload] = useState<File[] | null>(null)
   const zoteroAbort = useRef<AbortController | null>(null)
+  const uploadLock = useRef(false)
+  const directoryApplyLock = useRef(false)
+  const webImportLock = useRef(false)
   const [cancelingZotero, setCancelingZotero] = useState(false)
   const trackedUploadJobs = useMemo(
     () => uploadJobIds.map((id) => jobs.find((job) => job.id === id)),
@@ -60,12 +64,14 @@ export function useDocumentImports({
   }, [trackedUploadJobs, uploadJobIds.length])
 
   const upload = async (input: FileList | File[] | null, conflictMode = 'ask') => {
+    if (uploadLock.current) return
     if (retrievalDisabled) {
       reportError(retrievalDisabledReason)
       return
     }
     const files = input ? Array.from(input) : []
     if (!files.length) return
+    uploadLock.current = true
     setUploadSubmitting(true)
     reportError('')
     setUploadJobIds([])
@@ -83,21 +89,25 @@ export function useDocumentImports({
       })
       setUploadJobIds(jobs.map((job) => job.id))
       setPendingUpload(null)
-      await refresh()
+      try { await refresh() }
+      catch (reason) { reportError(`上传已提交，但资料列表刷新失败：${(reason as Error).message}`) }
     } catch (value) {
       if (value instanceof ApiError && value.status === 409) setPendingUpload(files)
       else reportError((value as Error).message)
     } finally {
+      uploadLock.current = false
       setUploadSubmitting(false)
     }
   }
 
-  const previewDirectory = async (files: FileList | null) => {
+  const previewDirectory = async (files: FileList | File[] | null) => {
+    if (uploadLock.current) return
     if (retrievalDisabled) {
       reportError(retrievalDisabledReason)
       return
     }
     if (!files?.length) return
+    uploadLock.current = true
     setUploadSubmitting(true)
     reportError('')
     const form = new FormData()
@@ -114,22 +124,30 @@ export function useDocumentImports({
     } catch (value) {
       reportError((value as Error).message)
     } finally {
+      uploadLock.current = false
       setUploadSubmitting(false)
     }
   }
 
   const applyDirectoryImport = async () => {
-    if (!importPreview) return
+    if (!importPreview || directoryApplyLock.current) return
     if (retrievalDisabled) {
       reportError(retrievalDisabledReason)
       return
     }
+    directoryApplyLock.current = true
+    setApplyingDirectoryImport(true)
+    reportError('')
     try {
       await api(`/directory-imports/${importPreview.id}/apply`, { method: 'POST' })
       setImportPreview(null)
-      await refresh()
+      try { await refresh() }
+      catch (reason) { reportError(`目录同步已提交，但资料列表刷新失败：${(reason as Error).message}`) }
     } catch (value) {
       reportError((value as Error).message)
+    } finally {
+      directoryApplyLock.current = false
+      setApplyingDirectoryImport(false)
     }
   }
 
@@ -158,7 +176,8 @@ export function useDocumentImports({
     reportError('')
     try {
       await Promise.all(cancelableIds.map((id) => api(`/jobs/${id}/cancel`, { method: 'POST' })))
-      await refresh()
+      try { await refresh() }
+      catch (reason) { reportError(`上传取消已提交，但资料列表刷新失败：${(reason as Error).message}`) }
     } catch (value) {
       reportError((value as Error).message)
     } finally {
@@ -168,10 +187,12 @@ export function useDocumentImports({
 
   const importUrl = async (event: FormEvent) => {
     event.preventDefault()
+    if (webImportLock.current) return
     if (retrievalDisabled) {
       reportError(retrievalDisabledReason)
       return
     }
+    webImportLock.current = true
     setImportingWeb(true)
     reportError('')
     try {
@@ -180,10 +201,12 @@ export function useDocumentImports({
         body: JSON.stringify({ url, folder_id: selectedFolderId }),
       })
       setUrl('')
-      await refresh()
+      try { await refresh() }
+      catch (reason) { reportError(`网页导入已提交，但资料列表刷新失败：${(reason as Error).message}`) }
     } catch (value) {
       reportError((value as Error).message)
     } finally {
+      webImportLock.current = false
       setImportingWeb(false)
     }
   }
@@ -201,6 +224,7 @@ export function useDocumentImports({
   }
 
   const syncZotero = async () => {
+    if (zoteroAbort.current) return
     if (retrievalDisabled) {
       reportError(retrievalDisabledReason)
       return
@@ -218,7 +242,8 @@ export function useDocumentImports({
       reportNotice(`扫描 ${result.total}：新增 ${result.imported}，更新 ${result.updated}，重新归类 ${result.reclassified}，未变化 ${result.unchanged}`)
       setZoteroCollections(null)
       setSelectedCollections([])
-      await refresh()
+      try { await refresh() }
+      catch (reason) { reportError(`Zotero 同步已完成，但资料列表刷新失败：${(reason as Error).message}`) }
     } catch (value) {
       if ((value as Error).name !== 'AbortError') reportError((value as Error).message)
     } finally {
@@ -247,6 +272,7 @@ export function useDocumentImports({
 
   return {
     applyDirectoryImport,
+    applyingDirectoryImport,
     cancelingDirectoryImport,
     cancelingZotero,
     cancelDirectoryImport,

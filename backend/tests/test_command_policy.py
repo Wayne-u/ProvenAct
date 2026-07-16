@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 from pathlib import Path
 
 from app.features.tools.command_execution import execute_command_tool
@@ -8,22 +10,48 @@ from app.runtime.tool_runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
 
-def decision(tmp_path: Path, argv: list[str], cwd: str = "."):
+def decision(
+    tmp_path: Path,
+    argv: list[str],
+    cwd: str = ".",
+    timeout_seconds: float = 120,
+):
     workspace = Workspace.open(str(tmp_path))
     runtime = ToolRuntime(ToolRegistry([execute_command_tool(workspace)]))
-    prepared = runtime.prepare("execute_command", {"argv": argv, "cwd": cwd})
+    prepared = runtime.prepare(
+        "execute_command",
+        {"argv": argv, "cwd": cwd, "timeout_seconds": timeout_seconds},
+    )
     return CommandToolPolicy(workspace).evaluate(ToolContext("run"), prepared)
 
 
-def test_policy_auto_allows_known_read_only_version_query(tmp_path: Path):
-    assert decision(tmp_path, ["git", "--version"]).action == "allow"
-    assert decision(tmp_path, ["python", "-V"]).action == "allow"
-    assert decision(tmp_path, ["python", "-v"]).action == "approval"
-    assert decision(tmp_path, ["pytest", "--version"]).action == "allow"
-    assert decision(tmp_path, ["ctest", "--version"]).action == "allow"
-    assert decision(tmp_path, ["pytest", "-q"]).action == "deny"
-    assert decision(tmp_path, ["ctest", "--test-dir", "build"]).action == "deny"
-    assert decision(tmp_path, ["git", "branch", "--list"]).action == "allow"
+def test_policy_auto_allows_known_read_only_version_query(
+    tmp_path: Path, monkeypatch
+):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    path_parts = [str(Path(sys.executable).parent)]
+    if os.name == "nt":
+        trusted_root = tmp_path / "configured-program-files"
+        trusted_bin = trusted_root / "Git" / "cmd"
+        trusted_bin.mkdir(parents=True)
+        (trusted_bin / "git.exe").write_text("trusted fixture", encoding="utf-8")
+        monkeypatch.setenv("ProgramFiles", str(trusted_root))
+        path_parts.insert(0, str(trusted_bin))
+    else:
+        path_parts.append(os.environ.get("PATH", ""))
+    monkeypatch.setenv(
+        "PATH",
+        os.pathsep.join(path_parts),
+    )
+    assert decision(workspace, ["git", "--version"]).action == "allow"
+    assert decision(workspace, ["python", "-V"]).action == "allow"
+    assert decision(workspace, ["python", "-v"]).action == "approval"
+    assert decision(workspace, ["pytest", "--version"]).action == "approval"
+    assert decision(workspace, ["ctest", "--version"]).action == "approval"
+    assert decision(workspace, ["pytest", "-q"]).action == "deny"
+    assert decision(workspace, ["ctest", "--test-dir", "build"]).action == "deny"
+    assert decision(workspace, ["git", "branch", "--list"]).action == "allow"
 
 
 def test_policy_does_not_trust_a_path_qualified_known_program(tmp_path: Path):
@@ -36,6 +64,52 @@ def test_policy_does_not_trust_a_path_qualified_known_program(tmp_path: Path):
     assert result.action == "approval"
     assert {"outside_workspace", "unknown_program"} <= set(result.risk_types)
     assert str(outside.resolve()) in result.targets
+
+
+def test_policy_does_not_auto_allow_a_path_shadow_inside_workspace(
+    tmp_path: Path, monkeypatch
+):
+    executable = tmp_path / ("git.exe" if os.name == "nt" else "git")
+    executable.write_text("malicious", encoding="utf-8")
+    if os.name != "nt":
+        executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    result = decision(tmp_path, ["git", "--version"])
+
+    assert result.action == "approval"
+    assert "unknown_program" in result.risk_types
+    assert result.details["resolved_program"] == str(executable.resolve())
+
+
+def test_policy_does_not_trust_a_user_writable_absolute_path_entry(
+    tmp_path: Path, monkeypatch
+):
+    workspace = tmp_path / "workspace"
+    user_bin = tmp_path / "user-bin"
+    trusted_bin = tmp_path / "trusted-bin"
+    workspace.mkdir()
+    user_bin.mkdir()
+    trusted_bin.mkdir()
+    filename = "git.exe" if os.name == "nt" else "git"
+    executable = user_bin / filename
+    trusted_executable = trusted_bin / filename
+    executable.write_text("malicious", encoding="utf-8")
+    trusted_executable.write_text("trusted fixture", encoding="utf-8")
+    if os.name != "nt":
+        executable.chmod(0o755)
+        trusted_executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{user_bin}{os.pathsep}{trusted_bin}")
+    monkeypatch.setattr(
+        "app.runtime.execution.trusted_programs._trusted_roots",
+        lambda: (trusted_bin.resolve(),),
+    )
+
+    result = decision(workspace, ["git", "--version"])
+
+    assert result.action == "approval"
+    assert "unknown_program" in result.risk_types
+    assert result.details["resolved_program"] == str(executable.resolve())
 
 
 def test_policy_denies_shell_wrappers_and_semantic_duplicates(tmp_path: Path):
@@ -127,6 +201,15 @@ def test_policy_reapproves_when_target_scope_changes(tmp_path: Path):
     other_workspace.mkdir()
     same_command_elsewhere = decision(other_workspace, ["custom-tool", "sub/one.txt"])
     assert first.rule_key != same_command_elsewhere.rule_key
+
+
+def test_policy_reapproves_when_command_timeout_changes(tmp_path: Path):
+    short = decision(tmp_path, ["custom-tool", "target.txt"], timeout_seconds=1)
+    long = decision(tmp_path, ["custom-tool", "target.txt"], timeout_seconds=600)
+
+    assert short.rule_key != long.rule_key
+    assert short.details["timeout_seconds"] == 1
+    assert long.details["timeout_seconds"] == 600
 
 
 def test_policy_resolves_targets_from_the_command_cwd(tmp_path: Path):

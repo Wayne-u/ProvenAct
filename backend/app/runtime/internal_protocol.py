@@ -4,16 +4,18 @@ import re
 
 
 _DSML = r"\s*[|｜]\s*[|｜]\s*DSML\s*[|｜]\s*[|｜]\s*"
+_DSML_TAG = rf"(?:{_DSML})(?:tool_calls?|invoke|parameter)"
+_RAW_TOOL_TAG = r"(?:tool_calls?|invoke)"
 _PROTOCOL_TAG = re.compile(
-    rf"<\s*/?\s*(?:{_DSML})?(?:tool_calls|invoke)\b",
+    rf"<\s*/?\s*(?:{_DSML_TAG}|{_RAW_TOOL_TAG})\b|{_DSML_TAG}\b",
     re.IGNORECASE,
 )
 _PROTOCOL_OPEN = re.compile(
-    rf"^\s*<\s*(?:{_DSML})?(?:tool_calls|invoke)\b",
+    rf"^\s*<\s*(?:{_DSML_TAG}|{_RAW_TOOL_TAG})\b",
     re.IGNORECASE,
 )
 _PROTOCOL_CLOSE = re.compile(
-    rf"</\s*(?:{_DSML})?(?:tool_calls|invoke)\s*>\s*$",
+    rf"</\s*(?:{_DSML_TAG}|{_RAW_TOOL_TAG})\s*>\s*$",
     re.IGNORECASE,
 )
 

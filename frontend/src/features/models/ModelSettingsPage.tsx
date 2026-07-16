@@ -25,15 +25,31 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles }: { profiles
   const [showApiKey, setShowApiKey] = useState(false)
   const [localModels, setLocalModels] = useState<string[]>([])
   const [refreshingLocalModels, setRefreshingLocalModels] = useState(false)
+  const [busyAction, setBusyAction] = useState('')
   const editRequest = useRef(0)
+  const busyActionRef = useRef('')
   const providerUrls: Record<string, string> = { ollama: 'http://localhost:11434/v1', openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com', siliconflow: 'https://api.siliconflow.cn/v1', opencode_go: 'https://opencode.ai/zen/go/v1', openai_compatible: '' }
+  const performAction = async (key: string, action: () => Promise<void>) => {
+    if (busyActionRef.current) return
+    busyActionRef.current = key
+    setBusyAction(key)
+    setMessage('')
+    try { await action() }
+    catch (value) { setMessage((value as Error).message) }
+    finally { busyActionRef.current = ''; setBusyAction('') }
+  }
+  const refreshAfterMutation = async (success: string) => {
+    try { await refreshModelProfiles(true) }
+    catch (value) { setMessage(`${success}，但列表刷新失败：${(value as Error).message}`) }
+  }
   const save = async (e: FormEvent) => {
-    e.preventDefault(); setMessage('')
+    e.preventDefault()
     const payload = { ...form, dimensions: form.kind === 'embedding' ? Number(form.dimensions) : null, context_window: form.kind === 'chat' ? Number(form.context_window) : null, max_output_tokens: form.kind === 'chat' ? Number(form.max_output_tokens) : null, api_key: form.api_key || null }
-    try {
+    await performAction('save', async () => {
       await api(editingId ? `/model-profiles/${editingId}` : '/model-profiles', { method: editingId ? 'PATCH' : 'POST', body: JSON.stringify(payload) })
-      setEditingId(null); setForm(emptyForm); setShowApiKey(false); await refreshModelProfiles(true)
-    } catch (value) { setMessage((value as Error).message) }
+      setEditingId(null); setForm(emptyForm); setShowApiKey(false)
+      await refreshAfterMutation('模型配置已保存')
+    })
   }
   const edit = async (profile: ModelProfile) => {
     const request = ++editRequest.current
@@ -49,10 +65,23 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles }: { profiles
     }
   }
   const cancelEdit = () => { editRequest.current += 1; setEditingId(null); setForm(emptyForm); setShowApiKey(false) }
-  const test = async (id: string) => { try { const result = await api<{ ok: boolean; tools_supported?: boolean }>(`/model-profiles/${id}/test`, { method: 'POST' }); setMessage(result.ok ? `连接测试成功${result.tools_supported === false ? '，但该模型不支持 Agent Tool Call' : ''}` : '连接失败') } catch (value) { setMessage((value as Error).message) } }
-  const makeDefault = async (id: string) => { await api(`/model-profiles/${id}/default`, { method: 'POST' }); await refreshModelProfiles(true) }
-  const toggle = async (profile: ModelProfile) => { await api(`/model-profiles/${profile.id}`, { method: 'PATCH', body: JSON.stringify({ is_enabled: !profile.is_enabled }) }); await refreshModelProfiles(true) }
-  const remove = async (profile: ModelProfile) => { try { await api(`/model-profiles/${profile.id}`, { method: 'DELETE' }); setDeleteProfile(null); await refreshModelProfiles(true) } catch (value) { setMessage((value as Error).message) } }
+  const test = (id: string) => performAction(`test:${id}`, async () => {
+    const result = await api<{ ok: boolean; tools_supported?: boolean }>(`/model-profiles/${id}/test`, { method: 'POST' })
+    setMessage(result.ok ? `连接测试成功${result.tools_supported === false ? '，但该模型不支持 Agent Tool Call' : ''}` : '连接失败')
+  })
+  const makeDefault = (id: string) => performAction(`default:${id}`, async () => {
+    await api(`/model-profiles/${id}/default`, { method: 'POST' })
+    await refreshAfterMutation('默认模型已更新')
+  })
+  const toggle = (profile: ModelProfile) => performAction(`toggle:${profile.id}`, async () => {
+    await api(`/model-profiles/${profile.id}`, { method: 'PATCH', body: JSON.stringify({ is_enabled: !profile.is_enabled }) })
+    await refreshAfterMutation(`模型已${profile.is_enabled ? '禁用' : '启用'}`)
+  })
+  const remove = (profile: ModelProfile) => performAction(`delete:${profile.id}`, async () => {
+    await api(`/model-profiles/${profile.id}`, { method: 'DELETE' })
+    setDeleteProfile(null)
+    await refreshAfterMutation('模型配置已删除')
+  })
   const refreshLocalModels = async () => {
     setRefreshingLocalModels(true); setMessage('')
     try { setLocalModels(await api<string[]>('/local-models')) }
@@ -72,7 +101,7 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles }: { profiles
               <article key={profile.id} className={`profile-card ${editingId === profile.id ? 'editing' : ''} ${profile.is_enabled ? '' : 'disabled'}`}>
                 <span className="profile-icon">{profile.kind === 'chat' ? <Bot size={20} /> : <Database size={20} />}</span>
                 <div className="profile-details"><strong>{profile.name}{profile.is_default && <em>默认</em>}{!profile.is_enabled && <em>已禁用</em>}</strong><p>{profile.model}</p><small>{profile.provider} · {profile.base_url}{profile.dimensions ? ` · ${profile.dimensions} 维` : ''}{profile.context_window ? ` · ${profile.context_window.toLocaleString()} ctx` : ''}{profile.has_api_key ? ' · 已保存密钥' : ''}</small></div>
-                <div className="profile-actions"><button onClick={() => void edit(profile)}><Pencil size={12} />编辑</button><button onClick={() => void test(profile.id)}>测试</button><button onClick={() => void toggle(profile)}>{profile.is_enabled ? '禁用' : '启用'}</button>{profile.is_enabled && !profile.is_default && <button onClick={() => void makeDefault(profile.id)}>设为默认</button>}{!profile.is_default && <button className="danger" onClick={() => setDeleteProfile(profile)}><Trash2 size={13} /></button>}</div>
+                <div className="profile-actions"><button disabled={Boolean(busyAction)} onClick={() => void edit(profile)}><Pencil size={12} />编辑</button><button disabled={Boolean(busyAction)} onClick={() => void test(profile.id)}>测试</button><button disabled={Boolean(busyAction)} onClick={() => void toggle(profile)}>{profile.is_enabled ? '禁用' : '启用'}</button>{profile.is_enabled && !profile.is_default && <button disabled={Boolean(busyAction)} onClick={() => void makeDefault(profile.id)}>设为默认</button>}{!profile.is_default && <button className="danger" disabled={Boolean(busyAction)} onClick={() => { setMessage(''); setDeleteProfile(profile) }}><Trash2 size={13} /></button>}</div>
               </article>
             ))}
           </div>
@@ -90,11 +119,11 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles }: { profiles
             {form.kind === 'chat' && <label>上下文窗口<input type="number" min="4096" max="2000000" value={form.context_window} onChange={(e) => setForm({ ...form, context_window: e.target.value })} required /><small>默认 200000，请按模型实际能力修改；本地与 API 模型使用同一上下文策略。</small></label>}
             {form.kind === 'chat' && <label>最大输出 Token<input type="number" min="512" max="200000" value={form.max_output_tokens} onChange={(e) => setForm({ ...form, max_output_tokens: e.target.value })} required /><small>作为回答与思考预算的模型能力上限，实际运行可提前结束。</small></label>}
             <label>API Key<div className="secret-input"><input type={showApiKey ? 'text' : 'password'} value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} placeholder={form.provider === 'ollama' ? '本地 Ollama 可留空' : '输入供应商 API Key'} /><button type="button" aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'} onClick={() => setShowApiKey((value) => !value)}>{showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
-            <div className="button-row">{editingId && <button type="button" onClick={cancelEdit}>取消</button>}<button className="primary wide">{editingId ? '保存修改' : '保存配置'}</button></div>
+            <div className="button-row">{editingId && <button type="button" disabled={Boolean(busyAction)} onClick={cancelEdit}>取消</button>}<button className="primary wide" disabled={Boolean(busyAction)}>{busyAction === 'save' ? '正在保存…' : editingId ? '保存修改' : '保存配置'}</button></div>
           </form>
         </aside>
       </div>
-      {deleteProfile && <ConfirmDialog title="删除模型配置" description={`确定删除“${deleteProfile.name}”？`} onClose={() => setDeleteProfile(null)} onConfirm={() => void remove(deleteProfile)} />}
+      {deleteProfile && <ConfirmDialog title="删除模型配置" description={`确定删除“${deleteProfile.name}”？`} busy={busyAction === `delete:${deleteProfile.id}`} error={message} onClose={() => { if (!busyAction) setDeleteProfile(null) }} onConfirm={() => void remove(deleteProfile)} />}
     </div>
   )
 }

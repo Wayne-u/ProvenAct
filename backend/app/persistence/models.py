@@ -253,6 +253,17 @@ class StorageOperation(Base, TimestampMixin):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class KnowledgeBaseCleanup(Base, TimestampMixin):
+    __tablename__ = "knowledge_base_cleanups"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    knowledge_base_id: Mapped[str] = mapped_column(String(36), unique=True, index=True)
+    payload_json: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
 class LoginAttempt(Base):
     __tablename__ = "login_attempts"
 

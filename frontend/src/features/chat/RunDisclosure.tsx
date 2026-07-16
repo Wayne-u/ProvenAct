@@ -89,6 +89,7 @@ export function RunDisclosure({
   onLoadEvents,
   citationCount,
   onApproval,
+  actionBusy = false,
 }: {
   run: ConversationRun
   events: RunEvent[]
@@ -97,6 +98,7 @@ export function RunDisclosure({
   onLoadEvents: () => void
   citationCount: number
   onApproval: (approvalId: string, decision: 'approve' | 'reject') => Promise<void>
+  actionBusy?: boolean
 }) {
   const active = !terminal.has(run.status)
   const globalEvents = events.filter((event) => !event.step_id)
@@ -106,7 +108,7 @@ export function RunDisclosure({
   const stepNumbers = new Map(run.steps.map((step, index) => [step.key, index + 1]))
   return (
     <details className={`run-disclosure ${run.mode} ${run.status}`} onToggle={(event) => { if (event.currentTarget.open) onLoadEvents() }}>
-      <summary><ChevronRight size={14} /><span>{compactStatus(run, events, citationCount)}</span></summary>
+      <summary><ChevronRight size={14} /><span>{compactStatus(run, events, citationCount)}{run.scope.warnings.length ? ` · 范围警告 ${run.scope.warnings.length}` : ''}</span></summary>
       <div className="run-disclosure-body">
         <dl className="run-metrics">
           <div><dt>总输入</dt><dd>{tokenLabel(run.input_tokens)}</dd></div>
@@ -114,7 +116,8 @@ export function RunDisclosure({
           <div><dt>模型调用</dt><dd>{run.model_calls}</dd></div>
           <div><dt>单次输入峰值</dt><dd>{tokenLabel(run.peak_input_tokens)}</dd></div>
         </dl>
-        {run.pending_approvals.map((approval) => <ApprovalCard key={approval.id} approval={approval} onDecision={(decision) => onApproval(approval.id, decision)} />)}
+        {run.scope.warnings.length > 0 && <div className="scope-warning" role="alert">{run.scope.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
+        {run.pending_approvals.map((approval) => <ApprovalCard key={approval.id} approval={approval} disabled={actionBusy} onDecision={(decision) => onApproval(approval.id, decision)} />)}
         {run.mode === 'deep_research' && run.steps.length > 0
           ? <div className="research-steps">{run.steps.map((step) => (
             <StepDisclosure
@@ -127,8 +130,8 @@ export function RunDisclosure({
           : null}
         {displayedGlobalEvents.map((event) => <EventRow key={event.id} event={event} />)}
         <div className="run-actions">
-          {active && <button type="button" onClick={onCancel}>取消{run.mode === 'deep_research' ? '研究' : '回答'}</button>}
-          {!active && <button type="button" onClick={onRestart}>重新{run.mode === 'deep_research' ? '研究' : '回答'}</button>}
+          {active && <button type="button" disabled={actionBusy || run.status === 'canceling'} onClick={onCancel}>取消{run.mode === 'deep_research' ? '研究' : '回答'}</button>}
+          {!active && <button type="button" disabled={actionBusy} onClick={onRestart}>重新{run.mode === 'deep_research' ? '研究' : '回答'}</button>}
         </div>
       </div>
     </details>

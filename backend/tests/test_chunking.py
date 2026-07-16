@@ -128,6 +128,19 @@ def test_office_lock_files_are_rejected_and_legacy_word_is_accepted() -> None:
     assert is_supported_document(Path("旧版报告.doc"))
 
 
+def test_extensionless_build_files_are_supported_and_parsed_as_code(
+    tmp_path: Path,
+) -> None:
+    for name in ("Dockerfile", "Makefile", "GNUmakefile"):
+        source = tmp_path / name
+        source.write_text("target:\n\t@echo ready\n", encoding="utf-8")
+
+        assert is_supported_document(source)
+        blocks = parse_document(source, tmp_path / f"{name}.artifact.json")
+        assert blocks[0].kind == "code"
+        assert "echo ready" in blocks[0].text
+
+
 def test_image_uses_direct_ocr(monkeypatch, tmp_path: Path) -> None:
     source = tmp_path / "scan.png"
     source.write_bytes(b"image")

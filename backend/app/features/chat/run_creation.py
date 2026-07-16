@@ -9,6 +9,7 @@ from ...core.config import get_settings
 from ...persistence.models import Conversation, Message, ModelProfile, utcnow
 from ...runtime.context import serialized_tokens
 from ..research.scope_context import scope_instruction
+from ..projects.locking import claim_project_write
 from ..research.tools import research_registry
 from ..tools.code_read import code_read_tools
 from ..tools.knowledge import knowledge_tools
@@ -17,7 +18,7 @@ from .context_budget import prepare_chat_context, preview_deep_research_context
 from .models import ConversationRun
 from .schemas import RunCreate
 from .scope import ScopeError, knowledge_tool_scopes, reference_snapshots, resolve_run_scope
-from .service import add_event
+from .run_events import add_event
 
 
 def _profile(session: Session, conversation: Conversation, profile_id: str | None) -> ModelProfile:
@@ -35,6 +36,11 @@ def create_conversation_run(
     conversation: Conversation,
     body: RunCreate,
 ) -> ConversationRun:
+    project = claim_project_write(session, conversation.project_id)
+    if not project:
+        raise ScopeError(404, "project_not_found", "项目不存在")
+    if project.archived_at is not None:
+        raise ScopeError(409, "project_archived", "项目已归档，请先恢复")
     memory_json = conversation.memory_json
     memory_boundary = conversation.memory_until_message_id
     memory_revision = conversation.memory_revision

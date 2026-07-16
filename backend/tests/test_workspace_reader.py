@@ -28,9 +28,19 @@ def test_inspect_and_search_return_relative_code_evidence(tmp_path: Path):
 
 
 def test_read_file_limits_line_range_and_hashes_content(tmp_path: Path):
-    (tmp_path / "main.py").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    (tmp_path / "main.py").write_bytes(b"one\ntwo\nthree\n")
     result = WorkspaceReader(Workspace.open(str(tmp_path))).read("main.py", 2, 3)
 
     assert result["content"] == "two\nthree"
     assert result["citation"]["locator"] == "L2-L3"
     assert len(result["content_hash"]) == 64
+
+
+def test_read_file_preserves_internal_crlf_for_exact_patch_input(tmp_path: Path):
+    source = tmp_path / "main.py"
+    source.write_bytes(b"one\r\ntwo\r\nthree\r\n")
+
+    result = WorkspaceReader(Workspace.open(str(tmp_path))).read("main.py", 1, 3)
+
+    assert result["content"] == "one\r\ntwo\r\nthree"
+    assert result["citation"]["excerpt"] == result["content"]

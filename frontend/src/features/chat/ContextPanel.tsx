@@ -86,10 +86,11 @@ export function ContextPanel({
   const memoryRequestId = useRef(0)
   const lastLoaded = useRef(0)
   const scope = useRef(references)
+  const compactLock = useRef(false)
 
   const loadPreview = useCallback(async () => {
-    if (!profileId) { setPreview(null); return }
     const currentRequest = ++requestId.current
+    if (!profileId) { setPreview(null); setLoading(false); return null }
     lastLoaded.current = Date.now()
     setLoading(true)
     setError('')
@@ -103,30 +104,38 @@ export function ContextPanel({
       })
       if (currentRequest !== requestId.current) return
       setPreview(result)
+      return null
     } catch (loadError) {
-      if (currentRequest === requestId.current) setError((loadError as Error).message)
+      if (currentRequest !== requestId.current) return null
+      const failure = loadError as Error
+      setError(failure.message)
+      return failure
     } finally {
       if (currentRequest === requestId.current) setLoading(false)
     }
   }, [conversationId, mode, profileId, projectId, thinking])
 
   const loadMemory = useCallback(async () => {
-    if (!conversationId) return
+    if (!conversationId) return null
     const currentRequest = ++memoryRequestId.current
     setMemoryLoading(true)
     setError('')
     try {
       const result = await api<ConversationMemory>(`/conversations/${conversationId}/memory`)
       if (currentRequest === memoryRequestId.current) setMemory(result)
+      return null
     } catch (loadError) {
-      if (currentRequest === memoryRequestId.current) setError((loadError as Error).message)
+      if (currentRequest !== memoryRequestId.current) return null
+      const failure = loadError as Error
+      setError(failure.message)
+      return failure
     } finally {
       if (currentRequest === memoryRequestId.current) setMemoryLoading(false)
     }
   }, [conversationId])
 
-  useEffect(() => { void loadPreview() }, [loadPreview, refreshVersion])
   useEffect(() => { scope.current = references }, [references])
+  useEffect(() => { void loadPreview() }, [loadPreview, refreshVersion])
   useEffect(() => {
     memoryRequestId.current += 1
     setMemory(null)
@@ -154,17 +163,22 @@ export function ContextPanel({
     if (next && !memory) void loadMemory()
   }
   const compact = async () => {
+    if (compactLock.current) return
+    compactLock.current = true
     setCompactStatus('')
     setCompacting(true)
     try {
       const result = await onCompact()
       const labels = { compacted: '已更新记忆并压缩历史', refreshed: '已刷新记忆', not_needed: '当前无需更新' }
       setCompactStatus(labels[result.status])
-      await loadPreview()
-      if (memoryOpen) await loadMemory()
+      const previewError = await loadPreview()
+      const memoryError = memoryOpen ? await loadMemory() : null
+      const refreshError = previewError || memoryError
+      if (refreshError) setError(`记忆已更新，但上下文显示刷新失败：${refreshError.message}`)
     } catch (compactError) {
       setError((compactError as Error).message)
     } finally {
+      compactLock.current = false
       setCompacting(false)
     }
   }

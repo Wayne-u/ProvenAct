@@ -1,7 +1,4 @@
-export interface ResearchPreferences {
-  parallel: number
-  tools: number
-}
+import type { ResearchPreferences } from './researchPreferences'
 
 export function ResearchSettingsPopover({
   open,

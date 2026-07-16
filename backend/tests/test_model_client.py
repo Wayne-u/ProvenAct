@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -116,6 +116,11 @@ async def test_only_local_embedding_requests_share_inference_slot(
     context = AsyncMock()
     context.__aenter__.return_value = openai_client
     monkeypatch.setattr(ModelClient, "_client", lambda _self: context)
+    leases = []
+    monkeypatch.setattr(
+        "app.features.models.client.register_local_model",
+        lambda lease_base_url, model: leases.append((lease_base_url, model)),
+    )
 
     await asyncio.gather(
         ModelClient(profile).embeddings(["一"], unload_local=False),
@@ -124,6 +129,65 @@ async def test_only_local_embedding_requests_share_inference_slot(
     )
 
     assert state["max_active"] == expected_parallelism
+    assert len(leases) == (3 if provider == "ollama" else 0)
+
+
+@pytest.mark.asyncio
+async def test_successful_local_unload_releases_the_model_lease(monkeypatch):
+    profile = ModelProfile(
+        name="embedding",
+        kind="embedding",
+        provider="ollama",
+        base_url="http://localhost:11434/v1",
+        model="embedding-model",
+        dimensions=1024,
+    )
+    response = Mock()
+    client = AsyncMock()
+    client.post.return_value = response
+    context = AsyncMock()
+    context.__aenter__.return_value = client
+    released = []
+    monkeypatch.setattr(
+        "app.features.models.client.httpx.AsyncClient", lambda **_kwargs: context
+    )
+    monkeypatch.setattr(
+        "app.features.models.client.release_local_model",
+        lambda base_url, model: released.append((base_url, model)),
+    )
+
+    await ModelClient(profile).unload()
+
+    response.raise_for_status.assert_called_once_with()
+    assert released == [("http://localhost:11434/v1", "embedding-model")]
+
+
+@pytest.mark.asyncio
+async def test_failed_local_unload_keeps_the_model_lease(monkeypatch):
+    profile = ModelProfile(
+        name="embedding",
+        kind="embedding",
+        provider="ollama",
+        base_url="http://localhost:11434/v1",
+        model="embedding-model",
+        dimensions=1024,
+    )
+    response = Mock()
+    response.raise_for_status.side_effect = RuntimeError("unload failed")
+    client = AsyncMock()
+    client.post.return_value = response
+    context = AsyncMock()
+    context.__aenter__.return_value = client
+    release = Mock()
+    monkeypatch.setattr(
+        "app.features.models.client.httpx.AsyncClient", lambda **_kwargs: context
+    )
+    monkeypatch.setattr("app.features.models.client.release_local_model", release)
+
+    with pytest.raises(RuntimeError, match="unload failed"):
+        await ModelClient(profile).unload()
+
+    release.assert_not_called()
 
 
 @pytest.mark.asyncio

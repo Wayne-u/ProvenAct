@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
@@ -91,3 +92,15 @@ class ToolLoopOutcome:
 
 ToolObserver = Callable[[ToolActivity], Awaitable[None]]
 AfterTool = Callable[[InvokedTool, ToolLoopState], str | None]
+
+
+async def observe_finished_durably(
+    observer: ToolObserver,
+    activity: ToolActivity,
+) -> None:
+    observation = asyncio.create_task(observer(activity))
+    try:
+        await asyncio.shield(observation)
+    except asyncio.CancelledError:
+        await observation
+        raise

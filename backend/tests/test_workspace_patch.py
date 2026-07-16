@@ -6,6 +6,7 @@ import pytest
 
 from app.runtime.workspace.patcher import PatchOperation, apply_workspace_patch
 from app.runtime.workspace.paths import Workspace, WorkspacePathError
+from app.runtime.workspace.reader import WorkspaceReader
 
 
 def sha256(path: Path) -> str:
@@ -30,6 +31,29 @@ async def test_patch_replaces_and_creates_files_atomically(tmp_path: Path):
         ("main.py", 1, 1),
         ("new.py", 1, 0),
     ]
+
+
+@pytest.mark.asyncio
+async def test_patch_accepts_exact_crlf_content_returned_by_reader(tmp_path: Path):
+    source = tmp_path / "main.py"
+    source.write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    workspace = Workspace.open(str(tmp_path))
+    read = WorkspaceReader(workspace).read("main.py", 1, 3)
+
+    await apply_workspace_patch(
+        workspace,
+        [
+            PatchOperation(
+                "replace",
+                "main.py",
+                read["content"].replace("two", "changed"),
+                read["content"],
+                read["content_hash"],
+            )
+        ],
+    )
+
+    assert source.read_bytes() == b"one\r\nchanged\r\nthree\r\n"
 
 
 @pytest.mark.asyncio

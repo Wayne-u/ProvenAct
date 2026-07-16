@@ -19,7 +19,9 @@ export function LoginPage({ onLogin }: { onLogin: (user: AuthUser) => void }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const submit = async (event: FormEvent) => {
-    event.preventDefault(); setBusy(true); setError('')
+    event.preventDefault()
+    if (busy) return
+    setBusy(true); setError('')
     try {
       onLogin(await api<AuthUser>('/auth/login', {
         method: 'POST', body: JSON.stringify({ username, password }),
@@ -34,14 +36,18 @@ export function ChangePasswordPage({ user, onChanged }: { user: AuthUser; onChan
   const [newPassword, setNewPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    if (busy) return
     if (newPassword !== confirm) { setError('两次输入的新密码不一致'); return }
+    setBusy(true)
+    setError('')
     try {
       onChanged(await api<AuthUser>('/auth/change-password', {
         method: 'POST', body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
       }))
-    } catch (value) { setError((value as Error).message) }
+    } catch (value) { setError((value as Error).message) } finally { setBusy(false) }
   }
-  return <main className="auth-page"><section className="auth-card"><span className="auth-icon"><LockKeyhole size={25} /></span><span className="eyebrow">PASSWORD UPDATE</span><h1>修改初始密码</h1><p>账户 <strong>{user.username}</strong> 首次登录必须设置至少 12 位的新密码。</p><form className="form-stack" onSubmit={submit}><label>当前密码<input type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required /></label><label>新密码<input type="password" minLength={12} autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required /></label><label>确认新密码<input type="password" minLength={12} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required /></label>{error && <AuthError message={error} />}<button className="primary wide">保存新密码</button></form></section></main>
+  return <main className="auth-page"><section className="auth-card"><span className="auth-icon"><LockKeyhole size={25} /></span><span className="eyebrow">PASSWORD UPDATE</span><h1>修改初始密码</h1><p>账户 <strong>{user.username}</strong> 首次登录必须设置至少 12 位的新密码。</p><form className="form-stack" onSubmit={submit}><label>当前密码<input type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required /></label><label>新密码<input type="password" minLength={12} autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required /></label><label>确认新密码<input type="password" minLength={12} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required /></label>{error && <AuthError message={error} />}<button className="primary wide" disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : null}{busy ? '正在保存…' : '保存新密码'}</button></form></section></main>
 }

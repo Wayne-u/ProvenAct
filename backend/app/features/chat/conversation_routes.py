@@ -14,6 +14,7 @@ from ...persistence.models import (
     utcnow,
 )
 from ..projects.models import Project
+from ..projects.locking import claim_project_write
 from ..research.scope_context import scope_instruction
 from .models import ACTIVE_RUN_STATUSES, ConversationRun
 from .context_budget import (
@@ -49,7 +50,7 @@ from .schemas import (
     MessageRead,
 )
 from .scope import ScopeError, knowledge_tool_scopes, resolve_run_scope
-from .service import delete_conversation_runs
+from .run_cleanup import delete_conversation_runs
 
 router = APIRouter(tags=["conversations"])
 
@@ -99,6 +100,11 @@ def create_conversation(
     body: ConversationCreate,
     session: Session = Depends(get_session),
 ):
+    project = claim_project_write(session, project_id)
+    if not project:
+        raise HTTPException(404, "项目不存在")
+    if project.archived_at is not None:
+        raise HTTPException(409, "项目已归档，请先恢复")
     try:
         resolve_run_scope(session, project_id, [])
     except ScopeError as exc:

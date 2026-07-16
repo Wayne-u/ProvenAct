@@ -7,19 +7,29 @@ export type KnowledgeBasesLoadState =
   | { status: 'ready' }
   | { status: 'error'; message: string }
 
+export type ApplicationDataLoadState =
+  | { status: 'loading' }
+  | { status: 'ready' }
+  | { status: 'error'; errors: Array<{ resource: 'projects' | 'conversations' | 'profiles'; message: string }> }
+
 export interface AppState {
   knowledgeBases: KnowledgeBase[]
   knowledgeBasesLoadState: KnowledgeBasesLoadState
   refreshKnowledgeBases: () => Promise<void>
+  upsertKnowledgeBase: (knowledgeBase: KnowledgeBase) => void
+  removeKnowledgeBase: (knowledgeBaseId: string) => void
   projects: Project[]
   refreshProjects: () => Promise<void>
   upsertProject: (project: Project) => void
+  removeProject: (projectId: string) => void
   conversations: Conversation[]
   refreshConversations: () => Promise<void>
   upsertConversation: (conversation: Conversation) => void
   removeConversation: (conversationId: string) => void
   modelProfiles: ModelProfile[]
   refreshModelProfiles: (force?: boolean) => Promise<void>
+  applicationDataLoadState: ApplicationDataLoadState
+  refreshApplicationData: () => Promise<void>
   health: Health | null
   user: AuthUser
   logout: () => Promise<void>

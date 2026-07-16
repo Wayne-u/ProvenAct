@@ -5,6 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "service-common.ps1")
+. (Join-Path $PSScriptRoot "ollama-models.ps1")
 $Cloudflared = Get-Command cloudflared -ErrorAction SilentlyContinue
 $CloudflaredPath = if ($Cloudflared) {
     $Cloudflared.Source
@@ -22,21 +23,27 @@ $env:RAG_SECURE_COOKIES = "true"
 $env:RAG_PUBLIC_HTTPS = "true"
 $env:RAG_ALLOWED_HOSTS = "localhost,127.0.0.1,$PublicHost"
 
-Stop-ManagedService -Name "backend-dev" -Port 8000
-Stop-ManagedService -Name "backend" -Port 8000
+Stop-ManagedProcess -Name "backend-dev"
+Stop-ManagedProcess -Name "backend"
+Stop-ManagedProcess -Name "backend-public"
+Stop-ManagedProcess -Name "reranker-worker"
+Stop-ManagedProcess -Name "cloudflared"
+Stop-ManagedProcess -Name "frontend-dev"
+Assert-PortAvailable -Port 8000
 
 Push-Location (Join-Path $Root "frontend")
 try { npm run build } finally { Pop-Location }
 
-Start-ManagedService `
-    -Name "backend-public" `
-    -FilePath $Python `
-    -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1") `
-    -WorkingDirectory (Join-Path $Root "backend") `
-    -Port 8000 `
-    -StartupTimeoutSeconds 180 | Out-Null
-
 try {
+    Start-ManagedService `
+        -Name "backend-public" `
+        -FilePath $Python `
+        -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1") `
+        -WorkingDirectory (Join-Path $Root "backend") `
+        -Port 8000 `
+        -StartupTimeoutSeconds 180 | Out-Null
+
+    $Health = $null
     for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Milliseconds 500
         try {
@@ -45,10 +52,27 @@ try {
         }
         catch {}
     }
-    if ($Health.status -ne "ok") { throw "后端启动失败，请检查 logs\backend-public.error.log。" }
+    if ($null -eq $Health -or $Health.status -ne "ok") {
+        throw "后端启动失败，请检查 logs\backend-public.error.log。"
+    }
+    $Tunnel = Start-ManagedProcess `
+        -Name "cloudflared" `
+        -FilePath $CloudflaredPath `
+        -ArgumentList @("tunnel", "run", "--token", $Token) `
+        -WorkingDirectory $Root
     Write-Host "正在通过 https://$PublicHost 提供安全访问。" -ForegroundColor Green
-    & $CloudflaredPath tunnel run --token $Token *>> (Join-Path $Root "logs\cloudflared.log")
+    Wait-Process -Id $Tunnel.Id
+    $Tunnel.Refresh()
+    if ($Tunnel.ExitCode -ne 0) {
+        throw "cloudflared 异常退出，退出码 $($Tunnel.ExitCode)，请检查 logs\cloudflared.error.log。"
+    }
 }
 finally {
-    Stop-ManagedService -Name "backend-public" -Port 8000
+    Invoke-CleanupSteps -Steps @(
+        @{ Label = "cloudflared"; Action = { Stop-ManagedProcess -Name "cloudflared" } }
+        @{ Label = "backend-public"; Action = { Stop-ManagedProcess -Name "backend-public" } }
+        @{ Label = "reranker-worker"; Action = { Stop-ManagedProcess -Name "reranker-worker" } }
+        @{ Label = "Ollama"; Action = { Release-LocalModelLeases } }
+        @{ Label = "端口 8000"; Action = { Assert-PortAvailable -Port 8000 } }
+    )
 }

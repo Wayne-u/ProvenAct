@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 from ...persistence.models import Conversation, KnowledgeBase, Message, utcnow
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from ..chat.models import ACTIVE_RUN_STATUSES, ConversationRun
-from ..chat.service import delete_conversation_runs
+from ..chat.run_cleanup import delete_conversation_runs
+from .locking import claim_project_write
 from .models import Project, ProjectKnowledgeBase
 
 
@@ -84,14 +85,18 @@ def create_project(session: Session, root_path: str, name: str | None) -> Projec
 
 
 def rename_project(session: Session, project_id: str, name: str) -> Project:
-    project = require_project(session, project_id)
+    project = claim_project_write(session, project_id)
+    if not project:
+        raise ProjectError(404, "project_not_found", "项目不存在")
     project.name = name
     session.flush()
     return project
 
 
 def archive_project(session: Session, project_id: str) -> Project:
-    project = require_project(session, project_id)
+    project = claim_project_write(session, project_id)
+    if not project:
+        raise ProjectError(404, "project_not_found", "项目不存在")
     if _active_run_id(session, project_id):
         raise ProjectError(409, "project_run_active", "请先结束或取消项目中的活动运行")
     if project.archived_at is None:
@@ -101,7 +106,9 @@ def archive_project(session: Session, project_id: str) -> Project:
 
 
 def restore_project(session: Session, project_id: str) -> Project:
-    project = require_project(session, project_id)
+    project = claim_project_write(session, project_id)
+    if not project:
+        raise ProjectError(404, "project_not_found", "项目不存在")
     if project.archived_at is None:
         return project
     workspace = _open_root(project.root_path)
@@ -113,7 +120,9 @@ def restore_project(session: Session, project_id: str) -> Project:
 
 
 def permanently_delete_project(session: Session, project_id: str) -> None:
-    project = require_project(session, project_id)
+    project = claim_project_write(session, project_id)
+    if not project:
+        raise ProjectError(404, "project_not_found", "项目不存在")
     if project.archived_at is None:
         raise ProjectError(409, "project_not_archived", "只能永久删除已归档项目")
     conversation_ids = list(
@@ -138,7 +147,10 @@ def replace_knowledge_bases(
     project_id: str,
     knowledge_base_ids: list[str],
 ) -> Project:
-    project = _active(require_project(session, project_id))
+    project = claim_project_write(session, project_id)
+    if not project:
+        raise ProjectError(404, "project_not_found", "项目不存在")
+    project = _active(project)
     current_ids = set(
         session.scalars(
             select(ProjectKnowledgeBase.knowledge_base_id).where(

@@ -2,7 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine, event, func, select
+from sqlalchemy import create_engine, event, func, inspect, select
 from sqlalchemy.orm import sessionmaker
 
 from app.features.chat.models import (
@@ -271,6 +271,13 @@ def _project_migration_marker(engine) -> bool:
         )
 
 
+def test_sqlite_migration_uses_bound_engine_path(isolated_migration_database):
+    test_db = isolated_migration_database
+    test_db.settings.data_dir = test_db.root / "unrelated-data-dir"
+
+    assert database._sqlite_database_path() == (test_db.root / "metadata.db").resolve()
+
+
 def test_project_chat_migration_clears_chat_and_preserves_global_data(
     isolated_migration_database,
 ):
@@ -363,6 +370,30 @@ def test_project_chat_migration_retries_artifact_cleanup_failure(
     assert not (test_db.settings.artifact_dir / "runs").exists()
     with test_db.session_factory() as session:
         assert session.get(Conversation, ids["conversation"]) is None
+
+
+def test_existing_project_migration_drops_legacy_research_messages_column(
+    isolated_migration_database,
+):
+    test_db = isolated_migration_database
+    database.migrate_database()
+    assert _project_migration_marker(test_db.engine)
+    with test_db.engine.begin() as connection:
+        connection.exec_driver_sql(
+            "ALTER TABLE research_steps ADD COLUMN messages_json "
+            "TEXT NOT NULL DEFAULT '[]'"
+        )
+    assert "messages_json" in {
+        item["name"]
+        for item in inspect(test_db.engine).get_columns("research_steps")
+    }
+
+    database.migrate_database()
+
+    assert "messages_json" not in {
+        item["name"]
+        for item in inspect(test_db.engine).get_columns("research_steps")
+    }
 
 
 def test_fresh_database_resets_chat_schema_once(

@@ -8,6 +8,7 @@ from openai import AsyncOpenAI
 
 from ...persistence.models import ModelProfile
 from ...runtime.inference import local_inference_slot
+from ...runtime.local_model_lease import register_local_model, release_local_model
 from .credentials import read_api_key
 from .providers import provider_adapter
 
@@ -87,6 +88,8 @@ class ModelClient:
         unload_local: bool = True,
     ) -> list[list[float]]:
         async with local_inference_slot(self.provider.is_local):
+            if self.provider.is_local and not unload_local:
+                register_local_model(self.profile.base_url, self.profile.model)
             kwargs = {"model": self.profile.model, "input": texts}
             if self.profile.dimensions:
                 kwargs["dimensions"] = self.profile.dimensions
@@ -110,6 +113,7 @@ class ModelClient:
                 json={"model": self.profile.model, "keep_alive": 0, "stream": False},
             )
             response.raise_for_status()
+        release_local_model(self.profile.base_url, self.profile.model)
 
     async def unload(self) -> None:
         async with local_inference_slot(self.provider.is_local):

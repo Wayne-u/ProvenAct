@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 
+from ...runtime.execution.trusted_programs import is_trusted_executable, resolve_executable
 from ...runtime.tool_contracts import ToolContext
 from ...runtime.tool_policy import PolicyDecision
 from ...runtime.tool_runtime import PreparedToolCall
@@ -252,6 +253,8 @@ def _rule_key(
     argv: list[str],
     cwd: str,
     targets: list[str],
+    resolved_program: str,
+    timeout_seconds: float,
 ) -> str:
     payload = json.dumps(
         {
@@ -262,6 +265,8 @@ def _rule_key(
             "argv": argv,
             "cwd": cwd,
             "targets": targets or ["workspace"],
+            "resolved_program": resolved_program,
+            "timeout_seconds": timeout_seconds,
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -305,23 +310,32 @@ class CommandToolPolicy:
         program = program_name(argv)
         subcommand = _subcommand(argv)
         risks = _risk_types(program, subcommand, argv)
+        resolved_program = resolve_executable(argv[0], cwd=cwd_path)
+        trusted_program = bool(
+            resolved_program
+            and is_trusted_executable(
+                resolved_program,
+                forbidden_roots=(self.workspace.root,),
+            )
+        )
         program_is_path = Path(argv[0]).is_absolute() or any(
             mark in argv[0] for mark in ("/", "\\")
         )
-        if program_is_path:
+        if program_is_path or not trusted_program:
             risks.add("unknown_program")
         known_read_only = _known_read_only(program, subcommand, argv)
-        if known_read_only:
+        if known_read_only and trusted_program and not program_is_path:
             risks.discard("git_mutation")
         if outside:
             risks.add("outside_workspace")
-        if not risks and known_read_only:
+        if not risks and known_read_only and trusted_program and not program_is_path:
             return PolicyDecision("allow")
         if not risks:
             risks.add("unknown_program")
         targets = sorted(
             set([*targets, *_operand_targets(argv, subcommand, path_operands)])
         )
+        timeout_seconds = float(prepared.arguments.get("timeout_seconds") or 120)
         rule_key = _rule_key(
             self.workspace.workspace_id,
             risks,
@@ -330,6 +344,8 @@ class CommandToolPolicy:
             argv,
             cwd,
             targets,
+            str(resolved_program or ""),
+            timeout_seconds,
         )
         return PolicyDecision(
             "approval",
@@ -342,6 +358,8 @@ class CommandToolPolicy:
                 "cwd": cwd,
                 "program": program,
                 "subcommand": subcommand,
-                "rule_scope": "本次运行内相同完整 argv、风险、cwd 与目标范围",
+                "resolved_program": str(resolved_program or ""),
+                "timeout_seconds": timeout_seconds,
+                "rule_scope": "本次运行内相同完整 argv、程序、超时、风险、cwd 与目标范围",
             },
         )

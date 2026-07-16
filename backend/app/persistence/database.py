@@ -1,6 +1,7 @@
 import sqlite3
 import shutil
 from collections.abc import Generator
+from pathlib import Path
 
 from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -48,6 +49,15 @@ def init_database() -> None:
     bootstrap_admin()
 
 
+def _sqlite_database_path() -> Path:
+    if engine.url.get_backend_name() != "sqlite":
+        raise RuntimeError("当前数据库迁移仅支持 SQLite")
+    database = engine.url.database
+    if not database or database == ":memory:":
+        raise RuntimeError("内存 SQLite 不支持表重建迁移")
+    return Path(database).resolve()
+
+
 def _make_knowledge_base_embedding_nullable() -> None:
     inspector = inspect(engine)
     if "knowledge_bases" not in inspector.get_table_names():
@@ -61,7 +71,7 @@ def _make_knowledge_base_embedding_nullable() -> None:
         return
 
     engine.dispose()
-    database_path = settings.data_dir / "metadata.db"
+    database_path = _sqlite_database_path()
     with sqlite3.connect(database_path) as connection:
         connection.execute("PRAGMA foreign_keys = OFF")
         connection.executescript(
@@ -165,6 +175,10 @@ def migrate_database() -> None:
             "tool_checkpoint_json": "TEXT NOT NULL DEFAULT '{}'",
             "attempt_revision": "INTEGER NOT NULL DEFAULT 0",
         },
+        "tool_executions": {
+            "effect": "VARCHAR(24) NOT NULL DEFAULT 'mutating'",
+            "side_effect_started": "BOOLEAN NOT NULL DEFAULT 1",
+        },
     }
     with engine.begin() as connection:
         connection.exec_driver_sql(
@@ -263,6 +277,7 @@ def migrate_database() -> None:
                     )
         obsolete_columns = {
             "messages": ("failure_stage", "locally_retryable"),
+            "research_steps": ("messages_json",),
             "knowledge_bases": (
                 "planner_profile_id",
                 "local_fallback_profile_id",

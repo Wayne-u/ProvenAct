@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+from sqlalchemy import update
+from sqlalchemy.orm import Session
+
+from ...persistence.database import SessionLocal
+from ...persistence.models import utcnow
+from ...runtime.tool_contracts import DisplayField, ToolRegistry
+from ...runtime.tool_state import ToolActivity
+from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
+from .run_locking import claim_run_project_write
+
+
+def _field_dicts(fields: list[DisplayField]) -> list[dict[str, Any]]:
+    return [{"label": item.label, "value": item.value} for item in fields]
+
+
+def add_event(
+    session: Session,
+    run_id: str,
+    event_type: str,
+    title: str,
+    *,
+    status: str = "succeeded",
+    detail: str = "",
+    step_id: str | None = None,
+    tool_execution_id: str | None = None,
+    fields: list[dict[str, Any]] | None = None,
+    citations: list[dict[str, Any]] | None = None,
+) -> RunEvent:
+    event = RunEvent(
+        run_id=run_id,
+        event_type=event_type,
+        status=status,
+        title=title,
+        detail=detail,
+        step_id=step_id,
+        tool_execution_id=tool_execution_id,
+        fields_json=json.dumps(fields or [], ensure_ascii=False),
+        citations_json=json.dumps(citations or [], ensure_ascii=False),
+    )
+    session.add(event)
+    return event
+
+
+def tool_observer(
+    run_id: str,
+    registry: ToolRegistry,
+    step_id: str | None = None,
+):
+    executions: dict[str, tuple[str, float]] = {}
+
+    def counts_toward_budget(tool_name: str) -> bool:
+        try:
+            return registry.get(tool_name).budget_cost > 0
+        except ValueError:
+            return True
+
+    async def observe(activity: ToolActivity) -> None:
+        with SessionLocal() as session:
+            if not claim_run_project_write(session, run_id):
+                return
+            run = session.get(ConversationRun, run_id)
+            if not run:
+                return
+            if activity.phase == "started" and run.status in {
+                "canceling",
+                "canceled",
+                "failed",
+            }:
+                return
+            execution_id, started = executions.get(
+                activity.call_id,
+                ("", time.perf_counter()),
+            )
+            execution = session.get(ToolExecution, execution_id) if execution_id else None
+            if activity.phase == "started":
+                display_name = activity.tool_name
+                effect = "mutating"
+                try:
+                    spec = registry.get(activity.tool_name)
+                    display_name = spec.display_name
+                    effect = spec.effect
+                    params = spec.validate(activity.arguments)
+                    fields = _field_dicts(spec.format_parameters(params))
+                except ValueError:
+                    fields = []
+                execution = ToolExecution(
+                    run_id=run_id,
+                    step_id=step_id,
+                    call_id=(
+                        f"{step_id}:{activity.call_id}" if step_id else activity.call_id
+                    ),
+                    tool_name=activity.tool_name,
+                    effect=effect,
+                    side_effect_started=effect == "mutating",
+                    arguments_json=json.dumps(fields, ensure_ascii=False),
+                )
+                session.add(execution)
+                session.flush()
+                executions[activity.call_id] = (execution.id, started)
+                run.current_activity = f"正在{display_name}"
+                if step_id:
+                    session.execute(
+                        update(ResearchStep)
+                        .where(ResearchStep.id == step_id)
+                        .values(current_activity=f"正在{display_name}")
+                    )
+                add_event(
+                    session,
+                    run_id,
+                    "tool_started",
+                    display_name,
+                    status="running",
+                    step_id=step_id,
+                    tool_execution_id=execution.id,
+                    fields=fields,
+                )
+            elif activity.phase == "finished" and activity.invoked:
+                if not execution:
+                    return
+                elapsed = int((time.perf_counter() - started) * 1000)
+                fields = _field_dicts(activity.invoked.result.fields)
+                if activity.cached:
+                    fields.insert(0, {"label": "缓存", "value": "运行内命中"})
+                execution.status = "succeeded"
+                persisted = {
+                    "display_name": activity.invoked.display_name,
+                    "summary": activity.invoked.result.summary,
+                    "fields": fields,
+                    "cache_hit": activity.cached,
+                    "artifact_path": activity.invoked.result.artifact_path,
+                }
+                if not activity.invoked.result.artifact_path:
+                    persisted["data"] = activity.invoked.result.data
+                execution.result_json = json.dumps(persisted, ensure_ascii=False)
+                execution.citations_json = json.dumps(
+                    activity.invoked.result.citations,
+                    ensure_ascii=False,
+                )
+                execution.elapsed_ms = elapsed
+                execution.finished_at = utcnow()
+                session.execute(
+                    update(ConversationRun)
+                    .where(
+                        ConversationRun.id == run_id,
+                        ConversationRun.status.not_in(
+                            {"canceling", "canceled", "failed"}
+                        ),
+                    )
+                    .values(current_activity=activity.invoked.result.summary)
+                )
+                if counts_toward_budget(activity.tool_name) and not activity.cached:
+                    session.execute(
+                        update(ConversationRun)
+                        .where(ConversationRun.id == run_id)
+                        .values(tool_calls_used=ConversationRun.tool_calls_used + 1)
+                    )
+                    if step_id:
+                        session.execute(
+                            update(ResearchStep)
+                            .where(ResearchStep.id == step_id)
+                            .values(tool_calls_used=ResearchStep.tool_calls_used + 1)
+                        )
+                add_event(
+                    session,
+                    run_id,
+                    "tool_finished",
+                    activity.invoked.display_name,
+                    detail=(
+                        f"{activity.invoked.result.summary}（缓存命中）"
+                        if activity.cached
+                        else activity.invoked.result.summary
+                    ),
+                    step_id=step_id,
+                    tool_execution_id=execution.id,
+                    fields=fields,
+                    citations=activity.invoked.result.citations,
+                )
+            elif activity.phase == "failed":
+                try:
+                    display_name = registry.get(activity.tool_name).display_name
+                except ValueError:
+                    display_name = activity.tool_name
+                if not execution:
+                    try:
+                        effect = registry.get(activity.tool_name).effect
+                    except ValueError:
+                        effect = "mutating"
+                    execution = ToolExecution(
+                        run_id=run_id,
+                        step_id=step_id,
+                        call_id=(
+                            f"{step_id}:{activity.call_id}"
+                            if step_id
+                            else activity.call_id
+                        ),
+                        tool_name=activity.tool_name,
+                        effect=effect,
+                        side_effect_started=False,
+                        arguments_json="[]",
+                    )
+                    session.add(execution)
+                    session.flush()
+                execution.status = "failed"
+                execution.error = activity.error
+                execution.elapsed_ms = int((time.perf_counter() - started) * 1000)
+                execution.finished_at = utcnow()
+                if counts_toward_budget(activity.tool_name):
+                    session.execute(
+                        update(ConversationRun)
+                        .where(ConversationRun.id == run_id)
+                        .values(tool_calls_used=ConversationRun.tool_calls_used + 1)
+                    )
+                    if step_id:
+                        session.execute(
+                            update(ResearchStep)
+                            .where(ResearchStep.id == step_id)
+                            .values(tool_calls_used=ResearchStep.tool_calls_used + 1)
+                        )
+                add_event(
+                    session,
+                    run_id,
+                    "tool_finished",
+                    display_name,
+                    status="failed",
+                    detail=activity.error,
+                    step_id=step_id,
+                    tool_execution_id=execution.id,
+                )
+            session.commit()
+
+    return observe

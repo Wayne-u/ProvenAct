@@ -14,11 +14,11 @@ from ...runtime.context import context_limits, serialized_tokens
 from ...runtime.usage import add_model_usage
 from ..chat.models import ConversationRun, ResearchStep
 from ..chat.scope import RunScopeSnapshot
-from ..chat.service import add_event
+from ..chat.run_events import add_event
 from ..models.client import ModelClient
 from .evidence import collect_step_evidence
 from .planner import parse_json_model
-from .protocol import is_internal_tool_protocol_block
+from ...runtime.internal_protocol import is_internal_tool_protocol_block
 from .scope_context import research_context
 
 STEP_REVIEW_PROMPT = """你是 Evidence Reviewer，判断当前步骤的证据是否覆盖用户目标中对应的可取证部分。

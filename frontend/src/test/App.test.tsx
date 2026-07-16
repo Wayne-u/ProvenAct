@@ -9,6 +9,8 @@ describe('App', () => {
   let conversations: object[]
   let knowledgeBaseDeleteStatus: number
   let knowledgeBasesRequest: Promise<object[]> | null
+  let projectsRequest: Promise<object[]> | null
+  let modelProfilesRequest: Promise<object[]> | null
 
   beforeEach(() => {
     localStorage.clear()
@@ -17,6 +19,8 @@ describe('App', () => {
     conversations = []
     knowledgeBaseDeleteStatus = 204
     knowledgeBasesRequest = null
+    projectsRequest = null
+    modelProfilesRequest = null
     vi.stubGlobal('fetch', vi.fn((input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'DELETE' && url.includes('/knowledge-bases/')) {
@@ -25,6 +29,12 @@ describe('App', () => {
       }
       if (url.endsWith('/knowledge-bases') && (init?.method || 'GET') === 'GET') {
         return (knowledgeBasesRequest || Promise.resolve(knowledgeBases)).then((items) => new Response(JSON.stringify(items), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }
+      if (url.endsWith('/projects') && (init?.method || 'GET') === 'GET') {
+        return (projectsRequest || Promise.resolve(projects)).then((items) => new Response(JSON.stringify(items), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }
+      if (url.endsWith('/model-profiles') && (init?.method || 'GET') === 'GET') {
+        return (modelProfilesRequest || Promise.resolve([])).then((items) => new Response(JSON.stringify(items), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
       const data = url.includes('/auth/me')
         ? { username: 'admin', is_admin: true, must_change_password: false }
@@ -40,7 +50,7 @@ describe('App', () => {
       return Promise.resolve(new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     }))
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
   it('renders the local knowledge dashboard', async () => {
     render(<MemoryRouter><App /></MemoryRouter>)
@@ -59,6 +69,39 @@ describe('App', () => {
     expect(screen.queryByText('创建第一个知识库')).not.toBeInTheDocument()
     await act(async () => { resolveKnowledgeBases([]); await knowledgeBasesRequest })
     expect(await screen.findByText('创建第一个知识库')).toBeInTheDocument()
+  })
+
+  it('does not report a deep-linked project missing while application data is loading', async () => {
+    let resolveProjects!: (items: object[]) => void
+    projectsRequest = new Promise((resolve) => { resolveProjects = resolve })
+    const project = { id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }
+    render(<MemoryRouter initialEntries={['/projects/project-1/chat']}><App /></MemoryRouter>)
+
+    expect(await screen.findByRole('heading', { name: '正在读取项目' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '新建任务' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '添加项目' })).toBeDisabled()
+    expect(screen.queryByRole('heading', { name: '项目不存在或已归档' })).not.toBeInTheDocument()
+    await act(async () => { resolveProjects([project]); await projectsRequest })
+    expect(await screen.findByText('开始处理这个项目')).toBeInTheDocument()
+  })
+
+  it('does not classify a project as unavailable when only model profiles fail', async () => {
+    let rejectProfiles!: (reason: Error) => void
+    modelProfilesRequest = new Promise((_, reject) => { rejectProfiles = reject })
+    projects = [{ id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    render(<MemoryRouter initialEntries={['/projects/project-1/chat']}><App /></MemoryRouter>)
+
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/model-profiles'))).toBe(true))
+    await act(async () => { rejectProfiles(new Error('模型配置服务不可用')); await Promise.resolve() })
+    expect(await screen.findByText('开始处理这个项目')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '项目加载失败' })).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('模型配置加载失败：模型配置服务不可用')
+  })
+
+  it('renders an explicit not-found page for unknown routes', async () => {
+    render(<MemoryRouter initialEntries={['/old-chat-route']}><App /></MemoryRouter>)
+    expect(await screen.findByRole('heading', { name: '页面不存在' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '返回知识库' })).toHaveAttribute('href', '/knowledge-bases')
   })
 
   it('shows a missing knowledge base only after the initial list resolves', async () => {
@@ -160,5 +203,25 @@ describe('App', () => {
 
     expect(await screen.findByText('知识库仍被活动运行使用')).toBeInTheDocument()
     expect(screen.getByRole('dialog', { name: '删除知识库' })).toBeInTheDocument()
+  })
+
+  it('does not let a stale knowledge-base poll resurrect a deleted item', async () => {
+    const knowledgeBase = { id: 'kb-1', name: '项目资料', description: '测试知识库', embedding_profile_id: 'embedding-1', evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null, rag_state: 'ready', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }
+    knowledgeBases = [knowledgeBase]
+    let poll!: () => void
+    vi.spyOn(window, 'setInterval').mockImplementation((handler) => { poll = handler as () => void; return 1 })
+    render(<MemoryRouter><App /></MemoryRouter>)
+    expect(await screen.findByRole('heading', { name: '项目资料' })).toBeInTheDocument()
+
+    let resolvePoll!: (items: object[]) => void
+    knowledgeBasesRequest = new Promise((resolve) => { resolvePoll = resolve })
+    act(() => poll())
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/knowledge-bases'))).toHaveLength(2))
+    fireEvent.click(screen.getByRole('button', { name: '删除知识库' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: '项目资料' })).not.toBeInTheDocument())
+
+    await act(async () => { resolvePoll([knowledgeBase]); await knowledgeBasesRequest })
+    expect(screen.queryByRole('heading', { name: '项目资料' })).not.toBeInTheDocument()
   })
 })

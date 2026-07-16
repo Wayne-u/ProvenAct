@@ -6,76 +6,309 @@ $env:HF_HOME = Join-Path $ModelCacheDir "huggingface"
 $env:TORCH_HOME = Join-Path $ModelCacheDir "torch"
 $env:DOCLING_CACHE_DIR = Join-Path $ModelCacheDir "docling"
 
-function Stop-ProcessTree {
-    param([int]$RootProcessId)
-    $processes = Get-CimInstance Win32_Process
-    $pending = @($RootProcessId)
-    $tree = @()
-    while ($pending.Count) {
-        $current = $pending[0]
-        $pending = @($pending | Select-Object -Skip 1)
-        $children = @($processes | Where-Object { $_.ParentProcessId -eq $current } | ForEach-Object ProcessId)
-        $pending += $children
-        $tree = @($current) + $tree
+function Get-ManagedProcessFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [string]$MetadataDirectory = $LogDir
+    )
+    return Join-Path $MetadataDirectory "$Name.pid"
+}
+
+function Get-StringSha256 {
+    param([Parameter(Mandatory = $true)][string]$Value)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Value)
+        return ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace("-", "").ToLowerInvariant()
     }
-    foreach ($processId in $tree) {
-        Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
+    finally {
+        $sha.Dispose()
     }
 }
 
-function Stop-ManagedService {
-    param([string]$Name, [int]$Port)
-    $pidFile = Join-Path $LogDir "$Name.pid"
-    if (Test-Path $pidFile) {
-        $managedPid = [int](Get-Content $pidFile -Raw)
-        Stop-ProcessTree -RootProcessId $managedPid
-        Remove-Item -LiteralPath $pidFile -Force
+function Get-ProcessCreationFiletime {
+    param([Parameter(Mandatory = $true)]$Process)
+    return $Process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
+}
+
+function Get-ProcessIdentity {
+    param([Parameter(Mandatory = $true)][int]$ProcessId)
+    $cim = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
+    if (-not $cim) { return $null }
+    $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if (-not $process) { return $null }
+    return [pscustomobject]@{
+        pid = $ProcessId
+        creation_filetime = Get-ProcessCreationFiletime -Process $process
+        executable = [System.IO.Path]::GetFullPath([string]$cim.ExecutablePath)
+        command_sha256 = Get-StringSha256 ([string]$cim.CommandLine)
     }
-    $listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-    if ($listener) {
-        Stop-ProcessTree -RootProcessId $listener.OwningProcess
+}
+
+function Read-ManagedProcessMetadata {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$ExpectedService
+    )
+    $metadata = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    $valid = $metadata.version -eq 1 `
+        -and $metadata.service -ceq $ExpectedService `
+        -and [int64]$metadata.pid -gt 0 `
+        -and [string]$metadata.creation_filetime -match '^\d+$' `
+        -and -not [string]::IsNullOrWhiteSpace([string]$metadata.executable) `
+        -and [string]$metadata.command_sha256 -match '^[a-f0-9]{64}$'
+    if (-not $valid) {
+        throw "托管进程元数据无效：$Path"
     }
+    return $metadata
+}
+
+function Assert-ManagedProcessIdentity {
+    param(
+        [Parameter(Mandatory = $true)]$Metadata,
+        [Parameter(Mandatory = $true)]$Identity
+    )
+    $sameExecutable = [StringComparer]::OrdinalIgnoreCase.Equals(
+        [System.IO.Path]::GetFullPath([string]$Metadata.executable),
+        [string]$Identity.executable
+    )
+    if (
+        [string]$Metadata.creation_filetime -cne [string]$Identity.creation_filetime `
+        -or -not $sameExecutable `
+        -or [string]$Metadata.command_sha256 -cne [string]$Identity.command_sha256
+    ) {
+        throw "PID $($Metadata.pid) 已不属于托管服务 $($Metadata.service)，拒绝终止。"
+    }
+}
+
+function Write-ManagedProcessMetadata {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][int]$ProcessId,
+        [string]$MetadataDirectory = $LogDir
+    )
+    $identity = $null
+    $deadline = (Get-Date).AddSeconds(2)
+    while (-not $identity -and (Get-Date) -lt $deadline) {
+        $identity = Get-ProcessIdentity -ProcessId $ProcessId
+        if (-not $identity) { Start-Sleep -Milliseconds 50 }
+    }
+    if (-not $identity) { throw "无法读取 $Name 进程身份。" }
+    New-Item -ItemType Directory -Path $MetadataDirectory -Force | Out-Null
+    $path = Get-ManagedProcessFile -Name $Name -MetadataDirectory $MetadataDirectory
+    $temporary = "$path.$PID.tmp"
+    @{
+        version = 1
+        service = $Name
+        pid = $identity.pid
+        creation_filetime = $identity.creation_filetime
+        executable = $identity.executable
+        command_sha256 = $identity.command_sha256
+    } | ConvertTo-Json | Set-Content -LiteralPath $temporary -Encoding UTF8
+    Move-Item -LiteralPath $temporary -Destination $path -Force
+}
+
+function Get-ProcessTreeIds {
+    param(
+        [Parameter(Mandatory = $true)][int]$RootProcessId,
+        [Parameter(Mandatory = $true)][object[]]$Processes
+    )
+    $pending = [System.Collections.Generic.Queue[int]]::new()
+    $pending.Enqueue($RootProcessId)
+    $tree = [System.Collections.Generic.List[int]]::new()
+    while ($pending.Count -gt 0) {
+        $current = $pending.Dequeue()
+        if ($tree.Contains($current)) { continue }
+        $tree.Add($current)
+        foreach ($child in $Processes | Where-Object { $_.ParentProcessId -eq $current }) {
+            $pending.Enqueue([int]$child.ProcessId)
+        }
+    }
+    return $tree.ToArray()
+}
+
+function Stop-ProcessTree {
+    param(
+        [Parameter(Mandatory = $true)][int]$RootProcessId,
+        [string]$ExpectedRootCreationFiletime
+    )
+    $tracked = @{}
     $deadline = (Get-Date).AddSeconds(5)
     while ((Get-Date) -lt $deadline) {
-        if (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) {
-            break
+        $snapshot = @(Get-CimInstance Win32_Process)
+        $rootIdentity = Get-ProcessIdentity -ProcessId $RootProcessId
+        $rootReused = $rootIdentity `
+            -and $ExpectedRootCreationFiletime `
+            -and [string]$rootIdentity.creation_filetime -cne $ExpectedRootCreationFiletime
+        if ($rootReused -and -not $tracked.Count) {
+            throw "PID $RootProcessId 已被复用，拒绝终止新进程。"
         }
+        $treeIds = if ($rootIdentity -and -not $rootReused) {
+            @(Get-ProcessTreeIds -RootProcessId $RootProcessId -Processes $snapshot)
+        }
+        else {
+            @()
+        }
+        foreach ($processId in $treeIds) {
+            $identity = Get-ProcessIdentity -ProcessId $processId
+            if (
+                $processId -eq $RootProcessId `
+                -and $identity `
+                -and $ExpectedRootCreationFiletime `
+                -and [string]$identity.creation_filetime -cne $ExpectedRootCreationFiletime
+            ) {
+                continue
+            }
+            if ($identity -and -not $tracked.ContainsKey($processId)) {
+                $tracked[$processId] = [string]$identity.creation_filetime
+            }
+        }
+
+        $survivors = @()
+        foreach ($processId in @($RootProcessId) + @($tracked.Keys | Where-Object { $_ -ne $RootProcessId })) {
+            $target = Get-Process -Id $processId -ErrorAction SilentlyContinue
+            if (-not $target) { continue }
+            $creationFiletime = Get-ProcessCreationFiletime -Process $target
+            if ($creationFiletime -cne $tracked[$processId]) { continue }
+            try {
+                Stop-Process -InputObject $target -Force -ErrorAction Stop
+            }
+            catch {
+                $remaining = Get-ProcessIdentity -ProcessId $processId
+                if ($remaining -and [string]$remaining.creation_filetime -ceq $tracked[$processId]) {
+                    throw
+                }
+            }
+            $survivors += $processId
+        }
+        if (-not $survivors.Count) { return }
         Start-Sleep -Milliseconds 100
+    }
+
+    $remainingIds = @($tracked.Keys | Where-Object {
+        $identity = Get-ProcessIdentity -ProcessId $_
+        $identity -and [string]$identity.creation_filetime -ceq $tracked[$_]
+    })
+    if ($remainingIds.Count) {
+        throw "进程树未完全停止：$($remainingIds -join ', ')"
     }
 }
 
-function Start-ManagedService {
+function Stop-ManagedProcess {
     param(
-        [string]$Name,
-        [string]$FilePath,
-        [string[]]$ArgumentList,
-        [string]$WorkingDirectory,
-        [int]$Port,
-        [int]$StartupTimeoutSeconds = 15
+        [Parameter(Mandatory = $true)][string]$Name,
+        [string]$MetadataDirectory = $LogDir
     )
-    New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
-    Stop-ManagedService -Name $Name -Port $Port
+    $path = Get-ManagedProcessFile -Name $Name -MetadataDirectory $MetadataDirectory
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $metadata = Read-ManagedProcessMetadata -Path $path -ExpectedService $Name
+    $identity = Get-ProcessIdentity -ProcessId ([int]$metadata.pid)
+    if (-not $identity) {
+        Remove-Item -LiteralPath $path -Force
+        return
+    }
+    Assert-ManagedProcessIdentity -Metadata $metadata -Identity $identity
+    Stop-ProcessTree `
+        -RootProcessId ([int]$metadata.pid) `
+        -ExpectedRootCreationFiletime ([string]$metadata.creation_filetime)
+    $remaining = Get-ProcessIdentity -ProcessId ([int]$metadata.pid)
+    if ($remaining -and [string]$remaining.creation_filetime -ceq [string]$metadata.creation_filetime) {
+        throw "$Name 进程未停止。"
+    }
+    Remove-Item -LiteralPath $path -Force
+}
+
+function Assert-PortAvailable {
+    param([Parameter(Mandatory = $true)][int]$Port)
+    $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+    if ($listeners.Count) {
+        $owners = @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)
+        throw "端口 $Port 被非本次启动流程占用（PID: $($owners -join ', ')），未终止该进程。"
+    }
+}
+
+function Start-ManagedProcess {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string[]]$ArgumentList,
+        [Parameter(Mandatory = $true)][string]$WorkingDirectory,
+        [string]$MetadataDirectory = $LogDir
+    )
+    New-Item -ItemType Directory -Path $MetadataDirectory -Force | Out-Null
+    Stop-ManagedProcess -Name $Name -MetadataDirectory $MetadataDirectory
     $process = Start-Process -FilePath $FilePath `
         -ArgumentList $ArgumentList `
         -WorkingDirectory $WorkingDirectory `
         -WindowStyle Hidden `
         -PassThru `
-        -RedirectStandardOutput (Join-Path $LogDir "$Name.log") `
-        -RedirectStandardError (Join-Path $LogDir "$Name.error.log")
-    Set-Content -LiteralPath (Join-Path $LogDir "$Name.pid") -Value $process.Id
+        -RedirectStandardOutput (Join-Path $MetadataDirectory "$Name.log") `
+        -RedirectStandardError (Join-Path $MetadataDirectory "$Name.error.log")
+    $creationFiletime = $null
+    try {
+        $creationFiletime = Get-ProcessCreationFiletime -Process $process
+        Write-ManagedProcessMetadata -Name $Name -ProcessId $process.Id -MetadataDirectory $MetadataDirectory
+    }
+    catch {
+        $launchError = $_
+        if ($creationFiletime) {
+            Stop-ProcessTree `
+                -RootProcessId $process.Id `
+                -ExpectedRootCreationFiletime $creationFiletime
+        }
+        throw $launchError
+    }
+    return $process
+}
+
+function Invoke-CleanupSteps {
+    param([Parameter(Mandatory = $true)][object[]]$Steps)
+    $errors = [System.Collections.Generic.List[string]]::new()
+    foreach ($step in $Steps) {
+        try { & $step.Action }
+        catch { [void]$errors.Add("$($step.Label): $($_.Exception.Message)") }
+    }
+    if ($errors.Count) {
+        throw "清理未完整完成：`n$($errors -join "`n")"
+    }
+}
+
+function Start-ManagedService {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string[]]$ArgumentList,
+        [Parameter(Mandatory = $true)][string]$WorkingDirectory,
+        [Parameter(Mandatory = $true)][int]$Port,
+        [string]$MetadataDirectory = $LogDir,
+        [int]$StartupTimeoutSeconds = 15
+    )
+    Stop-ManagedProcess -Name $Name -MetadataDirectory $MetadataDirectory
+    Assert-PortAvailable -Port $Port
+    $process = Start-ManagedProcess `
+        -Name $Name `
+        -FilePath $FilePath `
+        -ArgumentList $ArgumentList `
+        -WorkingDirectory $WorkingDirectory `
+        -MetadataDirectory $MetadataDirectory
     $deadline = (Get-Date).AddSeconds($StartupTimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 300
         $process.Refresh()
         if ($process.HasExited) {
-            Remove-Item -LiteralPath (Join-Path $LogDir "$Name.pid") -Force -ErrorAction SilentlyContinue
+            Stop-ManagedProcess -Name $Name -MetadataDirectory $MetadataDirectory
             throw "$Name 进程提前退出，请检查 logs\$Name.error.log。"
         }
-        if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
-            return $process
+        $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+        if (-not $listeners.Count) { continue }
+        $tree = @(Get-ProcessTreeIds -RootProcessId $process.Id -Processes @(Get-CimInstance Win32_Process))
+        $unexpected = @($listeners | Where-Object { $_.OwningProcess -notin $tree })
+        if ($unexpected.Count) {
+            Stop-ManagedProcess -Name $Name -MetadataDirectory $MetadataDirectory
+            throw "端口 $Port 在启动期间被其他进程占用。"
         }
+        return $process
     }
-    Stop-ProcessTree -RootProcessId $process.Id
-    Remove-Item -LiteralPath (Join-Path $LogDir "$Name.pid") -Force -ErrorAction SilentlyContinue
+    Stop-ManagedProcess -Name $Name -MetadataDirectory $MetadataDirectory
     throw "$Name 未能在 $StartupTimeoutSeconds 秒内监听端口 $Port，请检查 logs\$Name.error.log。"
 }

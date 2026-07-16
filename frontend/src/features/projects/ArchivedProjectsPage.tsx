@@ -33,6 +33,7 @@ export function ArchivedProjectsPage({ onProjectsChanged }: ArchivedProjectsPage
   }
 
   const restore = async (project: Project) => {
+    if (busyAction) return
     const action = `restore:${project.id}`
     setBusyAction(action)
     setError('')
@@ -48,7 +49,7 @@ export function ArchivedProjectsPage({ onProjectsChanged }: ArchivedProjectsPage
   }
 
   const remove = async () => {
-    if (!deleteTarget) return
+    if (!deleteTarget || busyAction) return
     const target = deleteTarget
     const action = `delete:${target.id}`
     setBusyAction(action)

@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...persistence.models import DocumentFolder, KnowledgeBase
+from ...persistence.models import Document, DocumentFolder, KnowledgeBase
 
 
 def mark_deleted_sources(
@@ -22,11 +22,33 @@ def mark_deleted_sources(
             select(KnowledgeBase.id).where(KnowledgeBase.id.in_(knowledge_base_ids))
         )
     ) if knowledge_base_ids else set()
+    document_ids = {
+        item.get("document_id")
+        for item in citations
+        if item.get("source_type") == "document" and item.get("document_id")
+    }
+    existing_documents = {
+        document_id: knowledge_base_id
+        for document_id, knowledge_base_id in session.execute(
+            select(Document.id, Document.knowledge_base_id).where(
+                Document.id.in_(document_ids),
+                Document.deleted_at.is_(None),
+            )
+        )
+    } if document_ids else {}
     result = []
     for item in citations:
         citation = dict(item)
         if citation.get("source_type") == "document":
-            citation["source_deleted"] = citation.get("knowledge_base_id") not in existing
+            knowledge_base_id = citation.get("knowledge_base_id")
+            document_id = citation.get("document_id")
+            citation["source_deleted"] = (
+                knowledge_base_id not in existing
+                or bool(
+                    document_id
+                    and existing_documents.get(document_id) != knowledge_base_id
+                )
+            )
         result.append(citation)
     return result
 

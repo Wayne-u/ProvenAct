@@ -37,11 +37,13 @@ export function EvaluationPage() {
   const [answerable, setAnswerable] = useState(true)
   const [caseStatus, setCaseStatus] = useState<CaseStatus>('draft')
   const [error, setError] = useState('')
-  const [startingRun, setStartingRun] = useState(false)
+  const [folderError, setFolderError] = useState('')
+  const [pollError, setPollError] = useState('')
+  const [busyAction, setBusyAction] = useState('')
   const importInput = useRef<HTMLInputElement>(null)
   const selectedDatasetId = useRef('')
   const requestGeneration = useRef(0)
-  const startRunLock = useRef(false)
+  const actionLock = useRef('')
 
   useEffect(() => {
     const preferred = profiles.find((item) => item.is_default)?.id || profiles[0]?.id || ''
@@ -52,9 +54,10 @@ export function EvaluationPage() {
   }, [profiles])
 
   useEffect(() => {
+    setFolderError('')
     void api<DocumentFolder[]>(`/knowledge-bases/${knowledgeBase.id}/folders`)
-      .then(setFolders)
-      .catch((value: Error) => setError(value.message))
+      .then((items) => { setFolders(items); setFolderError('') })
+      .catch((value: Error) => setFolderError(value.message))
   }, [knowledgeBase.id])
 
   const refresh = useCallback(async (requestedDatasetId = selectedDatasetId.current) => {
@@ -95,8 +98,9 @@ export function EvaluationPage() {
     const update = async () => {
       try {
         await refresh()
+        setPollError('')
       } catch (value) {
-        setError((value as Error).message)
+        setPollError((value as Error).message)
       }
       if (active) timer = window.setTimeout(() => void update(), 3_000)
     }
@@ -119,21 +123,29 @@ export function EvaluationPage() {
   const selectDataset = (nextDatasetId: string) => {
     updateDatasetSelection(nextDatasetId)
     setError('')
-    void refresh(nextDatasetId).catch((value: Error) => setError(value.message))
+    void refresh(nextDatasetId)
+      .then(() => setPollError(''))
+      .catch((value: Error) => setPollError(value.message))
   }
 
-  const perform = async (action: () => Promise<void>) => {
+  const perform = async (key: string, action: () => Promise<void>) => {
+    if (actionLock.current) return
+    actionLock.current = key
+    setBusyAction(key)
     setError('')
     try {
       await action()
     } catch (value) {
       setError((value as Error).message)
+    } finally {
+      actionLock.current = ''
+      setBusyAction('')
     }
   }
 
   const createDataset = async (event: FormEvent) => {
     event.preventDefault()
-    await perform(async () => {
+    await perform('create-dataset', async () => {
       const created = await api<EvaluationDataset>('/evaluations/datasets', {
         method: 'POST',
         body: JSON.stringify({ knowledge_base_id: knowledgeBase.id, name: datasetName }),
@@ -146,7 +158,7 @@ export function EvaluationPage() {
 
   const addCase = async (event: FormEvent) => {
     event.preventDefault()
-    await perform(async () => {
+    await perform('add-case', async () => {
       await api(`/evaluations/datasets/${datasetId}/cases`, {
         method: 'POST',
         body: JSON.stringify({
@@ -173,40 +185,37 @@ export function EvaluationPage() {
     })
   }
 
-  const approveCase = (item: EvaluationCase) => perform(async () => {
+  const approveCase = (item: EvaluationCase) => perform(`approve:${item.id}`, async () => {
     await api(`/evaluations/cases/${item.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'approved' }) })
     await refresh()
   })
 
-  const importCases = (file: File) => perform(async () => {
-    const body = new FormData()
-    body.append('file', file)
-    await api(`/evaluations/datasets/${datasetId}/cases/import`, { method: 'POST', body })
-    if (importInput.current) importInput.current.value = ''
-    await refresh()
-  })
-
-  const startRun = async () => {
-    if (startRunLock.current) return
-    startRunLock.current = true
-    setStartingRun(true)
+  const importCases = async (file: File) => {
     try {
-      await perform(async () => {
-        await api(`/evaluations/datasets/${datasetId}/runs`, {
-          method: 'POST',
-          body: JSON.stringify({
-            answer_profile_id: answerProfileId,
-            judge_profile_id: judgeProfileId,
-            planner_profile_id: plannerProfileId,
-            context_budget_policy: budgetPolicy,
-          }),
-        })
+      await perform('import-cases', async () => {
+        const body = new FormData()
+        body.append('file', file)
+        await api(`/evaluations/datasets/${datasetId}/cases/import`, { method: 'POST', body })
         await refresh()
       })
     } finally {
-      startRunLock.current = false
-      setStartingRun(false)
+      if (importInput.current) importInput.current.value = ''
     }
+  }
+
+  const startRun = async () => {
+    await perform('start-run', async () => {
+      await api(`/evaluations/datasets/${datasetId}/runs`, {
+        method: 'POST',
+        body: JSON.stringify({
+          answer_profile_id: answerProfileId,
+          judge_profile_id: judgeProfileId,
+          planner_profile_id: plannerProfileId,
+          context_budget_policy: budgetPolicy,
+        }),
+      })
+      await refresh()
+    })
   }
 
   const canRun = knowledgeBase.retrieval_available
@@ -219,15 +228,17 @@ export function EvaluationPage() {
         eyebrow="EVALUATION"
         title="评测实验"
         description={`端到端评测“${knowledgeBase.name}”的检索、回答、引用、拒答和 token 成本。`}
-        actions={<button className="primary" disabled={!canRun || startingRun} onClick={() => void startRun()}>{startingRun ? <LoaderCircle className="spin" size={17} /> : <FlaskConical size={17} />}{startingRun ? '正在启动…' : '运行评测'}</button>}
+        actions={<button className="primary" disabled={!canRun || Boolean(busyAction)} onClick={() => void startRun()}>{busyAction === 'start-run' ? <LoaderCircle className="spin" size={17} /> : <FlaskConical size={17} />}{busyAction === 'start-run' ? '正在启动…' : '运行评测'}</button>}
       />
+      {folderError && <ErrorNote>文件夹范围加载失败：{folderError}</ErrorNote>}
+      {pollError && <ErrorNote>评测数据刷新失败：{pollError}</ErrorNote>}
       {error && <ErrorNote>{error}</ErrorNote>}
       <div className="evaluation-grid">
         <section className="eval-builder">
           <h3>评测集</h3>
           <form className="inline-form" onSubmit={createDataset}>
             <input value={datasetName} onChange={(event) => setDatasetName(event.target.value)} placeholder="新评测集名称" required />
-            <button><Plus size={16} />创建</button>
+            <button disabled={Boolean(busyAction)}>{busyAction === 'create-dataset' ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}{busyAction === 'create-dataset' ? '正在创建…' : '创建'}</button>
           </form>
           <label>当前评测集
             <select value={datasetId} onChange={(event) => selectDataset(event.target.value)}>
@@ -236,7 +247,7 @@ export function EvaluationPage() {
             </select>
           </label>
           <div className="eval-transfer">
-            <button type="button" disabled={!datasetId} onClick={() => importInput.current?.click()}><Upload size={14} />导入 JSON/CSV</button>
+            <button type="button" disabled={!datasetId || Boolean(busyAction)} onClick={() => importInput.current?.click()}><Upload size={14} />{busyAction === 'import-cases' ? '正在导入…' : '导入 JSON/CSV'}</button>
             <input ref={importInput} hidden type="file" accept=".json,.csv" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importCases(file) }} />
             {datasetId && <><a href={`/api/evaluations/datasets/${datasetId}/cases/export?format=json`}>导出 JSON</a><a href={`/api/evaluations/datasets/${datasetId}/cases/export?format=csv`}>导出 CSV</a></>}
           </div>
@@ -259,13 +270,13 @@ export function EvaluationPage() {
             </fieldset>
             <label className="checkbox-line"><input type="checkbox" checked={answerable} onChange={(event) => setAnswerable(event.target.checked)} />资料中可回答</label>
             <label>状态<select value={caseStatus} onChange={(event) => setCaseStatus(event.target.value as CaseStatus)}><option value="draft">草稿（推荐先审核）</option><option value="approved">已审核</option></select></label>
-            <button disabled={!datasetId}>添加用例</button>
+            <button disabled={!datasetId || Boolean(busyAction)}>{busyAction === 'add-case' ? '正在添加…' : '添加用例'}</button>
           </form>
         </section>
         <section className="eval-results">
           <div className="panel-heading"><div><span className="eyebrow">CASES</span><h2>用例与运行</h2></div><span>{cases.filter((item) => item.status === 'approved').length}/{cases.length} 已审核</span></div>
           <div className="eval-case-list">
-            {cases.map((item) => <article className="run-card" key={item.id}><div className="run-card-head"><strong>{item.question}</strong><StatusBadge status={item.status} /></div><small>{item.answerable ? '可回答' : '应拒答'} · {item.retrieval_folder_ids.length ? `${item.retrieval_folder_ids.length} 个文件夹` : '全部资料'}</small>{item.status === 'draft' && <button onClick={() => void approveCase(item)}><Check size={14} />审核通过</button>}</article>)}
+            {cases.map((item) => <article className="run-card" key={item.id}><div className="run-card-head"><strong>{item.question}</strong><StatusBadge status={item.status} /></div><small>{item.answerable ? '可回答' : '应拒答'} · {item.retrieval_folder_ids.length ? `${item.retrieval_folder_ids.length} 个文件夹` : '全部资料'}</small>{item.status === 'draft' && <button disabled={Boolean(busyAction)} onClick={() => void approveCase(item)}><Check size={14} />{busyAction === `approve:${item.id}` ? '正在审核…' : '审核通过'}</button>}</article>)}
           </div>
           <div className="panel-heading"><div><span className="eyebrow">RUNS</span><h2>评测结果</h2></div></div>
           {runs.map((run) => {
