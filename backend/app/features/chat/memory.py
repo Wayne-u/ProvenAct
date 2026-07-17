@@ -59,24 +59,14 @@ class MemoryMaintenanceResult:
 def record_memory_maintenance(
     run_id: str,
     *,
-    expected_attempt_revision: int,
     result: MemoryMaintenanceResult | None = None,
     error: Exception | None = None,
 ) -> None:
     usage = result.usage if result else getattr(error, "usage", {})
     with SessionLocal() as session:
-        claimed = session.execute(
-            update(ConversationRun)
-            .where(
-                ConversationRun.id == run_id,
-                ConversationRun.attempt_revision == expected_attempt_revision,
-            )
-            .values(attempt_revision=ConversationRun.attempt_revision)
-        )
-        if claimed.rowcount != 1:
-            session.rollback()
-            return
         run = session.get(ConversationRun, run_id)
+        if not run:
+            return
         if usage:
             add_model_usage(run, usage)
         if error:

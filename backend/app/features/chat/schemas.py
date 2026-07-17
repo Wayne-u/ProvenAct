@@ -225,6 +225,7 @@ class ConversationRunRead(BaseModel):
     conversation_id: str
     user_message_id: str
     assistant_message_id: str
+    retry_of_run_id: str | None
     mode: str
     status: str
     stage: str

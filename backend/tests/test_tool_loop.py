@@ -3,7 +3,7 @@ import json
 import pytest
 from pydantic import BaseModel, Field
 
-from app.features.chat.tool_finalizer import finalize_chat_answer
+from app.features.chat.tool_finalizer import write_incomplete_answer
 from app.runtime.tool_artifacts import render_tool_payload
 from app.runtime.tool_contracts import (
     DisplayField,
@@ -458,17 +458,21 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
     assert result.tool_calls_used == 1
     assert result.stop_reason == "budget_exhausted"
     assert result.content == ""
-    result = await finalize_chat_answer(client, result, 1000)
+    result = await write_incomplete_answer(
+        client,
+        result,
+        {
+            "user_goal": "测试",
+            "stop": {"reason": "budget_exhausted"},
+            "evidence": [{"evidence_id": "E1", "excerpt": "已有证据"}],
+        },
+        1000,
+    )
     assert result.content == "基于已有证据作答 [E1]。"
     assert activities == ["planned", "started", "finished"]
     assert "E1" in json.dumps(client.final_messages, ensure_ascii=False)
-    assert {message["role"] for message in client.final_messages} == {
-        "system",
-        "user",
-        "assistant",
-        "tool",
-    }
-    assert client.final_messages[-1]["role"] == "system"
-    assert "不再提供工具" in client.final_messages[-1]["content"]
+    assert {message["role"] for message in client.final_messages} == {"system", "user"}
+    assert "tool_calls" not in json.dumps(client.final_messages, ensure_ascii=False)
+    assert "投影执行账本" in client.final_messages[0]["content"]
     assert client.final_kwargs["thinking_enabled"] is False
     assert client.final_kwargs["thinking_effort"] == "off"

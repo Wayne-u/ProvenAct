@@ -23,6 +23,9 @@ class ConversationRun(Base, TimestampMixin):
     conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
     user_message_id: Mapped[str] = mapped_column(ForeignKey("messages.id"), unique=True)
     assistant_message_id: Mapped[str] = mapped_column(ForeignKey("messages.id"), unique=True)
+    retry_of_run_id: Mapped[str | None] = mapped_column(
+        ForeignKey("conversation_runs.id", ondelete="SET NULL"), index=True
+    )
     mode: Mapped[str] = mapped_column(String(24), default="chat", index=True)
     status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
     stage: Mapped[str] = mapped_column(String(32), default="queued", index=True)
@@ -47,7 +50,6 @@ class ConversationRun(Base, TimestampMixin):
     peak_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     tool_current_tokens: Mapped[int] = mapped_column(Integer, default=0)
     tool_checkpoint_json: Mapped[str] = mapped_column(Text, default="{}")
-    attempt_revision: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

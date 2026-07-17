@@ -8,6 +8,8 @@ from sqlalchemy import delete, select
 from app.features.chat.context_budget import prepare_chat_context
 from app.features.chat.memory import maintain_conversation_memory, merge_research_outcome
 from app.features.chat.memory_schema import ConversationMemoryV2
+from app.features.chat.models import ConversationRun
+from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, KnowledgeBase, Message, ModelProfile
@@ -98,6 +100,21 @@ def _add_turn(conversation_id: str, user_content: str, assistant_content: str) -
             status="succeeded",
         )
         session.add_all([user, assistant])
+        session.flush()
+        conversation = session.get(Conversation, conversation_id)
+        project = session.get(Project, conversation.project_id)
+        session.add(
+            ConversationRun(
+                conversation_id=conversation_id,
+                user_message_id=user.id,
+                assistant_message_id=assistant.id,
+                status="succeeded",
+                stage="done",
+                model_profile_id=conversation.chat_profile_id,
+                scope_json=RunScopeSnapshot().model_dump_json(),
+                workspace_root=project.root_path,
+            )
+        )
         session.commit()
         return user.id, assistant.id
 
@@ -245,6 +262,11 @@ async def test_twenty_turn_project_memory_correction_and_research_outcome(monkey
         assert "完整研究报告" not in model_requests[-1][1]["content"]
     finally:
         with SessionLocal() as session:
+            session.execute(
+                delete(ConversationRun).where(
+                    ConversationRun.conversation_id == conversation_id
+                )
+            )
             session.execute(delete(Message).where(Message.conversation_id == conversation_id))
             conversation = session.get(Conversation, conversation_id)
             if conversation:

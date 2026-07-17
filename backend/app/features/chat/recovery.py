@@ -1,13 +1,10 @@
 from __future__ import annotations
 
 import json
-import logging
-
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ...persistence.models import Message
-from ...runtime.tool_artifacts import staged_run_artifact_cleanups
 from .models import ConversationRun, RunEvent, ToolExecution
 from .run_lifecycle import mark_run_canceled, mark_run_failed
 
@@ -16,24 +13,6 @@ INTERRUPTED_MUTATION_ERROR = (
     "服务在修改型工具运行期间中断，工具结果无法确认；为避免重复副作用，未自动重试"
 )
 INVALID_CHECKPOINT_ERROR = "服务重启时检测到损坏的工具检查点，未自动恢复"
-logger = logging.getLogger(__name__)
-
-
-def recover_staged_run_artifact_cleanups(session: Session) -> None:
-    for cleanup in staged_run_artifact_cleanups():
-        run = session.get(ConversationRun, cleanup.run_id)
-        if run is not None and run.attempt_revision < cleanup.revision:
-            cleanup.restore()
-            continue
-        try:
-            cleanup.discard()
-        except OSError:
-            logger.exception(
-                "Failed to remove committed run artifact cleanup",
-                extra={"run_id": cleanup.run_id, "revision": cleanup.revision},
-            )
-
-
 def _checkpoint_state(checkpoint_json: str) -> tuple[bool, set[str]]:
     checkpoint = json.loads(checkpoint_json or "{}")
     if not checkpoint:

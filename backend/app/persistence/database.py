@@ -278,7 +278,9 @@ def migrate_database() -> None:
             "tool_current_tokens": "INTEGER NOT NULL DEFAULT 0",
             "workspace_root": "TEXT",
             "tool_checkpoint_json": "TEXT NOT NULL DEFAULT '{}'",
-            "attempt_revision": "INTEGER NOT NULL DEFAULT 0",
+            "retry_of_run_id": (
+                "VARCHAR(36) REFERENCES conversation_runs(id) ON DELETE SET NULL"
+            ),
             "shell_policy_json": "TEXT NOT NULL DEFAULT ''",
             "shell_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
         },
@@ -408,6 +410,7 @@ def migrate_database() -> None:
         obsolete_columns = {
             "messages": ("failure_stage", "locally_retryable"),
             "research_steps": ("messages_json",),
+            "conversation_runs": ("attempt_revision",),
             "knowledge_bases": (
                 "planner_profile_id",
                 "local_fallback_profile_id",

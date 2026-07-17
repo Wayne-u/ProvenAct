@@ -12,6 +12,7 @@ from app.features.chat.models import ConversationRun, RunEvent, ToolApproval, To
 from app.features.chat.prompts import build_chat_system_messages
 from app.features.chat.citations import mark_deleted_sources, used_citations
 from app.features.chat.service import process_chat_run
+from app.features.chat.run_dispatcher import process_conversation_run
 from app.features.chat.scope import resolve_run_scope
 from app.features.projects.models import Project, ProjectKnowledgeBase
 from app.features.projects.shell_policy import (
@@ -31,6 +32,7 @@ from app.persistence.models import (
 )
 from app.runtime.execution.shell_executor import ShellExecutionResult
 from app.runtime.rag_runtime import rag_runtime
+from app.runtime.tool_state import ToolLoopOutcome
 from app.runtime.workspace.paths import Workspace
 
 
@@ -109,7 +111,8 @@ def test_rebuilt_chat_schema_contains_only_new_memory_and_current_run_scope():
     assert "references_json" in message_columns
     assert "retrieval_folder_ids_json" not in message_columns
     assert "global_review_json" in run_columns
-    assert "attempt_revision" in run_columns
+    assert "retry_of_run_id" in run_columns
+    assert "attempt_revision" not in run_columns
     assert {
         "cached_input_tokens",
         "model_calls",
@@ -275,16 +278,7 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("final_answer", "repaired"),
-    [
-        ("已根据现有结果完成回答。", True),
-        ('<tool_calls><invoke name="git_diff"></invoke></tool_calls>', False),
-    ],
-)
-async def test_chat_run_repairs_internal_tool_protocol_answer(
-    monkeypatch, tmp_path, final_answer, repaired
-):
+async def test_chat_run_rejects_internal_tool_protocol_without_retry(monkeypatch, tmp_path):
     init_database()
 
     class ProtocolClient:
@@ -300,10 +294,7 @@ async def test_chat_run_repairs_internal_tool_protocol_answer(
 
         @staticmethod
         async def complete_with_usage(_messages, **_kwargs):
-            return final_answer, {
-                "input_tokens": 5,
-                "output_tokens": 3,
-            }
+            raise AssertionError("协议泄漏后不应再次请求模型")
 
     monkeypatch.setattr("app.features.chat.service.ModelClient", ProtocolClient)
     with SessionLocal() as session:
@@ -334,34 +325,128 @@ async def test_chat_run_repairs_internal_tool_protocol_answer(
         session.commit()
         ids = run.id, assistant.id, conversation.id, project.id
 
-    if repaired:
-        await process_chat_run(ids[0])
-    else:
-        with pytest.raises(RuntimeError, match="内部工具协议"):
-            await process_chat_run(ids[0])
+    await process_conversation_run(ids[0])
 
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids[0])
         assistant = session.get(Message, ids[1])
-        if repaired:
-            assert run.status == "succeeded"
-            assert run.model_calls == 2
-            assert assistant.content == final_answer
-        else:
-            assert run.model_calls == 2
-            assert run.input_tokens == 9
-            assert run.output_tokens == 7
-            assert assistant.content == ""
+        assert run.status == "failed"
+        assert run.model_calls == 1
+        assert run.input_tokens == 4
+        assert run.output_tokens == 4
+        assert assistant.content == ""
+        assert "内部工具协议" in run.error
         correction = session.scalar(
             select(RunEvent).where(
                 RunEvent.run_id == ids[0],
                 RunEvent.event_type == "model_output_correction",
             )
         )
-        assert correction
-        assert "未持久化协议原文" in correction.detail
+        assert correction is None
         session.execute(delete(RunEvent).where(RunEvent.run_id == ids[0]))
         session.execute(delete(ConversationRun).where(ConversationRun.id == ids[0]))
+        session.execute(delete(Message).where(Message.conversation_id == ids[2]))
+        session.execute(delete(Conversation).where(Conversation.id == ids[2]))
+        session.execute(delete(Project).where(Project.id == ids[3]))
+        session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("writer_output", "saved"),
+    [
+        ("任务尚未完成；已检查项目，但还需要继续修复。", True),
+        ("<tool_calls><invoke name=\"shell\"></invoke></tool_calls>", False),
+    ],
+)
+async def test_chat_stop_writes_once_from_projected_ledger(
+    monkeypatch, tmp_path, writer_output, saved
+):
+    init_database()
+    captured_messages = []
+
+    class FinalClient:
+        calls = 0
+
+        def __init__(self, _profile):
+            pass
+
+        async def complete_with_usage(self, messages, **_kwargs):
+            FinalClient.calls += 1
+            captured_messages.extend(messages)
+            return writer_output, {
+                "input_tokens": 5,
+                "output_tokens": 3,
+                "finish_reason": "stop",
+            }
+
+    async def stopped_loop(_client, state, *_args, **_kwargs):
+        state.model_calls = 1
+        state.input_tokens = 4
+        state.output_tokens = 2
+        return ToolLoopOutcome(
+            state,
+            "",
+            [],
+            stop_reason="budget_exhausted",
+            stop_detail="tool_budget_filtered",
+        )
+
+    monkeypatch.setattr("app.features.chat.service.ModelClient", FinalClient)
+    monkeypatch.setattr("app.features.chat.service.run_tool_loop", stopped_loop)
+    with SessionLocal() as session:
+        profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        project = _project(session, tmp_path, f"incomplete-{saved}")
+        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
+        session.add(conversation)
+        session.flush()
+        user = Message(conversation_id=conversation.id, role="user", content="修复并运行代码")
+        assistant = Message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content="",
+            status="queued",
+        )
+        session.add_all([user, assistant])
+        session.flush()
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            model_profile_id=profile.id,
+            scope_json=resolve_run_scope(session, project.id, []).snapshot.model_dump_json(),
+            workspace_root=project.root_path,
+            max_tool_calls=8,
+        )
+        session.add(run)
+        session.commit()
+        ids = run.id, assistant.id, conversation.id, project.id
+
+    await process_conversation_run(ids[0])
+
+    assert FinalClient.calls == 1
+    assert {message["role"] for message in captured_messages} == {"system", "user"}
+    serialized = json.dumps(captured_messages, ensure_ascii=False)
+    assert "修复并运行代码" in serialized
+    assert '"role": "tool"' not in serialized
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, ids[0])
+        assistant = session.get(Message, ids[1])
+        assert run.status == "failed"
+        assert run.model_calls == 2
+        assert assistant.content == (writer_output if saved else "")
+        if saved:
+            assert "budget_exhausted" in run.error
+            assert session.scalar(
+                select(RunEvent).where(
+                    RunEvent.run_id == run.id,
+                    RunEvent.event_type == "incomplete_answer",
+                )
+            )
+        else:
+            assert "内部工具协议" in run.error
+        session.execute(delete(RunEvent).where(RunEvent.run_id == ids[0]))
+        session.delete(run)
         session.execute(delete(Message).where(Message.conversation_id == ids[2]))
         session.execute(delete(Conversation).where(Conversation.id == ids[2]))
         session.execute(delete(Project).where(Project.id == ids[3]))

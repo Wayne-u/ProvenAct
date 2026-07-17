@@ -86,6 +86,7 @@ async def test_restart_invalidates_inflight_research_memory_merge(
             model_profile_id=profile.id,
             scope_json=RunScopeSnapshot().model_dump_json(),
             workspace_root=str(workspace.root),
+            max_tool_calls=16,
         )
         session.add(run)
         session.commit()
@@ -136,6 +137,9 @@ async def test_restart_invalidates_inflight_research_memory_merge(
     with SessionLocal() as session:
         restarted = restart_run(ids["run"], session)
         assert restarted.status == "queued"
+        assert restarted.id != ids["run"]
+        assert restarted.retry_of_run_id == ids["run"]
+        retry_id = restarted.id
 
     release_generation.set()
     with pytest.raises(MemoryConflictError, match="其他请求更新"):
@@ -148,12 +152,10 @@ async def test_restart_invalidates_inflight_research_memory_merge(
     )
     record_memory_maintenance(
         ids["run"],
-        expected_attempt_revision=0,
         result=old_result,
     )
     record_memory_maintenance(
         ids["run"],
-        expected_attempt_revision=0,
         error=MemoryMaintenanceError(
             "旧运行维护失败",
             {"input_tokens": 19, "output_tokens": 2},
@@ -167,40 +169,29 @@ async def test_restart_invalidates_inflight_research_memory_merge(
         assert conversation.memory_json == EMPTY_CONVERSATION_MEMORY
         assert conversation.memory_until_message_id is None
         assert conversation.memory_revision == 1
-        assert assistant.status == "queued"
-        assert run.status == "queued"
-        assert run.attempt_revision == 1
-        assert run.input_tokens == 0
-        assert run.output_tokens == 0
-        assert not session.scalar(
+        assert assistant.status == "succeeded"
+        assert run.status == "succeeded"
+        assert run.input_tokens == 36
+        assert run.output_tokens == 5
+        assert run.model_calls == 2
+        memory_events = list(session.scalars(
             select(RunEvent).where(
                 RunEvent.run_id == ids["run"],
                 RunEvent.event_type == "memory",
             )
-        )
-
-    record_memory_maintenance(
-        ids["run"],
-        expected_attempt_revision=1,
-        result=old_result,
-    )
-
-    with SessionLocal() as session:
-        run = session.get(ConversationRun, ids["run"])
-        assert run.input_tokens == 17
-        assert run.output_tokens == 3
-        assert run.model_calls == 1
-        memory_event = session.scalar(
-            select(RunEvent).where(
-                RunEvent.run_id == ids["run"],
-                RunEvent.event_type == "memory",
-            )
-        )
-        assert memory_event.title == "对话记忆已刷新"
+        ))
+        assert [event.title for event in memory_events] == [
+            "对话记忆已刷新",
+            "对话记忆维护失败",
+        ]
+        assert session.get(ConversationRun, retry_id).status == "queued"
 
     with SessionLocal() as session:
-        session.execute(delete(RunEvent).where(RunEvent.run_id == ids["run"]))
-        session.delete(session.get(ConversationRun, ids["run"]))
+        run_ids = list(session.scalars(select(ConversationRun.id).where(
+            ConversationRun.conversation_id == ids["conversation"]
+        )))
+        session.execute(delete(RunEvent).where(RunEvent.run_id.in_(run_ids)))
+        session.execute(delete(ConversationRun).where(ConversationRun.id.in_(run_ids)))
         session.execute(
             delete(Message).where(Message.conversation_id == ids["conversation"])
         )

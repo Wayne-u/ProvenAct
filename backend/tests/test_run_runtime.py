@@ -53,7 +53,7 @@ def test_conversation_run_schema_is_created():
         "scope_json",
         "workspace_root",
         "tool_checkpoint_json",
-        "attempt_revision",
+        "retry_of_run_id",
         "shell_policy_json",
         "shell_policy_hash",
     } <= run_columns

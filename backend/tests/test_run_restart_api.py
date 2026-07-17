@@ -13,7 +13,7 @@ from app.runtime.tool_artifacts import persist_large_tool_output
 from tests.api_client import authenticate, create_project
 
 
-def test_restart_deep_research_clears_all_run_state(tmp_path: Path):
+def test_restart_deep_research_creates_new_attempt_and_preserves_history(tmp_path: Path):
     with TestClient(app) as client:
         authenticate(client)
         project = create_project(client, tmp_path / "research-restart-project")
@@ -124,6 +124,8 @@ def test_restart_deep_research_clears_all_run_state(tmp_path: Path):
         regenerated = client.post(f"/api/runs/{run['id']}/restart")
         assert regenerated.status_code == 200
         body = regenerated.json()
+        assert body["id"] != run["id"]
+        assert body["retry_of_run_id"] == run["id"]
         assert body["tool_calls_used"] == 0
         assert body["input_tokens"] == 0
         assert body["output_tokens"] == 0
@@ -134,18 +136,22 @@ def test_restart_deep_research_clears_all_run_state(tmp_path: Path):
         assert body["stage"] == "queued"
         assert body["report_summary"] == ""
         assert body["scope"]["knowledge_bases"] == []
-        assert not (get_settings().data_dir / artifact_path).exists()
-        events = client.get(f"/api/runs/{run['id']}/events").json()
-        assert len(events) == 1
+        assert (get_settings().data_dir / artifact_path).is_file()
+        old_events = client.get(f"/api/runs/{run['id']}/events").json()
+        assert old_events
+        new_events = client.get(f"/api/runs/{body['id']}/events").json()
+        assert [event["event_type"] for event in new_events] == ["accepted", "retry"]
         with SessionLocal() as session:
             chat = session.get(Conversation, conversation["id"])
-            assert json.loads(chat.memory_json)["outcomes"] == []
-            assert not session.scalar(
+            assert json.loads(chat.memory_json)["outcomes"] == [
+                {"text": "旧研究成果", "source_message_id": run["assistant_message_id"]}
+            ]
+            assert session.scalar(
                 select(ToolExecution).where(ToolExecution.run_id == run["id"])
             )
-            assert not session.scalar(
+            assert session.scalar(
                 select(ResearchStep).where(ResearchStep.run_id == run["id"])
             )
 
         assert client.get("/api/agent/tasks").status_code == 404
-        assert client.post(f"/api/runs/{run['id']}/cancel").status_code == 200
+        assert client.post(f"/api/runs/{body['id']}/cancel").status_code == 200

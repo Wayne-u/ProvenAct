@@ -11,7 +11,6 @@ from ..features.chat.models import ConversationRun, ResearchStep, RunEvent, Tool
 from ..features.chat.recovery import (
     recover_canceling_runs,
     recover_interrupted_chat_runs,
-    recover_staged_run_artifact_cleanups,
 )
 from ..features.chat.run_lifecycle import request_run_cancellation
 from ..features.chat.run_dispatcher import process_conversation_run
@@ -53,7 +52,6 @@ class JobWorker:
         self.stopping = False
         self._loop = asyncio.get_running_loop()
         with SessionLocal() as session:
-            recover_staged_run_artifact_cleanups(session)
             session.execute(
                 update(IngestionJob)
                 .where(IngestionJob.status == "running")

@@ -14,6 +14,8 @@ from app.features.chat.memory import (
     merge_research_outcome,
 )
 from app.features.chat.memory_schema import ConversationMemoryV2, validate_memory
+from app.features.chat.models import ConversationRun
+from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import (
@@ -78,6 +80,18 @@ def _conversation_with_turns(turn_count: int):
             session.add(assistant)
             session.flush()
             assistant_ids.append(assistant.id)
+            session.add(
+                ConversationRun(
+                    conversation_id=conversation.id,
+                    user_message_id=user.id,
+                    assistant_message_id=assistant.id,
+                    status="succeeded",
+                    stage="done",
+                    model_profile_id=profile.id,
+                    scope_json=RunScopeSnapshot().model_dump_json(),
+                    workspace_root=project.root_path,
+                )
+            )
         session.commit()
         session.expunge(profile)
         return conversation.id, kb.id, profile, user_ids, assistant_ids
@@ -85,6 +99,11 @@ def _conversation_with_turns(turn_count: int):
 
 def _delete_conversation(conversation_id: str, kb_id: str) -> None:
     with SessionLocal() as session:
+        session.execute(
+            delete(ConversationRun).where(
+                ConversationRun.conversation_id == conversation_id
+            )
+        )
         session.execute(delete(Message).where(Message.conversation_id == conversation_id))
         conversation = session.get(Conversation, conversation_id)
         if conversation:

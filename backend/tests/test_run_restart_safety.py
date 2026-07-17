@@ -7,17 +7,13 @@ from sqlalchemy import delete
 
 from app.core.config import get_settings
 from app.features.chat.models import ConversationRun
-from app.features.chat.recovery import recover_staged_run_artifact_cleanups
 from app.features.chat.router import restart_run
 from app.features.chat.run_cleanup import delete_conversation_runs
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
-from app.runtime.tool_artifacts import (
-    persist_large_tool_output,
-    stage_run_artifact_cleanup,
-)
+from app.runtime.tool_artifacts import persist_large_tool_output
 from app.runtime.workspace.paths import Workspace
 
 
@@ -67,6 +63,7 @@ def _terminal_run(tmp_path: Path, label: str) -> dict[str, str]:
             model_profile_id=profile.id,
             scope_json=RunScopeSnapshot().model_dump_json(),
             workspace_root=str(workspace.root),
+            max_tool_calls=16,
         )
         session.add(run)
         session.commit()
@@ -147,7 +144,7 @@ def test_restart_rejects_older_run_while_newer_run_is_active(tmp_path: Path):
         _cleanup(ids)
 
 
-def test_restart_commit_failure_restores_staged_artifacts(monkeypatch, tmp_path: Path):
+def test_restart_commit_failure_preserves_original_run_and_artifacts(monkeypatch, tmp_path: Path):
     ids = _terminal_run(tmp_path, "rollback")
     artifact = _artifact(ids["run"])
     try:
@@ -163,29 +160,8 @@ def test_restart_commit_failure_restores_staged_artifacts(monkeypatch, tmp_path:
         with SessionLocal() as session:
             run = session.get(ConversationRun, ids["run"])
             assert run.status == "succeeded"
-            assert run.attempt_revision == 0
-    finally:
-        _cleanup(ids)
-
-
-def test_startup_recovers_both_sides_of_staged_restart_cleanup(tmp_path: Path):
-    ids = _terminal_run(tmp_path, "recovery")
-    artifact = _artifact(ids["run"])
-    try:
-        stage_run_artifact_cleanup(ids["run"], 1)
-        assert not artifact.exists()
-        with SessionLocal() as session:
-            recover_staged_run_artifact_cleanups(session)
-        assert artifact.is_file()
-
-        staged = stage_run_artifact_cleanup(ids["run"], 1)
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, ids["run"])
-            run.attempt_revision = 1
-            session.commit()
-        with SessionLocal() as session:
-            recover_staged_run_artifact_cleanups(session)
-        assert not artifact.exists()
-        assert staged.staged is not None and not staged.staged.exists()
+            assert not session.query(ConversationRun).filter(
+                ConversationRun.retry_of_run_id == ids["run"]
+            ).first()
     finally:
         _cleanup(ids)

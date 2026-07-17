@@ -19,12 +19,13 @@ from ..models.client import ModelClient
 from ..projects.shell_policy import ShellPolicyDocument
 from ..tools.shell_permission import ShellPermissionPolicy, group_conversation_grants
 from .citations import used_citations
+from .execution_ledger import build_execution_ledger
 from .memory import maintain_conversation_memory, record_memory_maintenance
 from .models import ConversationPermissionGrant, ConversationRun, ToolApproval
 from .run_events import add_event, tool_observer
-from .run_lifecycle import mark_run_canceled
+from .run_lifecycle import mark_run_canceled, mark_run_failed
 from .scope import RunScopeSnapshot, knowledge_tool_scopes, validate_persisted_scope
-from .tool_finalizer import finalize_chat_answer
+from .tool_finalizer import write_incomplete_answer
 from .tool_session import prepare_chat_tool_session
 
 logger = logging.getLogger(__name__)
@@ -56,31 +57,45 @@ def _persist_loop_metrics(
         session.commit()
 
 
-def _record_protocol_correction(
+def _persist_incomplete_answer(
     run_id: str,
     *,
-    content_chars: int,
-    finish_reason: str,
+    answer: str,
+    citations: list[dict[str, object]],
+    loop: ToolLoopState,
+    tool_calls_used: int,
+    tool_current_tokens: int,
+    stop_reason: str,
+    stop_detail: str,
 ) -> None:
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
-        if not run or run.status in {"canceling", "canceled", "failed"}:
+        assistant = session.get(Message, run.assistant_message_id) if run else None
+        if not run or not assistant:
             return
-        run.current_activity = "正在校正模型输出格式"
+        if run.status == "canceling":
+            mark_run_canceled(session, run, assistant)
+            session.commit()
+            return
+        if run.status == "canceled":
+            return
+        detail = f"工具运行因 {stop_reason} 停止，任务未完成"
+        if stop_detail:
+            detail += f"：{stop_detail}"
+        _set_loop_usage(run, loop)
+        run.tool_calls_used = max(run.tool_calls_used, tool_calls_used)
+        run.tool_current_tokens = tool_current_tokens
+        assistant.content = answer
+        assistant.citations_json = json.dumps(citations, ensure_ascii=False)
         add_event(
             session,
             run.id,
-            "model_output_correction",
-            "模型输出格式校正",
-            detail=(
-                "工具决策响应包含内部协议，已丢弃该正文并进入一次无工具最终写作；"
-                "未持久化协议原文。"
-            ),
-            fields=[
-                {"label": "响应字符数", "value": str(content_chars)},
-                {"label": "finish_reason", "value": finish_reason or "unknown"},
-            ],
+            "incomplete_answer",
+            "已生成未完成说明",
+            status="failed",
+            detail="该说明来自投影执行账本，运行状态保持失败。",
         )
+        mark_run_failed(session, run, assistant, detail)
         session.commit()
 
 
@@ -103,6 +118,7 @@ async def process_chat_run(run_id: str) -> None:
         ):
             raise RuntimeError("聊天运行缺少必要数据")
         conversation_id = conversation.id
+        user_goal = user_message.content
         scope = RunScopeSnapshot.model_validate_json(run.scope_json)
         workspace = validate_persisted_scope(
             session,
@@ -268,20 +284,20 @@ async def process_chat_run(run_id: str) -> None:
             session.commit()
         return
     try:
-        protocol_completion = (
-            loop.stop_reason == "completed"
-            and contains_internal_tool_protocol(loop.content)
-        )
-        if protocol_completion:
-            _record_protocol_correction(
-                run_id,
-                content_chars=len(loop.content),
-                finish_reason=loop.finish_reason,
+        incomplete_stop = loop.stop_reason in {
+            "round_limit",
+            "budget_exhausted",
+            "policy_stop",
+        }
+        if incomplete_stop:
+            with SessionLocal() as session:
+                ledger = build_execution_ledger(session, run_id, user_goal, loop)
+            loop = await write_incomplete_answer(
+                client,
+                loop,
+                ledger,
+                tool_session.max_output_tokens,
             )
-            loop.content = ""
-            loop = await finalize_chat_answer(client, loop, tool_session.max_output_tokens)
-        elif loop.stop_reason not in {"completed", "terminal_tool"}:
-            loop = await finalize_chat_answer(client, loop, tool_session.max_output_tokens)
         if contains_internal_tool_protocol(loop.content):
             raise RuntimeError("聊天回答包含内部工具协议")
         if loop.finish_reason == "length":
@@ -296,6 +312,18 @@ async def process_chat_run(run_id: str) -> None:
             tool_current_tokens=loop.tool_current_tokens,
         )
         raise
+    if incomplete_stop:
+        _persist_incomplete_answer(
+            run_id,
+            answer=answer,
+            citations=citations,
+            loop=loop.state,
+            tool_calls_used=loop.tool_calls_used,
+            tool_current_tokens=loop.tool_current_tokens,
+            stop_reason=loop.stop_reason,
+            stop_detail=loop.stop_detail,
+        )
+        return
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
         assistant = session.get(Message, run.assistant_message_id) if run else None
@@ -321,7 +349,6 @@ async def process_chat_run(run_id: str) -> None:
         assistant.error = None
         add_event(session, run.id, "answer", "回答已生成")
         add_event(session, run.id, "done", "智能聊天完成")
-        memory_attempt_revision = run.attempt_revision
         session.commit()
 
     try:
@@ -330,12 +357,10 @@ async def process_chat_run(run_id: str) -> None:
         logger.exception("Conversation memory maintenance failed")
         record_memory_maintenance(
             run_id,
-            expected_attempt_revision=memory_attempt_revision,
             error=exc,
         )
     else:
         record_memory_maintenance(
             run_id,
-            expected_attempt_revision=memory_attempt_revision,
             result=memory_result,
         )

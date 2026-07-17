@@ -7,6 +7,7 @@ import type { ConversationRun, Message, RunEvent } from '../shared/types'
 
 const run: ConversationRun = {
   id: 'run-1', conversation_id: 'conversation-1', user_message_id: 'user-1', assistant_message_id: 'assistant-1',
+  retry_of_run_id: null,
   mode: 'deep_research', status: 'succeeded', stage: 'done', model_profile_id: 'profile-1', thinking_effort: 'high',
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] }, workspace_root: 'D:\\my-rag', max_parallel_agents: 3, max_tool_calls: 32, tool_calls_used: 1, current_activity: '完成',
   report_summary: '摘要', has_evidence_gaps: false, input_tokens: 10, output_tokens: 20, reasoning_tokens: 5,

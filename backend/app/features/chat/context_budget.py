@@ -19,8 +19,9 @@ from ...runtime.context import ContextLimits, context_limits, pack_history, seri
 from ...runtime.tool_contracts import ToolRegistry, ToolSpec
 from ..tools.knowledge import KnowledgeScope, knowledge_tools
 from .capabilities import ChatCapability, ToolPolicy
-from .memory import complete_turns, messages_after_boundary
+from .memory import messages_after_boundary
 from .prompts import build_chat_system_messages
+from .run_history import run_history_turns
 
 
 @dataclass(frozen=True)
@@ -241,7 +242,12 @@ def _recent_history(
 ) -> tuple[list[dict[str, str]], int]:
     previous = _previous_messages(session, conversation, current_message_id)
     pending = messages_after_boundary(previous, conversation.memory_until_message_id)
-    recent_turns = complete_turns(pending)[-get_settings().chat_recent_turns :]
+    recent_turns = run_history_turns(
+        session,
+        conversation,
+        pending,
+        limit=get_settings().chat_recent_turns,
+    )
     recent = [message for turn in recent_turns for message in turn]
     unused_soft_space = max(
         0,

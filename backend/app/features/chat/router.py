@@ -2,23 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...persistence.database import SessionLocal, get_session
-from ...persistence.models import Conversation, Message, ModelProfile, utcnow
-from ...runtime.tool_artifacts import stage_run_artifact_cleanup
+from ...persistence.models import Conversation, Message
 from ..projects.models import Project
 from .citations import mark_deleted_sources
-from .memory_schema import (
-    ConversationMemoryV2,
-    remove_memory_sources,
-)
 from .models import (
     ACTIVE_RUN_STATUSES,
     ConversationRun,
@@ -39,13 +33,17 @@ from .schemas import (
 )
 from .run_creation import create_conversation_run
 from .run_lifecycle import mark_run_canceled
-from .scope import RunScopeSnapshot, ScopeError, validate_persisted_scope
+from .scope import (
+    RunScopeSnapshot,
+    ScopeError,
+    snapshot_references,
+    validate_persisted_scope,
+)
 from .run_events import add_event
 from .run_locking import claim_run_project_write
 
 router = APIRouter(tags=["conversation-runs"])
 TERMINAL_STATUSES = {"canceled", "succeeded", "failed"}
-logger = logging.getLogger(__name__)
 
 
 def _json(value: str, fallback):
@@ -167,6 +165,7 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         conversation_id=run.conversation_id,
         user_message_id=run.user_message_id,
         assistant_message_id=run.assistant_message_id,
+        retry_of_run_id=run.retry_of_run_id,
         mode=run.mode,
         status=run.status,
         stage=run.stage,
@@ -349,12 +348,9 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
     user_message = session.get(Message, run.user_message_id)
     if not user_message:
         raise HTTPException(409, "运行所属项目或消息不存在")
-    profile = session.get(ModelProfile, run.model_profile_id)
-    if not profile or profile.kind != "chat" or not profile.is_enabled:
-        raise HTTPException(409, "运行使用的对话模型配置已失效")
     try:
         snapshot = RunScopeSnapshot.model_validate_json(run.scope_json)
-        workspace = validate_persisted_scope(
+        validate_persisted_scope(
             session,
             conversation.project_id,
             snapshot,
@@ -367,79 +363,37 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
         ) from exc
     except ValueError as exc:
         raise HTTPException(409, "运行作用域快照无效") from exc
-    assistant = session.get(Message, run.assistant_message_id)
-    if not assistant:
-        raise HTTPException(409, "运行所属回复不存在")
     try:
-        memory = ConversationMemoryV2.model_validate_json(conversation.memory_json)
+        new_run = create_conversation_run(
+            session,
+            conversation,
+            RunCreate(
+                mode=run.mode,
+                content=user_message.content,
+                chat_profile_id=run.model_profile_id,
+                thinking_effort=run.thinking_effort,
+                references=snapshot_references(snapshot),
+                max_parallel_agents=run.max_parallel_agents,
+                max_tool_calls=run.max_tool_calls,
+            ),
+        )
+    except ScopeError as exc:
+        raise HTTPException(
+            exc.status_code,
+            {"code": exc.code, "message": str(exc)},
+        ) from exc
     except ValueError as exc:
-        raise HTTPException(409, "对话记忆快照无效") from exc
-    memory_json = conversation.memory_json
-    memory_boundary = conversation.memory_until_message_id
-    memory_revision = conversation.memory_revision
-    updated_memory = remove_memory_sources(memory, {assistant.id}).model_dump_json()
-    memory_update = session.execute(
-        update(Conversation)
-        .where(
-            Conversation.id == conversation.id,
-            Conversation.memory_json == memory_json,
-            Conversation.memory_until_message_id == memory_boundary,
-            Conversation.memory_revision == memory_revision,
-        )
-        .values(
-            memory_json=updated_memory,
-            memory_revision=memory_revision + 1,
-            updated_at=utcnow(),
-        )
-    )
-    if memory_update.rowcount != 1:
-        session.rollback()
-        raise HTTPException(409, "对话记忆在重启期间已更新，请重试")
-    run.attempt_revision += 1
-    session.flush()
-    session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
-    session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
-    session.execute(delete(ToolApproval).where(ToolApproval.run_id == run.id))
-    session.execute(delete(ResearchStep).where(ResearchStep.run_id == run.id))
-    assistant.content = ""
-    assistant.citations_json = "[]"
-    assistant.report_summary = ""
-    assistant.status = "queued"
-    assistant.error = None
-    run.status = "queued"
-    run.stage = "queued"
-    run.tool_calls_used = 0
-    run.current_activity = "等待执行"
-    run.report_summary = ""
-    run.global_review_json = "{}"
-    run.has_evidence_gaps = False
-    run.input_tokens = 0
-    run.output_tokens = 0
-    run.reasoning_tokens = 0
-    run.cached_input_tokens = 0
-    run.model_calls = 0
-    run.peak_input_tokens = 0
-    run.tool_current_tokens = 0
-    run.tool_checkpoint_json = "{}"
-    run.scope_json = snapshot.model_dump_json()
-    run.workspace_root = str(workspace.root)
-    run.error = None
-    run.started_at = None
-    run.finished_at = None
-    add_event(session, run.id, "accepted", "运行已重新创建", status="queued")
-    session.flush()
-    artifact_cleanup = stage_run_artifact_cleanup(run.id, run.attempt_revision)
+        raise HTTPException(409, str(exc)) from exc
+    new_run.retry_of_run_id = run.id
+    new_run.scope_json = snapshot.model_dump_json()
+    add_event(session, new_run.id, "retry", "已从历史运行创建新尝试")
     try:
         session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(409, "当前会话已有运行中的任务") from exc
     except Exception:
         session.rollback()
-        artifact_cleanup.restore()
         raise
-    try:
-        artifact_cleanup.discard()
-    except OSError:
-        logger.exception(
-            "Run artifact cleanup deferred to startup recovery",
-            extra={"run_id": run.id, "revision": run.attempt_revision},
-        )
-    return run_read(session, run)
+    session.refresh(new_run)
+    return run_read(session, new_run)

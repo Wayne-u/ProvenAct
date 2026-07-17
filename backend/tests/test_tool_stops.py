@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from app.features.chat.tool_finalizer import finalize_chat_answer
+from app.features.chat.tool_finalizer import write_incomplete_answer
 from app.runtime.tool_contracts import InvokedTool, ToolResult
 from app.runtime.tool_loop import run_tool_loop
 from app.runtime.tool_state import ToolLoopState
@@ -249,7 +249,12 @@ async def test_budget_finalization_does_not_force_a_budget_exempt_submit_call():
     assert result.terminated_by_tool == ""
     assert result.content == ""
     assert client.finalizations == 0
-    result = await finalize_chat_answer(client, result, 1000)
+    result = await write_incomplete_answer(
+        client,
+        result,
+        {"user_goal": "研究问题", "stop": {"reason": "budget_exhausted"}},
+        1000,
+    )
     assert result.content == "达到预算后的证据摘要"
     assert client.finalizations == 1
 

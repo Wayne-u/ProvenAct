@@ -183,8 +183,15 @@ def test_run_restart_and_project_archive_share_write_claim(monkeypatch, tmp_path
     assert outcomes == {"restart": "queued", "archive": "project_run_active"}
 
     with SessionLocal() as session:
-        session.execute(delete(RunEvent).where(RunEvent.run_id == run_id))
-        session.execute(delete(ConversationRun).where(ConversationRun.id == run_id))
+        run_ids = list(
+            session.scalars(
+                select(ConversationRun.id).where(
+                    ConversationRun.conversation_id == conversation_id
+                )
+            )
+        )
+        session.execute(delete(RunEvent).where(RunEvent.run_id.in_(run_ids)))
+        session.execute(delete(ConversationRun).where(ConversationRun.id.in_(run_ids)))
         session.execute(delete(Message).where(Message.conversation_id == conversation_id))
         session.execute(
             delete(Conversation).where(Conversation.id == conversation_id)

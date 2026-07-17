@@ -299,7 +299,6 @@ async def write_report(run_id: str) -> None:
         conversation_id = run.conversation_id
         user_message_id = run.user_message_id
         assistant_message_id = run.assistant_message_id
-        memory_attempt_revision = run.attempt_revision
         session.commit()
 
     try:
@@ -313,12 +312,10 @@ async def write_report(run_id: str) -> None:
         logger.exception("Deep Research outcome merge failed")
         record_memory_maintenance(
             run_id,
-            expected_attempt_revision=memory_attempt_revision,
             error=exc,
         )
     else:
         record_memory_maintenance(
             run_id,
-            expected_attempt_revision=memory_attempt_revision,
             result=memory_result,
         )

@@ -287,6 +287,31 @@ def reference_snapshots(snapshot: RunScopeSnapshot) -> list[dict[str, object]]:
     return result
 
 
+def snapshot_references(snapshot: RunScopeSnapshot) -> list[RunReference]:
+    references: list[RunReference] = [
+        WorkspacePathReference(kind="workspace_path", path=path)
+        for path in snapshot.workspace_paths
+    ]
+    for scope in snapshot.knowledge_bases:
+        if not scope.folders:
+            references.append(
+                KnowledgeBaseReference(
+                    kind="knowledge_base",
+                    knowledge_base_id=scope.knowledge_base_id,
+                )
+            )
+            continue
+        references.extend(
+            KnowledgeFolderReference(
+                kind="knowledge_folder",
+                knowledge_base_id=scope.knowledge_base_id,
+                folder_id=folder.folder_id,
+            )
+            for folder in scope.folders
+        )
+    return references
+
+
 def _default_knowledge_scope(
     session: Session, mounted: dict[str, KnowledgeBase]
 ) -> tuple[list[KnowledgeScopeSnapshot], list[str]]:

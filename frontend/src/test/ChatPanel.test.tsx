@@ -44,6 +44,7 @@ const profile: ModelProfile = {
 }
 const activeRun: ConversationRun = {
   id: 'run-1', conversation_id: conversation.id, user_message_id: 'user-1', assistant_message_id: 'assistant-1',
+  retry_of_run_id: null,
   mode: 'chat', status: 'running', stage: 'answer', model_profile_id: profile.id, thinking_effort: 'off',
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
   workspace_root: project.root_path, max_parallel_agents: 1, max_tool_calls: 24, tool_calls_used: 0,
