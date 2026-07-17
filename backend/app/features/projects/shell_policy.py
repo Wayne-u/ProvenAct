@@ -38,24 +38,26 @@ class ShellPermissions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     shell: list[ShellPermissionRule] = Field(min_length=1, max_length=200)
-    external_directory: list[ShellPermissionRule] = Field(min_length=1, max_length=200)
+    external_directory_read: list[ShellPermissionRule] = Field(min_length=1, max_length=200)
+    external_directory_write: list[ShellPermissionRule] = Field(min_length=1, max_length=200)
     doom_loop: PermissionAction
 
 
 class ShellPolicyDocument(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    version: Literal[1]
+    version: Literal[2]
     permission: ShellPermissions
 
 
 def default_shell_policy() -> ShellPolicyDocument:
     return ShellPolicyDocument(
-        version=1,
+        version=2,
         permission=ShellPermissions.model_validate(
             {
                 "shell": [{"pattern": "*", "action": "allow"}],
-                "external_directory": [{"pattern": "*", "action": "ask"}],
+                "external_directory_read": [{"pattern": "*", "action": "ask"}],
+                "external_directory_write": [{"pattern": "*", "action": "ask"}],
                 "doom_loop": "ask",
             }
         ),

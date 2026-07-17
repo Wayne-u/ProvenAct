@@ -43,6 +43,13 @@ class GitReader:
             except (FileNotFoundError, PermissionError) as exc:
                 self.git_error = str(exc)
 
+    def _visible_relative(self, path: str) -> str | None:
+        try:
+            relative = self.workspace.validate_relative(path)
+        except ValueError:
+            return None
+        return None if Workspace.is_traversal_excluded(relative) else relative
+
     async def _git(self, *arguments: str, timeout: float = 30):
         if self.git_executable is None:
             raise ValueError(self.git_error or "未找到可信 Git 可执行文件")
@@ -84,10 +91,9 @@ class GitReader:
             status = record[:2]
             path = record[3:] if len(record) > 3 else ""
             if path:
-                try:
-                    paths.append(self.workspace.validate_relative(path))
-                except ValueError:
-                    pass
+                relative = self._visible_relative(path)
+                if relative:
+                    paths.append(relative)
             index += 2 if "R" in status or "C" in status else 1
         return {"available": True, "changed_files": paths[:100], "truncated": len(paths) > 100}
 
@@ -111,10 +117,9 @@ class GitReader:
             for path in result.stdout.split("\x00"):
                 if not path or path in files:
                     continue
-                try:
-                    files.append(self.workspace.validate_relative(path))
-                except ValueError:
-                    continue
+                relative = self._visible_relative(path)
+                if relative:
+                    files.append(relative)
         untracked: set[str] = set()
         if scope in {"working", "all"}:
             result = await self._git(
@@ -129,9 +134,8 @@ class GitReader:
             for path in result.stdout.split("\x00"):
                 if not path:
                     continue
-                try:
-                    relative = self.workspace.validate_relative(path)
-                except ValueError:
+                relative = self._visible_relative(path)
+                if not relative:
                     continue
                 if relative not in files:
                     files.append(relative)

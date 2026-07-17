@@ -1,6 +1,8 @@
 from pathlib import Path
 
-from app.runtime.workspace.paths import Workspace
+import pytest
+
+from app.runtime.workspace.paths import Workspace, WorkspacePathError
 from app.runtime.workspace.reader import WorkspaceReader
 
 
@@ -44,3 +46,17 @@ def test_read_file_preserves_internal_crlf_for_exact_patch_input(tmp_path: Path)
 
     assert result["content"] == "one\r\ntwo\r\nthree"
     assert result["citation"]["excerpt"] == result["content"]
+
+
+def test_build_text_can_be_read_directly_but_is_excluded_from_search(tmp_path: Path):
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "output.log").write_text("compiler needle\n", encoding="utf-8")
+    reader = WorkspaceReader(Workspace.open(str(tmp_path)))
+
+    assert reader.read("build/output.log", 1, None)["content"] == "compiler needle"
+    with pytest.raises(WorkspacePathError, match="遍历策略"):
+        reader.search("needle", "build", regex=False, glob="*", max_results=10)
+    assert reader.search("needle", ".", regex=False, glob="*", max_results=10)[
+        "matches"
+    ] == []

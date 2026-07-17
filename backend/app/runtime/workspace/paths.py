@@ -8,7 +8,7 @@ from pathlib import Path, PurePath
 
 
 MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024
-IGNORED_DIRECTORIES = {
+TRAVERSAL_EXCLUDED_DIRECTORIES = {
     ".git",
     ".hg",
     ".svn",
@@ -37,7 +37,16 @@ SENSITIVE_NAMES = {
     "id_ed25519",
     "secrets.json",
 }
-SENSITIVE_DIRECTORIES = {".aws", ".azure", ".gnupg", ".kube", ".ssh"}
+SENSITIVE_DIRECTORIES = {
+    ".aws",
+    ".azure",
+    ".git",
+    ".gnupg",
+    ".hg",
+    ".kube",
+    ".ssh",
+    ".svn",
+}
 SENSITIVE_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".keystore"}
 
 
@@ -148,7 +157,7 @@ class Workspace:
     @staticmethod
     def is_sensitive(relative: str) -> bool:
         parts = [part.casefold() for part in PurePath(relative).parts]
-        if any(part in IGNORED_DIRECTORIES or part in SENSITIVE_DIRECTORIES for part in parts):
+        if any(part in SENSITIVE_DIRECTORIES for part in parts):
             return True
         name = parts[-1] if parts else ""
         return (
@@ -158,6 +167,11 @@ class Workspace:
             or name.endswith((".secret", ".token"))
             or Path(name).suffix.casefold() in SENSITIVE_SUFFIXES
         )
+
+    @staticmethod
+    def is_traversal_excluded(relative: str) -> bool:
+        parts = [part.casefold() for part in PurePath(relative).parts]
+        return any(part in TRAVERSAL_EXCLUDED_DIRECTORIES for part in parts)
 
 
 def read_text_file(path: Path) -> tuple[str, str]:

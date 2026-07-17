@@ -61,13 +61,14 @@ def test_project_shell_policy_default_save_conflict_invalid_and_delete(tmp_path:
         ]
 
         custom_policy = {
-            "version": 1,
+            "version": 2,
             "permission": {
                 "shell": [
                     {"pattern": "*", "action": "allow"},
                     {"pattern": "Remove-Item *", "action": "ask"},
                 ],
-                "external_directory": [{"pattern": "*", "action": "ask"}],
+                "external_directory_read": [{"pattern": "*", "action": "ask"}],
+                "external_directory_write": [{"pattern": "*", "action": "deny"}],
                 "doom_loop": "deny",
             },
         }
@@ -98,9 +99,27 @@ def test_project_shell_policy_default_save_conflict_invalid_and_delete(tmp_path:
         assert invalid.json()["policy"] is None
         assert invalid.json()["errors"]
 
+        policy_path.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "permission": {
+                        "shell": [{"pattern": "*", "action": "allow"}],
+                        "external_directory": [{"pattern": "*", "action": "ask"}],
+                        "doom_loop": "ask",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        legacy = client.get(f"/api/projects/{project_id}/shell-policy")
+        assert legacy.status_code == 200
+        assert legacy.json()["status"] == "invalid"
+        assert legacy.json()["policy"] is None
+
         deleted = client.delete(
             f"/api/projects/{project_id}/shell-policy",
-            params={"expected_sha256": invalid.json()["file_sha256"]},
+            params={"expected_sha256": legacy.json()["file_sha256"]},
         )
         assert deleted.status_code == 200
         assert deleted.json()["source"] == "default"
@@ -118,10 +137,11 @@ def test_project_shell_policy_rejects_invalid_schema_and_control_path(tmp_path: 
             f"/api/projects/{project_id}/shell-policy",
             json={
                 "policy": {
-                    "version": 1,
+                    "version": 2,
                     "permission": {
                         "shell": [],
-                        "external_directory": [{"pattern": "*", "action": "ask"}],
+                        "external_directory_read": [{"pattern": "*", "action": "ask"}],
+                        "external_directory_write": [{"pattern": "*", "action": "ask"}],
                         "doom_loop": "ask",
                     },
                 },
@@ -135,10 +155,11 @@ def test_project_shell_policy_rejects_invalid_schema_and_control_path(tmp_path: 
             f"/api/projects/{project_id}/shell-policy",
             json={
                 "policy": {
-                    "version": 1,
+                    "version": 2,
                     "permission": {
                         "shell": [{"pattern": "*", "action": "allow"}],
-                        "external_directory": [{"pattern": "*", "action": "ask"}],
+                        "external_directory_read": [{"pattern": "*", "action": "ask"}],
+                        "external_directory_write": [{"pattern": "*", "action": "ask"}],
                         "doom_loop": "ask",
                     },
                 },

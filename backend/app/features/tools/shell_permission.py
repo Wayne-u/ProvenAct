@@ -122,25 +122,32 @@ class ShellPermissionPolicy:
             )
 
         external_paths = {
-            path.resolved: path for path in plan.paths if path.external
+            (path.resolved, path.write): path for path in plan.paths if path.external
         }
-        for resolved, path in external_paths.items():
+        for (resolved, write), path in external_paths.items():
+            permission = (
+                "external_directory_write" if write else "external_directory_read"
+            )
             action, matched = matching_action(
-                self.policy.permission.external_directory,
+                getattr(self.policy.permission, permission),
                 resolved,
             )
             if action == "deny":
                 denied.append(f"外部路径规则拒绝：{resolved}")
-            elif action != "allow" and not self._granted("external_directory", resolved):
+            elif action != "allow" and not self._granted(permission, resolved):
                 requests.append(
                     self._request(
-                        "external_directory",
-                        "命令将访问项目工作区之外的路径",
+                        permission,
+                        (
+                            "命令将写入项目工作区之外的路径"
+                            if write
+                            else "命令将读取项目工作区之外的路径"
+                        ),
                         resolved,
                         always_patterns=(resolved,),
                         risk_types=("outside_workspace",),
                         targets=(resolved,),
-                        details={"matched_rule": matched, "write": path.write},
+                        details={"matched_rule": matched, "write": write},
                     )
                 )
 

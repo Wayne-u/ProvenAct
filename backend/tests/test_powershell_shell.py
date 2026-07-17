@@ -88,6 +88,41 @@ async def test_powershell_analyzer_records_pipeline_and_rejects_background(tmp_p
 
 
 @pytest.mark.asyncio
+async def test_powershell_analyzer_accepts_safe_constants_null_and_build_paths(
+    tmp_path: Path,
+):
+    source = tmp_path / "imbe_codec"
+    source.mkdir()
+    (source / "CMakeLists.txt").write_text("project(sample)\n", encoding="utf-8")
+    workspace = Workspace.open(str(tmp_path))
+
+    plan = await PowerShellAnalyzer().analyze(
+        workspace,
+        "cmake -S imbe_codec -B imbe_codec/build; "
+        "Get-ChildItem *.bin 2>$null | Select-Object FullName, Length",
+    )
+
+    assert plan.opaque is False
+    build = next(path for path in plan.paths if path.raw == "imbe_codec/build")
+    assert build.external is False
+    assert build.sensitive is False
+    assert build.write is True
+    assert not any(path.raw == "$null" for path in plan.paths)
+
+
+@pytest.mark.asyncio
+async def test_powershell_analyzer_rejects_unix_dialect_paths_without_a_plan(
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+
+    with pytest.raises(ShellAnalysisError, match="Unix 路径"):
+        await PowerShellAnalyzer().analyze(workspace, "Get-ChildItem 2>/dev/null")
+    with pytest.raises(ShellAnalysisError, match="相对路径"):
+        await PowerShellAnalyzer().analyze(workspace, "Set-Location /workspace")
+
+
+@pytest.mark.asyncio
 async def test_powershell_analyzer_identifies_external_sensitive_and_policy_paths(
     tmp_path: Path,
 ):

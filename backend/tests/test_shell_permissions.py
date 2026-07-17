@@ -74,10 +74,11 @@ async def test_external_path_and_shell_ask_form_one_permission_bundle(tmp_path: 
     (tmp_path / "outside.txt").write_text("outside", encoding="utf-8")
     policy = ShellPolicyDocument.model_validate(
         {
-            "version": 1,
+            "version": 2,
             "permission": {
                 "shell": [{"pattern": "*", "action": "ask"}],
-                "external_directory": [{"pattern": "*", "action": "ask"}],
+                "external_directory_read": [{"pattern": "*", "action": "ask"}],
+                "external_directory_write": [{"pattern": "*", "action": "ask"}],
                 "doom_loop": "ask",
             },
         }
@@ -91,9 +92,38 @@ async def test_external_path_and_shell_ask_form_one_permission_bundle(tmp_path: 
     assert decision.action == "approval"
     assert {request.permission for request in decision.requests} == {
         "shell",
-        "external_directory",
+        "external_directory_read",
     }
     assert len(decision.execution_context["shell_plan"]["plan_sha256"]) == 64
+
+
+@pytest.mark.asyncio
+async def test_external_read_and_write_use_distinct_permissions(tmp_path: Path):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside", encoding="utf-8")
+    policy = ShellPolicyDocument.model_validate(
+        {
+            "version": 2,
+            "permission": {
+                "shell": [{"pattern": "*", "action": "allow"}],
+                "external_directory_read": [{"pattern": "*", "action": "allow"}],
+                "external_directory_write": [{"pattern": "*", "action": "ask"}],
+                "doom_loop": "ask",
+            },
+        }
+    )
+    runtime = _runtime(Workspace.open(str(root)), policy)
+
+    reading = await _decision(runtime, "Get-Content ..\\outside.txt")
+    writing = await _decision(runtime, "Set-Content ..\\outside.txt changed")
+
+    assert reading.action == "allow"
+    request = writing.requests[0]
+    assert writing.action == "approval"
+    assert request.permission == "external_directory_write"
+    assert request.details["write"] is True
 
 
 @pytest.mark.asyncio
@@ -103,13 +133,14 @@ async def test_last_deny_rule_and_hard_denials_cannot_be_granted(tmp_path: Path)
     (tmp_path / ".env").write_text("TOKEN=value", encoding="utf-8")
     policy = ShellPolicyDocument.model_validate(
         {
-            "version": 1,
+            "version": 2,
             "permission": {
                 "shell": [
                     {"pattern": "*", "action": "allow"},
                     {"pattern": "Remove-Item *", "action": "deny"},
                 ],
-                "external_directory": [{"pattern": "*", "action": "allow"}],
+                "external_directory_read": [{"pattern": "*", "action": "allow"}],
+                "external_directory_write": [{"pattern": "*", "action": "allow"}],
                 "doom_loop": "ask",
             },
         }
@@ -117,7 +148,11 @@ async def test_last_deny_rule_and_hard_denials_cannot_be_granted(tmp_path: Path)
     runtime = _runtime(
         Workspace.open(str(root)),
         policy,
-        {"shell": ("*",), "external_directory": ("*",)},
+        {
+            "shell": ("*",),
+            "external_directory_read": ("*",),
+            "external_directory_write": ("*",),
+        },
     )
 
     denied_rule = await _decision(runtime, "Remove-Item generated.txt")
@@ -160,10 +195,11 @@ async def test_policy_file_is_readable_but_direct_write_is_denied(tmp_path: Path
 async def test_conversation_grant_satisfies_ask_without_overriding_deny(tmp_path: Path):
     policy = ShellPolicyDocument.model_validate(
         {
-            "version": 1,
+            "version": 2,
             "permission": {
                 "shell": [{"pattern": "*", "action": "ask"}],
-                "external_directory": [{"pattern": "*", "action": "ask"}],
+                "external_directory_read": [{"pattern": "*", "action": "ask"}],
+                "external_directory_write": [{"pattern": "*", "action": "ask"}],
                 "doom_loop": "ask",
             },
         }

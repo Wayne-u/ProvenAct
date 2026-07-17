@@ -51,6 +51,9 @@ MOVE_COMMANDS = {"move", "move-item", "mi", "mv", "rename", "ren"}
 LOCATION_COMMANDS = {"cd", "chdir", "set-location", "sl"}
 PATH_PARAMETERS = {"path", "literalpath", "filepath", "targetpath"}
 DESTINATION_PARAMETERS = {"destination", "dest", "output", "outfile", "newname"}
+COMMAND_PATH_PARAMETERS = {
+    "cmake": {"s": False, "b": True, "build": True},
+}
 CONTROL_ANCESTORS = {
     "CatchClauseAst",
     "DoUntilStatementAst",
@@ -129,13 +132,19 @@ def _argument_paths(
     candidates: list[tuple[str, bool]] = []
     positional: list[str] = []
     pending_parameter: str | None = None
+    command_parameters = COMMAND_PATH_PARAMETERS.get(lowered, {})
     for index, element in enumerate(elements):
         if index == 0:
             continue
         parameter = str(element.get("parameter_name") or "").casefold()
         value = str(element.get("value") or "") if element.get("static") else ""
         if parameter:
-            if parameter in PATH_PARAMETERS | DESTINATION_PARAMETERS:
+            if parameter in command_parameters:
+                if value and not value.startswith("-"):
+                    candidates.append((value, command_parameters[parameter]))
+                else:
+                    pending_parameter = parameter
+            elif parameter in PATH_PARAMETERS | DESTINATION_PARAMETERS:
                 if value and not value.startswith("-"):
                     candidates.append((value, parameter in DESTINATION_PARAMETERS))
                 else:
@@ -147,7 +156,15 @@ def _argument_paths(
             pending_parameter = None
             continue
         if pending_parameter:
-            candidates.append((value, pending_parameter in DESTINATION_PARAMETERS))
+            candidates.append(
+                (
+                    value,
+                    command_parameters.get(
+                        pending_parameter,
+                        pending_parameter in DESTINATION_PARAMETERS,
+                    ),
+                )
+            )
             pending_parameter = None
             continue
         if not value.startswith("-"):
@@ -187,6 +204,13 @@ def _path_access(
     *,
     write: bool,
 ) -> ShellPathAccess:
+    dialect_path = raw.replace("\\", "/").casefold()
+    if dialect_path == "/dev/null" or dialect_path == "/workspace" or dialect_path.startswith(
+        "/workspace/"
+    ):
+        raise ShellAnalysisError(
+            f"PowerShell 不能使用 Unix 路径 {raw}；丢弃输出请使用 $null，项目路径请使用相对路径"
+        )
     provider = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):", raw)
     windows_drive = bool(re.match(r"^[A-Za-z]:[\\/]", raw))
     if provider and not windows_drive:
@@ -326,6 +350,8 @@ class PowerShellAnalyzer:
             for redirection in raw_command.get("redirections") or []:
                 redirections.append(str(redirection.get("text") or ""))
                 location = str(redirection.get("location") or "")
+                if redirection.get("static") and location.casefold() == "$null":
+                    continue
                 if redirection.get("static") and location:
                     access = _path_access(workspace, current_cwd, location, write=True)
                     paths.append(access)

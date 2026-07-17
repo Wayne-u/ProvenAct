@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ShellPolicyDialog } from '../features/projects/ShellPolicyDialog'
 
 const defaultPolicy = {
-  path: '.my-rag/permissions.json', source: 'default', status: 'valid', raw: '{\n  "version": 1\n}',
-  file_sha256: '', policy_hash: 'default-hash', policy: { version: 1 }, errors: [],
+  path: '.my-rag/permissions.json', source: 'default', status: 'valid', raw: '{\n  "version": 2\n}',
+  file_sha256: '', policy_hash: 'default-hash', policy: { version: 2 }, errors: [],
 }
 
 describe('ShellPolicyDialog', () => {
@@ -19,13 +19,13 @@ describe('ShellPolicyDialog', () => {
     render(<ShellPolicyDialog projectId="project-1" onClose={vi.fn()} />)
 
     const editor = await screen.findByRole('textbox', { name: '策略 JSON' })
-    fireEvent.change(editor, { target: { value: '{"version":1,"permission":{}}' } })
+    fireEvent.change(editor, { target: { value: '{"version":2,"permission":{}}' } })
     fireEvent.click(screen.getByRole('button', { name: '保存策略' }))
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
     expect(String(fetchMock.mock.calls[1][0])).toBe('/api/projects/project-1/shell-policy')
     expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
-      policy: { version: 1, permission: {} }, expected_sha256: '',
+      policy: { version: 2, permission: {} }, expected_sha256: '',
     })
     expect(await screen.findByText('.my-rag/permissions.json')).toBeInTheDocument()
   })

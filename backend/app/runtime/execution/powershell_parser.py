@@ -31,6 +31,20 @@ function Convert-Element($element) {
         $value = [string]$element.Value
         $static = $true
     }
+    elseif ($element -is [System.Management.Automation.Language.VariableExpressionAst]) {
+        $name = $element.VariablePath.UserPath.ToLowerInvariant()
+        if ($name -in @('null', 'true', 'false')) {
+            $value = '$' + $name
+            $static = $true
+        }
+    }
+    elseif ($element -is [System.Management.Automation.Language.ArrayLiteralAst]) {
+        $items = @($element.Elements | ForEach-Object { Convert-Element $_ })
+        if (($items | Where-Object { -not $_.static }).Count -eq 0) {
+            $value = ($items | ForEach-Object { $_.value }) -join ','
+            $static = $true
+        }
+    }
     elseif ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
         $parameterName = $element.ParameterName
         if ($null -ne $element.Argument) {

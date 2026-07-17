@@ -361,7 +361,7 @@ async def test_preflight_serializes_multiple_permission_requests_and_combined_gr
                         patterns=("Get-Item *",),
                     ),
                     PermissionRequest(
-                        "external_directory",
+                        "external_directory_read",
                         "outside workspace",
                         "external-rule",
                         patterns=("C:/shared/**",),
@@ -381,7 +381,7 @@ async def test_preflight_serializes_multiple_permission_requests_and_combined_gr
     assert evaluation.action == "approval"
     assert [item["permission"] for item in evaluation.to_dict()["requests"]] == [
         "shell",
-        "external_directory",
+        "external_directory_read",
     ]
     assert evaluation.to_dict()["execution_context"]["plan_sha256"] == "a" * 64
     allowed = await runtime.preflight(

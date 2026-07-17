@@ -4,7 +4,12 @@ import os
 import string
 from pathlib import Path
 
-from .paths import IGNORED_DIRECTORIES, WorkspacePathError, _is_unc, is_fixed_drive
+from .paths import (
+    TRAVERSAL_EXCLUDED_DIRECTORIES,
+    WorkspacePathError,
+    _is_unc,
+    is_fixed_drive,
+)
 
 
 def local_roots() -> list[str]:
@@ -34,7 +39,7 @@ def browse_directories(value: str) -> dict[str, object]:
     for child in children:
         try:
             if (
-                child.name.casefold() in IGNORED_DIRECTORIES
+                child.name.casefold() in TRAVERSAL_EXCLUDED_DIRECTORIES
                 or child.is_symlink()
                 or child.is_junction()
                 or not child.is_dir()

@@ -17,6 +17,26 @@ def test_workspace_rejects_relative_traversal_and_sensitive_files(tmp_path: Path
         workspace.resolve(".env", require_file=True)
 
 
+def test_workspace_allows_build_directories_but_keeps_vcs_metadata_sensitive(
+    tmp_path: Path,
+):
+    build = tmp_path / "build"
+    build.mkdir()
+    generated = build / "build.log"
+    generated.write_text("configured\n", encoding="utf-8")
+    metadata = tmp_path / ".git"
+    metadata.mkdir()
+
+    workspace = Workspace.open(str(tmp_path))
+
+    assert workspace.resolve("build", require_file=False) == build
+    assert workspace.resolve("build/build.log", require_file=True) == generated
+    assert Workspace.is_traversal_excluded("build/build.log") is True
+    assert Workspace.is_sensitive("build/build.log") is False
+    with pytest.raises(WorkspacePathError, match="敏感路径"):
+        workspace.resolve(".git/config")
+
+
 def test_workspace_rejects_link_escape(tmp_path: Path):
     workspace_root = tmp_path / "workspace"
     outside = tmp_path / "outside"

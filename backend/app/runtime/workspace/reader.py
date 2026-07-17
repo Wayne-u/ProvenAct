@@ -6,7 +6,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .paths import IGNORED_DIRECTORIES, Workspace, WorkspacePathError, read_text_file
+from .paths import (
+    TRAVERSAL_EXCLUDED_DIRECTORIES,
+    Workspace,
+    WorkspacePathError,
+    read_text_file,
+)
 
 
 MANIFESTS = {
@@ -22,7 +27,7 @@ def _safe_directories(root: str, names: list[str]) -> list[str]:
     result = []
     for name in names:
         path = Path(root) / name
-        if name.casefold() in IGNORED_DIRECTORIES:
+        if name.casefold() in TRAVERSAL_EXCLUDED_DIRECTORIES:
             continue
         try:
             if path.is_symlink() or path.is_junction():
@@ -136,6 +141,8 @@ class WorkspaceReader:
         glob: str,
         max_results: int,
     ) -> dict[str, Any]:
+        if Workspace.is_traversal_excluded(relative):
+            raise WorkspacePathError("搜索路径已被项目遍历策略排除")
         base = self.workspace.resolve(relative)
         if not base.is_dir():
             raise WorkspacePathError("搜索路径不是目录")
