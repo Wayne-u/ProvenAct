@@ -449,6 +449,15 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     const updated = await performChatAction('profile', '更新模型', () => patchConversation({ chat_profile_id: value }))
     if (!updated) setProfileId(previous)
   }
+  const revertRun = async (run: ConversationRun) => {
+    await performChatAction(`revert:${run.id}`, '回退源码改动', async () => {
+      const reverted = await api<ConversationRun>(`/runs/${run.id}/workspace-revert`, { method: 'POST' })
+      setRuns((current) => ({ ...current, [reverted.id]: reverted }))
+      setCommandFeedback('本次运行的源码改动已回退；构建目录和二进制产物保持不变。')
+      loadedRunEvents.current.delete(run.id)
+      await loadRunEvents(run.id)
+    })
+  }
   const changeThinking = async (value: ThinkingEffort) => {
     if (isActionBusy()) return
     const previous = thinking
@@ -485,7 +494,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
           {!historyLoading && !historyFailed && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>开始处理这个项目</h2><p>助手始终可以检查和修改项目；挂载知识库后会按需增加资料检索。</p><div className="prompt-suggestions">{['检查项目结构并说明如何运行', '查找当前项目中最需要关注的代码', '运行测试并分析失败原因'].map((text) => <button key={text} onClick={() => updateInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
           {messages.map((message, index) => {
             const run = message.id ? runByMessage[message.id] : undefined
-            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} actionBusy={Boolean(actionBusy)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} />
+            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} actionBusy={Boolean(actionBusy)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onRevert={() => run && void revertRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} />
           })}
           <div ref={bottom} />
         </div>

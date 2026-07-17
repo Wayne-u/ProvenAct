@@ -119,6 +119,7 @@ def _reset_chat_tables(connection) -> None:
         RunEvent,
         ToolApproval,
         ToolExecution,
+        WorkspacePatch,
     )
     from .models import Conversation, Message
 
@@ -130,6 +131,7 @@ def _reset_chat_tables(connection) -> None:
         ConversationRun.__table__,
         ResearchStep.__table__,
         ToolExecution.__table__,
+        WorkspacePatch.__table__,
         RunEvent.__table__,
         ToolApproval.__table__,
     )
@@ -283,6 +285,7 @@ def migrate_database() -> None:
             ),
             "shell_policy_json": "TEXT NOT NULL DEFAULT ''",
             "shell_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
+            "reverted_at": "DATETIME",
         },
         "tool_executions": {
             "effect": "VARCHAR(24) NOT NULL DEFAULT 'mutating'",

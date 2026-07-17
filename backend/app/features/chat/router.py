@@ -20,6 +20,7 @@ from .models import (
     RunEvent,
     ToolApproval,
     ToolExecution,
+    WorkspacePatch,
 )
 from .schemas import (
     ConversationRunRead,
@@ -41,6 +42,7 @@ from .scope import (
 )
 from .run_events import add_event
 from .run_locking import claim_run_project_write
+from .workspace_revert import aggregate_workspace_patches, revertable_change_count
 
 router = APIRouter(tags=["conversation-runs"])
 TERMINAL_STATUSES = {"canceled", "succeeded", "failed"}
@@ -160,12 +162,28 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
             .order_by(ToolApproval.created_at)
         )
     )
+    workspace_patches = list(
+        session.scalars(
+            select(WorkspacePatch)
+            .where(WorkspacePatch.run_id == run.id)
+            .order_by(WorkspacePatch.created_at, WorkspacePatch.id)
+        )
+    )
+    workspace_change_count = len(aggregate_workspace_patches(workspace_patches))
+    source_change_count = revertable_change_count(workspace_patches)
     return ConversationRunRead(
         id=run.id,
         conversation_id=run.conversation_id,
         user_message_id=run.user_message_id,
         assistant_message_id=run.assistant_message_id,
         retry_of_run_id=run.retry_of_run_id,
+        workspace_change_count=workspace_change_count,
+        can_revert=(
+            run.status in TERMINAL_STATUSES
+            and run.reverted_at is None
+            and source_change_count > 0
+        ),
+        reverted_at=run.reverted_at,
         mode=run.mode,
         status=run.status,
         stage=run.stage,

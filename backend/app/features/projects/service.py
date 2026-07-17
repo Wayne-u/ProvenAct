@@ -3,8 +3,10 @@ from __future__ import annotations
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from ...core.config import get_settings
 from ...persistence.models import Conversation, KnowledgeBase, Message, utcnow
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
+from ...runtime.workspace.snapshots import delete_workspace_snapshot_store
 from ..chat.models import (
     ACTIVE_RUN_STATUSES,
     ConversationPermissionGrant,
@@ -165,6 +167,10 @@ def permanently_delete_project(session: Session, project_id: str) -> None:
         session.execute(
             delete(Conversation).where(Conversation.id.in_(conversation_ids))
         )
+    delete_workspace_snapshot_store(
+        project.root_path,
+        get_settings().workspace_snapshot_dir,
+    )
     session.delete(project)
     session.flush()
 

@@ -226,6 +226,9 @@ class ConversationRunRead(BaseModel):
     user_message_id: str
     assistant_message_id: str
     retry_of_run_id: str | None
+    workspace_change_count: int = 0
+    can_revert: bool = False
+    reverted_at: datetime | None = None
     mode: str
     status: str
     stage: str
@@ -253,6 +256,29 @@ class ConversationRunRead(BaseModel):
     updated_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+
+
+class WorkspaceChangeRead(BaseModel):
+    id: str
+    tool_execution_id: str
+    tool_name: str
+    path: str
+    change_type: str
+    content_kind: str
+    revertable: bool
+    before_sha256: str
+    after_sha256: str
+    before_size: int | None
+    after_size: int | None
+    created_at: datetime
+
+
+class WorkspaceChangesRead(BaseModel):
+    run_id: str
+    changes: list[WorkspaceChangeRead]
+    source_change_count: int
+    metadata_change_count: int
+    notice: str
 
 
 class RunAccepted(BaseModel):

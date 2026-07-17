@@ -370,6 +370,9 @@ export interface ConversationRun {
   user_message_id: string
   assistant_message_id: string
   retry_of_run_id: string | null
+  workspace_change_count: number
+  can_revert: boolean
+  reverted_at: string | null
   mode: RunMode
   status: RunStatus
   stage: string

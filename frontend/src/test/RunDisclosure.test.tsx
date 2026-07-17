@@ -8,6 +8,7 @@ import type { ConversationRun, Message, RunEvent } from '../shared/types'
 const run: ConversationRun = {
   id: 'run-1', conversation_id: 'conversation-1', user_message_id: 'user-1', assistant_message_id: 'assistant-1',
   retry_of_run_id: null,
+  workspace_change_count: 0, can_revert: false, reverted_at: null,
   mode: 'deep_research', status: 'succeeded', stage: 'done', model_profile_id: 'profile-1', thinking_effort: 'high',
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] }, workspace_root: 'D:\\my-rag', max_parallel_agents: 3, max_tool_calls: 32, tool_calls_used: 1, current_activity: '完成',
   report_summary: '摘要', has_evidence_gaps: false, input_tokens: 10, output_tokens: 20, reasoning_tokens: 5,
@@ -23,6 +24,25 @@ const events: RunEvent[] = [{
 }]
 
 describe('RunDisclosure', () => {
+  it('offers one-click source revert for a terminal run with changes', () => {
+    const onRevert = vi.fn()
+    render(
+      <RunDisclosure
+        run={{ ...run, workspace_change_count: 3, can_revert: true }}
+        events={[]}
+        citationCount={0}
+        onCancel={vi.fn()}
+        onRestart={vi.fn()}
+        onRevert={onRevert}
+        onLoadEvents={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText(/3 个工作区文件变化/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '回退本次源码改动' }))
+    expect(onRevert).toHaveBeenCalledOnce()
+  })
+
   it('shows approval above the composer and submits the decision', () => {
     const onApproval = vi.fn().mockResolvedValue(undefined)
     const onResetGrants = vi.fn().mockResolvedValue(undefined)

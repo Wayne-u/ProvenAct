@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
@@ -9,6 +10,16 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 TokenBudget = Annotated[int, Field(ge=256)]
 
 
+def _snapshot_root() -> Path:
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        base = Path(os.environ["LOCALAPPDATA"])
+    elif os.environ.get("XDG_DATA_HOME"):
+        base = Path(os.environ["XDG_DATA_HOME"])
+    else:
+        base = Path.home() / ".local" / "share"
+    return base / "LocalRAG" / "workspace-snapshots"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="RAG_", env_file=PROJECT_ROOT / ".env", extra="ignore"
@@ -17,6 +28,7 @@ class Settings(BaseSettings):
     app_name: str = "Local RAG"
     api_prefix: str = "/api"
     data_dir: Path = PROJECT_ROOT / "data"
+    workspace_snapshot_dir: Path = Field(default_factory=_snapshot_root)
     jieba_cache_dir: Path = PROJECT_ROOT / "model_cache" / "jieba"
     chat_model: str = "qwen3.5:4b-rag"
     embedding_model: str = "qwen3-embedding:0.6b-rag"
@@ -111,6 +123,7 @@ class Settings(BaseSettings):
             self.lance_dir,
             self.upload_dir,
             self.artifact_dir,
+            self.workspace_snapshot_dir,
             self.log_dir,
             self.jieba_cache_dir,
         ):

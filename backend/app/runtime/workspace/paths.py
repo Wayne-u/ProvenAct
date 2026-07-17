@@ -54,6 +54,11 @@ class WorkspacePathError(ValueError):
     pass
 
 
+def is_link_or_junction(path: Path) -> bool:
+    is_junction = getattr(os.path, "isjunction", None)
+    return path.is_symlink() or bool(is_junction and is_junction(path))
+
+
 def _is_unc(path: Path) -> bool:
     return os.name == "nt" and str(path).startswith(("\\\\", "//"))
 

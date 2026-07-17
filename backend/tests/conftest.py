@@ -7,6 +7,10 @@ import pytest
 
 TEST_DATA_DIR = tempfile.mkdtemp(prefix="local-rag-tests-")
 os.environ["RAG_DATA_DIR"] = TEST_DATA_DIR
+os.environ["RAG_WORKSPACE_SNAPSHOT_DIR"] = os.path.join(
+    TEST_DATA_DIR,
+    "workspace-snapshots",
+)
 os.environ["RAG_RUN_BACKGROUND_WORKER"] = "false"
 os.environ["RAG_RAG_PRELOAD_ENABLED"] = "false"
 os.environ["RAG_LOCAL_CHAT_ENABLED"] = "true"

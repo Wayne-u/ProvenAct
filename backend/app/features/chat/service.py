@@ -21,6 +21,7 @@ from ..tools.shell_permission import ShellPermissionPolicy, group_conversation_g
 from .citations import used_citations
 from .execution_ledger import build_execution_ledger
 from .memory import maintain_conversation_memory, record_memory_maintenance
+from .mutation_recorder import WorkspaceMutationRecorder
 from .models import ConversationPermissionGrant, ConversationRun, ToolApproval
 from .run_events import add_event, tool_observer
 from .run_lifecycle import mark_run_canceled, mark_run_failed
@@ -203,6 +204,7 @@ async def process_chat_run(run_id: str) -> None:
             if policy_document
             else None
         ),
+        mutation_recorder=WorkspaceMutationRecorder(workspace),
     )
     try:
         loop = await run_tool_loop(

@@ -53,6 +53,7 @@ class ConversationRun(Base, TimestampMixin):
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reverted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 Index(
@@ -149,6 +150,39 @@ class ToolExecution(Base):
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkspacePatch(Base):
+    __tablename__ = "workspace_patches"
+    __table_args__ = (
+        UniqueConstraint(
+            "tool_execution_id",
+            "path",
+            name="uq_workspace_patch_tool_path",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    run_id: Mapped[str] = mapped_column(ForeignKey("conversation_runs.id"), index=True)
+    tool_execution_id: Mapped[str] = mapped_column(
+        ForeignKey("tool_executions.id", ondelete="CASCADE"), index=True
+    )
+    path: Mapped[str] = mapped_column(Text)
+    change_type: Mapped[str] = mapped_column(String(24))
+    content_kind: Mapped[str] = mapped_column(String(24))
+    before_sha256: Mapped[str] = mapped_column(String(64), default="")
+    after_sha256: Mapped[str] = mapped_column(String(64), default="")
+    before_blob_id: Mapped[str] = mapped_column(String(40), default="")
+    after_blob_id: Mapped[str] = mapped_column(String(40), default="")
+    before_tree_id: Mapped[str] = mapped_column(String(40))
+    after_tree_id: Mapped[str] = mapped_column(String(40))
+    before_size: Mapped[int | None] = mapped_column(Integer)
+    after_size: Mapped[int | None] = mapped_column(Integer)
+    before_mtime_ns: Mapped[int | None] = mapped_column(Integer)
+    after_mtime_ns: Mapped[int | None] = mapped_column(Integer)
+    before_mode: Mapped[int | None] = mapped_column(Integer)
+    after_mode: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class RunEvent(Base):

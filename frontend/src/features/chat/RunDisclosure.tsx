@@ -85,6 +85,7 @@ export function RunDisclosure({
   events,
   onCancel,
   onRestart,
+  onRevert,
   onLoadEvents,
   citationCount,
   actionBusy = false,
@@ -93,6 +94,7 @@ export function RunDisclosure({
   events: RunEvent[]
   onCancel: () => void
   onRestart: () => void
+  onRevert?: () => void
   onLoadEvents: () => void
   citationCount: number
   actionBusy?: boolean
@@ -125,8 +127,15 @@ export function RunDisclosure({
           ))}</div>
           : null}
         {displayedGlobalEvents.map((event) => <EventRow key={event.tool?.id ?? event.id} event={event} />)}
+        {run.workspace_change_count > 0 && (
+          <p className="run-change-note">
+            本次记录 {run.workspace_change_count} 个工作区文件变化；构建目录和二进制不参与回退。
+            {run.reverted_at ? ' 源码改动已回退。' : ''}
+          </p>
+        )}
         <div className="run-actions">
           {active && <button type="button" disabled={actionBusy || run.status === 'canceling'} onClick={onCancel}>取消{run.mode === 'deep_research' ? '研究' : '回答'}</button>}
+          {run.can_revert && <button type="button" disabled={actionBusy} onClick={onRevert}>回退本次源码改动</button>}
           {!active && <button type="button" disabled={actionBusy} onClick={onRestart}>重新{run.mode === 'deep_research' ? '研究' : '回答'}</button>}
         </div>
       </div>

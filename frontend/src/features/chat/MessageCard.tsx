@@ -34,6 +34,7 @@ export function MessageCard({
   events,
   onCancel,
   onRestart,
+  onRevert,
   onLoadEvents,
   actionBusy = false,
 }: {
@@ -42,6 +43,7 @@ export function MessageCard({
   events: RunEvent[]
   onCancel: () => void
   onRestart: () => void
+  onRevert?: () => void
   onLoadEvents: () => void
   actionBusy?: boolean
 }) {
@@ -79,7 +81,7 @@ export function MessageCard({
         ) : null}
         {!report && citations}
         {message.role === 'assistant' && run && (
-          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
+          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onRevert={onRevert} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
         )}
         {message.role === 'assistant' && message.model_label && <small className="message-model">{message.model_label}</small>}
       </div>

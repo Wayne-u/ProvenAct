@@ -230,6 +230,7 @@ button,.button-link { display: inline-flex; align-items: center; justify-content
 .run-event strong,.run-event small { display: block; line-height: 1.45; }
 .run-event strong { color: #4d5b56; font-size: 9px; }.run-event small { margin-top: 2px; color: var(--muted); font-size: 8px; overflow-wrap: anywhere; }.run-event time { color: #98a19d; font-size: 7px; }
 .run-actions { display: flex; justify-content: flex-end; padding-top: 2px; }.run-actions button { min-height: 27px; padding: 0 7px; color: var(--green-2); border-color: #d5dfda; background: #f8faf9; font-size: 8px; }
+.run-change-note { margin: 5px 2px 2px; color: #65736c; font-size: 9px; }
 .research-steps { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr); grid-auto-rows: max-content; align-content: start; gap: 2px; }
 .research-step { min-width: 0; min-height: 0; overflow: hidden; border: 0; border-radius: 6px; background: transparent; }
 .research-step > summary { min-height: 33px; display: grid; grid-template-columns: 14px minmax(0,1fr); gap: 4px; align-items: center; padding: 3px 6px; cursor: pointer; list-style: none; background: transparent; transition: background .15s ease,color .15s ease; }

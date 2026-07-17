@@ -11,6 +11,7 @@ from .tool_contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
 from .tool_state import ToolActivity, ToolObserver
 
 if TYPE_CHECKING:
+    from .mutations import MutationRecorder
     from .tool_policy import PolicyEvaluation, ToolCallGuard, ToolPolicy
 
 
@@ -37,6 +38,7 @@ class ToolRuntime:
         artifact_writer: ArtifactWriter | None = None,
         policy: ToolPolicy | None = None,
         call_guard: ToolCallGuard | None = None,
+        mutation_recorder: MutationRecorder | None = None,
     ) -> None:
         self.registry = registry
         self.artifact_writer = artifact_writer
@@ -50,6 +52,7 @@ class ToolRuntime:
 
             call_guard = AllowAllCallGuard()
         self.call_guard = call_guard
+        self.mutation_recorder = mutation_recorder
 
     def definitions(self, remaining_budget: int | None = None) -> list[dict[str, Any]]:
         return self.registry.definitions(remaining_budget)
@@ -163,7 +166,22 @@ class ToolRuntime:
             progress_sink=report if progress_observer else None,
             preflight=dict(preflight_context or {}),
         )
-        result = await prepared.spec.handler(invocation_context, prepared.parameters)
+
+        if prepared.spec.effect == "mutating" and self.mutation_recorder:
+            async with self.mutation_recorder.record(
+                context.run_id,
+                artifact_call_id,
+                prepared.spec.name,
+            ):
+                result = await prepared.spec.handler(
+                    invocation_context,
+                    prepared.parameters,
+                )
+        else:
+            result = await prepared.spec.handler(
+                invocation_context,
+                prepared.parameters,
+            )
         if result.terminal and not result.terminal_content.strip():
             raise RuntimeError(f"终止工具 {prepared.spec.name} 未提供最终内容")
         if self.artifact_writer and not result.artifact_path:

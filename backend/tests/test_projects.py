@@ -59,6 +59,12 @@ def test_project_lifecycle_preserves_local_directory(tmp_path: Path):
         assert created.status_code == 201
         project = created.json()
         project_id = project["id"]
+        snapshot_store = (
+            get_settings().workspace_snapshot_dir
+            / f"{Workspace.open(str(project_root)).workspace_id}.git"
+        )
+        snapshot_store.mkdir(parents=True, exist_ok=True)
+        (snapshot_store / "HEAD").write_text("snapshot", encoding="utf-8")
         assert project["name"] == "source-project"
         assert Path(project["root_path"]) == project_root.resolve()
         assert project["archived_at"] is None
@@ -100,6 +106,7 @@ def test_project_lifecycle_preserves_local_directory(tmp_path: Path):
         assert client.delete(f"/api/projects/{project_id}").status_code == 204
 
     assert sentinel.read_text(encoding="utf-8") == "local content"
+    assert not snapshot_store.exists()
 
 
 def test_project_restore_requires_original_directory(tmp_path: Path):
