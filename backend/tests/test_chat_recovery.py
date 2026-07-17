@@ -131,7 +131,7 @@ def _approval_checkpoint(completed_call_ids: list[str], pending_call_id: str) ->
     state.pending_calls = state.pending_assistant["tool_calls"]
     return json.dumps(
         {
-            "version": 1,
+            "version": 2,
             "state": state.to_dict(),
             "tool_names": ["apply_patch", "shell"],
             "tool_policy": "auto",
@@ -158,7 +158,7 @@ def test_recovery_never_replays_an_interrupted_mutating_tool(tmp_path: Path):
 
         assert run.status == "failed"
         assert run.error == INTERRUPTED_MUTATION_ERROR
-        assert execution.status == "failed"
+        assert execution.status == "error"
         assert execution.error == INTERRUPTED_MUTATION_ERROR
 
 
@@ -168,7 +168,7 @@ def test_recovery_does_not_replay_a_completed_mutation_without_a_new_checkpoint(
     run_id = _running_chat(
         tmp_path,
         effect="mutating",
-        execution_status="succeeded",
+        execution_status="completed",
     )
 
     with SessionLocal() as session:
@@ -189,7 +189,7 @@ def test_recovery_accepts_a_historical_mutation_covered_by_checkpoint(
     run_id = _running_chat(
         tmp_path,
         effect="mutating",
-        execution_status="succeeded",
+        execution_status="completed",
         call_id="covered-patch",
         checkpoint_json=checkpoint,
     )
@@ -203,7 +203,7 @@ def test_recovery_accepts_a_historical_mutation_covered_by_checkpoint(
         )
 
         assert run.status == "queued"
-        assert execution.status == "succeeded"
+        assert execution.status == "completed"
 
 
 def test_recovery_rejects_a_mutation_started_after_the_checkpoint(
@@ -234,7 +234,7 @@ def test_recovery_removes_a_completed_read_only_call_after_the_checkpoint(
     run_id = _running_chat(
         tmp_path,
         effect="read_only",
-        execution_status="succeeded",
+        execution_status="completed",
         call_id="post-checkpoint-read",
         checkpoint_json=checkpoint,
     )
@@ -293,7 +293,7 @@ def test_recovery_does_not_misclassify_a_preflight_denial_as_a_side_effect(
     run_id = _running_chat(
         tmp_path,
         effect="mutating",
-        execution_status="failed",
+        execution_status="error",
         side_effect_started=False,
     )
 

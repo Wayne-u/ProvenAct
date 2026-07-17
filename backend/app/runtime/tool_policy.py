@@ -112,6 +112,19 @@ def canonical_call_fingerprint(tool_name: str, arguments: dict[str, Any]) -> str
     return hashlib.sha256(payload).hexdigest()
 
 
+def advance_call_sequence(
+    fingerprints: dict[str, str],
+    recent_fingerprint: str,
+    recent_count: int,
+) -> tuple[dict[str, int], str, int]:
+    occurrences: dict[str, int] = {}
+    for call_id, fingerprint in fingerprints.items():
+        recent_count = recent_count + 1 if fingerprint == recent_fingerprint else 1
+        recent_fingerprint = fingerprint
+        occurrences[call_id] = recent_count
+    return occurrences, recent_fingerprint, recent_count
+
+
 class ToolPolicy(Protocol):
     def evaluate(
         self,

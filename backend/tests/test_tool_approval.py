@@ -219,6 +219,51 @@ async def test_changed_preflight_context_is_denied_after_approval():
     assert "计划已变化" in changed.reason
 
 
+@pytest.mark.asyncio
+async def test_guard_context_is_verified_independently_after_approval():
+    class Guard:
+        context = {"policy_hash": "a" * 64}
+
+        def evaluate(self, *_args):
+            return PolicyEvaluation(
+                "approval",
+                "loop approval",
+                requests=(PermissionRequest("doom_loop", "loop", "guard-rule"),),
+                execution_context=dict(self.context),
+            )
+
+    guard = Guard()
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("risky", "Risky", "", EmptyInput, lambda *_: None, fields)]),
+        call_guard=guard,
+    )
+    call = [("call", "risky", {}, "fingerprint", 3)]
+    first = (await runtime.guard_calls(context(), call))["call"]
+    allowed = (
+        await runtime.guard_calls(
+            context(),
+            call,
+            approved_call_ids=frozenset({"call"}),
+            expected_contexts={"call": first.execution_context},
+        )
+    )["call"]
+
+    assert allowed.action == "allow"
+    assert allowed.execution_context == first.execution_context
+
+    guard.context = {"policy_hash": "b" * 64}
+    changed = (
+        await runtime.guard_calls(
+            context(),
+            call,
+            approved_call_ids=frozenset({"call"}),
+            expected_contexts={"call": first.execution_context},
+        )
+    )["call"]
+    assert changed.action == "deny"
+    assert "上下文已变化" in changed.reason
+
+
 def loop_kwargs():
     return {
         "max_rounds": 3,

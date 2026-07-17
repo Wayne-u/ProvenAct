@@ -4,7 +4,11 @@ from typing import Any, Literal
 
 from ..ingestion.chunking import token_count
 from .tool_artifacts import render_tool_payload
-from .tool_call_planning import assistant_tool_message, plan_tool_call
+from .tool_call_planning import (
+    assistant_tool_message,
+    observe_planned_calls,
+    plan_tool_call,
+)
 from .tool_citations import citation_key, merge_citations
 from .tool_context import ToolContextBuffer
 from .tool_contracts import (
@@ -16,10 +20,15 @@ from .tool_contracts import (
 )
 from .tool_memo import RunToolMemo
 from .tool_failures import render_failure_payload
-from .tool_policy import canonical_call_fingerprint, merge_policy_evaluations
+from .tool_policy import (
+    advance_call_sequence,
+    canonical_call_fingerprint,
+    merge_policy_evaluations,
+)
 from .tool_runtime import ToolRuntime
 from .tool_state import (
     AfterTool,
+    PendingPreflight,
     ToolActivity,
     ToolLoopOutcome,
     ToolLoopState,
@@ -172,9 +181,16 @@ async def run_tool_loop(
                 stop_reason="completed",
             )
 
+        overflow_calls = []
         if max_calls_per_round is not None:
+            overflow_calls = calls[max_calls_per_round:]
             calls = calls[:max_calls_per_round]
         plans = [plan_tool_call(call, runtime, context, memo) for call in calls]
+        overflow_plans = [
+            plan_tool_call(call, runtime, context, memo) for call in overflow_calls
+        ]
+        if not resuming_pending_batch:
+            await observe_planned_calls(plans, overflow_plans, observer)
         if state.round_index == 0 and required_first_tool_names:
             valid_required_calls = all(
                 plan.prepared
@@ -188,14 +204,27 @@ async def run_tool_loop(
             plan.spec and plan.spec.effect == "mutating" for plan in plans
         )
         allowed = []
+        filtered = []
         for plan in plans:
             cost = plan.spec.budget_cost if plan.spec else 1
             cache_available = plan.cached and not contains_mutation
             if not cache_available and cost > remaining_budget:
+                filtered.append(plan)
                 continue
             allowed.append(plan)
             if not cache_available:
                 remaining_budget -= cost
+        for plan in filtered:
+            await observer(
+                ToolActivity(
+                    "failed",
+                    plan.call_id,
+                    plan.name,
+                    plan.arguments,
+                    error="工具调用因本次运行预算不足而未执行",
+                    counts_toward_budget=False,
+                )
+            )
         if not allowed:
             return _outcome(
                 state,
@@ -221,12 +250,13 @@ async def run_tool_loop(
                 raise RuntimeError("审批检查点缺少调用计数")
             occurrences = dict(state.pending_occurrences)
         else:
-            occurrences: dict[str, int] = {}
-            for plan in allowed:
-                fingerprint = fingerprints[plan.call_id]
-                occurrence = state.call_counts.get(fingerprint, 0) + 1
-                state.call_counts[fingerprint] = occurrence
-                occurrences[plan.call_id] = occurrence
+            occurrences, state.recent_call_fingerprint, state.recent_call_count = (
+                advance_call_sequence(
+                    fingerprints,
+                    state.recent_call_fingerprint,
+                    state.recent_call_count,
+                )
+            )
 
         guard_decisions = await runtime.guard_calls(
             context,
@@ -243,6 +273,9 @@ async def run_tool_loop(
             ],
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
+            expected_contexts=(
+                state.preflight_contexts("guard") if resuming_pending_batch else None
+            ),
         )
         tool_policy_decisions = await runtime.preflight(
             context,
@@ -253,10 +286,9 @@ async def run_tool_loop(
             ],
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
-            expected_contexts={
-                call_id: item.get("execution_context") or {}
-                for call_id, item in state.pending_preflights.items()
-            } if resuming_pending_batch else None,
+            expected_contexts=(
+                state.preflight_contexts("tool") if resuming_pending_batch else None
+            ),
         )
         policy_decisions = {}
         for plan in allowed:
@@ -283,8 +315,11 @@ async def run_tool_loop(
             state.pending_approvals = approvals
             state.pending_occurrences = occurrences
             state.pending_preflights = {
-                call_id: evaluation.to_dict()
-                for call_id, evaluation in policy_decisions.items()
+                call_id: PendingPreflight(
+                    guard=guard_decisions[call_id].to_dict(),
+                    tool=tool_policy_decisions[call_id].to_dict(),
+                )
+                for call_id in policy_decisions
             }
             state.pending_finish_reason = finish_reason
             return _outcome(

@@ -8,6 +8,7 @@ from typing import Any
 from .tool_contracts import ToolContext, ToolInputError, ToolSpec
 from .tool_memo import RunToolMemo
 from .tool_runtime import PreparedToolCall, ToolRuntime
+from .tool_state import ToolActivity, ToolObserver
 
 
 _MAX_CONTEXT_ARGUMENT_CHARS = 12_000
@@ -27,6 +28,26 @@ class ToolCallPlan:
     @property
     def spec(self) -> ToolSpec | None:
         return self.prepared.spec if self.prepared else None
+
+
+async def observe_planned_calls(
+    plans: list[ToolCallPlan],
+    overflow: list[ToolCallPlan],
+    observer: ToolObserver,
+) -> None:
+    for plan in [*plans, *overflow]:
+        await observer(ToolActivity("planned", plan.call_id, plan.name, plan.arguments))
+    for plan in overflow:
+        await observer(
+            ToolActivity(
+                "failed",
+                plan.call_id,
+                plan.name,
+                plan.arguments,
+                error="本轮工具调用数量超过工作流限制，未执行",
+                counts_toward_budget=False,
+            )
+        )
 
 
 def plan_tool_call(

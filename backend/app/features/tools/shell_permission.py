@@ -84,7 +84,9 @@ class ShellPermissionPolicy:
         )
         execution_context = {
             "shell_plan": plan.model_dump(mode="json"),
+            "plan_sha256": plan.plan_sha256,
             "policy_hash": self.policy_hash,
+            "normalized_arguments": arguments,
         }
         hard_denial = self._hard_denial(plan)
         if hard_denial:

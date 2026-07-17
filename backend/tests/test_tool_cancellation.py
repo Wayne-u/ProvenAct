@@ -180,6 +180,7 @@ async def test_finished_side_effect_and_cancel_are_serialized(
         }
 
     observe = tool_observer(ids["run"], registry)
+    await observe(ToolActivity("planned", "call-1", "mutate", {}))
     await observe(ToolActivity("started", "call-1", "mutate", {}))
     await observe(
         ToolActivity(
@@ -255,7 +256,7 @@ async def test_finished_side_effect_and_cancel_are_serialized(
             )
             assert run.status == "canceled"
             assert run.current_activity == "已取消"
-            assert execution.status == "succeeded"
+            assert execution.status == "completed"
             assert json.loads(execution.result_json)["data"] == {"changed": True}
             assert progress.detail == "partial output"
             assert json.loads(progress.fields_json) == [

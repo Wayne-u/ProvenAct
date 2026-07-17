@@ -10,7 +10,7 @@ from .tool_contracts import InvokedTool, ToolStopReason
 
 @dataclass(frozen=True)
 class ToolActivity:
-    phase: Literal["started", "progress", "finished", "failed"]
+    phase: Literal["planned", "started", "progress", "finished", "failed"]
     call_id: str
     tool_name: str
     arguments: dict[str, Any]
@@ -19,6 +19,23 @@ class ToolActivity:
     cached: bool = False
     progress_channel: str = ""
     progress_text: str = ""
+    counts_toward_budget: bool = True
+
+
+@dataclass(frozen=True)
+class PendingPreflight:
+    guard: dict[str, Any]
+    tool: dict[str, Any]
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> "PendingPreflight":
+        if set(value) != {"guard", "tool"}:
+            raise TypeError("审批检查点 preflight 必须分别包含 guard 和 tool")
+        guard = value["guard"]
+        tool = value["tool"]
+        if not isinstance(guard, dict) or not isinstance(tool, dict):
+            raise TypeError("审批检查点 preflight 评估必须是对象")
+        return cls(guard=dict(guard), tool=dict(tool))
 
 
 @dataclass
@@ -35,20 +52,41 @@ class ToolLoopState:
     peak_input_tokens: int = 0
     tool_calls_used: int = 0
     round_index: int = 0
-    call_counts: dict[str, int] = field(default_factory=dict)
+    recent_call_fingerprint: str = ""
+    recent_call_count: int = 0
     pending_assistant: dict[str, Any] | None = None
     pending_calls: list[dict[str, Any]] = field(default_factory=list)
     pending_approvals: list[dict[str, Any]] = field(default_factory=list)
     pending_occurrences: dict[str, int] = field(default_factory=dict)
-    pending_preflights: dict[str, dict[str, Any]] = field(default_factory=dict)
+    pending_preflights: dict[str, PendingPreflight] = field(default_factory=dict)
     pending_finish_reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+    def preflight_contexts(
+        self,
+        layer: Literal["guard", "tool"],
+    ) -> dict[str, dict[str, Any]]:
+        return {
+            call_id: getattr(item, layer).get("execution_context") or {}
+            for call_id, item in self.pending_preflights.items()
+        }
+
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "ToolLoopState":
-        return cls(**value)
+        restored = dict(value)
+        pending = restored.get("pending_preflights") or {}
+        if not isinstance(pending, dict):
+            raise TypeError("审批检查点 pending_preflights 必须是对象")
+        restored["pending_preflights"] = {
+            str(call_id): PendingPreflight.from_dict(item)
+            for call_id, item in pending.items()
+            if isinstance(item, dict)
+        }
+        if len(restored["pending_preflights"]) != len(pending):
+            raise TypeError("审批检查点包含无效 preflight")
+        return cls(**restored)
 
 
 @dataclass

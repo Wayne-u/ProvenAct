@@ -34,13 +34,15 @@ function FieldList({ title, fields }: { title: string; fields: DisplayField[] })
 
 export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecution; progress?: string }) {
   const running = tool.status === 'running'
-  const failed = tool.status === 'failed'
+  const planned = tool.status === 'planned'
+  const failed = tool.status === 'error' || tool.status === 'canceled'
+  const stateLabel = failed ? (tool.status === 'canceled' ? '已取消' : '失败') : running ? '执行中' : planned ? '等待执行' : '完成'
   return (
-    <details className={`tool-execution ${tool.status}`}>
+    <details className={`tool-execution ${failed ? 'failed' : tool.status}`}>
       <summary>
-        {running ? <LoaderCircle className="spin" size={14} /> : failed ? <CircleAlert size={14} /> : <CheckCircle2 size={14} />}
+        {running || planned ? <LoaderCircle className={running ? 'spin' : ''} size={14} /> : failed ? <CircleAlert size={14} /> : <CheckCircle2 size={14} />}
         <div className="tool-execution-title"><strong>{tool.display_name}</strong>{tool.summary && <small>{tool.summary}</small>}</div>
-        <span>{failed ? '失败' : running ? '执行中' : '完成'}{tool.elapsed_ms ? ` · ${(tool.elapsed_ms / 1000).toFixed(1)} 秒` : ''}</span>
+        <span>{stateLabel}{tool.elapsed_ms ? ` · ${(tool.elapsed_ms / 1000).toFixed(1)} 秒` : ''}</span>
       </summary>
       <div className="tool-execution-body">
         <FieldList title="调用参数" fields={tool.parameters} />

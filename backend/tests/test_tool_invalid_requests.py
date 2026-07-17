@@ -82,7 +82,12 @@ async def test_repeated_malformed_tool_request_stops_without_approval():
     assert result.stop_detail == "repeated_invalid_tool_call"
     assert result.tool_calls_used == 2
     assert client.calls == 2
-    assert [activity.phase for activity in activities] == ["failed", "failed"]
+    assert [activity.phase for activity in activities] == [
+        "planned",
+        "failed",
+        "planned",
+        "failed",
+    ]
     failures = [
         json.loads(message["content"])
         for message in result.messages

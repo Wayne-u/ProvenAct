@@ -5,6 +5,12 @@ $ModelCacheDir = Join-Path $Root "model_cache"
 $env:HF_HOME = Join-Path $ModelCacheDir "huggingface"
 $env:TORCH_HOME = Join-Path $ModelCacheDir "torch"
 $env:DOCLING_CACHE_DIR = Join-Path $ModelCacheDir "docling"
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+$Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+[Console]::InputEncoding = $Utf8NoBom
+[Console]::OutputEncoding = $Utf8NoBom
+$OutputEncoding = $Utf8NoBom
 
 function Get-ManagedProcessFile {
     param(

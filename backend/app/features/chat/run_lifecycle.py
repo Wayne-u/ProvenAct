@@ -29,7 +29,10 @@ def mark_run_canceled(
     )
     session.execute(
         update(ToolExecution)
-        .where(ToolExecution.run_id == run.id, ToolExecution.status == "running")
+        .where(
+            ToolExecution.run_id == run.id,
+            ToolExecution.status.in_({"planned", "running"}),
+        )
         .values(status="canceled", error="运行已取消", finished_at=now)
     )
     if run.mode == "deep_research":
@@ -87,8 +90,11 @@ def mark_run_failed(
     )
     session.execute(
         update(ToolExecution)
-        .where(ToolExecution.run_id == run.id, ToolExecution.status == "running")
-        .values(status="failed", error=detail, finished_at=now)
+        .where(
+            ToolExecution.run_id == run.id,
+            ToolExecution.status.in_({"planned", "running"}),
+        )
+        .values(status="error", error=detail, finished_at=now)
     )
     if run.mode == "deep_research":
         session.execute(

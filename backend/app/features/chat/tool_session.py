@@ -19,7 +19,7 @@ from .models import ConversationRun
 
 
 class _Checkpoint(BaseModel):
-    version: Literal[1] = 1
+    version: Literal[2] = 2
     state: dict[str, Any]
     tool_names: tuple[str, ...]
     tool_policy: Literal["disabled", "auto", "required"]

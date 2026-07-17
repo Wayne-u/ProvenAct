@@ -469,9 +469,11 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
         assert run.tool_checkpoint_json != "{}"
         assert not marker.exists()
         assert ApprovalClient.calls == 1
-        assert not session.scalar(
+        planned = session.scalar(
             select(ToolExecution).where(ToolExecution.run_id == run.id)
         )
+        assert planned.status == "planned"
+        assert json.loads(planned.arguments_json)[0]["label"] == "命令"
         approval.status = "approved"
         run.status = "queued"
         session.commit()
@@ -494,6 +496,7 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
         execution = session.scalar(
             select(ToolExecution).where(ToolExecution.run_id == run.id)
         )
+        assert execution.status == "completed"
         assert json.loads(execution.result_json)["data"]["exit_code"] == 0
         session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
         session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))

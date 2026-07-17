@@ -137,7 +137,7 @@ def recover_interrupted_chat_runs(session: Session) -> None:
             item.effect != "read_only"
             and item.side_effect_started
             and not (
-                item.status == "succeeded"
+                item.status == "completed"
                 and item.call_id in checkpoint_call_ids
             )
             for item in executions

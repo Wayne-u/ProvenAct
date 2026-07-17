@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ...persistence.database import SessionLocal
@@ -17,6 +18,47 @@ from .run_locking import claim_run_project_write
 
 def _field_dicts(fields: list[DisplayField]) -> list[dict[str, Any]]:
     return [{"label": item.label, "value": item.value} for item in fields]
+
+
+_SENSITIVE_LABEL = re.compile(r"(?i)(?:api.?key|token|password|passwd|secret|credential)")
+_SENSITIVE_VALUE = re.compile(
+    r"(?i)((?:--?(?:api[-_]?key|access[-_]?token|auth[-_]?token|password|passwd|secret|credential)"
+    r"|\$env:[A-Z0-9_]*(?:KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)[A-Z0-9_]*)\s*(?:=|\s)\s*)"
+    r"(?:\"[^\"]*\"|'[^']*'|\S+)"
+)
+
+
+def _redact_value(value: str | list[str]) -> str | list[str]:
+    if isinstance(value, list):
+        return [_SENSITIVE_VALUE.sub(r"\1***", item) for item in value]
+    return _SENSITIVE_VALUE.sub(r"\1***", value)
+
+
+def _audit_fields(
+    registry: ToolRegistry,
+    tool_name: str,
+    arguments: dict[str, Any],
+) -> tuple[str, str, list[dict[str, Any]]]:
+    display_name = tool_name
+    effect = "mutating"
+    try:
+        spec = registry.get(tool_name)
+        display_name = spec.display_name
+        effect = spec.effect
+        params = spec.validate(arguments)
+        fields = spec.format_parameters(params)
+    except ValueError:
+        fields = [
+            DisplayField(str(key), str(value)[:2_000])
+            for key, value in arguments.items()
+        ]
+    return display_name, effect, [
+        {
+            "label": item.label,
+            "value": "***" if _SENSITIVE_LABEL.search(item.label) else _redact_value(item.value),
+        }
+        for item in fields
+    ]
 
 
 def add_event(
@@ -73,36 +115,43 @@ def tool_observer(
                 "failed",
             }:
                 return
+            stored_call_id = f"{step_id}:{activity.call_id}" if step_id else activity.call_id
             execution_id, started = executions.get(
                 activity.call_id,
                 ("", time.perf_counter()),
             )
-            execution = session.get(ToolExecution, execution_id) if execution_id else None
-            if activity.phase == "started":
-                display_name = activity.tool_name
-                effect = "mutating"
-                try:
-                    spec = registry.get(activity.tool_name)
-                    display_name = spec.display_name
-                    effect = spec.effect
-                    params = spec.validate(activity.arguments)
-                    fields = _field_dicts(spec.format_parameters(params))
-                except ValueError:
-                    fields = []
+            execution = session.get(ToolExecution, execution_id) if execution_id else session.scalar(
+                select(ToolExecution).where(
+                    ToolExecution.run_id == run_id,
+                    ToolExecution.call_id == stored_call_id,
+                )
+            )
+            display_name, effect, fields = _audit_fields(
+                registry,
+                activity.tool_name,
+                activity.arguments,
+            )
+            if activity.phase == "planned":
+                if execution:
+                    raise RuntimeError(f"工具调用标识重复：{activity.call_id}")
                 execution = ToolExecution(
                     run_id=run_id,
                     step_id=step_id,
-                    call_id=(
-                        f"{step_id}:{activity.call_id}" if step_id else activity.call_id
-                    ),
+                    call_id=stored_call_id,
                     tool_name=activity.tool_name,
                     effect=effect,
-                    side_effect_started=effect == "mutating",
+                    side_effect_started=False,
                     arguments_json=json.dumps(fields, ensure_ascii=False),
+                    status="planned",
                 )
                 session.add(execution)
                 session.flush()
                 executions[activity.call_id] = (execution.id, started)
+            elif activity.phase == "started":
+                if not execution:
+                    raise RuntimeError(f"工具调用缺少计划审计：{activity.call_id}")
+                execution.status = "running"
+                execution.side_effect_started = effect == "mutating"
                 run.current_activity = f"正在{display_name}"
                 if step_id:
                     session.execute(
@@ -150,7 +199,7 @@ def tool_observer(
                 fields = _field_dicts(activity.invoked.result.fields)
                 if activity.cached:
                     fields.insert(0, {"label": "缓存", "value": "运行内命中"})
-                execution.status = "succeeded"
+                execution.status = "completed"
                 persisted = {
                     "display_name": activity.invoked.display_name,
                     "summary": activity.invoked.result.summary,
@@ -204,35 +253,13 @@ def tool_observer(
                     citations=activity.invoked.result.citations,
                 )
             elif activity.phase == "failed":
-                try:
-                    display_name = registry.get(activity.tool_name).display_name
-                except ValueError:
-                    display_name = activity.tool_name
                 if not execution:
-                    try:
-                        effect = registry.get(activity.tool_name).effect
-                    except ValueError:
-                        effect = "mutating"
-                    execution = ToolExecution(
-                        run_id=run_id,
-                        step_id=step_id,
-                        call_id=(
-                            f"{step_id}:{activity.call_id}"
-                            if step_id
-                            else activity.call_id
-                        ),
-                        tool_name=activity.tool_name,
-                        effect=effect,
-                        side_effect_started=False,
-                        arguments_json="[]",
-                    )
-                    session.add(execution)
-                    session.flush()
-                execution.status = "failed"
+                    raise RuntimeError(f"失败工具调用缺少计划审计：{activity.call_id}")
+                execution.status = "error"
                 execution.error = activity.error
                 execution.elapsed_ms = int((time.perf_counter() - started) * 1000)
                 execution.finished_at = utcnow()
-                if counts_toward_budget(activity.tool_name):
+                if activity.counts_toward_budget and counts_toward_budget(activity.tool_name):
                     session.execute(
                         update(ConversationRun)
                         .where(ConversationRun.id == run_id)

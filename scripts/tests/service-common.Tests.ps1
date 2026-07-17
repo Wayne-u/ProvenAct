@@ -8,6 +8,33 @@ Describe "managed process lifecycle" {
         New-Item -ItemType Directory -Path $script:TestLogDir -Force | Out-Null
     }
 
+    It "writes managed Python service logs as UTF-8" {
+        $scriptPath = Join-Path $TestDrive "unicode-error.py"
+        @'
+import sys
+import time
+time.sleep(0.5)
+sys.stderr.write("中文错误日志\n")
+'@ | Set-Content -LiteralPath $scriptPath -Encoding UTF8
+        $process = Start-ManagedProcess `
+            -Name "unicode-log" `
+            -FilePath $Python `
+            -ArgumentList @($scriptPath) `
+            -WorkingDirectory $TestDrive `
+            -MetadataDirectory $script:TestLogDir
+        try {
+            $process.WaitForExit()
+            $content = Get-Content `
+                -LiteralPath (Join-Path $script:TestLogDir "unicode-log.error.log") `
+                -Raw `
+                -Encoding UTF8
+            $content | Should Match "中文错误日志"
+        }
+        finally {
+            Stop-ManagedProcess -Name "unicode-log" -MetadataDirectory $script:TestLogDir
+        }
+    }
+
     It "stops only the process matching its recorded identity" {
         $name = "managed-test"
         $process = Start-ManagedProcess `

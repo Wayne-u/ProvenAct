@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from app.runtime.doom_loop import DoomLoopGuard
 from app.runtime.tool_contracts import ToolRegistry, ToolResult, ToolSpec
 from app.runtime.tool_loop import run_tool_loop
+from app.runtime.tool_policy import PermissionRequest, PolicyEvaluation
 from app.runtime.tool_runtime import ToolRuntime
 from app.runtime.tool_state import ToolLoopState
 from tests.tool_runtime_support import tool_context
@@ -114,13 +115,13 @@ async def test_doom_loop_approval_carries_project_policy_hash():
 
     result = await _run(runtime, ["repeat", "repeat", "repeat"])
 
-    assert result.state.pending_preflights["call-3"]["execution_context"] == {
+    assert result.state.pending_preflights["call-3"].guard["execution_context"] == {
         "policy_hash": "a" * 64
     }
 
 
 @pytest.mark.asyncio
-async def test_mutation_does_not_reset_call_fingerprint_counts():
+async def test_intervening_mutation_resets_consecutive_call_count():
     async def handler(_context, _value):
         return ToolResult({}, "done")
 
@@ -143,5 +144,45 @@ async def test_mutation_does_not_reset_call_fingerprint_counts():
     )
     result = await _run(runtime, ["check", "mutate", "check", "check"])
 
-    assert result.stop_reason == "approval_required"
-    assert result.tool_calls_used == 3
+    assert result.stop_reason == "budget_exhausted"
+    assert result.tool_calls_used == 4
+
+
+@pytest.mark.asyncio
+async def test_resume_verifies_guard_and_tool_preflight_contexts_separately():
+    seen = {}
+
+    class ThirdCallPolicy:
+        calls = 0
+
+        def evaluate(self, _context, _prepared):
+            self.calls += 1
+            context = {"plan_sha256": "b" * 64}
+            if self.calls >= 3:
+                return PolicyEvaluation(
+                    "approval",
+                    "tool approval",
+                    requests=(PermissionRequest("shell", "tool", "tool-rule"),),
+                    execution_context=context,
+                )
+            return PolicyEvaluation("allow", execution_context=context)
+
+    async def handler(context, _value):
+        seen.update(context.preflight)
+        return ToolResult({}, "done")
+
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("repeat", "Repeat", "", EmptyInput, handler, lambda _: [])]),
+        policy=ThirdCallPolicy(),
+        call_guard=DoomLoopGuard("ask", policy_hash="a" * 64),
+    )
+    pending = await _run(runtime, ["repeat", "repeat", "repeat"])
+    resumed = await _run(
+        runtime,
+        ["unused", "unused", "unused"],
+        pending.state,
+        approved_call_ids=frozenset({"call-3"}),
+    )
+
+    assert resumed.stop_reason == "budget_exhausted"
+    assert seen == {"policy_hash": "a" * 64, "plan_sha256": "b" * 64}

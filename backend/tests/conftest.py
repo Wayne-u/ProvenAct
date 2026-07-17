@@ -23,6 +23,53 @@ def allow_rag_requests(monkeypatch):
     monkeypatch.setattr(rag_runtime, "wait_ready", ready)
 
 
+@pytest.fixture
+def isolated_migration_database(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.orm import sessionmaker
+
+    from app.persistence import database
+    from app.persistence.database import Base
+
+    database_path = tmp_path / "metadata.db"
+    isolated_engine = create_engine(
+        f"sqlite:///{database_path.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+
+    @event.listens_for(isolated_engine, "connect")
+    def enable_foreign_keys(dbapi_connection, _connection_record) -> None:
+        dbapi_connection.execute("PRAGMA foreign_keys = ON")
+
+    Base.metadata.create_all(isolated_engine)
+    with isolated_engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE schema_migrations (version VARCHAR(120) PRIMARY KEY)"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO schema_migrations (version) VALUES (?)",
+            ("20260714_chat_system_v2",),
+        )
+
+    settings = SimpleNamespace(
+        data_dir=tmp_path,
+        artifact_dir=tmp_path / "artifacts",
+        local_chat_enabled=True,
+        local_embedding_enabled=True,
+    )
+    monkeypatch.setattr(database, "engine", isolated_engine)
+    monkeypatch.setattr(database, "settings", settings)
+    yield SimpleNamespace(
+        engine=isolated_engine,
+        session_factory=sessionmaker(bind=isolated_engine, expire_on_commit=False),
+        settings=settings,
+        root=tmp_path,
+    )
+    isolated_engine.dispose()
+
+
 def pytest_sessionfinish(session, exitstatus):
     del exitstatus
     shutil.rmtree(TEST_DATA_DIR, ignore_errors=True)

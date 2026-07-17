@@ -29,6 +29,7 @@ def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 SHELL_TOOL_CUTOVER = "20260716_shell_tool_cutover_v1"
+SHELL_PREFLIGHT_CUTOVER = "20260717_shell_preflight_v2"
 OBSOLETE_EXECUTION_TOOLS = {"run_python", "run_tests", "execute_command"}
 
 
@@ -169,8 +170,16 @@ def _cancel_obsolete_execution_checkpoints(connection) -> int:
         row for row in rows
         if _checkpoint_uses_obsolete_execution_tool(row["tool_checkpoint_json"])
     ]
-    for row in obsolete:
-        reason = "运行使用已移除的旧执行工具，请重新发送任务"
+    _cancel_cutover_runs(
+        connection,
+        obsolete,
+        "运行使用已移除的旧执行工具，请重新发送任务",
+    )
+    return len(obsolete)
+
+
+def _cancel_cutover_runs(connection, rows, reason: str) -> None:
+    for row in rows:
         connection.exec_driver_sql(
             "UPDATE conversation_runs SET status = 'canceled', stage = 'canceled', "
             "current_activity = ?, error = ?, tool_checkpoint_json = '{}', "
@@ -187,10 +196,44 @@ def _cancel_obsolete_execution_checkpoints(connection) -> int:
             (row["id"],),
         )
         connection.exec_driver_sql(
-            "UPDATE tool_executions SET status = 'failed', error = ? "
-            "WHERE run_id = ? AND status IN ('queued', 'running')",
+            "UPDATE tool_executions SET status = 'error', error = ? "
+            "WHERE run_id = ? AND status IN ('planned', 'queued', 'running')",
             (reason, row["id"]),
         )
+
+
+def _checkpoint_schema_version(raw: str) -> int | None:
+    try:
+        checkpoint = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return 0
+    if not checkpoint:
+        return None
+    return checkpoint.get("version") if isinstance(checkpoint, dict) else 0
+
+
+def _cutover_shell_preflight_v2(connection) -> int:
+    rows = connection.exec_driver_sql(
+        "SELECT id, assistant_message_id, tool_checkpoint_json "
+        "FROM conversation_runs WHERE status IN "
+        "('queued', 'running', 'canceling', 'awaiting_approval')"
+    ).mappings()
+    obsolete = [
+        row for row in rows
+        if _checkpoint_schema_version(row["tool_checkpoint_json"]) not in {None, 2}
+    ]
+    _cancel_cutover_runs(
+        connection,
+        obsolete,
+        "运行使用旧版审批检查点，已取消；请重新发送任务",
+    )
+    connection.exec_driver_sql(
+        "UPDATE tool_executions SET status = 'completed' WHERE status = 'succeeded'"
+    )
+    connection.exec_driver_sql(
+        "UPDATE tool_executions SET status = 'error' WHERE status = 'failed'"
+    )
+    connection.exec_driver_sql("DELETE FROM conversation_permission_grants")
     return len(obsolete)
 
 
@@ -241,7 +284,7 @@ def migrate_database() -> None:
         },
         "tool_executions": {
             "effect": "VARCHAR(24) NOT NULL DEFAULT 'mutating'",
-            "side_effect_started": "BOOLEAN NOT NULL DEFAULT 1",
+            "side_effect_started": "BOOLEAN NOT NULL DEFAULT 0",
         },
         "tool_approvals": {
             "decision": "VARCHAR(24) NOT NULL DEFAULT ''",
@@ -351,6 +394,16 @@ def migrate_database() -> None:
             connection.exec_driver_sql(
                 "INSERT INTO schema_migrations (version) VALUES (?)",
                 (SHELL_TOOL_CUTOVER,),
+            )
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (SHELL_PREFLIGHT_CUTOVER,),
+        ).first()
+        if not migrated:
+            _cutover_shell_preflight_v2(connection)
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (SHELL_PREFLIGHT_CUTOVER,),
             )
         obsolete_columns = {
             "messages": ("failure_stage", "locally_retryable"),

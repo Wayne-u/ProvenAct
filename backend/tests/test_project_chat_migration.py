@@ -1,9 +1,6 @@
 from pathlib import Path
-from types import SimpleNamespace
-
 import pytest
-from sqlalchemy import create_engine, event, func, inspect, select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import func, inspect, select
 
 from app.features.chat.models import (
     ConversationRun,
@@ -14,7 +11,6 @@ from app.features.chat.models import (
 )
 from app.features.projects.models import Project, ProjectKnowledgeBase
 from app.persistence import database
-from app.persistence.database import Base
 from app.persistence.models import (
     Conversation,
     Document,
@@ -30,46 +26,6 @@ from app.persistence.models import (
 
 
 PROJECT_CHAT_MIGRATION = "20260716_project_scoped_chat_v1"
-
-
-@pytest.fixture
-def isolated_migration_database(tmp_path: Path, monkeypatch):
-    database_path = tmp_path / "metadata.db"
-    isolated_engine = create_engine(
-        f"sqlite:///{database_path.as_posix()}",
-        connect_args={"check_same_thread": False},
-    )
-
-    @event.listens_for(isolated_engine, "connect")
-    def enable_foreign_keys(dbapi_connection, _connection_record) -> None:
-        dbapi_connection.execute("PRAGMA foreign_keys = ON")
-
-    Base.metadata.create_all(isolated_engine)
-    with isolated_engine.begin() as connection:
-        connection.exec_driver_sql(
-            "CREATE TABLE schema_migrations (version VARCHAR(120) PRIMARY KEY)"
-        )
-        connection.exec_driver_sql(
-            "INSERT INTO schema_migrations (version) VALUES (?)",
-            ("20260714_chat_system_v2",),
-        )
-
-    artifact_dir = tmp_path / "artifacts"
-    settings = SimpleNamespace(
-        data_dir=tmp_path,
-        artifact_dir=artifact_dir,
-        local_chat_enabled=True,
-        local_embedding_enabled=True,
-    )
-    monkeypatch.setattr(database, "engine", isolated_engine)
-    monkeypatch.setattr(database, "settings", settings)
-    yield SimpleNamespace(
-        engine=isolated_engine,
-        session_factory=sessionmaker(bind=isolated_engine, expire_on_commit=False),
-        settings=settings,
-        root=tmp_path,
-    )
-    isolated_engine.dispose()
 
 
 def _seed_legacy_records(test_db) -> dict[str, str]:
@@ -394,94 +350,6 @@ def test_existing_project_migration_drops_legacy_research_messages_column(
         item["name"]
         for item in inspect(test_db.engine).get_columns("research_steps")
     }
-
-
-def test_shell_cutover_cancels_only_active_legacy_execution_checkpoints(
-    isolated_migration_database,
-):
-    test_db = isolated_migration_database
-    database.migrate_database()
-    project_root = test_db.root / "shell-cutover-project"
-    project_root.mkdir()
-    checkpoint = (
-        '{"version":1,"state":{"pending_calls":[]},'
-        '"tool_names":["apply_patch","execute_command"]}'
-    )
-    with test_db.session_factory() as session:
-        profile = ModelProfile(
-            name="Shell cutover profile",
-            kind="chat",
-            provider="openai_compatible",
-            base_url="https://example.test/v1",
-            model="test-model",
-            context_window=32_000,
-            max_output_tokens=2_000,
-        )
-        project = Project(
-            name="Shell cutover",
-            root_path=str(project_root),
-            root_key=str(project_root).casefold(),
-        )
-        session.add_all([profile, project])
-        session.flush()
-        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
-        session.add(conversation)
-        session.flush()
-
-        runs = []
-        for status in ("awaiting_approval", "succeeded"):
-            user = Message(conversation_id=conversation.id, role="user", content=status)
-            assistant = Message(
-                conversation_id=conversation.id,
-                role="assistant",
-                content="done" if status == "succeeded" else "",
-                status=status if status == "succeeded" else "running",
-            )
-            session.add_all([user, assistant])
-            session.flush()
-            run = ConversationRun(
-                conversation_id=conversation.id,
-                user_message_id=user.id,
-                assistant_message_id=assistant.id,
-                model_profile_id=profile.id,
-                scope_json="{}",
-                workspace_root=str(project_root),
-                status=status,
-                stage=status,
-                tool_checkpoint_json=checkpoint,
-            )
-            session.add(run)
-            session.flush()
-            runs.append((run.id, assistant.id))
-        session.add(
-            ToolApproval(
-                run_id=runs[0][0],
-                call_id="legacy-call",
-                tool_name="execute_command",
-                rule_key="legacy-rule",
-            )
-        )
-        session.commit()
-
-    with test_db.engine.begin() as connection:
-        connection.exec_driver_sql(
-            "DELETE FROM schema_migrations WHERE version = ?",
-            (database.SHELL_TOOL_CUTOVER,),
-        )
-    database.migrate_database()
-
-    with test_db.session_factory() as session:
-        canceled = session.get(ConversationRun, runs[0][0])
-        historical = session.get(ConversationRun, runs[1][0])
-        approval = session.scalar(
-            select(ToolApproval).where(ToolApproval.run_id == canceled.id)
-        )
-        assert canceled.status == "canceled"
-        assert canceled.tool_checkpoint_json == "{}"
-        assert session.get(Message, runs[0][1]).status == "canceled"
-        assert approval.status == "canceled"
-        assert historical.status == "succeeded"
-        assert historical.tool_checkpoint_json == checkpoint
 
 
 def test_fresh_database_resets_chat_schema_once(

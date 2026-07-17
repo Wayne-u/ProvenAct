@@ -101,6 +101,7 @@ class ToolRuntime:
         *,
         approved_call_ids: frozenset[str] = frozenset(),
         rejected_call_ids: frozenset[str] = frozenset(),
+        expected_contexts: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, PolicyEvaluation]:
         from .tool_policy import PolicyEvaluation
 
@@ -117,8 +118,19 @@ class ToolRuntime:
                 occurrence,
             )
             decision = await evaluated if inspect.isawaitable(evaluated) else evaluated
-            if decision.action == "approval" and call_id in approved_call_ids:
-                decision = PolicyEvaluation("allow", requests=decision.requests)
+            expected = (expected_contexts or {}).get(call_id)
+            if expected is not None and decision.execution_context != expected:
+                decision = PolicyEvaluation(
+                    "deny",
+                    "工具循环守卫在批准后的上下文已变化",
+                    execution_context=decision.execution_context,
+                )
+            elif decision.action == "approval" and call_id in approved_call_ids:
+                decision = PolicyEvaluation(
+                    "allow",
+                    requests=decision.requests,
+                    execution_context=decision.execution_context,
+                )
             decisions[call_id] = decision
         return decisions
 

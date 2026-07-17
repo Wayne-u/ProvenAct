@@ -75,8 +75,10 @@ async def test_required_first_tool_names_reject_an_unrelated_tool():
                 ],
             }, {}
 
-    async def observe(_activity):
-        return None
+    activities = []
+
+    async def observe(activity):
+        activities.append((activity.call_id, activity.phase, activity.counts_toward_budget))
 
     with pytest.raises(RuntimeError, match="要求的工具"):
         await run_tool_loop(
@@ -344,8 +346,10 @@ async def test_tool_loop_can_limit_each_model_round_to_one_call():
         async def complete_with_usage(_messages, **_kwargs):
             return "完成", {}
 
-    async def observe(_activity):
-        return None
+    activities = []
+
+    async def observe(activity):
+        activities.append((activity.call_id, activity.phase, activity.counts_toward_budget))
 
     result = await run_tool_loop(
         Client(),
@@ -365,6 +369,8 @@ async def test_tool_loop_can_limit_each_model_round_to_one_call():
     assert executed == ["first"]
     assert result.tool_calls_used == 1
     assert result.tool_current_tokens > 0
+    assert ("call-2", "planned", True) in activities
+    assert ("call-2", "failed", False) in activities
     assistant_call = next(message for message in result.messages if message["role"] == "assistant")
     assert [call["id"] for call in assistant_call["tool_calls"]] == ["call-1"]
 
@@ -454,7 +460,7 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
     assert result.content == ""
     result = await finalize_chat_answer(client, result, 1000)
     assert result.content == "基于已有证据作答 [E1]。"
-    assert activities == ["started", "finished"]
+    assert activities == ["planned", "started", "finished"]
     assert "E1" in json.dumps(client.final_messages, ensure_ascii=False)
     assert {message["role"] for message in client.final_messages} == {
         "system",
