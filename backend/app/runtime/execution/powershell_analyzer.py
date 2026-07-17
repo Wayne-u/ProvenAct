@@ -349,6 +349,12 @@ class PowerShellAnalyzer:
             redirections: list[str] = []
             for redirection in raw_command.get("redirections") or []:
                 redirections.append(str(redirection.get("text") or ""))
+                if (
+                    redirection.get("kind") == "MergingRedirectionAst"
+                    and redirection.get("from_stream") == 2
+                    and redirection.get("to_stream") == 1
+                ):
+                    continue
                 location = str(redirection.get("location") or "")
                 if redirection.get("static") and location.casefold() == "$null":
                     continue

@@ -68,6 +68,17 @@ async def test_default_policy_allows_project_command_and_snapshots_plan(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_windows_dialect_error_is_a_correctable_denial(tmp_path: Path):
+    runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
+
+    decision = await _decision(runtime, "Get-Content /dev/null")
+
+    assert decision.action == "deny"
+    assert "/dev/null" in decision.reason
+    assert decision.requests == ()
+
+
+@pytest.mark.asyncio
 async def test_external_path_and_shell_ask_form_one_permission_bundle(tmp_path: Path):
     root = tmp_path / "workspace"
     root.mkdir()

@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from fnmatch import fnmatchcase
 
-from ...runtime.execution.powershell_analyzer import PowerShellAnalyzer
+from ...runtime.execution.powershell_analyzer import PowerShellAnalyzer, ShellAnalysisError
 from ...runtime.tool_contracts import ToolContext
 from ...runtime.tool_policy import PermissionRequest, PolicyEvaluation
 from ...runtime.tool_runtime import PreparedToolCall
@@ -77,11 +77,14 @@ class ShellPermissionPolicy:
         if prepared.spec.name != "shell":
             return PolicyEvaluation("allow")
         arguments = prepared.arguments
-        plan = await self.analyzer.analyze(
-            self.workspace,
-            str(arguments["command"]),
-            str(arguments.get("cwd") or "."),
-        )
+        try:
+            plan = await self.analyzer.analyze(
+                self.workspace,
+                str(arguments["command"]),
+                str(arguments.get("cwd") or "."),
+            )
+        except ShellAnalysisError as exc:
+            return PolicyEvaluation("deny", str(exc))
         execution_context = {
             "shell_plan": plan.model_dump(mode="json"),
             "plan_sha256": plan.plan_sha256,

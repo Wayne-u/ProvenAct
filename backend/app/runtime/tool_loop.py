@@ -6,6 +6,8 @@ from ..ingestion.chunking import token_count
 from .tool_artifacts import render_tool_payload
 from .tool_call_planning import (
     assistant_tool_message,
+    keep_budgeted_plans,
+    keep_required_first_plans,
     observe_planned_calls,
     plan_tool_call,
 )
@@ -192,39 +194,15 @@ async def run_tool_loop(
         if not resuming_pending_batch:
             await observe_planned_calls(plans, overflow_plans, observer)
         if state.round_index == 0 and required_first_tool_names:
-            valid_required_calls = all(
-                plan.prepared
-                and not plan.error
-                and plan.name in required_first_tool_names
-                for plan in plans
+            plans = await keep_required_first_plans(
+                plans, required_first_tool_names, observer
             )
-            if not valid_required_calls:
-                raise RuntimeError("模型首轮未有效调用要求的工具")
         contains_mutation = any(
             plan.spec and plan.spec.effect == "mutating" for plan in plans
         )
-        allowed = []
-        filtered = []
-        for plan in plans:
-            cost = plan.spec.budget_cost if plan.spec else 1
-            cache_available = plan.cached and not contains_mutation
-            if not cache_available and cost > remaining_budget:
-                filtered.append(plan)
-                continue
-            allowed.append(plan)
-            if not cache_available:
-                remaining_budget -= cost
-        for plan in filtered:
-            await observer(
-                ToolActivity(
-                    "failed",
-                    plan.call_id,
-                    plan.name,
-                    plan.arguments,
-                    error="工具调用因本次运行预算不足而未执行",
-                    counts_toward_budget=False,
-                )
-            )
+        allowed = await keep_budgeted_plans(
+            plans, remaining_budget, contains_mutation, observer
+        )
         if not allowed:
             return _outcome(
                 state,

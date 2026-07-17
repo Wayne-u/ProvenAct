@@ -170,7 +170,7 @@ async def test_required_first_tool_rejects_invalid_parameters_and_hides_other_to
 
 
 @pytest.mark.asyncio
-async def test_required_first_tool_rejects_a_mixed_batch():
+async def test_required_first_tool_keeps_valid_knowledge_call_from_a_mixed_batch():
     class Client:
         @staticmethod
         async def tool_decision_with_usage(*_args, **_kwargs):
@@ -194,25 +194,34 @@ async def test_required_first_tool_rejects_a_mixed_batch():
                 ]
             }, {}
 
-    async def observe(_activity):
-        return None
+    activities = []
 
-    with pytest.raises(RuntimeError, match="未有效调用"):
-        await run_tool_loop(
-            Client(),
-            ToolLoopState([{"role": "user", "content": "限定知识库范围"}]),
-            ToolRuntime(_required_registry()),
-            tool_context(),
-            max_rounds=1,
-            max_tool_calls=2,
-            max_output_tokens=1000,
-            max_tool_result_tokens=1000,
-            max_context_tokens=100_000,
-            thinking_effort="off",
-            observer=observe,
-            tool_policy="required",
-            required_first_tool_names=frozenset({"search_knowledge"}),
-        )
+    async def observe(activity):
+        activities.append(activity)
+
+    result = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "限定知识库范围"}]),
+        ToolRuntime(_required_registry()),
+        tool_context(),
+        max_rounds=1,
+        max_tool_calls=2,
+        max_output_tokens=1000,
+        max_tool_result_tokens=1000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+        tool_policy="required",
+        required_first_tool_names=frozenset({"search_knowledge"}),
+    )
+
+    assert result.stop_reason == "round_limit"
+    assert any(
+        item.phase == "failed" and item.tool_name == "inspect_repository" for item in activities
+    )
+    assert any(
+        item.phase == "finished" and item.tool_name == "search_knowledge" for item in activities
+    )
 
 
 @pytest.mark.asyncio

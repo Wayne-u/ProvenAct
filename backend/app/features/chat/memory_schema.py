@@ -89,23 +89,27 @@ def validate_memory(
     source_roles: dict[str, str],
     token_limit: int,
 ) -> ConversationMemoryV2:
+    values = memory.model_dump()
     for category in MEMORY_CATEGORIES:
         seen: set[str] = set()
+        retained = []
         for item in getattr(memory, category):
-            normalized = _normalized(item.text)
-            if normalized in seen:
-                raise ValueError(f"记忆分类 {category} 包含重复条目")
-            seen.add(normalized)
             source_id = item.source_message_id
             role = source_roles.get(source_id)
             if role is None:
                 raise ValueError("记忆引用了当前会话之外或未成功的消息")
             if category in USER_SOURCED_CATEGORIES and role != "user":
-                raise ValueError(f"记忆分类 {category} 必须引用用户消息")
+                continue
             if category == "outcomes" and role != "assistant":
-                raise ValueError("记忆分类 outcomes 必须引用助手最终消息")
+                continue
+            normalized = _normalized(item.text)
+            if normalized in seen:
+                raise ValueError(f"记忆分类 {category} 包含重复条目")
+            seen.add(normalized)
+            retained.append(item.model_dump())
+        values[category] = retained
 
-    canonical = canonical_memory(memory)
+    canonical = canonical_memory(ConversationMemoryV2.model_validate(values))
     content = canonical.model_dump_json()
     if token_count(content) > token_limit:
         raise ValueError("结构化记忆超过 token 上限")

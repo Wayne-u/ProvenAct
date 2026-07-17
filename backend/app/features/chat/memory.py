@@ -247,7 +247,14 @@ async def _generate_memory(
             token_limit=token_limit,
         ), usage
     except (ValidationError, ValueError) as exc:
-        raise MemoryMaintenanceError("记忆模型返回的数据无效", usage) from exc
+        if isinstance(exc, ValidationError):
+            detail = "; ".join(
+                f"{'.'.join(map(str, item['loc']))}: {item['msg']}"
+                for item in exc.errors(include_input=False)
+            )
+        else:
+            detail = str(exc)
+        raise MemoryMaintenanceError(f"记忆模型返回的数据无效：{detail}", usage) from exc
 
 
 async def maintain_conversation_memory(

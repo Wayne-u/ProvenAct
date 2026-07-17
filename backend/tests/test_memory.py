@@ -416,3 +416,28 @@ def test_memory_rejects_items_with_unknown_sources():
             source_roles={},
             token_limit=4_096,
         )
+
+
+def test_memory_discards_items_assigned_to_the_wrong_source_role():
+    memory = ConversationMemoryV2.model_validate(
+        {
+            "version": 2,
+            "goals": [],
+            "preferences": [],
+            "constraints": [],
+            "decisions": [],
+            "facts": [{"text": "助手推断", "source_message_id": "assistant"}],
+            "entities": [],
+            "open_items": [],
+            "outcomes": [{"text": "用户自述", "source_message_id": "user"}],
+        }
+    )
+
+    validated = validate_memory(
+        memory,
+        source_roles={"user": "user", "assistant": "assistant"},
+        token_limit=4_096,
+    )
+
+    assert validated.facts == []
+    assert validated.outcomes == []

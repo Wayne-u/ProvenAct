@@ -80,15 +80,24 @@ $commands = @(
                 $command.Redirections | ForEach-Object {
                     $location = $null
                     $static = $false
+                    $fromStream = $null
+                    $toStream = $null
                     if ($_ -is [System.Management.Automation.Language.FileRedirectionAst]) {
                         $converted = Convert-Element $_.Location
                         $location = $converted.value
                         $static = $converted.static
                     }
+                    elseif ($_ -is [System.Management.Automation.Language.MergingRedirectionAst]) {
+                        $fromStream = [int]$_.FromStream
+                        $toStream = [int]$_.ToStream
+                    }
                     [pscustomobject]@{
+                        kind = $_.GetType().Name
                         text = $_.Extent.Text
                         location = $location
                         static = $static
+                        from_stream = $fromStream
+                        to_stream = $toStream
                     }
                 }
             )

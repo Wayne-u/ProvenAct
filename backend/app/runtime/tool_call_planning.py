@@ -50,6 +50,74 @@ async def observe_planned_calls(
         )
 
 
+async def keep_required_first_plans(
+    plans: list[ToolCallPlan],
+    required_names: frozenset[str],
+    observer: ToolObserver,
+) -> list[ToolCallPlan]:
+    required = [
+        plan for plan in plans
+        if plan.prepared and not plan.error and plan.name in required_names
+    ]
+    if not required:
+        error = "模型首轮未有效调用要求的知识工具"
+        for plan in plans:
+            await observer(
+                ToolActivity(
+                    "failed",
+                    plan.call_id,
+                    plan.name,
+                    plan.arguments,
+                    error=plan.error or error,
+                    counts_toward_budget=False,
+                )
+            )
+        raise RuntimeError("模型首轮未有效调用要求的工具")
+    required_ids = {plan.call_id for plan in required}
+    for plan in plans:
+        if plan.call_id in required_ids:
+            continue
+        await observer(
+            ToolActivity(
+                "failed",
+                plan.call_id,
+                plan.name,
+                plan.arguments,
+                error=plan.error or "显式知识范围的首批调用只允许知识工具",
+                counts_toward_budget=False,
+            )
+        )
+    return required
+
+
+async def keep_budgeted_plans(
+    plans: list[ToolCallPlan],
+    remaining_budget: int,
+    contains_mutation: bool,
+    observer: ToolObserver,
+) -> list[ToolCallPlan]:
+    allowed = []
+    for plan in plans:
+        cost = plan.spec.budget_cost if plan.spec else 1
+        cache_available = plan.cached and not contains_mutation
+        if not cache_available and cost > remaining_budget:
+            await observer(
+                ToolActivity(
+                    "failed",
+                    plan.call_id,
+                    plan.name,
+                    plan.arguments,
+                    error="工具调用因本次运行预算不足而未执行",
+                    counts_toward_budget=False,
+                )
+            )
+            continue
+        allowed.append(plan)
+        if not cache_available:
+            remaining_budget -= cost
+    return allowed
+
+
 def plan_tool_call(
     call: dict[str, Any],
     runtime: ToolRuntime,

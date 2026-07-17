@@ -101,6 +101,10 @@ async def test_powershell_analyzer_accepts_safe_constants_null_and_build_paths(
         "cmake -S imbe_codec -B imbe_codec/build; "
         "Get-ChildItem *.bin 2>$null | Select-Object FullName, Length",
     )
+    merged = await PowerShellAnalyzer().analyze(
+        workspace,
+        "python -m pytest -q 2>&1",
+    )
 
     assert plan.opaque is False
     build = next(path for path in plan.paths if path.raw == "imbe_codec/build")
@@ -108,6 +112,8 @@ async def test_powershell_analyzer_accepts_safe_constants_null_and_build_paths(
     assert build.sensitive is False
     assert build.write is True
     assert not any(path.raw == "$null" for path in plan.paths)
+    assert merged.opaque is False
+    assert merged.commands[0].redirections == ["2>&1"]
 
 
 @pytest.mark.asyncio

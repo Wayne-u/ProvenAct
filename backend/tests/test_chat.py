@@ -20,6 +20,7 @@ from app.features.projects.shell_policy import (
     default_shell_policy,
     policy_hash,
 )
+from app.features.tools.knowledge import KnowledgeScope
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.persistence.database import SessionLocal, engine, init_database
 from app.persistence.models import (
@@ -189,6 +190,41 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(
     assert "退出码 0 只证明进程结束成功" in prompt
     assert "read_file 返回的 sha256" in prompt
     assert "本轮可使用知识工具" not in prompt
+
+
+def test_explicit_knowledge_scope_does_not_conflict_with_workspace_tool_order(tmp_path):
+    init_database()
+    with SessionLocal() as session:
+        profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        project = _project(session, tmp_path)
+        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
+        session.add(conversation)
+        session.flush()
+        prepared = prepare_chat_context(
+            session,
+            knowledge_scopes=(KnowledgeScope("kb-1", "资料库", (), profile.id),),
+            conversation=conversation,
+            profile=profile,
+            current_content="核对资料与代码",
+            thinking_effort="off",
+            folder_ids=[],
+            knowledge_required=True,
+            extra_tools=tuple(
+                chat_workspace_tools(Workspace.open(str(tmp_path)), shell_enabled=True)
+            ),
+        )
+
+    prompt = "\n".join(message["content"] for message in prepared.messages)
+    assert prepared.tool_policy == "required"
+    assert prepared.required_first_tool_names == {
+        "list_documents",
+        "search_knowledge_base",
+        "list_document_sections",
+        "search_document",
+        "read_document_section",
+    }
+    assert "显式知识范围必须先调用知识工具，再使用 inspect_repository" in prompt
+    assert "先 inspect_repository，再按需" not in prompt
 
 
 @pytest.mark.asyncio
