@@ -10,15 +10,22 @@ from sqlalchemy import delete, select
 from app.core.config import get_settings
 from app.features.chat.models import (
     ConversationRun,
-    RunEvent,
     ToolExecution,
     WorkspacePatch,
 )
 from app.features.chat.mutation_recorder import WorkspaceMutationRecorder
 from app.features.chat.workspace_change_routes import (
+    fork_run,
     get_workspace_changes,
+    rollback_to_run,
     revert_workspace_changes,
 )
+from app.features.chat.checkpoints import create_terminal_checkpoint
+from app.features.chat.context_models import RunCheckpoint
+from app.features.chat.context_store import delete_conversation_context
+from app.features.chat.conversation_routes import list_messages
+from app.features.chat.run_cleanup import delete_conversation_runs
+from app.features.chat.schemas import RunRollbackCreate
 from tests.context_test_utils import activate_conversation, message_pair
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.chat.workspace_revert import (
@@ -69,6 +76,7 @@ async def _captured_run(tmp_path: Path):
         run = ConversationRun(
             conversation_id=conversation.id,
             branch_id=conversation.current_branch_id,
+            generation_id=conversation.current_generation_id,
             user_message_id=user.id,
             assistant_message_id=assistant.id,
             status="running",
@@ -135,14 +143,184 @@ async def _captured_run(tmp_path: Path):
     return workspace, workspace_root, ids
 
 
+async def _append_second_mutation(
+    workspace: Workspace,
+    workspace_root: Path,
+    ids: dict[str, str],
+) -> str:
+    with SessionLocal() as session:
+        conversation = session.get(Conversation, ids["conversation"])
+        first = session.get(ConversationRun, ids["run"])
+        user, assistant = message_pair(
+            conversation,
+            "继续修改",
+            assistant_content="第二次完成",
+            start_seq=3,
+        )
+        session.add_all([user, assistant])
+        session.flush()
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
+            generation_id=conversation.current_generation_id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            status="running",
+            model_profile_id=first.model_profile_id,
+            scope_json=first.scope_json,
+            workspace_root=first.workspace_root,
+        )
+        session.add(run)
+        session.flush()
+        session.add(
+            ToolExecution(
+                run_id=run.id,
+                call_id="mutate-second",
+                tool_name="mutate",
+                effect="mutating",
+                side_effect_started=True,
+                status="running",
+            )
+        )
+        session.commit()
+        run_id = run.id
+
+    async def mutate(_context, _value):
+        (workspace_root / "modify.py").write_text("later\n", encoding="utf-8")
+        return ToolResult({}, "再次修改完成")
+
+    runtime = ToolRuntime(
+        ToolRegistry(
+            [
+                ToolSpec(
+                    "mutate",
+                    "修改",
+                    "修改项目",
+                    ChangeInput,
+                    mutate,
+                    lambda _value: [],
+                    effect="mutating",
+                )
+            ]
+        ),
+        mutation_recorder=WorkspaceMutationRecorder(workspace),
+    )
+    await runtime.invoke(
+        ToolContext(run_id),
+        runtime.prepare("mutate", {}),
+        artifact_call_id="mutate-second",
+    )
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, run_id)
+        execution = session.scalar(
+            select(ToolExecution).where(ToolExecution.run_id == run_id)
+        )
+        run.status = "succeeded"
+        run.stage = "done"
+        execution.status = "completed"
+        session.commit()
+    return run_id
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_fork_and_atomic_both_rollback(tmp_path: Path):
+    workspace, root, ids = await _captured_run(tmp_path)
+    try:
+        first_checkpoint = await create_terminal_checkpoint(ids["run"])
+        second_run_id = await _append_second_mutation(workspace, root, ids)
+        await create_terminal_checkpoint(second_run_id)
+        assert (root / "modify.py").read_text(encoding="utf-8") == "later\n"
+
+        with SessionLocal() as session:
+            forked = await fork_run(ids["run"], session)
+            assert forked.workspace_consistent is False
+            fork_id = forked.conversation.id
+        with SessionLocal() as session:
+            assert list_messages(fork_id, session) == []
+            hidden = list(
+                session.scalars(
+                    select(Message).where(Message.conversation_id == fork_id)
+                )
+            )
+            assert len(hidden) == 2
+            assert all(item.is_context_only for item in hidden)
+
+        with SessionLocal() as session:
+            result = await rollback_to_run(
+                ids["run"],
+                RunRollbackCreate(mode="both"),
+                session,
+            )
+            assert result.checkpoint_id == first_checkpoint.id
+            assert result.workspace_reverted is True
+            assert result.code_validation_invalidated == 1
+            assert result.context_workspace_consistent is True
+
+        assert (root / "modify.py").read_text(encoding="utf-8") == "changed\n"
+        with SessionLocal() as session:
+            conversation = session.get(Conversation, ids["conversation"])
+            visible = list_messages(conversation.id, session)
+            assert len(visible) == 2
+            assert session.scalar(
+                select(RunCheckpoint).where(RunCheckpoint.run_id == second_run_id)
+            )
+            second = session.get(ConversationRun, second_run_id)
+            assert second.branch_id != conversation.current_branch_id
+            assert second.code_validation_stale is True
+            assert session.query(Message).filter_by(
+                conversation_id=conversation.id
+            ).count() == 4
+    finally:
+        _cleanup(workspace, ids)
+
+
+@pytest.mark.asyncio
+async def test_both_rollback_restores_workspace_when_database_commit_fails(
+    tmp_path: Path,
+    monkeypatch,
+):
+    workspace, root, ids = await _captured_run(tmp_path)
+    try:
+        await create_terminal_checkpoint(ids["run"])
+        second_run_id = await _append_second_mutation(workspace, root, ids)
+        await create_terminal_checkpoint(second_run_id)
+        with SessionLocal() as session:
+            original_branch = session.get(
+                Conversation, ids["conversation"]
+            ).current_branch_id
+
+            def fail_commit() -> None:
+                raise RuntimeError("injected rollback commit failure")
+
+            monkeypatch.setattr(session, "commit", fail_commit)
+            with pytest.raises(RuntimeError, match="injected rollback commit failure"):
+                await rollback_to_run(
+                    ids["run"],
+                    RunRollbackCreate(mode="both"),
+                    session,
+                )
+
+        assert (root / "modify.py").read_text(encoding="utf-8") == "later\n"
+        with SessionLocal() as session:
+            conversation = session.get(Conversation, ids["conversation"])
+            assert conversation.current_branch_id == original_branch
+            assert session.get(ConversationRun, second_run_id).branch_id == original_branch
+    finally:
+        _cleanup(workspace, ids)
+
+
 def _cleanup(workspace: Workspace, ids: dict[str, str]) -> None:
     with SessionLocal() as session:
-        session.execute(delete(RunEvent).where(RunEvent.run_id == ids["run"]))
-        session.execute(delete(WorkspacePatch).where(WorkspacePatch.run_id == ids["run"]))
-        session.execute(delete(ToolExecution).where(ToolExecution.run_id == ids["run"]))
-        session.execute(delete(ConversationRun).where(ConversationRun.id == ids["run"]))
-        session.execute(delete(Message).where(Message.conversation_id == ids["conversation"]))
-        session.execute(delete(Conversation).where(Conversation.id == ids["conversation"]))
+        conversation_ids = list(
+            session.scalars(
+                select(Conversation.id).where(Conversation.project_id == ids["project"])
+            )
+        )
+        delete_conversation_runs(session, conversation_ids)
+        session.execute(delete(Message).where(Message.conversation_id.in_(conversation_ids)))
+        for conversation_id in conversation_ids:
+            delete_conversation_context(session, conversation_id)
+        session.execute(delete(Conversation).where(Conversation.id.in_(conversation_ids)))
         session.execute(delete(Project).where(Project.id == ids["project"]))
         session.execute(delete(ModelProfile).where(ModelProfile.id == ids["profile"]))
         session.commit()

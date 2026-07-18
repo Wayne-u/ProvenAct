@@ -93,7 +93,8 @@ def _cleanup(ids: dict[str, str]) -> None:
         session.commit()
 
 
-def test_restart_rejects_older_run_while_newer_run_is_active(tmp_path: Path):
+@pytest.mark.asyncio
+async def test_restart_rejects_older_run_while_newer_run_is_active(tmp_path: Path):
     ids = _terminal_run(tmp_path, "active")
     artifact = _artifact(ids["run"])
     with SessionLocal() as session:
@@ -123,7 +124,7 @@ def test_restart_rejects_older_run_while_newer_run_is_active(tmp_path: Path):
     try:
         with SessionLocal() as session:
             with pytest.raises(HTTPException) as exc_info:
-                restart_run(ids["run"], session)
+                await restart_run(ids["run"], session)
             assert exc_info.value.status_code == 409
         assert artifact.is_file()
         with SessionLocal() as session:
@@ -132,7 +133,8 @@ def test_restart_rejects_older_run_while_newer_run_is_active(tmp_path: Path):
         _cleanup(ids)
 
 
-def test_restart_commit_failure_preserves_original_run_and_artifacts(monkeypatch, tmp_path: Path):
+@pytest.mark.asyncio
+async def test_restart_commit_failure_preserves_original_run_and_artifacts(monkeypatch, tmp_path: Path):
     ids = _terminal_run(tmp_path, "rollback")
     artifact = _artifact(ids["run"])
     try:
@@ -142,7 +144,7 @@ def test_restart_commit_failure_preserves_original_run_and_artifacts(monkeypatch
 
             monkeypatch.setattr(session, "commit", fail_commit)
             with pytest.raises(RuntimeError, match="injected restart commit failure"):
-                restart_run(ids["run"], session)
+                await restart_run(ids["run"], session)
 
         assert artifact.is_file()
         with SessionLocal() as session:

@@ -51,6 +51,7 @@ class ConversationRun(Base, TimestampMixin):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reverted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    code_validation_stale: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 Index(

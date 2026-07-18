@@ -78,7 +78,7 @@ class CompactionFact(BaseModel):
     ]
     text: str = Field(min_length=1, max_length=2_000)
     rationale: str = Field(default="", max_length=2_000)
-    source_message_id: str
+    source_message_id: str | None = None
 
 
 class CompactionOutput(BaseModel):

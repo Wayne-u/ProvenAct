@@ -18,6 +18,8 @@ from .context_compaction import (
     ContextCompactionError,
     maintain_context,
 )
+from .context_models import RunCheckpoint
+from .checkpoints import create_terminal_checkpoint
 from .models import (
     ACTIVE_RUN_STATUSES,
     ConversationRun,
@@ -171,6 +173,7 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
             and source_change_count > 0
         ),
         reverted_at=run.reverted_at,
+        code_validation_stale=run.code_validation_stale,
         status=run.status,
         stage=run.stage,
         model_profile_id=run.model_profile_id,
@@ -204,6 +207,18 @@ async def create_run(
     conversation = session.get(Conversation, conversation_id)
     if not conversation:
         raise HTTPException(404, "对话不存在")
+    if conversation.active_head_run_id:
+        head = session.get(ConversationRun, conversation.active_head_run_id)
+        if (
+            head
+            and head.status in TERMINAL_STATUSES
+            and not session.scalar(
+                select(RunCheckpoint).where(RunCheckpoint.run_id == head.id)
+            )
+        ):
+            await create_terminal_checkpoint(head.id)
+            session.expire_all()
+            conversation = session.get(Conversation, conversation_id)
     try:
         await maintain_context(
             conversation_id,
@@ -319,8 +334,7 @@ def cancel_run(run_id: str, session: Session = Depends(get_session)):
 
 
 @router.post("/runs/{run_id}/restart", response_model=ConversationRunRead)
-def restart_run(run_id: str, session: Session = Depends(get_session)):
-    claim_run_project_write(session, run_id)
+async def restart_run(run_id: str, session: Session = Depends(get_session)):
     run = _active_project_run(session, run_id)
     conversation = session.get(Conversation, run.conversation_id)
     if not conversation:
@@ -339,6 +353,13 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
     )
     if other_active_run:
         raise HTTPException(409, "该对话已有活动运行，不能重新开始旧运行")
+    await create_terminal_checkpoint(run.id)
+    session.expire_all()
+    run = _active_project_run(session, run_id)
+    conversation = session.get(Conversation, run.conversation_id)
+    if not claim_run_project_write(session, run_id):
+        raise HTTPException(409, "运行所属项目不可用")
+    session.refresh(run)
     user_message = session.get(Message, run.user_message_id)
     if not user_message:
         raise HTTPException(409, "运行所属项目或消息不存在")

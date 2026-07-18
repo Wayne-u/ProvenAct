@@ -300,6 +300,10 @@ def migrate_database() -> None:
             "shell_policy_json": "TEXT NOT NULL DEFAULT ''",
             "shell_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
             "reverted_at": "DATETIME",
+            "code_validation_stale": "BOOLEAN NOT NULL DEFAULT 0",
+        },
+        "messages": {
+            "is_context_only": "BOOLEAN NOT NULL DEFAULT 0",
         },
         "model_call_usage": {
             "purpose": "VARCHAR(32) NOT NULL DEFAULT 'tool_decision'",

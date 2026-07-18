@@ -119,6 +119,47 @@
 
 ## 后续阶段
 
-1. 检查点、三种回滚与 Fork。
-2. 代码修改卡和极简上下文浮层。
-3. 双远程模型真实长业务验收。
+## 阶段三：终态检查点、三类回滚与 Fork
+
+原因：已有 `WorkspacePatch` 能安全撤销单个 Run 的文本修改，但没有“选定 Run 完成时”的会话头、上下文代和整棵源码树身份，因此无法区分仅代码回滚、仅上下文回滚和原子组合回滚，也无法在不复制聊天展示的前提下 Fork。
+
+架构决策：
+
+- 每个新终态 Run 创建一个 `RunCheckpoint`。工作区正文继续复用私有 Git object store，检查点只保存文本树 ID、全工作区摘要、变更路径、模型/Thinking/Scope、branch、generation、消息边界和 context revision，不把文件正文写进数据库。
+- 新建下一轮、执行回滚或 Fork 时若终态检查点尚未落库，会先完成同一检查点创建；工作区捕获由 workspace lock 串行化，避免下一轮修改越过检查点边界。
+- 统一 `POST /runs/{id}/rollback` 接受 `code | context | both`。代码模式恢复“所选 Run 完成后”的工作区，即按顺序聚合并撤销所有后续 Run 的文本 patch；后续 Run 标记为代码验证过期。
+- 上下文模式保留所选 Run 及其回答，把后续消息和 Run 移到非活动审计分支，以所选检查点的 generation 创建新的 rollback generation。消息和旧 generation 不删除；新消息序号继续单调增加，不复用已存在序号。
+- 组合模式先校验全部目标文件仍等于后续 Run 的最终 post-image，再应用文件恢复和数据库分支切换。数据库提交失败时利用已经存在的 staged backup 恢复工作区，结果只能全部成功或全部不变。
+- 现有 `/workspace-revert` 保留为“只撤销这个 Run 的代码修改”的卡片动作；它仍要求当前文件等于该 Run 的 post-image，不做猜测性合并。
+- Fork 新建同项目会话，复制检查点语义状态、active Facts、Segments 和 raw tail。raw tail 消息标记为 `context-only`，模型可以继续使用，但聊天列表不展示完整历史；Fork 来源保存在 conversation 指针中。当前文本树与检查点不同时，克隆的历史 Run 标记代码验证过期。
+
+实施结果：
+
+- 新增检查点捕获、上下文回滚和 Fork 三个职责模块；统一回滚与 Fork API 复用原有 workspace reversion，不建立第二套文件恢复器。
+- 会话消息列表只返回当前活动 branch 且非 context-only 的消息；被回滚后缀和 Fork 隐藏尾部仍保留在数据库中供审计与模型上下文使用。
+- `ConversationRun` 增加 `code_validation_stale`，Message 增加 `is_context_only`；SQLite 增量迁移直接添加字段，不增加旧新读路径。
+- 组合回滚返回检查点、活动 branch、generation、实际工作区恢复、失效 Run 数量和代码/上下文树一致性。
+
+审查与清理：
+
+- Fork 最初只复制回答正文，审查后补齐失败 Run 的真实 error，避免合成失败历史丢失原因；不复制工具执行明细，因为 Fork Prompt 只需要安全的终态说明。
+- Fork 的 Current State、Rollup、Segment 和 Anchor 来源 ID 会映射到 context-only 副本；未进入尾部的旧来源 ID被移除，语义文本仍保留，并由 `forked_from_checkpoint_id` 提供审计链。
+- 上下文回滚不复制前缀消息或删除后缀，而是把后缀整体移入审计 branch，避免同一消息多 branch 所有权和 seq 唯一约束冲突。
+- 工作区一致性使用只含可恢复文本的 tree ID，不因明确不参与回滚的 build/binary 元数据产生假冲突。
+- 新模块分别约 90、130、190 行；扩展后的工作区路由约 310 行，本阶段生产文件均低于 600 行。
+
+测试结果：
+
+- 新增真实文件测试覆盖：两次 Run 修改同一文件、终态检查点、Fork 不展示历史但保留 context-only 消息、组合回滚恢复到所选 Run post-image、后续 Run 分支退出与验证失效、原始消息不删除。
+- 注入数据库 commit 失败验证组合回滚会把已经恢复的文件再还原到调用前状态，branch 和后续 Run 也保持不变。
+- 旧单 Run 新增/修改/删除文件撤销、哈希冲突、文件系统失败和数据库失败回滚测试继续通过。
+- 后端全量：313 passed；唯一 warning 是 FastAPI TestClient 上游的 Starlette/httpx 弃用提示。
+- 前端全量：21 个测试文件、70 passed；ESLint、Knip 与 TypeScript/Vite 生产构建通过。
+- Ruff、Vulture、Bandit 与定向 63 项回归通过。
+
+提交主题：`feat(chat): add checkpoint rollback and fork`。
+
+## 后续阶段
+
+1. 代码修改卡和极简上下文浮层。
+2. 双远程模型真实长业务验收。

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from threading import Event, Thread
 
 from sqlalchemy import delete, select
@@ -154,7 +155,7 @@ def test_run_restart_and_project_archive_share_write_claim(monkeypatch, tmp_path
 
     def restart() -> None:
         with SessionLocal() as session:
-            result = restart_run(run_id, session)
+            result = asyncio.run(restart_run(run_id, session))
             outcomes["restart"] = result.status
 
     def archive() -> None:

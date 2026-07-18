@@ -6,6 +6,7 @@ import logging
 from ...persistence.database import SessionLocal
 from ...persistence.models import ModelProfile
 from .models import ConversationRun
+from .checkpoints import create_terminal_checkpoint
 from .run_lifecycle import fail_run, finish_run_cancellation
 from .service import process_chat_run
 
@@ -28,3 +29,5 @@ async def process_conversation_run(run_id: str) -> None:
     except Exception as exc:
         logger.exception("Conversation run failed", extra={"run_id": run_id})
         fail_run(run_id, exc)
+    finally:
+        await create_terminal_checkpoint(run_id)

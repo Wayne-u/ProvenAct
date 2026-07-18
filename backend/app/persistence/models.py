@@ -320,6 +320,7 @@ class Message(Base):
     references_json: Mapped[str] = mapped_column(Text, default="[]")
     model_label: Mapped[str] = mapped_column(String(360), default="")
     status: Mapped[str] = mapped_column(String(24), default="succeeded", index=True)
+    is_context_only: Mapped[bool] = mapped_column(Boolean, default=False)
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

@@ -1,17 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ...core.config import get_settings
 from ...persistence.database import get_session
-from ...persistence.models import Conversation, utcnow
+from ...persistence.models import Conversation, Message, utcnow
 from ...runtime.workspace.locks import workspace_lock
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
+from ...runtime.workspace.snapshots import WorkspaceSnapshotStore
 from ..projects.models import Project
 from .models import ConversationRun, ToolExecution, WorkspacePatch
+from .context_models import ContextGeneration, RunCheckpoint
+from .checkpoints import create_terminal_checkpoint
+from .context_rollback import apply_context_rollback
+from .forking import fork_from_checkpoint
 from .router import TERMINAL_STATUSES, _active_project_run, run_read
 from .run_events import add_event
 from .run_locking import claim_run_project_write
@@ -19,6 +26,9 @@ from .schemas import (
     ConversationRunRead,
     WorkspaceChangeRead,
     WorkspaceChangesRead,
+    RunRollbackCreate,
+    RunRollbackRead,
+    RunForkRead,
 )
 from .workspace_revert import (
     WorkspaceRevertConflict,
@@ -30,6 +40,19 @@ from .workspace_revert import (
 
 router = APIRouter(tags=["conversation-runs"])
 logger = logging.getLogger(__name__)
+
+
+async def _run_checkpoint(session: Session, run: ConversationRun) -> RunCheckpoint | None:
+    checkpoint = session.scalar(
+        select(RunCheckpoint).where(RunCheckpoint.run_id == run.id)
+    )
+    if checkpoint or run.status not in TERMINAL_STATUSES:
+        return checkpoint
+    await create_terminal_checkpoint(run.id)
+    session.expire_all()
+    return session.scalar(
+        select(RunCheckpoint).where(RunCheckpoint.run_id == run.id)
+    )
 
 
 def _run_workspace(session: Session, run: ConversationRun) -> Workspace:
@@ -147,3 +170,134 @@ async def revert_workspace_changes(
             logger.exception("Failed to remove committed workspace revert backups")
     session.refresh(run)
     return run_read(session, run)
+
+
+@router.post("/runs/{run_id}/rollback", response_model=RunRollbackRead)
+async def rollback_to_run(
+    run_id: str,
+    body: RunRollbackCreate,
+    session: Session = Depends(get_session),
+):
+    run = _active_project_run(session, run_id)
+    checkpoint = await _run_checkpoint(session, run)
+    workspace = _run_workspace(session, run)
+    async with workspace_lock(workspace.root):
+        if not claim_run_project_write(session, run.id):
+            session.rollback()
+            raise HTTPException(409, "运行所属项目不可用")
+        session.refresh(run)
+        conversation = session.get(Conversation, run.conversation_id)
+        if run.status not in TERMINAL_STATUSES or not checkpoint:
+            raise HTTPException(409, "该终态运行没有可用检查点")
+        if run.branch_id != conversation.current_branch_id:
+            raise HTTPException(409, "只能回滚当前活动分支")
+        active = session.scalar(
+            select(ConversationRun).where(
+                ConversationRun.conversation_id == conversation.id,
+                ConversationRun.status.in_({"queued", "running", "canceling", "awaiting_approval"}),
+            )
+        )
+        if active:
+            raise HTTPException(409, "当前会话仍有运行中的任务")
+        later_runs = list(
+            session.scalars(
+                select(ConversationRun)
+                .join(Message, Message.id == ConversationRun.assistant_message_id)
+                .where(
+                    ConversationRun.conversation_id == conversation.id,
+                    ConversationRun.branch_id == conversation.current_branch_id,
+                    Message.seq > checkpoint.message_seq,
+                )
+                .order_by(Message.seq)
+            )
+        )
+        later_ids = [item.id for item in later_runs]
+        patches = list(
+            session.scalars(
+                select(WorkspacePatch)
+                .where(WorkspacePatch.run_id.in_(later_ids))
+                .order_by(WorkspacePatch.created_at, WorkspacePatch.id)
+            )
+        ) if later_ids else []
+        reversion = None
+        workspace_reverted = False
+        if body.mode in {"code", "both"} and revertable_change_count(patches):
+            try:
+                reversion = prepare_workspace_reversion(workspace, patches)
+                reversion.apply()
+                workspace_reverted = True
+            except WorkspaceRevertConflict as exc:
+                session.rollback()
+                raise HTTPException(
+                    409,
+                    {
+                        "code": "workspace_rollback_conflict",
+                        "message": str(exc),
+                        "paths": exc.paths,
+                    },
+                ) from exc
+        try:
+            if body.mode in {"code", "both"}:
+                for item in later_runs:
+                    item.code_validation_stale = True
+            if body.mode in {"context", "both"}:
+                generation = apply_context_rollback(session, conversation, checkpoint)
+            else:
+                generation = session.get(ContextGeneration, conversation.current_generation_id)
+            store = WorkspaceSnapshotStore(
+                workspace,
+                get_settings().workspace_snapshot_dir,
+            )
+            current_snapshot = await asyncio.to_thread(store.capture)
+            consistent = current_snapshot.tree_id == checkpoint.workspace_tree_id
+            session.commit()
+        except Exception:
+            session.rollback()
+            if reversion:
+                reversion.rollback()
+            raise
+        if reversion:
+            reversion.finalize()
+        return RunRollbackRead(
+            mode=body.mode,
+            checkpoint_id=checkpoint.id,
+            branch_id=conversation.current_branch_id,
+            generation=generation.generation,
+            workspace_reverted=workspace_reverted,
+            code_validation_invalidated=(
+                len(later_runs) if body.mode in {"code", "both"} else 0
+            ),
+            context_workspace_consistent=consistent,
+        )
+
+
+@router.post("/runs/{run_id}/fork", response_model=RunForkRead)
+async def fork_run(
+    run_id: str,
+    session: Session = Depends(get_session),
+):
+    run = _active_project_run(session, run_id)
+    checkpoint = await _run_checkpoint(session, run)
+    workspace = _run_workspace(session, run)
+    async with workspace_lock(workspace.root):
+        if not claim_run_project_write(session, run.id):
+            session.rollback()
+            raise HTTPException(409, "运行所属项目不可用")
+        conversation = session.get(Conversation, run.conversation_id)
+        if run.status not in TERMINAL_STATUSES or not checkpoint or not conversation:
+            raise HTTPException(409, "该终态运行没有可用检查点")
+        store = WorkspaceSnapshotStore(
+            workspace,
+            get_settings().workspace_snapshot_dir,
+        )
+        snapshot = await asyncio.to_thread(store.capture)
+        consistent = snapshot.tree_id == checkpoint.workspace_tree_id
+        fork = fork_from_checkpoint(
+            session,
+            conversation,
+            checkpoint,
+            workspace_consistent=consistent,
+        )
+        session.commit()
+        session.refresh(fork)
+        return RunForkRead(conversation=fork, workspace_consistent=consistent)

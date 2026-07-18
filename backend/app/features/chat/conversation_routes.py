@@ -306,11 +306,15 @@ def delete_conversation(conversation_id: str, session: Session = Depends(get_ses
 
 @router.get("/conversations/{conversation_id}/messages", response_model=list[MessageRead])
 def list_messages(conversation_id: str, session: Session = Depends(get_session)):
-    _active_conversation(session, conversation_id)
+    conversation = _active_conversation(session, conversation_id)
     messages = list(
         session.scalars(
             select(Message)
-            .where(Message.conversation_id == conversation_id)
+            .where(
+                Message.conversation_id == conversation_id,
+                Message.branch_id == conversation.current_branch_id,
+                Message.is_context_only.is_(False),
+            )
             .order_by(Message.seq)
         )
     )

@@ -66,6 +66,25 @@ class ContextCompactRead(BaseModel):
     generation: int
 
 
+class RunRollbackCreate(BaseModel):
+    mode: Literal["code", "context", "both"]
+
+
+class RunRollbackRead(BaseModel):
+    mode: Literal["code", "context", "both"]
+    checkpoint_id: str
+    branch_id: str
+    generation: int
+    workspace_reverted: bool
+    code_validation_invalidated: int
+    context_workspace_consistent: bool
+
+
+class RunForkRead(BaseModel):
+    conversation: ConversationRead
+    workspace_consistent: bool
+
+
 class ContextBudgetRead(BaseModel):
     context_window: int
     input_limit: int
@@ -192,6 +211,7 @@ class ConversationRunRead(BaseModel):
     workspace_change_count: int = 0
     can_revert: bool = False
     reverted_at: datetime | None = None
+    code_validation_stale: bool = False
     status: str
     stage: str
     model_profile_id: str
