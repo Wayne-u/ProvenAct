@@ -16,6 +16,7 @@ export const slashCommands: SlashCommand[] = [
   { name: '/model', usage: '/model', description: '打开模型选择器' },
   { name: '/thinking', usage: '/thinking <off|low|medium|high|xhigh>', description: '设置 Thinking 强度' },
   { name: '/context', usage: '/context', description: '查看上下文预算' },
+  { name: '/compact', usage: '/compact', description: '压缩当前会话上下文' },
   { name: '/help', usage: '/help', description: '查看所有命令' },
 ]
 

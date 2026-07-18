@@ -73,9 +73,52 @@
 
 提交主题：`refactor(context): introduce private generation state`。
 
+## 阶段二：缓存优先的水位压缩与私有 Artifact
+
+原因：按“对话轮数”切代会在上下文仍很空时制造无意义缓存冷启动；等上下文填满后再一次性强制摘要又会把失败风险推到极限水位。最终采用 token 水位驱动，并把可确定清理与有损语义摘要分开。普通追加不会重写 Current State 或 Rollup，同一代的系统语义前缀保持稳定。
+
+架构决策：
+
+- 自动维护只看预计输入比例，不按累计轮次触发。低于 68% 只追加；Run 内达到 68% 后把已被模型消费的旧工具正文降为 Receipt，并移除被同一 context key 新结果覆盖的重复读取、测试结果和代码视图。
+- 新 Run 预计输入达到 82% 才调用模型进行语义压缩。68%–82% 之间不调用摘要模型；原始用户/助手消息不能作为“确定性清理”对象，因此保持原代不变。
+- 切代目标水位为约 40%。模型输出上限由 40% 目标、固定前缀和受保护尾部共同计算；默认保护最近 4 个完整轮次，若这 4 轮本身超过输入预算 40% 则保护 2 轮。若压缩结果仍未低于 82%，事务拒绝切代，不重试、不调用备用模型、不写入半成品 generation。
+- 手动 `/compact` 使用同一条切代事务，但只有当前占用高于 40% 才执行；没有兼容旧 Memory 压缩器。
+- L0 Raw Tail、L1 `ContextSegment`、L2 Rollup、Current State 和去重后的 active Facts 均由不可变 generation 引用。后续切代只处理当前 generation 的 raw tail，避免再次摘要已退出 Context View 的早期轮次。
+- 大型工具结果与 Shell 日志迁移到操作系统私有应用目录 `private-state/context-artifacts`；模型和数据库只持有不含本机绝对路径的 storage key。Artifact 写入后记录 SHA-256、字节数、token 数和媒体类型，压缩只替换模型可见正文，不删除 Artifact。
+- `stable_prefix_hash` 只覆盖规范化系统消息和稳定排序的工具定义，不把追加的用户消息、Run ID、时间或动态 token 数写入哈希。每次模型调用保存供应商、模型、input/output/cached input token 和 prefix hash，不保存原始 Prompt，也不推测供应商未返回的缓存量。
+- 大型单工具模型可见结果上限从 4K 收紧为 2.5K tokens；完整正文仍在 Artifact 中。该取舍减少 Run 内工具结果抢占历史对话的概率。
+
+实施结果：
+
+- 增加统一 `measure_chat_context_pressure` 与唯一 `maintain_context` 入口；创建 Run 前先评估并按需切代，提交 generation 时使用 conversation revision 与 generation ID 双条件 CAS。
+- 新 generation 保存父代、压缩边界、累计 Segment 引用、active Fact 引用、受保护 raw tail、压缩前后 token 和实际水位。摘要中的 Current State、Rollup 和 Facts 所有消息来源都必须属于当前会话，否则拒绝提交。
+- Context Builder 现在只装入当前 generation 的语义前缀和 raw tail；所有原始消息仍留在消息表供审计、回滚和 Fork 使用。
+- Tool Context 在模型消费一批结果后才做 68% 确定性清理，因此当前调用看到的是完整工具结果，下一次调用看到 Receipt；Receipt 可重复清理而不丢失 Artifact ID。
+- 恢复新的 `POST /conversations/{id}/compact`，前端恢复 `/compact` 命令并明确反馈“已切代”或“低于手动水位无需压缩”。自动压缩不弹确认框或 Toast。
+- `ConversationRun` 绑定执行时 generation，`ModelCallUsage` 按 Run 调用序号幂等落库，为后续双供应商真实缓存门禁提供原始指标。
+
+审查与清理：
+
+- 首轮全量测试发现 `generation_id` 曾误传给 Message 而不是 Run，及压力 DTO 漏声明 `semantic_tokens`；均在阶段提交前修正并由 Run 创建、API 和竞争测试覆盖。
+- 人工审查发现切代查询一度读取整条 branch，会重复摘要已经压缩过的旧轮次；改为严格读取当前 generation 的 raw-tail ID。
+- 人工审查发现旧 Rollup 可能合法引用已退出 raw tail 的原始消息；来源校验改为会话全部原始消息，同时递归校验 Current State 内的来源，仍拒绝跨会话 ID。
+- 人工审查发现重复执行 Receipt 清理会丢失已有 `artifact_id`；序列化改为同时识别完整结果的 `artifact_path` 与 Receipt 的 `artifact_id`，并增加两次连续清理回归测试。
+- 将工具 Artifact 与文档解析 Artifact 分离，避免把知识库解析产物误迁出既有数据目录；只把模型上下文相关的 Run Artifact 放入私有目录。
+- 68%–82% 的会话级维护不再返回虚假的 `pruned` 状态，因为跨 Run 没有可安全删除的原始消息；真正的确定性清理发生在 Run 内工具消费边界。
+- `context_compaction.py` 约 480 行；本阶段实质修改的生产文件均未超过 600 行。Ruff、Vulture 和 Knip 未发现新增死代码。
+
+测试结果：
+
+- 后端新增定向测试覆盖 68%–82% 不调用摘要、82% 切代、最近 4 轮保护、原始消息不删除、无效 JSON 零修改、稳定前缀、工具 Receipt、重复读取替换、缓存指标幂等落库和手动 `/compact` 低水位行为。
+- 后端全量门禁：311 passed；唯一 warning 是 FastAPI TestClient 上游的 Starlette/httpx 弃用提示。
+- 后端质量：Ruff、Vulture、Bandit、`compileall` 和差异空白检查通过。
+- 前端全量：21 个测试文件、70 passed；ESLint、Knip、TypeScript/Vite 生产构建通过。
+- 本阶段只验证供应商缓存统计的存储与资格哈希，不用 Mock 指标冒充真实缓存命中；DeepSeek 与 OpenCode Go MiMo 2.5 的非零缓存率和中位缓存占比留到最终真实长业务验收。
+
+提交主题：`feat(context): add cache-aware compaction`。
+
 ## 后续阶段
 
-1. 稳定前缀、多级压缩、私有 Artifact 与缓存指标。
-2. 检查点、三种回滚与 Fork。
-3. 代码修改卡和极简上下文浮层。
-4. 双远程模型真实长业务验收。
+1. 检查点、三种回滚与 Fork。
+2. 代码修改卡和极简上下文浮层。
+3. 双远程模型真实长业务验收。

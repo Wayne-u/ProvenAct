@@ -63,6 +63,12 @@ def test_conversation_management(tmp_path: Path):
         assert initial_state.status_code == 200
         assert initial_state.json()["generation"] == 1
         assert initial_state.json()["state"]["goal"] is None
+        compact = client.post(
+            f"/api/conversations/{conversation['id']}/compact"
+        )
+        assert compact.status_code == 200
+        assert compact.json()["status"] == "not_needed"
+        assert compact.json()["generation"] == 1
         updated = client.patch(
             f"/api/conversations/{conversation['id']}",
             json={

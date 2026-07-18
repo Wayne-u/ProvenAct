@@ -13,6 +13,11 @@ from ...persistence.database import SessionLocal, get_session
 from ...persistence.models import Conversation, Message
 from ..projects.models import Project
 from .citations import mark_deleted_sources
+from .context_compaction import (
+    ContextCompactionConflict,
+    ContextCompactionError,
+    maintain_context,
+)
 from .models import (
     ACTIVE_RUN_STATUSES,
     ConversationRun,
@@ -191,12 +196,29 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
 
 
 @router.post("/conversations/{conversation_id}/runs", response_model=RunAccepted, status_code=202)
-def create_run(conversation_id: str, body: RunCreate, session: Session = Depends(get_session)):
+async def create_run(
+    conversation_id: str,
+    body: RunCreate,
+    session: Session = Depends(get_session),
+):
     conversation = session.get(Conversation, conversation_id)
     if not conversation:
         raise HTTPException(404, "对话不存在")
     try:
+        await maintain_context(
+            conversation_id,
+            current_content=body.content,
+            thinking_effort=body.thinking_effort,
+            references=body.references,
+            profile_id=body.chat_profile_id,
+        )
+        session.expire_all()
+        conversation = session.get(Conversation, conversation_id)
         run = create_conversation_run(session, conversation, body)
+    except ContextCompactionConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ContextCompactionError as exc:
+        raise HTTPException(502, str(exc)) from exc
     except ScopeError as exc:
         raise HTTPException(
             exc.status_code,

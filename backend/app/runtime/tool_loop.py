@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from ..core.config import get_settings
 from ..ingestion.chunking import token_count
+from .context import stable_prefix_hash
 from .internal_protocol import contains_internal_tool_protocol
 from .tool_artifacts import render_tool_payload
 from .tool_call_planning import (
@@ -76,14 +78,19 @@ def _group_call_ids(assistant: dict[str, Any]) -> tuple[str, ...]:
 
 
 def _keep_buffered_groups(state: ToolLoopState, buffer: ToolContextBuffer) -> None:
-    retained = {
-        _group_call_ids(group.messages[0])
-        for group in buffer.groups
+    stored = {
+        _group_call_ids(group["assistant"]): group
+        for group in state.groups
     }
     state.groups = [
-        group
-        for group in state.groups
-        if _group_call_ids(group["assistant"]) in retained
+        {
+            **stored.get(_group_call_ids(group.messages[0]), {}),
+            "assistant": group.messages[0],
+            "results": group.messages[1:],
+            "context_keys": sorted(group.context_keys),
+            "kind": group.kind,
+        }
+        for group in buffer.groups
     ]
 
 
@@ -181,7 +188,7 @@ async def run_tool_loop(
                 and runtime.registry.has_budget_exempt_tools
             ),
         )
-        definitions = [] if limit_reason else runtime.definitions(remaining_budget)
+        definitions = [] if limit_reason else runtime.definitions()
         if state.round_index == 0 and required_first_tool_names:
             definitions = [
                 definition
@@ -199,17 +206,27 @@ async def run_tool_loop(
             calls = state.pending_calls
             finish_reason = state.pending_finish_reason
         else:
+            decision_messages = _decision_messages(
+                buffer,
+                limit_reason=limit_reason,
+            )
             decision, usage = await client.tool_decision_with_usage(
-                _decision_messages(
-                    buffer,
-                    limit_reason=limit_reason,
-                ),
+                decision_messages,
                 definitions,
                 thinking_effort=thinking_effort,
                 tool_choice=current_choice,
                 max_tokens=max_output_tokens,
             )
             add_model_usage(state, usage)
+            state.call_usages.append(
+                {
+                    **usage,
+                    "purpose": "tool_decision",
+                    "prefix_hash": stable_prefix_hash(decision_messages, definitions),
+                }
+            )
+            if buffer.receipt_consumed_groups(get_settings().context_prune_ratio):
+                _keep_buffered_groups(state, buffer)
             finish_reason = usage.get("finish_reason", "")
             calls = decision.get("tool_calls") or []
         if tool_policy == "disabled" and calls:

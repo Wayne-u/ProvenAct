@@ -5,7 +5,7 @@ from typing import Any
 
 from ..ingestion.chunking import token_count
 from .context import serialized_tokens
-
+from .tool_artifacts import render_tool_receipt
 from .tool_contracts import ToolResultKind
 
 
@@ -68,6 +68,34 @@ class ToolContextBuffer:
             for message in group.messages
             if message.get("role") == "tool"
         )
+
+    @property
+    def ratio(self) -> float:
+        return serialized_tokens(self.messages) / self.max_context_tokens
+
+    def receipt_consumed_groups(self, threshold: float) -> bool:
+        if self.ratio < threshold or not self.groups:
+            return False
+        newest_keys: set[str] = set()
+        retained: list[ToolMessageGroup] = []
+        for group in reversed(self.groups):
+            if group.context_keys and group.context_keys <= newest_keys:
+                continue
+            newest_keys.update(group.context_keys)
+            retained.append(group)
+        compacted = []
+        for group in reversed(retained):
+            messages = [dict(group.messages[0])]
+            messages.extend(
+                {
+                    **message,
+                    "content": render_tool_receipt(str(message.get("content") or "")),
+                }
+                for message in group.messages[1:]
+            )
+            compacted.append(ToolMessageGroup(messages, group.context_keys, group.kind))
+        self.groups = compacted
+        return True
 
     def add_group(
         self,

@@ -42,6 +42,7 @@ async def write_incomplete_answer(
     if not content.strip():
         raise RuntimeError("模型在未完成说明阶段没有返回正文")
     add_model_usage(outcome.state, usage)
+    outcome.state.call_usages.append({**usage, "purpose": "incomplete_answer"})
     outcome.content = content.strip()
     outcome.finish_reason = usage.get("finish_reason", "")
     return outcome

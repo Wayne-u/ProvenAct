@@ -247,7 +247,7 @@ def test_project_archive_and_delete_clean_chat_metadata_and_artifacts(tmp_path: 
             {"content": "artifact" * 100},
             threshold_tokens=1,
         )
-        artifact_path = get_settings().data_dir / artifact
+        artifact_path = get_settings().context_artifact_dir / artifact
         assert artifact_path.is_file()
         assert client.post(f"/api/projects/{project['id']}/archive").status_code == 200
         assert client.get(

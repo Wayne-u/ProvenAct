@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import dataclass
@@ -20,6 +21,20 @@ INTENT_BUCKETS = {
     "exploratory": "deep",
     "agent": "agent",
 }
+
+
+def stable_prefix_hash(
+    messages: list[dict[str, object]],
+    tool_definitions: list[dict],
+) -> str:
+    system = [message for message in messages if message.get("role") == "system"]
+    payload = json.dumps(
+        {"system": system, "tools": tool_definitions},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)

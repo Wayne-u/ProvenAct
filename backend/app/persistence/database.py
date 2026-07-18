@@ -287,6 +287,7 @@ def migrate_database() -> None:
             "status": "VARCHAR(24) NOT NULL DEFAULT 'draft'",
         },
         "conversation_runs": {
+            "generation_id": "VARCHAR(36)",
             "cached_input_tokens": "INTEGER NOT NULL DEFAULT 0",
             "model_calls": "INTEGER NOT NULL DEFAULT 0",
             "peak_input_tokens": "INTEGER NOT NULL DEFAULT 0",
@@ -299,6 +300,11 @@ def migrate_database() -> None:
             "shell_policy_json": "TEXT NOT NULL DEFAULT ''",
             "shell_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
             "reverted_at": "DATETIME",
+        },
+        "model_call_usage": {
+            "purpose": "VARCHAR(32) NOT NULL DEFAULT 'tool_decision'",
+            "latency_ms": "INTEGER NOT NULL DEFAULT 0",
+            "cold_start_reason": "VARCHAR(40) NOT NULL DEFAULT ''",
         },
         "tool_executions": {
             "effect": "VARCHAR(24) NOT NULL DEFAULT 'mutating'",
@@ -386,6 +392,12 @@ def migrate_database() -> None:
                         f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
                     )
         migrate_context_generations(connection)
+        connection.exec_driver_sql(
+            "UPDATE conversation_runs SET generation_id = ("
+            "SELECT current_generation_id FROM conversations "
+            "WHERE conversations.id = conversation_runs.conversation_id) "
+            "WHERE generation_id IS NULL"
+        )
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",
             (SHELL_TOOL_CUTOVER,),

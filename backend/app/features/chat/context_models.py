@@ -163,10 +163,13 @@ class ModelCallUsage(Base):
     call_index: Mapped[int] = mapped_column(Integer)
     provider: Mapped[str] = mapped_column(String(40))
     model: Mapped[str] = mapped_column(String(200))
+    purpose: Mapped[str] = mapped_column(String(32), default="tool_decision")
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cached_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
     prefix_hash: Mapped[str] = mapped_column(String(64), default="")
+    cold_start_reason: Mapped[str] = mapped_column(String(40), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

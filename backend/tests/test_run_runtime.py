@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from sqlalchemy import inspect
 
@@ -283,3 +285,55 @@ def test_tool_context_evicts_non_evidence_before_old_evidence():
 
     call_ids = [group.messages[0]["tool_calls"][0]["id"] for group in buffer.groups]
     assert call_ids == ["call-1", "call-3"]
+
+
+def test_consumed_tool_results_become_receipts_without_losing_artifact_identity():
+    buffer = ToolContextBuffer(
+        [{"role": "user", "content": "current"}],
+        max_context_tokens=10_000,
+        max_tool_tokens=10_000,
+    )
+    content = json.dumps(
+        {
+            "summary": "读取完整日志",
+            "artifact_path": "runs/run-1/tools/call-1.json",
+            "text": "large result" * 200,
+        }
+    )
+    buffer.add_group(
+        *_tool_group("call-1", content),
+        context_keys={"file:log"},
+        kind="text",
+    )
+
+    assert buffer.receipt_consumed_groups(0)
+    receipt = json.loads(buffer.groups[0].messages[1]["content"])
+    assert receipt == {
+        "receipt": True,
+        "summary": "读取完整日志",
+        "artifact_id": "call-1.json",
+    }
+    assert buffer.receipt_consumed_groups(0)
+    assert json.loads(buffer.groups[0].messages[1]["content"]) == receipt
+
+
+def test_deterministic_cleanup_keeps_only_latest_duplicate_read():
+    buffer = ToolContextBuffer(
+        [{"role": "user", "content": "current"}],
+        max_context_tokens=10_000,
+        max_tool_tokens=10_000,
+    )
+    buffer.add_group(
+        *_tool_group("old", '{"summary":"old"}'),
+        context_keys={"workspace:file:app.py:1:100"},
+        kind="text",
+    )
+    buffer.add_group(
+        *_tool_group("new", '{"summary":"new"}'),
+        context_keys={"workspace:file:app.py:1:100"},
+        kind="text",
+    )
+
+    assert buffer.receipt_consumed_groups(0)
+    assert len(buffer.groups) == 1
+    assert buffer.groups[0].messages[0]["tool_calls"][0]["id"] == "new"

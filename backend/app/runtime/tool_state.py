@@ -50,6 +50,8 @@ class ToolLoopState:
     cached_input_tokens: int = 0
     model_calls: int = 0
     peak_input_tokens: int = 0
+    call_usages: list[dict[str, Any]] = field(default_factory=list)
+    prefix_hash: str = ""
     tool_calls_used: int = 0
     round_index: int = 0
     recent_call_fingerprint: str = ""

@@ -104,6 +104,7 @@ def create_conversation_run(
     run = ConversationRun(
         conversation_id=conversation.id,
         branch_id=branch_id,
+        generation_id=generation_id,
         user_message_id=user_message.id,
         assistant_message_id=assistant.id,
         model_profile_id=profile.id,

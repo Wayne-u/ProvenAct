@@ -11,6 +11,7 @@ os.environ["RAG_WORKSPACE_SNAPSHOT_DIR"] = os.path.join(
     TEST_DATA_DIR,
     "workspace-snapshots",
 )
+os.environ["RAG_PRIVATE_STATE_DIR"] = os.path.join(TEST_DATA_DIR, "private-state")
 os.environ["RAG_RUN_BACKGROUND_WORKER"] = "false"
 os.environ["RAG_AUTO_START"] = "false"
 os.environ["RAG_LOCAL_CHAT_ENABLED"] = "true"

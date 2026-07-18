@@ -342,6 +342,19 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         return
       }
       if (slash.name === '/context') { setInput(''); setMentionTokens([]); setContextOpen(true); return }
+      if (slash.name === '/compact') {
+        if (!conversation) throw new Error('当前没有可压缩的会话')
+        setInput(''); setMentionTokens([])
+        let result: { status: string; before_ratio: number; after_ratio: number; generation: number } | undefined
+        const succeeded = await performChatAction('compact', '压缩上下文', async () => {
+          result = await api(`/conversations/${conversation.id}/compact`, { method: 'POST' })
+        })
+        if (succeeded && result) {
+          setContextRefreshVersion((value) => value + 1)
+          setCommandFeedback(result.status === 'compacted' ? `上下文已压缩至第 ${result.generation} 代。` : '当前上下文低于手动压缩水位，无需压缩。')
+        }
+        return
+      }
       if (slash.name === '/help') { setCommandFeedback(slashCommands.map((item) => `- \`${item.usage}\` — ${item.description}`).join('\n')); return }
       setCommandFeedback(`未知命令：\`${slash.name}\`。输入 \`/help\` 查看可用命令。`)
     } catch (error) {

@@ -18,6 +18,7 @@ from ..models.client import ModelClient
 from ..projects.shell_policy import ShellPolicyDocument
 from ..tools.shell_permission import ShellPermissionPolicy, group_conversation_grants
 from .citations import used_citations
+from .context_models import ModelCallUsage
 from .execution_ledger import build_execution_ledger
 from .mutation_recorder import WorkspaceMutationRecorder
 from .models import ConversationPermissionGrant, ConversationRun, ToolApproval
@@ -36,6 +37,60 @@ def _set_loop_usage(run: ConversationRun, state: ToolLoopState) -> None:
     run.peak_input_tokens = state.peak_input_tokens
 
 
+def _store_call_usages(session, run: ConversationRun, state: ToolLoopState) -> None:
+    if not run.generation_id:
+        return
+    existing = set(
+        session.scalars(
+            select(ModelCallUsage.call_index).where(ModelCallUsage.run_id == run.id)
+        )
+    )
+    profile = session.get(ModelProfile, run.model_profile_id)
+    if not profile:
+        return
+    previous = session.scalar(
+        select(ModelCallUsage)
+        .where(
+            ModelCallUsage.conversation_id == run.conversation_id,
+            ModelCallUsage.provider == profile.provider,
+            ModelCallUsage.model == profile.model,
+        )
+        .order_by(ModelCallUsage.created_at.desc(), ModelCallUsage.call_index.desc())
+    )
+    additions = []
+    for index, usage in enumerate(state.call_usages, 1):
+        if index in existing:
+            continue
+        prefix_hash = str(usage.get("prefix_hash") or state.prefix_hash)
+        cold_start_reason = (
+            "first_observed_call"
+            if previous is None
+            else "stable_prefix_changed"
+            if previous.prefix_hash != prefix_hash
+            else ""
+        )
+        item = ModelCallUsage(
+            conversation_id=run.conversation_id,
+            run_id=run.id,
+            generation_id=run.generation_id,
+            call_index=index,
+            provider=profile.provider,
+            model=profile.model,
+            purpose=str(usage.get("purpose") or "tool_decision"),
+            input_tokens=max(0, int(usage.get("input_tokens", 0) or 0)),
+            cached_input_tokens=max(
+                0, int(usage.get("cached_input_tokens", 0) or 0)
+            ),
+            output_tokens=max(0, int(usage.get("output_tokens", 0) or 0)),
+            latency_ms=max(0, int(usage.get("latency_ms", 0) or 0)),
+            prefix_hash=prefix_hash,
+            cold_start_reason=cold_start_reason,
+        )
+        additions.append(item)
+        previous = item
+    session.add_all(additions)
+
+
 def _persist_loop_metrics(
     run_id: str,
     state: ToolLoopState,
@@ -47,6 +102,7 @@ def _persist_loop_metrics(
         if not run or run.status in {"canceling", "canceled"}:
             return
         _set_loop_usage(run, state)
+        _store_call_usages(session, run, state)
         run.tool_calls_used = max(run.tool_calls_used, state.tool_calls_used)
         if tool_current_tokens is not None:
             run.tool_current_tokens = tool_current_tokens
@@ -79,6 +135,7 @@ def _persist_incomplete_answer(
         if stop_detail:
             detail += f"：{stop_detail}"
         _set_loop_usage(run, loop)
+        _store_call_usages(session, run, loop)
         run.tool_calls_used = max(run.tool_calls_used, tool_calls_used)
         run.tool_current_tokens = tool_current_tokens
         assistant.content = answer
@@ -338,6 +395,7 @@ async def process_chat_run(run_id: str) -> None:
         run.stage = "done"
         run.current_activity = "回答完成"
         _set_loop_usage(run, loop.state)
+        _store_call_usages(session, run, loop.state)
         run.tool_calls_used = max(run.tool_calls_used, loop.tool_calls_used)
         run.tool_current_tokens = loop.tool_current_tokens
         run.tool_checkpoint_json = "{}"

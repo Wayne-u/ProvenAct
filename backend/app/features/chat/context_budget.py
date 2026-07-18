@@ -32,8 +32,8 @@ class PreparedChatContext:
     tool_policy: ToolPolicy
     required_first_tool_names: frozenset[str]
     fixed_tokens: int
-    system_tokens: int
     semantic_tokens: int
+    system_tokens: int
     history_tokens: int
     tool_schema_tokens: int
 
@@ -48,6 +48,16 @@ class ContextBudgetPreview:
     available_tokens: int
     tool_current_tokens: int
     tool_hard_tokens: int
+
+
+@dataclass(frozen=True)
+class ContextPressure:
+    input_budget: int
+    input_tokens: int
+    fixed_tokens: int
+    semantic_tokens: int
+    history_tokens: int
+    ratio: float
 
 
 @dataclass(frozen=True)
@@ -66,12 +76,19 @@ def _previous_messages(
     conversation: Conversation,
     current_message_id: str | None,
 ) -> list[Message]:
+    generation = session.get(ContextGeneration, conversation.current_generation_id)
+    if not generation:
+        raise RuntimeError("会话上下文 generation 无效")
+    raw_ids = json.loads(generation.raw_tail_message_ids_json)
+    if not raw_ids:
+        return []
     messages = list(
         session.scalars(
             select(Message)
             .where(
                 Message.conversation_id == conversation.id,
                 Message.branch_id == conversation.current_branch_id,
+                Message.id.in_(raw_ids),
             )
             .order_by(Message.seq)
         )
@@ -144,6 +161,7 @@ def _context_parts(
         else frozenset()
     )
     state = ""
+    rollup = ""
     if conversation:
         generation = session.get(ContextGeneration, conversation.current_generation_id)
         if not generation or generation.branch_id != conversation.current_branch_id:
@@ -151,10 +169,22 @@ def _context_parts(
         parsed_state = ContextState.model_validate_json(generation.current_state_json)
         if parsed_state != ContextState():
             state = parsed_state.model_dump_json(exclude_none=True)
+        if generation.rollup_json != "[]":
+            rollup = generation.rollup_json
+    folder_names = _folder_names(session, folder_ids)
+    base_system_messages = build_chat_system_messages(
+        capability,
+        folder_names=folder_names,
+    )
     system_messages = build_chat_system_messages(
         capability,
         current_state=state,
-        folder_names=_folder_names(session, folder_ids),
+        rollup=rollup,
+        folder_names=folder_names,
+    )
+    semantic_tokens = max(
+        0,
+        serialized_tokens(system_messages) - serialized_tokens(base_system_messages),
     )
     if registry.names:
         settings = get_settings()
@@ -237,7 +267,6 @@ def _context_parts(
                 ),
             }
         )
-    semantic_tokens = serialized_tokens(system_messages[1:2]) if state else 0
     return _ChatContextParts(
         registry=registry,
         tool_policy=tool_policy,
@@ -335,6 +364,63 @@ def preview_chat_context(
         available_tokens=max(0, actual_remaining - limits.tool_min_tokens),
         tool_current_tokens=tool_current_tokens,
         tool_hard_tokens=tool_hard_tokens,
+    )
+
+
+def measure_chat_context_pressure(
+    session: Session,
+    *,
+    knowledge_scopes: tuple[KnowledgeScope, ...],
+    conversation: Conversation,
+    profile: ModelProfile,
+    current_content: str,
+    thinking_effort: str,
+    folder_ids: list[str],
+    knowledge_required: bool = False,
+    workspace_paths: tuple[str, ...] = (),
+    extra_tools: tuple[ToolSpec, ...] = (),
+) -> ContextPressure:
+    parts = _context_parts(
+        session,
+        knowledge_scopes,
+        profile,
+        conversation,
+        folder_ids,
+        knowledge_required=knowledge_required,
+        workspace_paths=workspace_paths,
+        extra_tools=extra_tools,
+    )
+    current = {"role": "user", "content": current_content}
+    bare_limits = context_limits(
+        profile,
+        _chat_budget_intent(parts.registry),
+        thinking_effort,
+        tools_enabled=bool(parts.registry.names),
+    )
+    if serialized_tokens([current]) > bare_limits.input_tokens:
+        raise ValueError("当前消息超过模型输入上限")
+    fixed_tokens = (
+        serialized_tokens([*parts.system_messages, current]) + parts.tool_schema_tokens
+    )
+    limits = context_limits(
+        profile,
+        _chat_budget_intent(parts.registry),
+        thinking_effort,
+        fixed_tokens,
+        tools_enabled=bool(parts.registry.names),
+    )
+    previous = _previous_messages(session, conversation, None)
+    turns = run_history_turns(session, conversation, previous)
+    history = [message for turn in turns for message in turn]
+    history_tokens = serialized_tokens(history)
+    total = fixed_tokens + history_tokens
+    return ContextPressure(
+        input_budget=limits.input_tokens,
+        input_tokens=total,
+        fixed_tokens=fixed_tokens,
+        semantic_tokens=parts.semantic_tokens,
+        history_tokens=history_tokens,
+        ratio=total / limits.input_tokens,
     )
 
 

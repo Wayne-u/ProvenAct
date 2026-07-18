@@ -346,7 +346,7 @@ async def test_cache_hit_reuses_the_original_large_output_artifact():
         )
 
         artifact_files = list(
-            (get_settings().artifact_dir / "runs" / run_id / "tools").glob("*.json")
+            (get_settings().run_artifact_dir / run_id / "tools").glob("*.json")
         )
         assert invocations == 1
         assert artifact_paths[0] == artifact_paths[1]

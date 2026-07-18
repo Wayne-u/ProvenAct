@@ -51,3 +51,39 @@ def canonical_state_json(state: ContextState | None = None) -> str:
 
 
 EMPTY_CONTEXT_STATE = canonical_state_json()
+
+
+class ContextRollup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    summary: str = Field(min_length=1, max_length=12_000)
+    source_message_ids: list[str] = Field(default_factory=list)
+    decisions: list[str] = Field(default_factory=list)
+    completed: list[str] = Field(default_factory=list)
+    open_issues: list[str] = Field(default_factory=list)
+    verification: list[str] = Field(default_factory=list)
+    active_files: list[str] = Field(default_factory=list)
+
+
+class CompactionFact(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal[
+        "constraint",
+        "preference",
+        "decision",
+        "finding",
+        "verification",
+        "file",
+    ]
+    text: str = Field(min_length=1, max_length=2_000)
+    rationale: str = Field(default="", max_length=2_000)
+    source_message_id: str
+
+
+class CompactionOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_state: ContextState
+    rollup: ContextRollup
+    facts: list[CompactionFact] = Field(default_factory=list, max_length=100)

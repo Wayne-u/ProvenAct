@@ -22,12 +22,18 @@ from .context_store import (
     reset_conversation_context,
 )
 from .context_state import ContextState
+from .context_compaction import (
+    ContextCompactionConflict,
+    ContextCompactionError,
+    maintain_context,
+)
 from .context_budget import preview_chat_context
 from .citations import mark_deleted_references, mark_deleted_sources
 from ..tools.workspace_tools import chat_workspace_tools
 from .schemas import (
     ConversationCreate,
     ConversationContextStateRead,
+    ContextCompactRead,
     ContextBudgetRead,
     ContextPreviewCreate,
     ConversationRead,
@@ -215,6 +221,38 @@ def get_conversation_context_state(
         compacted_through_seq=generation.compacted_through_seq,
         state=ContextState.model_validate_json(generation.current_state_json),
         created_at=generation.created_at,
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/compact",
+    response_model=ContextCompactRead,
+)
+async def compact_conversation(
+    conversation_id: str,
+    session: Session = Depends(get_session),
+):
+    conversation = _active_conversation(session, conversation_id)
+    _ensure_no_active_run(session, conversation_id)
+    try:
+        result = await maintain_context(
+            conversation.id,
+            current_content="",
+            thinking_effort=(
+                conversation.thinking_effort if conversation.thinking_enabled else "off"
+            ),
+            references=[],
+            force=True,
+        )
+    except ContextCompactionConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ContextCompactionError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return ContextCompactRead(
+        status=result.status,
+        before_ratio=result.before_ratio,
+        after_ratio=result.after_ratio,
+        generation=result.generation,
     )
 
 

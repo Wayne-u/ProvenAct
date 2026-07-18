@@ -57,6 +57,10 @@ def migrate_context_generations(connection) -> None:
             connection.exec_driver_sql(
                 "ALTER TABLE conversation_runs ADD COLUMN branch_id VARCHAR(36)"
             )
+        if "generation_id" not in run_columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE conversation_runs ADD COLUMN generation_id VARCHAR(36)"
+            )
 
     conversations = connection.exec_driver_sql(
         "SELECT id FROM conversations ORDER BY created_at, id"
@@ -104,8 +108,9 @@ def migrate_context_generations(connection) -> None:
             )
         if "conversation_runs" in tables:
             connection.exec_driver_sql(
-                "UPDATE conversation_runs SET branch_id = ? WHERE conversation_id = ?",
-                (branch_id, conversation_id),
+                "UPDATE conversation_runs SET branch_id = ?, generation_id = ? "
+                "WHERE conversation_id = ?",
+                (branch_id, generation_id, conversation_id),
             )
         connection.exec_driver_sql(
             "UPDATE conversations SET current_branch_id = ?, current_generation_id = ?, "

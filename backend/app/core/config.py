@@ -20,6 +20,16 @@ def _snapshot_root() -> Path:
     return base / "LocalRAG" / "workspace-snapshots"
 
 
+def _private_state_root() -> Path:
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        base = Path(os.environ["LOCALAPPDATA"])
+    elif os.environ.get("XDG_DATA_HOME"):
+        base = Path(os.environ["XDG_DATA_HOME"])
+    else:
+        base = Path.home() / ".local" / "share"
+    return base / "LocalRAG" / "private-state"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="RAG_", env_file=PROJECT_ROOT / ".env", extra="ignore"
@@ -29,6 +39,7 @@ class Settings(BaseSettings):
     api_prefix: str = "/api"
     data_dir: Path = PROJECT_ROOT / "data"
     workspace_snapshot_dir: Path = Field(default_factory=_snapshot_root)
+    private_state_dir: Path = Field(default_factory=_private_state_root)
     jieba_cache_dir: Path = PROJECT_ROOT / "model_cache" / "jieba"
     chat_model: str = "qwen3.5:4b-rag"
     embedding_model: str = "qwen3-embedding:0.6b-rag"
@@ -67,13 +78,17 @@ class Settings(BaseSettings):
     chat_tool_max_rounds: int = Field(default=64, ge=1, le=64)
     chat_tool_max_calls: int = Field(default=64, ge=1, le=64)
     chat_tool_max_calls_per_round: int = Field(default=8, ge=1, le=16)
-    chat_tool_result_max_tokens: TokenBudget = 4_000
+    chat_tool_result_max_tokens: TokenBudget = 2_500
     chat_history_soft_max_tokens: TokenBudget = 24_000
     chat_tool_min_tokens: TokenBudget = 2_000
     chat_tool_soft_max_tokens: TokenBudget = 32_000
     chat_tool_hard_max_tokens: TokenBudget = 48_000
     context_safety_ratio: float = Field(default=0.03, ge=0.01, le=0.15)
     context_safety_min_tokens: TokenBudget = 2_048
+    context_prune_ratio: float = Field(default=0.68, ge=0.5, le=0.8)
+    context_compact_ratio: float = Field(default=0.82, ge=0.7, le=0.9)
+    context_target_ratio: float = Field(default=0.4, ge=0.25, le=0.6)
+    context_hard_ratio: float = Field(default=0.92, ge=0.85, le=0.98)
     ollama_base_url: str = "http://localhost:11434/v1"
     max_upload_mb: int = 200
     max_import_mb: int = 2048
@@ -101,6 +116,14 @@ class Settings(BaseSettings):
         return self.data_dir / "artifacts"
 
     @property
+    def context_artifact_dir(self) -> Path:
+        return self.private_state_dir / "context-artifacts"
+
+    @property
+    def run_artifact_dir(self) -> Path:
+        return self.context_artifact_dir / "runs"
+
+    @property
     def log_dir(self) -> Path:
         return PROJECT_ROOT / "logs"
 
@@ -111,6 +134,9 @@ class Settings(BaseSettings):
             self.upload_dir,
             self.artifact_dir,
             self.workspace_snapshot_dir,
+            self.private_state_dir,
+            self.context_artifact_dir,
+            self.run_artifact_dir,
             self.log_dir,
             self.jieba_cache_dir,
         ):

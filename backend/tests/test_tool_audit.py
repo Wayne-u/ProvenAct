@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from app.features.chat.models import ConversationRun, RunEvent, ToolExecution
+from app.features.chat.context_models import ContextArtifact
 from app.features.chat.run_events import _audit_fields
 from app.features.chat.run_events import tool_observer
 from app.features.projects.models import Project
@@ -12,6 +13,7 @@ from app.features.tools.shell import shell_tool
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.tool_contracts import InvokedTool, ToolRegistry, ToolResult
+from app.runtime.tool_artifacts import persist_large_tool_output
 from app.runtime.tool_state import ToolActivity
 from app.runtime.workspace.paths import Workspace
 from tests.context_test_utils import activate_conversation, message_pair
@@ -90,6 +92,12 @@ async def test_preflight_failure_keeps_redacted_arguments_and_error_status(
         "timeout_seconds": 30,
     }
     observe = tool_observer(run_id, registry)
+    artifact_key = persist_large_tool_output(
+        run_id,
+        "exit-call",
+        {"stdout": "full output" * 100},
+        threshold_tokens=1,
+    )
     await observe(ToolActivity("planned", "denied-call", "shell", arguments))
     await observe(
         ToolActivity(
@@ -116,6 +124,7 @@ async def test_preflight_failure_keeps_redacted_arguments_and_error_status(
                     {"exit_code": 1},
                     "Shell 命令退出码 1",
                     is_error=True,
+                    artifact_path=artifact_key,
                 ),
             ),
         )
@@ -139,6 +148,12 @@ async def test_preflight_failure_keeps_redacted_arguments_and_error_status(
         )
         assert shell_failure.status == "error"
         assert shell_failure.error == "Shell 命令退出码 1"
+        artifact = session.scalar(
+            select(ContextArtifact).where(ContextArtifact.run_id == run_id)
+        )
+        assert artifact.storage_key == artifact_key
+        assert artifact.byte_count > 0
+        assert len(artifact.sha256) == 64
         failed_event = session.scalar(
             select(RunEvent).where(
                 RunEvent.run_id == run_id,

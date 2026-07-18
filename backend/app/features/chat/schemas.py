@@ -59,6 +59,13 @@ class ConversationContextStateRead(BaseModel):
     created_at: datetime
 
 
+class ContextCompactRead(BaseModel):
+    status: Literal["compacted", "not_needed"]
+    before_ratio: float
+    after_ratio: float
+    generation: int
+
+
 class ContextBudgetRead(BaseModel):
     context_window: int
     input_limit: int

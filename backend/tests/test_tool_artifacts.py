@@ -9,6 +9,7 @@ from app.runtime.tool_artifacts import (
     delete_run_artifacts,
     persist_large_tool_output,
     render_tool_payload,
+    resolve_artifact,
 )
 from app.runtime.tool_contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from app.runtime.tool_runtime import ToolRuntime
@@ -35,7 +36,7 @@ def test_large_tool_output_is_persisted_and_read_projection_keeps_edges():
             payload,
             threshold_tokens=100,
         )
-        stored = get_settings().data_dir / artifact_path
+        stored = resolve_artifact(artifact_path)
         assert stored.is_file()
         assert json.loads(stored.read_text(encoding="utf-8")) == payload
         projection = json.loads(
@@ -63,7 +64,7 @@ def test_small_output_stays_inline_without_artifact():
     )
 
     assert artifact_path == ""
-    assert not (get_settings().artifact_dir / "runs" / run_id).exists()
+    assert not (get_settings().run_artifact_dir / run_id).exists()
 
 
 def test_renderer_only_exposes_the_payload_selected_by_the_tool():

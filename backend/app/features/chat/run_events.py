@@ -11,8 +11,10 @@ from sqlalchemy.orm import Session
 from ...persistence.database import SessionLocal
 from ...persistence.models import utcnow
 from ...runtime.internal_protocol import contains_internal_tool_protocol
+from ...runtime.tool_artifacts import artifact_metadata
 from ...runtime.tool_contracts import DisplayField, ToolRegistry
 from ...runtime.tool_state import ToolActivity
+from .context_models import ContextArtifact
 from .models import ConversationRun, RunEvent, ToolExecution
 from .run_locking import claim_run_project_write
 
@@ -245,6 +247,29 @@ def tool_observer(
                 )
                 execution.elapsed_ms = elapsed
                 execution.finished_at = utcnow()
+                artifact_key = activity.invoked.result.artifact_path
+                if artifact_key and not session.scalar(
+                    select(ContextArtifact).where(
+                        ContextArtifact.storage_key == artifact_key
+                    )
+                ):
+                    sha256, byte_count, artifact_tokens = artifact_metadata(artifact_key)
+                    session.add(
+                        ContextArtifact(
+                            conversation_id=run.conversation_id,
+                            run_id=run.id,
+                            kind="tool_result",
+                            storage_key=artifact_key,
+                            sha256=sha256,
+                            byte_count=byte_count,
+                            token_count=artifact_tokens,
+                            media_type=(
+                                "text/plain"
+                                if artifact_key.endswith(".log")
+                                else "application/json"
+                            ),
+                        )
+                    )
                 session.execute(
                     update(ConversationRun)
                     .where(

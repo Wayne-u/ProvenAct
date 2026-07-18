@@ -74,7 +74,7 @@ def _artifact(run_id: str) -> Path:
         {"content": "old" * 100},
         threshold_tokens=1,
     )
-    return get_settings().data_dir / relative
+    return get_settings().context_artifact_dir / relative
 
 
 def _cleanup(ids: dict[str, str]) -> None:

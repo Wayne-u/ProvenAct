@@ -230,6 +230,7 @@ class ModelClient:
                 thinking_effort,
             )
         )
+        started = time.perf_counter()
         async with local_inference_slot(self.provider.is_local):
             try:
                 async with self._client() as client:
@@ -243,4 +244,5 @@ class ModelClient:
         return decision, {
             **normalize_model_usage(usage),
             "finish_reason": response.choices[0].finish_reason or "",
+            "latency_ms": int((time.perf_counter() - started) * 1000),
         }

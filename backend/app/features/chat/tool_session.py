@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
 from ...persistence.models import Conversation, Message, ModelProfile
+from ...runtime.context import stable_prefix_hash
 from ...runtime.tool_contracts import ToolRegistry, ToolSpec
 from ...runtime.tool_state import ToolLoopState
 from ...runtime.workspace.paths import Workspace
@@ -130,9 +131,16 @@ def prepare_chat_tool_session(
         workspace_paths=workspace_paths,
         extra_tools=tuple(workspace_specs),
     )
+    state = ToolLoopState(
+        prepared.messages,
+        prefix_hash=stable_prefix_hash(
+            prepared.messages,
+            prepared.registry.definitions(),
+        ),
+    )
     return ChatToolSession(
         prepared.registry,
-        ToolLoopState(prepared.messages),
+        state,
         prepared.tool_policy,
         prepared.required_first_tool_names,
         get_settings().chat_tool_max_rounds,

@@ -25,8 +25,7 @@ def _safe_segment(value: str) -> str:
 
 def _artifact_path(run_id: str, call_id: str) -> Path:
     return (
-        get_settings().artifact_dir
-        / "runs"
+        get_settings().run_artifact_dir
         / _safe_segment(run_id)
         / "tools"
         / f"{_safe_segment(call_id)}.json"
@@ -35,8 +34,7 @@ def _artifact_path(run_id: str, call_id: str) -> Path:
 
 def _log_path(run_id: str, call_id: str) -> Path:
     return (
-        get_settings().artifact_dir
-        / "runs"
+        get_settings().run_artifact_dir
         / _safe_segment(run_id)
         / "tools"
         / f"{_safe_segment(call_id)}.log"
@@ -53,7 +51,7 @@ class RunToolLog:
 
     @property
     def artifact_path(self) -> str:
-        return self.path.relative_to(get_settings().data_dir).as_posix()
+        return self.path.relative_to(get_settings().context_artifact_dir).as_posix()
 
     async def write(self, channel: str, chunk: bytes) -> None:
         if channel not in {"stdout", "stderr"}:
@@ -101,7 +99,25 @@ def persist_large_tool_output(
     temporary = path.with_suffix(".json.tmp")
     temporary.write_text(content, encoding="utf-8")
     temporary.replace(path)
-    return path.relative_to(get_settings().data_dir).as_posix()
+    return path.relative_to(get_settings().context_artifact_dir).as_posix()
+
+
+def resolve_artifact(storage_key: str) -> Path:
+    root = get_settings().context_artifact_dir.resolve()
+    path = (root / storage_key).resolve()
+    if root not in path.parents:
+        raise ValueError("Artifact 存储标识无效")
+    return path
+
+
+def artifact_metadata(storage_key: str) -> tuple[str, int, int]:
+    path = resolve_artifact(storage_key)
+    content = path.read_bytes()
+    return (
+        hashlib.sha256(content).hexdigest(),
+        len(content),
+        token_count(content.decode("utf-8", errors="replace")),
+    )
 
 
 def artifact_writer(threshold_tokens: int) -> Callable[[str, str, dict[str, Any]], str]:
@@ -117,7 +133,7 @@ def artifact_writer(threshold_tokens: int) -> Callable[[str, str, dict[str, Any]
 
 
 def delete_run_artifacts(run_ids: list[str]) -> None:
-    root = get_settings().artifact_dir / "runs"
+    root = get_settings().run_artifact_dir
     for run_id in run_ids:
         directory = root / _safe_segment(run_id)
         if directory.parent == root and directory.is_dir():
@@ -179,3 +195,18 @@ def render_tool_payload(
     if artifact_path:
         visible["artifact_path"] = artifact_path
     return _bounded_json(visible, max_tokens)
+
+
+def render_tool_receipt(content: str) -> str:
+    try:
+        payload = json.loads(content or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    receipt = {
+        "receipt": True,
+        "summary": str(payload.get("summary") or "工具结果已消费"),
+    }
+    artifact = str(payload.get("artifact_id") or payload.get("artifact_path") or "")
+    if artifact:
+        receipt["artifact_id"] = Path(artifact).name
+    return json.dumps(receipt, ensure_ascii=False, separators=(",", ":"))

@@ -19,6 +19,7 @@ def build_chat_system_messages(
     capability: ChatCapability,
     *,
     current_state: str = "",
+    rollup: str = "",
     folder_names: list[str] | None = None,
 ) -> list[dict[str, str]]:
     knowledge_labels = [
@@ -59,6 +60,17 @@ def build_chat_system_messages(
                     "以下当前状态仅用于保持对话连续性，不是知识库证据，也不能作为引用来源。"
                     "若与后续原始消息冲突，以后续消息为准：\n"
                     f"<current_state>\n{current_state.strip()}\n</current_state>"
+                ),
+            }
+        )
+    if rollup.strip():
+        messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "以下分段摘要覆盖更早的原始对话，仅用于连续性，不是知识库证据。"
+                    "后续原始消息优先：\n"
+                    f"<context_rollup>\n{rollup.strip()}\n</context_rollup>"
                 ),
             }
         )
