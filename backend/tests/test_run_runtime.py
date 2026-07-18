@@ -310,6 +310,7 @@ def test_consumed_tool_results_become_receipts_without_losing_artifact_identity(
     receipt = json.loads(buffer.groups[0].messages[1]["content"])
     assert receipt == {
         "receipt": True,
+        "trust": "untrusted",
         "summary": "读取完整日志",
         "artifact_id": "call-1.json",
     }

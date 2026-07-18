@@ -87,3 +87,79 @@ class CompactionOutput(BaseModel):
     current_state: ContextState
     rollup: ContextRollup
     facts: list[CompactionFact] = Field(default_factory=list, max_length=100)
+
+
+class ProgressDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    completed: list[str] = Field(default_factory=list)
+    in_progress: list[str] = Field(default_factory=list)
+    blocked: list[str] = Field(default_factory=list)
+
+
+class VerificationDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    passed: list[str] = Field(default_factory=list)
+    pending: list[str] = Field(default_factory=list)
+    failed: list[str] = Field(default_factory=list)
+
+
+class ContextStateDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = 1
+    goal: str | None = None
+    success_criteria: list[str] = Field(default_factory=list)
+    constraints: list[str] = Field(default_factory=list)
+    preferences: list[str] = Field(default_factory=list)
+    decisions: list[str] = Field(default_factory=list)
+    key_findings: list[str] = Field(default_factory=list)
+    progress: ProgressDraft = Field(default_factory=ProgressDraft)
+    open_issues: list[str] = Field(default_factory=list)
+    verification: VerificationDraft = Field(default_factory=VerificationDraft)
+    active_files: list[str] = Field(default_factory=list)
+    next_action: str | None = None
+    uncertainties: list[str] = Field(default_factory=list)
+
+    def to_state(self) -> ContextState:
+        def item(text: str) -> SourceText:
+            return SourceText(text=text)
+
+        return ContextState(
+            goal=item(self.goal) if self.goal else None,
+            success_criteria=[item(text) for text in self.success_criteria],
+            constraints=[item(text) for text in self.constraints],
+            preferences=[item(text) for text in self.preferences],
+            decisions=[item(text) for text in self.decisions],
+            key_findings=[item(text) for text in self.key_findings],
+            progress=ProgressState(
+                completed=[item(text) for text in self.progress.completed],
+                in_progress=[item(text) for text in self.progress.in_progress],
+                blocked=[item(text) for text in self.progress.blocked],
+            ),
+            open_issues=[item(text) for text in self.open_issues],
+            verification=VerificationState(
+                passed=[item(text) for text in self.verification.passed],
+                pending=[item(text) for text in self.verification.pending],
+                failed=[item(text) for text in self.verification.failed],
+            ),
+            active_files=[item(text) for text in self.active_files],
+            next_action=item(self.next_action) if self.next_action else None,
+            uncertainties=[item(text) for text in self.uncertainties],
+        )
+
+
+class CompactionDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_state: ContextStateDraft
+    rollup: ContextRollup
+    facts: list[CompactionFact] = Field(default_factory=list, max_length=100)
+
+    def to_output(self) -> CompactionOutput:
+        return CompactionOutput(
+            current_state=self.current_state.to_state(),
+            rollup=self.rollup,
+            facts=self.facts,
+        )

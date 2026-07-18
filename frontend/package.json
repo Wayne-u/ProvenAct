@@ -9,7 +9,7 @@
     "lint": "eslint .",
     "lint:dead-code": "knip",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "..\\.venv\\Scripts\\python.exe ..\\scripts\\run_frontend_e2e.py"
   },
   "dependencies": {
     "lucide-react": "^1.24.0",

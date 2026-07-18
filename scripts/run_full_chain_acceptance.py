@@ -20,7 +20,6 @@ from acceptance.api import (  # noqa: E402
 from acceptance.approval import ApprovalScenario  # noqa: E402
 from acceptance.lifecycle import (  # noqa: E402
     cleanup_acceptance_resources,
-    preserve_run_artifacts,
 )
 from acceptance.projects import (  # noqa: E402
     CPP_TASK,
@@ -337,6 +336,12 @@ class FullChainAcceptance(ApprovalScenario):
         raise TimeoutError("知识库资料导入超时")
 
     def rag_context_pipeline(self, record: dict) -> None:
+        profiles = self.api.json("GET", "/model-profiles")
+        if not any(
+            profile["kind"] == "embedding" and profile["is_enabled"]
+            for profile in profiles
+        ):
+            raise RuntimeError("RAG 全链验收需要先启用可用的 Embedding 模型")
         root = self.workspace_root / "rag-context"
         create_rag_project(root)
         project = self.api.create_project(root, "Acceptance RAG context")
@@ -434,36 +439,8 @@ class FullChainAcceptance(ApprovalScenario):
             "上下文维护完成",
             record,
         )
-        record["memory"] = self.api.json(
-            "GET", f"/conversations/{conversation['id']}/memory"
-        )
-
-        research = self.api.start_run(
-            conversation["id"],
-            "深度研究代码实现与 OPS-2026、PRIV-30 的合规差距，分别收集两条独立资料路径和代码证据，"
-            "比较风险、修复优先级与验证方法。只读，不修改和执行代码。",
-            mode="deep_research",
-            references=references,
-            max_tool_calls=20,
-        )
-        research_final, research_events = self.api.wait_run(
-            research["id"], timeout=1_200
-        )
-        self.record_run(
-            record, "deep_research_read_only", research_final, research_events
-        )
-        self.require(
-            research_final["status"] == "succeeded",
-            "代码与双知识库深度研究成功",
-            record,
-        )
-        research_tools = {
-            item["tool"]["tool_name"] for item in tool_events(research_events)
-        }
-        self.require(
-            not research_tools.intersection({"shell", "edit_file"}),
-            "Deep Research 保持只读隔离",
-            record,
+        record["context_state"] = self.api.json(
+            "GET", f"/conversations/{conversation['id']}/context-state"
         )
 
     def run(self) -> int:
@@ -475,8 +452,7 @@ class FullChainAcceptance(ApprovalScenario):
             self.stage("python_multifile_repair", self.python_pipeline)
             self.stage("react_typescript", self.react_pipeline)
             self.stage("shell_approval_recovery", self.approval_pipeline)
-            self.stage("rag_context_research", self.rag_context_pipeline)
-            preserve_run_artifacts(ROOT, self.output_dir, self.run_ids)
+            self.stage("rag_context", self.rag_context_pipeline)
         finally:
             self.result["cleanup"] = cleanup_acceptance_resources(
                 self.api,

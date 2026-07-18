@@ -36,8 +36,8 @@ class AcceptanceApi:
     def __init__(self, base_url: str = "http://127.0.0.1:8000/api") -> None:
         self.base_url = base_url.rstrip("/")
         self.session_id = str(uuid4())
-        token = secrets.token_urlsafe(32)
-        csrf = secrets.token_urlsafe(24)
+        self._token = secrets.token_urlsafe(32)
+        self._csrf = secrets.token_urlsafe(24)
         with SessionLocal() as session:
             user = session.scalar(
                 select(User).where(User.must_change_password.is_(False)).limit(1)
@@ -48,18 +48,24 @@ class AcceptanceApi:
                 AuthSession(
                     id=self.session_id,
                     user_id=user.id,
-                    token_hash=digest(token),
-                    csrf_hash=digest(csrf),
+                    token_hash=digest(self._token),
+                    csrf_hash=digest(self._csrf),
                     expires_at=utcnow() + timedelta(hours=2),
                 )
             )
             session.commit()
         self.client = httpx.Client(
             base_url=self.base_url,
-            cookies={"rag_session": token, "rag_csrf": csrf},
-            headers={"X-CSRF-Token": csrf},
-            timeout=120,
+            cookies={"rag_session": self._token, "rag_csrf": self._csrf},
+            headers={"X-CSRF-Token": self._csrf},
+            timeout=900,
         )
+
+    def e2e_environment(self) -> dict[str, str]:
+        return {
+            "E2E_SESSION_TOKEN": self._token,
+            "E2E_CSRF_TOKEN": self._csrf,
+        }
 
     def close(self) -> None:
         self.client.close()
@@ -87,19 +93,48 @@ class AcceptanceApi:
             json={"root_path": str(root), "name": name},
         )
 
-    def remote_deepseek_profile(self) -> tuple[dict, dict]:
+    def _enabled_remote_profiles(self) -> list[dict]:
         profiles = self.json("GET", "/model-profiles")
-        candidates = [
+        return [
             item
             for item in profiles
-            if item["kind"] == "chat"
-            and item["is_enabled"]
-            and item["provider"] == "deepseek"
-            and item["has_api_key"]
+            if item["kind"] == "chat" and item["is_enabled"] and item["has_api_key"]
         ]
-        if not candidates:
+
+    def remote_context_profiles(self) -> list[dict]:
+        enabled = self._enabled_remote_profiles()
+        deepseek = next(
+            (item for item in enabled if item["provider"] == "deepseek"), None
+        )
+        mimo = next(
+            (
+                item
+                for item in enabled
+                if item["provider"] == "opencode_go"
+                and "mimo-v2.5" in item["model"].casefold()
+            ),
+            None,
+        )
+        missing = [
+            label
+            for label, profile in (("DeepSeek", deepseek), ("OpenCode Go MiMo 2.5", mimo))
+            if profile is None
+        ]
+        if missing:
+            raise RuntimeError("缺少启用且已配置密钥的远程模型：" + "、".join(missing))
+        return [deepseek, mimo]
+
+    def remote_deepseek_profile(self) -> tuple[dict, dict]:
+        profile = next(
+            (
+                item
+                for item in self._enabled_remote_profiles()
+                if item["provider"] == "deepseek"
+            ),
+            None,
+        )
+        if profile is None:
             raise RuntimeError("没有启用且已配置密钥的 DeepSeek 远程模型")
-        profile = candidates[0]
         return profile, self.json("POST", f"/model-profiles/{profile['id']}/test")
 
     def create_conversation(self, project_id: str, profile_id: str, title: str) -> dict:
@@ -118,18 +153,13 @@ class AcceptanceApi:
         conversation_id: str,
         content: str,
         *,
-        mode: str = "chat",
         references: list[dict] | None = None,
-        max_tool_calls: int = 24,
     ) -> dict:
         payload = {
             "content": content,
-            "mode": mode,
             "thinking_effort": "off",
             "references": references or [],
         }
-        if mode == "deep_research":
-            payload.update({"max_tool_calls": max_tool_calls, "max_parallel_agents": 2})
         return self.json(
             "POST",
             f"/conversations/{conversation_id}/runs",

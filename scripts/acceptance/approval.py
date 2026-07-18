@@ -111,7 +111,7 @@ class ApprovalScenario:
             record,
         )
         self.api.request(
-            "POST", f"/conversations/{conversation['id']}/shell-grants/reset"
+            "POST", f"/conversations/{conversation['id']}/tool-grants/reset"
         )
 
         rejected = self.api.start_run(

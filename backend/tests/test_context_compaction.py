@@ -109,7 +109,7 @@ async def test_auto_cleanup_does_not_summarize_below_compaction_watermark(
         raise AssertionError("68%-82% must not invoke semantic compaction")
 
     monkeypatch.setattr(
-        "app.features.chat.context_compaction.ModelClient.complete_with_usage",
+        "app.features.chat.context_compaction.ModelClient.tool_decision_with_usage",
         unexpected_call,
     )
     result = await maintain_context(
@@ -138,37 +138,49 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
     )
     eligible_source = message_ids[0]
 
-    async def compact(_self, _messages, **_kwargs):
-        return (
-            json.dumps(
+    async def compact(_self, _messages, tools, **_kwargs):
+        assert "只能调用一次 commit_context" in _messages[0]["content"]
+        assert tools[0]["function"]["name"] == "commit_context"
+        assert tools[0]["function"]["parameters"]["required"] == ["payload_json"]
+        assert "source_message_ids" in json.dumps(tools, ensure_ascii=False)
+        assert _kwargs["max_tokens"] >= 4_000
+        output = {
+            "current_state": {
+                "version": 1,
+                "goal": "完成上下文引擎",
+            },
+            "rollup": {
+                "summary": "已完成早期需求分析",
+                "source_message_ids": [eligible_source],
+            },
+            "facts": [
                 {
-                    "current_state": {
-                        "version": 1,
-                        "goal": {
-                            "text": "完成上下文引擎",
-                            "source_message_ids": [eligible_source],
+                    "kind": "decision",
+                    "text": "采用分代上下文",
+                    "rationale": "减少重复输入",
+                    "source_message_id": eligible_source,
+                }
+            ],
+        }
+        return (
+            {
+                "tool_calls": [
+                    {
+                        "function": {
+                            "name": "commit_context",
+                            "arguments": json.dumps(
+                                {"payload_json": json.dumps(output, ensure_ascii=False)},
+                                ensure_ascii=False,
+                            ),
                         },
-                    },
-                    "rollup": {
-                        "summary": "已完成早期需求分析",
-                        "source_message_ids": [eligible_source],
-                    },
-                    "facts": [
-                        {
-                            "kind": "decision",
-                            "text": "采用分代上下文",
-                            "rationale": "减少重复输入",
-                            "source_message_id": eligible_source,
-                        }
-                    ],
-                },
-                ensure_ascii=False,
-            ),
+                    }
+                ]
+            },
             {},
         )
 
     monkeypatch.setattr(
-        "app.features.chat.context_compaction.ModelClient.complete_with_usage",
+        "app.features.chat.context_compaction.ModelClient.tool_decision_with_usage",
         compact,
     )
     result = await maintain_context(
@@ -185,6 +197,8 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
         generation = session.get(ContextGeneration, conversation.current_generation_id)
         assert generation.generation == 2
         assert json.loads(generation.raw_tail_message_ids_json) == message_ids[-8:]
+        state = json.loads(generation.current_state_json)
+        assert state["goal"]["source_message_ids"] == []
         assert session.scalar(
             select(func.count(Message.id)).where(Message.conversation_id == conversation_id)
         ) == len(message_ids)
@@ -198,6 +212,15 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
                 ContextFact.conversation_id == conversation_id
             )
         ) == 1
+        usage = session.scalar(
+            select(ModelCallUsage).where(
+                ModelCallUsage.conversation_id == conversation_id,
+                ModelCallUsage.purpose == "compaction",
+            )
+        )
+        assert usage is not None
+        assert usage.generation_id == generation.id
+        assert usage.run_id == f"context-compaction:{generation.id}"
 
 
 @pytest.mark.asyncio
@@ -208,14 +231,14 @@ async def test_invalid_compaction_output_does_not_change_generation(monkeypatch,
         lambda *_args, **_kwargs: _pressure(0.85),
     )
 
-    async def invalid(_self, _messages, **_kwargs):
-        return "not-json", {}
+    async def invalid(_self, _messages, _tools, **_kwargs):
+        return {"content": "not-a-tool-call"}, {}
 
     monkeypatch.setattr(
-        "app.features.chat.context_compaction.ModelClient.complete_with_usage",
+        "app.features.chat.context_compaction.ModelClient.tool_decision_with_usage",
         invalid,
     )
-    with pytest.raises(ContextCompactionError, match="压缩数据无效"):
+    with pytest.raises(ContextCompactionError, match="上下文压缩"):
         await maintain_context(
             conversation_id,
             current_content="继续",

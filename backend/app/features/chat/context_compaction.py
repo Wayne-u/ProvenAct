@@ -4,19 +4,27 @@ import hashlib
 import json
 from dataclasses import dataclass
 
+from pydantic import ValidationError
 from sqlalchemy import select, update
 
 from ...core.config import get_settings
 from ...ingestion.chunking import token_count
 from ...persistence.database import SessionLocal
 from ...persistence.models import Conversation, Message, ModelProfile, uid
+from ...runtime.context import stable_prefix_hash
 from ..models.client import ModelClient
 from ..projects.models import Project
 from ..projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from ..tools.workspace_tools import chat_workspace_tools
 from .context_budget import ContextPressure, measure_chat_context_pressure
-from .context_models import ContextFact, ContextGeneration, ContextSegment, ConversationBranch
-from .context_state import CompactionOutput
+from .context_models import (
+    ContextFact,
+    ContextGeneration,
+    ContextSegment,
+    ConversationBranch,
+    ModelCallUsage,
+)
+from .context_state import CompactionDraft, CompactionOutput
 from .models import ConversationRun
 from .schemas import RunReference
 from .scope import knowledge_tool_scopes, resolve_run_scope
@@ -28,6 +36,9 @@ class ContextCompactionError(RuntimeError):
 
 class ContextCompactionConflict(ContextCompactionError):
     pass
+
+
+MIN_COMPACTION_OUTPUT_TOKENS = 4_000
 
 
 @dataclass(frozen=True)
@@ -169,11 +180,14 @@ def _compaction_messages(
         {
             "role": "system",
             "content": (
-                "把给定旧对话压缩为严格 JSON。current_state 必须完整反映当前目标、约束、"
+                "把给定旧对话压缩后，必须且只能调用一次 commit_context，"
+                "并把完整结果作为 payload_json 字符串参数。"
+                "current_state 必须完整反映当前目标、约束、"
                 "偏好、决策、进度、验证、活跃文件、下一动作和不确定项；rollup 必须同时"
                 "覆盖 existing_rollup 与本次 dialogue。只记录有消息证据的信息，source_message_ids "
                 "必须来自输入。facts 以 existing_facts 为基础，只保留后续执行仍有价值的不可变事实。"
-                "不要输出 Markdown 或额外字段。"
+                "current_state 内容字段使用纯字符串；来源只写入 rollup 和 facts。"
+                "不要输出正文、Markdown 或额外字段。"
             ),
         },
         {
@@ -181,6 +195,55 @@ def _compaction_messages(
             "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         },
     ]
+
+
+def _compaction_tool() -> dict:
+    schema = json.dumps(
+        CompactionDraft.model_json_schema(),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return {
+        "type": "function",
+        "function": {
+            "name": "commit_context",
+            "description": "提交唯一的分代上下文压缩结果",
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "payload_json": {
+                        "type": "string",
+                        "description": f"必须严格匹配此 JSON Schema：{schema}",
+                    }
+                },
+                "required": ["payload_json"],
+            },
+        },
+    }
+
+
+def _parse_compaction_decision(decision: dict) -> CompactionOutput:
+    calls = decision.get("tool_calls") or []
+    if len(calls) != 1:
+        raise ContextCompactionError("模型未返回唯一的上下文压缩调用")
+    function = calls[0].get("function") or {}
+    if function.get("name") != "commit_context":
+        raise ContextCompactionError("模型返回了无效的上下文压缩工具")
+    raw = function.get("arguments")
+    try:
+        arguments = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(arguments, dict) or set(arguments) != {"payload_json"}:
+            raise ValueError("commit_context 参数无效")
+        return CompactionDraft.model_validate_json(arguments["payload_json"]).to_output()
+    except ValidationError as exc:
+        issues = ", ".join(
+            f"{'.'.join(map(str, item['loc']))}:{item['type']}"
+            for item in exc.errors(include_url=False, include_input=False)[:5]
+        )
+        raise ContextCompactionError(f"上下文压缩 Schema 无效：{issues}") from exc
+    except (TypeError, ValueError) as exc:
+        raise ContextCompactionError("上下文压缩 payload_json 不是合法 JSON") from exc
 
 
 def _after_tokens(
@@ -229,6 +292,8 @@ def _apply_compaction(
     profile: ModelProfile,
     pressure: ContextPressure,
     reason: str,
+    usage: dict,
+    prefix_hash: str,
 ) -> CompactionResult:
     with SessionLocal() as session:
         conversation = session.get(Conversation, conversation_id)
@@ -341,6 +406,25 @@ def _apply_compaction(
         session.flush()
         session.add(segment)
         session.add_all(facts)
+        session.add(
+            ModelCallUsage(
+                conversation_id=conversation.id,
+                run_id=f"context-compaction:{generation.id}",
+                generation_id=generation.id,
+                call_index=1,
+                provider=profile.provider,
+                model=profile.model,
+                purpose="compaction",
+                input_tokens=max(0, int(usage.get("input_tokens", 0) or 0)),
+                cached_input_tokens=max(
+                    0, int(usage.get("cached_input_tokens", 0) or 0)
+                ),
+                output_tokens=max(0, int(usage.get("output_tokens", 0) or 0)),
+                latency_ms=max(0, int(usage.get("latency_ms", 0) or 0)),
+                prefix_hash=prefix_hash,
+                cold_start_reason="compaction_schema",
+            )
+        )
         session.flush()
         changed = session.execute(
             update(Conversation)
@@ -451,27 +535,30 @@ async def maintain_context(
             )
         )
         target_output_tokens = max(
-            512,
+            MIN_COMPACTION_OUTPUT_TOKENS,
             round(pressure.input_budget * settings.context_target_ratio)
             - (pressure.fixed_tokens - pressure.semantic_tokens)
             - tail_tokens,
         )
 
-    content, _usage = await ModelClient(detached_profile).complete_with_usage(
+    tool = _compaction_tool()
+    decision, usage = await ModelClient(detached_profile).tool_decision_with_usage(
         messages,
-        temperature=0,
+        [tool],
         max_tokens=min(
             detached_profile.max_output_tokens or 4_000,
             target_output_tokens,
         ),
-        thinking_enabled=False,
         thinking_effort="off",
-        response_format={"type": "json_object"},
+        tool_choice="required",
     )
     try:
-        output = CompactionOutput.model_validate_json(content)
-    except ValueError as exc:
-        raise ContextCompactionError("模型返回的上下文压缩数据无效") from exc
+        output = _parse_compaction_decision(decision)
+    except ContextCompactionError as exc:
+        raise ContextCompactionError(
+            f"{exc}（finish_reason={usage.get('finish_reason', '')}, "
+            f"output_tokens={int(usage.get('output_tokens', 0) or 0)}）"
+        ) from exc
     return _apply_compaction(
         conversation_id,
         revision=revision,
@@ -482,4 +569,6 @@ async def maintain_context(
         profile=detached_profile,
         pressure=pressure,
         reason="manual" if force else "pressure",
+        usage=usage,
+        prefix_hash=stable_prefix_hash(messages, [tool]),
     )

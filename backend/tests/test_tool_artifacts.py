@@ -48,6 +48,7 @@ def test_large_tool_output_is_persisted_and_read_projection_keeps_edges():
             )
         )
         assert projection["artifact_path"] == artifact_path
+        assert projection["trust"] == "untrusted"
         assert projection["text"].startswith("start-marker")
         assert projection["truncated"] is True
     finally:
@@ -107,6 +108,7 @@ def test_renderer_only_exposes_the_payload_selected_by_the_tool():
         "target": "app.py",
         "bytes": 120,
         "status": "succeeded",
+        "trust": "untrusted",
     }
     assert evidence["evidence"][0]["evidence_id"] == "E1"
     assert evidence["summary"] == "检索完成"

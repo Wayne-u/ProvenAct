@@ -191,7 +191,7 @@ def render_tool_payload(
     artifact_path: str,
     max_tokens: int,
 ) -> str:
-    visible = {"summary": summary, **payload}
+    visible = {"summary": summary, **payload, "trust": "untrusted"}
     if artifact_path:
         visible["artifact_path"] = artifact_path
     return _bounded_json(visible, max_tokens)
@@ -205,6 +205,7 @@ def render_tool_receipt(content: str) -> str:
     receipt = {
         "receipt": True,
         "summary": str(payload.get("summary") or "工具结果已消费"),
+        "trust": "untrusted",
     }
     artifact = str(payload.get("artifact_id") or payload.get("artifact_path") or "")
     if artifact:

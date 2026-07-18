@@ -35,10 +35,7 @@ test('creates a local project and exposes the zero-knowledge agent baseline', as
     await expect(page.locator('.mention-menu')).toHaveCount(0)
     await composer.fill('')
 
-    const research = page.getByRole('button', { name: '深度研究', exact: true })
-    await expect(research).toBeEnabled()
-    await research.click()
-    await expect(research).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('button', { name: '深度研究', exact: true })).toHaveCount(0)
     await expect(page.getByRole('button', { name: '发送' })).toBeDisabled()
     await composer.fill('只使用项目代码分析测试结构')
     await expect(page.getByRole('button', { name: '发送' })).toBeEnabled()
@@ -109,7 +106,7 @@ test('mounts multiple knowledge bases and submits stable structured scope ids', 
       && request.method() === 'POST'
       && request.postDataJSON().references.length === 2
     ))
-    await page.getByRole('button', { name: /上下文已使用/ }).click()
+    await page.getByRole('button', { name: '查看上下文' }).click()
     await page.getByRole('button', { name: '刷新上下文预算' }).click()
     const submitted = await contextRequest
     expect(submitted.postDataJSON().references).toEqual(knowledgeBases.map(({ id }) => ({

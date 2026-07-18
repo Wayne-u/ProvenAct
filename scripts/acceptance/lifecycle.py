@@ -13,18 +13,6 @@ def _remove_readonly(function, path: str, _error) -> None:
     function(path)
 
 
-def preserve_run_artifacts(
-    repository_root: Path,
-    output_dir: Path,
-    run_ids: list[str],
-) -> None:
-    destination = output_dir / "run-artifacts"
-    for run_id in run_ids:
-        source = repository_root / "data" / "artifacts" / "runs" / run_id
-        if source.is_dir():
-            shutil.copytree(source, destination / run_id)
-
-
 def cleanup_acceptance_resources(
     api: AcceptanceApi,
     projects: list[dict],
