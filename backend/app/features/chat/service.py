@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
 
 from sqlalchemy import select
 
@@ -20,7 +19,6 @@ from ..projects.shell_policy import ShellPolicyDocument
 from ..tools.shell_permission import ShellPermissionPolicy, group_conversation_grants
 from .citations import used_citations
 from .execution_ledger import build_execution_ledger
-from .memory import maintain_conversation_memory, record_memory_maintenance
 from .mutation_recorder import WorkspaceMutationRecorder
 from .models import ConversationPermissionGrant, ConversationRun, ToolApproval
 from .run_events import add_event, narrative_observer, tool_observer
@@ -28,9 +26,6 @@ from .run_lifecycle import mark_run_canceled, mark_run_failed
 from .scope import RunScopeSnapshot, knowledge_tool_scopes, validate_persisted_scope
 from .tool_finalizer import write_incomplete_answer
 from .tool_session import prepare_chat_tool_session
-
-logger = logging.getLogger(__name__)
-
 
 def _set_loop_usage(run: ConversationRun, state: ToolLoopState) -> None:
     run.input_tokens = state.input_tokens
@@ -118,7 +113,6 @@ async def process_chat_run(run_id: str) -> None:
             or not profile.is_enabled
         ):
             raise RuntimeError("聊天运行缺少必要数据")
-        conversation_id = conversation.id
         user_goal = user_message.content
         scope = RunScopeSnapshot.model_validate_json(run.scope_json)
         workspace = validate_persisted_scope(
@@ -355,17 +349,3 @@ async def process_chat_run(run_id: str) -> None:
         add_event(session, run.id, "answer", "回答已生成")
         add_event(session, run.id, "done", "智能聊天完成")
         session.commit()
-
-    try:
-        memory_result = await maintain_conversation_memory(conversation_id, profile)
-    except Exception as exc:
-        logger.exception("Conversation memory maintenance failed")
-        record_memory_maintenance(
-            run_id,
-            error=exc,
-        )
-    else:
-        record_memory_maintenance(
-            run_id,
-            result=memory_result,
-        )

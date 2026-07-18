@@ -16,6 +16,7 @@ from app.main import app
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.workspace.paths import Workspace
+from tests.context_test_utils import activate_conversation
 from tests.api_client import authenticate
 
 
@@ -191,8 +192,7 @@ def test_invalid_project_policy_creates_chat_run_without_shell(tmp_path: Path):
         session.add(project)
         session.flush()
         conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
-        session.add(conversation)
-        session.flush()
+        activate_conversation(session, conversation)
 
         run = create_conversation_run(
             session,

@@ -10,7 +10,7 @@ vi.mock('../shared/api', () => ({
   previewProjectContext: vi.fn(() => Promise.resolve({
     context_window: 128000, input_limit: 108000, available_tokens: 100000,
     scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
-    system_tokens: 1000, memory_tokens: 0, history_tokens: 0, tool_schema_tokens: 0,
+    system_tokens: 1000, semantic_tokens: 0, history_tokens: 0, tool_schema_tokens: 0,
     tool_current_tokens: 0, tool_min_tokens: 0, tool_soft_tokens: 0, tool_hard_tokens: 0,
     output_tokens: 16000, safety_tokens: 4000,
   })),
@@ -148,22 +148,23 @@ describe('ChatPanel model selection', () => {
   })
 
   it('keeps the composer locked while a slash-command mutation is pending', async () => {
-    let resolveCompact!: (value: { status: 'refreshed'; boundary_message_id: null }) => void
-    const compact = new Promise<{ status: 'refreshed'; boundary_message_id: null }>((resolve) => { resolveCompact = resolve })
-    vi.mocked(api).mockImplementation((path) => (
-      path.endsWith('/compact') ? compact : Promise.resolve([])
+    let resolveRename!: (value: Conversation) => void
+    const rename = new Promise<Conversation>((resolve) => { resolveRename = resolve })
+    vi.mocked(api).mockImplementation((path, options) => (
+      path.endsWith(`/conversations/${conversation.id}`) && options?.method === 'PATCH'
+        ? rename
+        : Promise.resolve([])
     ) as never)
     render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
     const composer = await screen.findByRole('textbox')
     await waitFor(() => expect(composer).toBeEnabled())
 
-    fireEvent.change(composer, { target: { value: '/compact' } })
+    fireEvent.change(composer, { target: { value: '/rename 新名称' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
     await waitFor(() => expect(composer).toBeDisabled())
     expect(screen.getByRole('button', { name: '模型' })).toBeDisabled()
-    await act(async () => { resolveCompact({ status: 'refreshed', boundary_message_id: null }); await compact })
-    expect(await screen.findByText('记忆已刷新。')).toBeInTheDocument()
+    await act(async () => { resolveRename({ ...conversation, title: '新名称' }); await rename })
     await waitFor(() => expect(composer).toBeEnabled())
   })
 })

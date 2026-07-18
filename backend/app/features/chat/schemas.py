@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...core.schemas import ORMModel
+from .context_state import ContextState
 
 
 class ConversationCreate(BaseModel):
@@ -51,31 +52,11 @@ class MessageRead(ORMModel):
     created_at: datetime
 
 
-class MemoryItemRead(BaseModel):
-    text: str
-    source_message_id: str
-    source_role: str
-    source_created_at: datetime
-
-
-class ConversationMemoryRead(BaseModel):
-    version: Literal[2]
-    token_count: int
-    token_limit: int
-    boundary_message_id: str | None
-    goals: list[MemoryItemRead]
-    preferences: list[MemoryItemRead]
-    constraints: list[MemoryItemRead]
-    decisions: list[MemoryItemRead]
-    facts: list[MemoryItemRead]
-    entities: list[MemoryItemRead]
-    open_items: list[MemoryItemRead]
-    outcomes: list[MemoryItemRead]
-
-
-class MemoryCompactRead(BaseModel):
-    status: Literal["compacted", "refreshed", "not_needed"]
-    boundary_message_id: str | None
+class ConversationContextStateRead(BaseModel):
+    generation: int
+    compacted_through_seq: int | None
+    state: ContextState
+    created_at: datetime
 
 
 class ContextBudgetRead(BaseModel):
@@ -83,7 +64,7 @@ class ContextBudgetRead(BaseModel):
     input_limit: int
     available_tokens: int
     system_tokens: int
-    memory_tokens: int
+    semantic_tokens: int
     history_tokens: int
     tool_schema_tokens: int
     tool_current_tokens: int

@@ -19,6 +19,7 @@ from app.features.chat.workspace_change_routes import (
     get_workspace_changes,
     revert_workspace_changes,
 )
+from tests.context_test_utils import activate_conversation, message_pair
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.chat.workspace_revert import (
     WorkspaceRevertConflict,
@@ -61,14 +62,13 @@ async def _captured_run(tmp_path: Path):
         session.add_all([profile, project])
         session.flush()
         conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
-        session.add(conversation)
-        session.flush()
-        user = Message(conversation_id=conversation.id, role="user", content="修改项目")
-        assistant = Message(conversation_id=conversation.id, role="assistant", content="")
+        activate_conversation(session, conversation)
+        user, assistant = message_pair(conversation, "修改项目")
         session.add_all([user, assistant])
         session.flush()
         run = ConversationRun(
             conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
             user_message_id=user.id,
             assistant_message_id=assistant.id,
             status="running",

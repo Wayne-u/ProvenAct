@@ -15,6 +15,7 @@ from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.tool_artifacts import persist_large_tool_output
 from app.runtime.workspace.paths import Workspace
+from tests.context_test_utils import activate_conversation, message_pair
 
 
 def _terminal_run(tmp_path: Path, label: str) -> dict[str, str]:
@@ -38,24 +39,15 @@ def _terminal_run(tmp_path: Path, label: str) -> dict[str, str]:
         session.add_all([profile, project])
         session.flush()
         conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
-        session.add(conversation)
-        session.flush()
-        user = Message(
-            conversation_id=conversation.id,
-            role="user",
-            content="重新运行",
-            status="succeeded",
-        )
-        assistant = Message(
-            conversation_id=conversation.id,
-            role="assistant",
-            content="旧回答",
-            status="succeeded",
+        activate_conversation(session, conversation)
+        user, assistant = message_pair(
+            conversation, "重新运行", assistant_content="旧回答"
         )
         session.add_all([user, assistant])
         session.flush()
         run = ConversationRun(
             conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
             user_message_id=user.id,
             assistant_message_id=assistant.id,
             status="succeeded",
@@ -106,22 +98,18 @@ def test_restart_rejects_older_run_while_newer_run_is_active(tmp_path: Path):
     artifact = _artifact(ids["run"])
     with SessionLocal() as session:
         terminal = session.get(ConversationRun, ids["run"])
-        user = Message(
-            conversation_id=ids["conversation"],
-            role="user",
-            content="新运行",
-            status="succeeded",
-        )
-        assistant = Message(
-            conversation_id=ids["conversation"],
-            role="assistant",
-            content="",
-            status="queued",
+        conversation = session.get(Conversation, ids["conversation"])
+        user, assistant = message_pair(
+            conversation,
+            "新运行",
+            assistant_status="queued",
+            start_seq=3,
         )
         session.add_all([user, assistant])
         session.flush()
         active = ConversationRun(
             conversation_id=ids["conversation"],
+            branch_id=conversation.current_branch_id,
             user_message_id=user.id,
             assistant_message_id=assistant.id,
             status="queued",

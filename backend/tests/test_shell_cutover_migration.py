@@ -9,6 +9,7 @@ from app.features.chat.models import (
 from app.features.projects.models import Project
 from app.persistence import database
 from app.persistence.models import Conversation, Message, ModelProfile
+from tests.context_test_utils import activate_conversation, message_pair
 
 
 def _conversation(test_db, project_name: str):
@@ -32,8 +33,7 @@ def _conversation(test_db, project_name: str):
     session.add_all([profile, project])
     session.flush()
     conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
-    session.add(conversation)
-    session.flush()
+    activate_conversation(session, conversation)
     return session, profile, conversation, project_root
 
 
@@ -50,18 +50,19 @@ def test_shell_cutover_cancels_only_active_legacy_execution_checkpoints(
         '"tool_names":["apply_patch","execute_command"]}'
     )
     runs = []
-    for status in ("awaiting_approval", "succeeded"):
-        user = Message(conversation_id=conversation.id, role="user", content=status)
-        assistant = Message(
-            conversation_id=conversation.id,
-            role="assistant",
-            content="done" if status == "succeeded" else "",
-            status=status if status == "succeeded" else "running",
+    for index, status in enumerate(("awaiting_approval", "succeeded")):
+        user, assistant = message_pair(
+            conversation,
+            status,
+            assistant_content="done" if status == "succeeded" else "",
+            assistant_status=status if status == "succeeded" else "running",
+            start_seq=index * 2 + 1,
         )
         session.add_all([user, assistant])
         session.flush()
         run = ConversationRun(
             conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
             user_message_id=user.id,
             assistant_message_id=assistant.id,
             model_profile_id=profile.id,
@@ -114,17 +115,12 @@ def test_preflight_v2_cutover_cancels_old_checkpoint_and_clears_grants(
     session, profile, conversation, project_root = _conversation(
         test_db, "preflight-cutover-project"
     )
-    user = Message(conversation_id=conversation.id, role="user", content="run")
-    assistant = Message(
-        conversation_id=conversation.id,
-        role="assistant",
-        content="",
-        status="running",
-    )
+    user, assistant = message_pair(conversation, "run", assistant_status="running")
     session.add_all([user, assistant])
     session.flush()
     run = ConversationRun(
         conversation_id=conversation.id,
+        branch_id=conversation.current_branch_id,
         user_message_id=user.id,
         assistant_message_id=assistant.id,
         model_profile_id=profile.id,

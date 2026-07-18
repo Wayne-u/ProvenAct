@@ -15,6 +15,7 @@ from app.features.chat.recovery import (
 )
 from app.features.chat.router import cancel_run
 from app.features.chat.run_dispatcher import process_conversation_run
+from tests.context_test_utils import activate_conversation, message_pair
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
@@ -53,19 +54,13 @@ def _running_chat(
         session.add_all([profile, project])
         session.flush()
         conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
-        session.add(conversation)
-        session.flush()
-        user = Message(conversation_id=conversation.id, role="user", content="run")
-        assistant = Message(
-            conversation_id=conversation.id,
-            role="assistant",
-            content="",
-            status="running",
-        )
+        activate_conversation(session, conversation)
+        user, assistant = message_pair(conversation, "run", assistant_status="running")
         session.add_all([user, assistant])
         session.flush()
         run = ConversationRun(
             conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
             user_message_id=user.id,
             assistant_message_id=assistant.id,
             status="running",

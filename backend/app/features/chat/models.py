@@ -21,6 +21,7 @@ class ConversationRun(Base, TimestampMixin):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
+    branch_id: Mapped[str] = mapped_column(String(36), index=True)
     user_message_id: Mapped[str] = mapped_column(ForeignKey("messages.id"), unique=True)
     assistant_message_id: Mapped[str] = mapped_column(ForeignKey("messages.id"), unique=True)
     retry_of_run_id: Mapped[str | None] = mapped_column(

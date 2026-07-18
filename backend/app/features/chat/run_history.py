@@ -76,6 +76,7 @@ def run_history_turns(
         for run in session.scalars(
             select(ConversationRun).where(
                 ConversationRun.conversation_id == conversation.id,
+                ConversationRun.branch_id == conversation.current_branch_id,
                 ConversationRun.user_message_id.in_(by_id),
             )
         )

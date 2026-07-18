@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from ..core.config import get_settings
+from .context_generation_migration import migrate_context_generations
 from .deep_research_removal import remove_deep_research
 
 
@@ -41,6 +42,7 @@ def get_session() -> Generator[Session, None, None]:
 
 def init_database() -> None:
     from ..features.chat import models as chat_models  # noqa: F401
+    from ..features.chat import context_models  # noqa: F401
     from ..features.projects import models as project_models  # noqa: F401
     from . import models  # noqa: F401
 
@@ -113,6 +115,15 @@ def _make_knowledge_base_embedding_nullable() -> None:
 
 
 def _reset_chat_tables(connection) -> None:
+    from ..features.chat.context_models import (
+        ContextArtifact,
+        ContextFact,
+        ContextGeneration,
+        ContextSegment,
+        ConversationBranch,
+        ModelCallUsage,
+        RunCheckpoint,
+    )
     from ..features.chat.models import (
         ConversationPermissionGrant,
         ConversationRun,
@@ -126,9 +137,16 @@ def _reset_chat_tables(connection) -> None:
     connection.exec_driver_sql("DELETE FROM ingestion_jobs WHERE job_type = 'chat'")
     tables = (
         Conversation.__table__,
+        ConversationBranch.__table__,
+        ContextGeneration.__table__,
+        ContextSegment.__table__,
+        ContextFact.__table__,
+        ContextArtifact.__table__,
         ConversationPermissionGrant.__table__,
         Message.__table__,
         ConversationRun.__table__,
+        RunCheckpoint.__table__,
+        ModelCallUsage.__table__,
         ToolExecution.__table__,
         WorkspacePatch.__table__,
         RunEvent.__table__,
@@ -268,9 +286,6 @@ def migrate_database() -> None:
             "notes": "TEXT NOT NULL DEFAULT ''",
             "status": "VARCHAR(24) NOT NULL DEFAULT 'draft'",
         },
-        "conversations": {
-            "memory_revision": "INTEGER NOT NULL DEFAULT 0",
-        },
         "conversation_runs": {
             "cached_input_tokens": "INTEGER NOT NULL DEFAULT 0",
             "model_calls": "INTEGER NOT NULL DEFAULT 0",
@@ -328,24 +343,6 @@ def migrate_database() -> None:
                     f"项目聊天表迁移后外键校验失败: {violations[:3]}"
                 )
             reset_run_artifacts = True
-        memory_v2_reset = "20260715_conversation_memory_v2_reset"
-        migrated = connection.exec_driver_sql(
-            "SELECT 1 FROM schema_migrations WHERE version = ?",
-            (memory_v2_reset,),
-        ).first()
-        if not migrated:
-            from .models import EMPTY_CONVERSATION_MEMORY
-
-            if "conversations" in inspect(connection).get_table_names():
-                connection.exec_driver_sql(
-                    "UPDATE conversations SET memory_json = ?, "
-                    "memory_until_message_id = NULL",
-                    (EMPTY_CONVERSATION_MEMORY,),
-                )
-            connection.exec_driver_sql(
-                "INSERT INTO schema_migrations (version) VALUES (?)",
-                (memory_v2_reset,),
-            )
         remove_agents_migration = "20260714_remove_legacy_agents"
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",
@@ -388,6 +385,7 @@ def migrate_database() -> None:
                     connection.exec_driver_sql(
                         f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
                     )
+        migrate_context_generations(connection)
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",
             (SHELL_TOOL_CUTOVER,),

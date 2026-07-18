@@ -13,6 +13,7 @@ from app.features.projects.service import ProjectError, archive_project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.workspace.paths import Workspace
+from tests.context_test_utils import activate_conversation
 
 
 def test_run_creation_and_project_archive_share_write_claim(monkeypatch, tmp_path):
@@ -33,7 +34,7 @@ def test_run_creation_and_project_archive_share_write_claim(monkeypatch, tmp_pat
         session.add(project)
         session.flush()
         conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
-        session.add(conversation)
+        activate_conversation(session, conversation)
         session.commit()
         project_id, conversation_id = project.id, conversation.id
 
@@ -120,8 +121,7 @@ def test_run_restart_and_project_archive_share_write_claim(monkeypatch, tmp_path
         session.add(project)
         session.flush()
         conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
-        session.add(conversation)
-        session.flush()
+        activate_conversation(session, conversation)
         run = create_conversation_run(
             session,
             conversation,

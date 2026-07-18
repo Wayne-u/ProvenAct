@@ -22,6 +22,7 @@ from app.persistence.models import (
     Message,
     ModelProfile,
 )
+from tests.context_test_utils import activate_conversation, message_pair
 
 
 PROJECT_CHAT_MIGRATION = "20260716_project_scoped_chat_v1"
@@ -112,24 +113,16 @@ def _seed_legacy_records(test_db) -> dict[str, str]:
             chat_profile_id=profile.id,
             title="Legacy chat",
         )
-        session.add_all(
-            [evaluation_result, preserved_ingestion, legacy_chat_job, conversation]
-        )
-        session.flush()
-        user_message = Message(
-            conversation_id=conversation.id,
-            role="user",
-            content="legacy question",
-        )
-        assistant_message = Message(
-            conversation_id=conversation.id,
-            role="assistant",
-            content="legacy answer",
+        session.add_all([evaluation_result, preserved_ingestion, legacy_chat_job])
+        activate_conversation(session, conversation)
+        user_message, assistant_message = message_pair(
+            conversation, "legacy question", assistant_content="legacy answer"
         )
         session.add_all([user_message, assistant_message])
         session.flush()
         run = ConversationRun(
             conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
             user_message_id=user_message.id,
             assistant_message_id=assistant_message.id,
             model_profile_id=profile.id,
@@ -351,18 +344,15 @@ def test_deep_research_cutover_removes_legacy_run_and_messages(
         session.add_all([profile, project])
         session.flush()
         conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
-        session.add(conversation)
-        session.flush()
-        user = Message(conversation_id=conversation.id, role="user", content="legacy")
-        assistant = Message(
-            conversation_id=conversation.id,
-            role="assistant",
-            content="legacy report",
+        activate_conversation(session, conversation)
+        user, assistant = message_pair(
+            conversation, "legacy", assistant_content="legacy report"
         )
         session.add_all([user, assistant])
         session.flush()
         run = ConversationRun(
             conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
             user_message_id=user.id,
             assistant_message_id=assistant.id,
             model_profile_id=profile.id,

@@ -9,7 +9,6 @@ import type {
   ConversationRun,
   DocumentFolder,
   KnowledgeBase,
-  MemoryCompactResult,
   Message,
   ModelProfile,
   Project,
@@ -314,16 +313,6 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       setSubmitting(false)
     }
   }
-  const compactMemory = async () => {
-    if (!conversation) throw new Error('当前还没有可更新的会话')
-    let result!: MemoryCompactResult
-    await performChatAction('compact', '更新记忆', async () => {
-      result = await api<MemoryCompactResult>(`/conversations/${conversation.id}/compact`, { method: 'POST' })
-      setContextRefreshVersion((value) => value + 1)
-    }, { rethrow: true })
-    return result
-  }
-
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     const references = draftReferences({ text: input, tokens: mentionTokens })
@@ -353,12 +342,6 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         return
       }
       if (slash.name === '/context') { setInput(''); setMentionTokens([]); setContextOpen(true); return }
-      if (slash.name === '/compact') {
-        setInput(''); setMentionTokens([])
-        const result = await compactMemory().catch(() => null)
-        if (result) setCommandFeedback({ compacted: '记忆已更新，旧历史已压缩。', refreshed: '记忆已刷新。', not_needed: '当前没有需要更新的内容。' }[result.status])
-        return
-      }
       if (slash.name === '/help') { setCommandFeedback(slashCommands.map((item) => `- \`${item.usage}\` — ${item.description}`).join('\n')); return }
       setCommandFeedback(`未知命令：\`${slash.name}\`。输入 \`/help\` 查看可用命令。`)
     } catch (error) {
@@ -481,7 +464,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
             onResetGrants={resetToolGrants}
           />
         ) : null}
-        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} onCompact={compactMemory} />} />
+        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} />} />
       </section>
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" busy={actionBusy === 'clear'} error={clearError} onClose={() => { if (!actionBusy) setConfirmClear(false) }} onConfirm={() => void clearConversation()} />}
     </div>

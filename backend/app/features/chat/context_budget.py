@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 from ...core.config import get_settings
 from ...ingestion.chunking import token_count
 from ...persistence.models import (
-    EMPTY_CONVERSATION_MEMORY,
     Conversation,
     DocumentFolder,
     Message,
@@ -19,7 +18,8 @@ from ...runtime.context import ContextLimits, context_limits, pack_history, seri
 from ...runtime.tool_contracts import ToolRegistry, ToolSpec
 from ..tools.knowledge import KnowledgeScope, knowledge_tools
 from .capabilities import ChatCapability, ToolPolicy
-from .memory import messages_after_boundary
+from .context_models import ContextGeneration
+from .context_state import ContextState
 from .prompts import build_chat_system_messages
 from .run_history import run_history_turns
 
@@ -33,7 +33,7 @@ class PreparedChatContext:
     required_first_tool_names: frozenset[str]
     fixed_tokens: int
     system_tokens: int
-    memory_tokens: int
+    semantic_tokens: int
     history_tokens: int
     tool_schema_tokens: int
 
@@ -42,7 +42,7 @@ class PreparedChatContext:
 class ContextBudgetPreview:
     limits: ContextLimits
     system_tokens: int
-    memory_tokens: int
+    semantic_tokens: int
     history_tokens: int
     tool_schema_tokens: int
     available_tokens: int
@@ -57,7 +57,7 @@ class _ChatContextParts:
     required_first_tool_names: frozenset[str]
     system_messages: list[dict[str, str]]
     system_tokens: int
-    memory_tokens: int
+    semantic_tokens: int
     tool_schema_tokens: int
 
 
@@ -69,8 +69,11 @@ def _previous_messages(
     messages = list(
         session.scalars(
             select(Message)
-            .where(Message.conversation_id == conversation.id)
-            .order_by(Message.created_at)
+            .where(
+                Message.conversation_id == conversation.id,
+                Message.branch_id == conversation.current_branch_id,
+            )
+            .order_by(Message.seq)
         )
     )
     if not current_message_id:
@@ -140,14 +143,17 @@ def _context_parts(
         if capability.tool_policy == "required"
         else frozenset()
     )
-    memory = (
-        conversation.memory_json
-        if conversation and conversation.memory_json != EMPTY_CONVERSATION_MEMORY
-        else ""
-    )
+    state = ""
+    if conversation:
+        generation = session.get(ContextGeneration, conversation.current_generation_id)
+        if not generation or generation.branch_id != conversation.current_branch_id:
+            raise RuntimeError("会话上下文 generation 无效")
+        parsed_state = ContextState.model_validate_json(generation.current_state_json)
+        if parsed_state != ContextState():
+            state = parsed_state.model_dump_json(exclude_none=True)
     system_messages = build_chat_system_messages(
         capability,
-        memory=memory,
+        current_state=state,
         folder_names=_folder_names(session, folder_ids),
     )
     if registry.names:
@@ -231,14 +237,14 @@ def _context_parts(
                 ),
             }
         )
-    memory_tokens = serialized_tokens(system_messages[1:2]) if memory else 0
+    semantic_tokens = serialized_tokens(system_messages[1:2]) if state else 0
     return _ChatContextParts(
         registry=registry,
         tool_policy=tool_policy,
         required_first_tool_names=required_first_tool_names,
         system_messages=system_messages,
-        system_tokens=serialized_tokens(system_messages) - memory_tokens,
-        memory_tokens=memory_tokens,
+        system_tokens=serialized_tokens(system_messages) - semantic_tokens,
+        semantic_tokens=semantic_tokens,
         tool_schema_tokens=_tool_schema_tokens(registry),
     )
 
@@ -250,12 +256,10 @@ def _recent_history(
     limits: ContextLimits,
 ) -> tuple[list[dict[str, str]], int]:
     previous = _previous_messages(session, conversation, current_message_id)
-    pending = messages_after_boundary(previous, conversation.memory_until_message_id)
     recent_turns = run_history_turns(
         session,
         conversation,
-        pending,
-        limit=get_settings().chat_recent_turns,
+        previous,
     )
     recent = [message for turn in recent_turns for message in turn]
     unused_soft_space = max(
@@ -325,7 +329,7 @@ def preview_chat_context(
     return ContextBudgetPreview(
         limits=limits,
         system_tokens=parts.system_tokens,
-        memory_tokens=parts.memory_tokens,
+        semantic_tokens=parts.semantic_tokens,
         history_tokens=history_tokens,
         tool_schema_tokens=parts.tool_schema_tokens,
         available_tokens=max(0, actual_remaining - limits.tool_min_tokens),
@@ -403,7 +407,7 @@ def prepare_chat_context(
         required_first_tool_names=parts.required_first_tool_names,
         fixed_tokens=fixed_tokens,
         system_tokens=parts.system_tokens,
-        memory_tokens=parts.memory_tokens,
+        semantic_tokens=parts.semantic_tokens,
         history_tokens=history_tokens,
         tool_schema_tokens=parts.tool_schema_tokens,
     )

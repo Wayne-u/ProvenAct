@@ -1,12 +1,13 @@
-import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from app.features.chat.models import ConversationRun
+from app.features.chat.context_models import ContextGeneration
+from app.features.chat.context_state import ContextState, SourceText
 from app.main import app
 from app.persistence.database import SessionLocal
-from app.persistence.models import EMPTY_CONVERSATION_MEMORY, Conversation
+from app.persistence.models import Conversation
 from app.runtime.rag_runtime import rag_runtime
 from tests.api_client import authenticate, create_project
 
@@ -40,6 +41,7 @@ def test_conversation_management(tmp_path: Path):
         assert budget["context_window"] > budget["input_limit"]
         assert budget["available_tokens"] <= budget["input_limit"]
         assert budget["tool_current_tokens"] == 0
+        assert budget["semantic_tokens"] == 0
         assert "goals" not in budget
         invalid_scope = client.post(
             f"/api/projects/{project['id']}/context-preview",
@@ -55,9 +57,12 @@ def test_conversation_management(tmp_path: Path):
             },
         )
         assert invalid_scope.status_code == 422
-        compact = client.post(f"/api/conversations/{conversation['id']}/compact")
-        assert compact.status_code == 200
-        assert compact.json() == {"status": "not_needed", "boundary_message_id": None}
+        initial_state = client.get(
+            f"/api/conversations/{conversation['id']}/context-state"
+        )
+        assert initial_state.status_code == 200
+        assert initial_state.json()["generation"] == 1
+        assert initial_state.json()["state"]["goal"] is None
         updated = client.patch(
             f"/api/conversations/{conversation['id']}",
             json={
@@ -82,34 +87,21 @@ def test_conversation_management(tmp_path: Path):
         assert accepted.json()["run"]["peak_input_tokens"] == 0
         with SessionLocal() as session:
             stored = session.get(Conversation, conversation["id"])
-            stored.memory_json = json.dumps(
-                {
-                    "version": 2,
-                    "goals": [
-                        {
-                            "text": "完成上下文改造",
-                            "source_message_id": user_message_id,
-                        }
-                    ],
-                    "preferences": [],
-                    "constraints": [],
-                    "decisions": [],
-                    "facts": [],
-                    "entities": [],
-                    "open_items": [],
-                    "outcomes": [],
-                },
-                ensure_ascii=False,
-            )
+            generation = session.get(ContextGeneration, stored.current_generation_id)
+            generation.current_state_json = ContextState(
+                goal=SourceText(
+                    text="完成上下文改造",
+                    source_message_ids=[user_message_id],
+                )
+            ).model_dump_json(exclude_none=True)
             session.commit()
-        memory = client.get(f"/api/conversations/{conversation['id']}/memory")
-        assert memory.status_code == 200
-        goal = memory.json()["goals"][0]
+        context_state = client.get(
+            f"/api/conversations/{conversation['id']}/context-state"
+        )
+        assert context_state.status_code == 200
+        goal = context_state.json()["state"]["goal"]
         assert goal["text"] == "完成上下文改造"
-        assert goal["source_message_id"] == user_message_id
-        assert goal["source_role"] == "user"
-        assert goal["source_created_at"]
-        assert 4_096 <= memory.json()["token_limit"] <= 8_192
+        assert goal["source_message_ids"] == [user_message_id]
         messages = client.get(f"/api/conversations/{conversation['id']}/messages").json()
         assistant = next(item for item in messages if item["role"] == "assistant")
         assert assistant["run_id"] == run_id
@@ -120,21 +112,19 @@ def test_conversation_management(tmp_path: Path):
             pending_run.stage = "awaiting_approval"
             session.commit()
         assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 409
-        assert client.post(f"/api/conversations/{conversation['id']}/compact").status_code == 409
         assert client.post(f"/api/runs/{run_id}/cancel").json()["status"] == "canceled"
         assert (
             client.post(f"/api/conversations/{conversation['id']}/retrieval-scope/reset").status_code
             == 405
         )
-        with SessionLocal() as session:
-            session.get(Conversation, conversation["id"]).memory_json = "corrupt"
-            session.commit()
         assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 204
         assert client.get(f"/api/conversations/{conversation['id']}/messages").json() == []
         with SessionLocal() as session:
             saved = session.get(Conversation, conversation["id"])
-            assert saved.memory_json == EMPTY_CONVERSATION_MEMORY
-            assert saved.memory_until_message_id is None
+            generation = session.get(ContextGeneration, saved.current_generation_id)
+            assert ContextState.model_validate_json(generation.current_state_json) == ContextState()
+            assert saved.next_message_seq == 1
+            assert saved.current_branch_id == generation.branch_id
             assert session.get(ConversationRun, run_id) is None
         assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 204
         assert client.get(f"/api/conversations/{conversation['id']}/messages").status_code == 404

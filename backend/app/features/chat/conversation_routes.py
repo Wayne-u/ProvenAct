@@ -1,13 +1,11 @@
 import json
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from ...ingestion.chunking import token_count
 from ...persistence.database import get_session
 from ...persistence.models import (
-    EMPTY_CONVERSATION_MEMORY,
     Conversation,
     Message,
     ModelProfile,
@@ -17,30 +15,23 @@ from ..projects.models import Project
 from ..projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from ..projects.locking import claim_project_write
 from .models import ACTIVE_RUN_STATUSES, ConversationPermissionGrant, ConversationRun
+from .context_store import (
+    current_generation,
+    delete_conversation_context,
+    initialize_conversation_context,
+    reset_conversation_context,
+)
+from .context_state import ContextState
 from .context_budget import preview_chat_context
 from .citations import mark_deleted_references, mark_deleted_sources
 from ..tools.workspace_tools import chat_workspace_tools
-from .memory import (
-    MemoryConflictError,
-    MemoryMaintenanceError,
-    maintain_conversation_memory,
-    memory_token_limit,
-)
-from .memory_schema import (
-    MEMORY_CATEGORIES,
-    ConversationMemoryV2,
-    canonical_memory_json,
-    validate_memory,
-)
 from .schemas import (
     ConversationCreate,
+    ConversationContextStateRead,
     ContextBudgetRead,
     ContextPreviewCreate,
-    ConversationMemoryRead,
     ConversationRead,
     ConversationUpdate,
-    MemoryCompactRead,
-    MemoryItemRead,
     MessageRead,
 )
 from .scope import ScopeError, knowledge_tool_scopes, resolve_run_scope
@@ -119,6 +110,8 @@ def create_conversation(
     )
     conversation.chat_profile_id = profile.id
     session.add(conversation)
+    session.flush()
+    initialize_conversation_context(session, conversation)
     session.commit()
     return conversation
 
@@ -194,7 +187,7 @@ def get_context_preview(
         input_limit=limits.input_tokens,
         available_tokens=preview.available_tokens,
         system_tokens=preview.system_tokens,
-        memory_tokens=preview.memory_tokens,
+        semantic_tokens=preview.semantic_tokens,
         history_tokens=preview.history_tokens,
         tool_schema_tokens=preview.tool_schema_tokens,
         tool_current_tokens=preview.tool_current_tokens,
@@ -207,88 +200,21 @@ def get_context_preview(
     )
 
 
-@router.get("/conversations/{conversation_id}/memory", response_model=ConversationMemoryRead)
-def get_conversation_memory(
-    conversation_id: str,
-    session: Session = Depends(get_session),
-):
-    conversation = _active_conversation(session, conversation_id)
-    profile = session.get(ModelProfile, conversation.chat_profile_id)
-    if not profile or profile.kind != "chat" or not profile.is_enabled:
-        raise HTTPException(422, "对话模型配置无效")
-    token_limit = memory_token_limit(profile)
-    memory = ConversationMemoryV2.model_validate_json(conversation.memory_json)
-    source_ids = {
-        item.source_message_id
-        for category in MEMORY_CATEGORIES
-        for item in getattr(memory, category)
-    }
-    sources = {
-        message.id: message
-        for message in session.scalars(
-            select(Message).where(
-                Message.conversation_id == conversation_id,
-                Message.id.in_(source_ids),
-                Message.status == "succeeded",
-                Message.role.in_(("user", "assistant")),
-            )
-        )
-    } if source_ids else {}
-    memory = validate_memory(
-        memory,
-        source_roles={source_id: source.role for source_id, source in sources.items()},
-        token_limit=token_limit,
-    )
-
-    def item_read(item) -> MemoryItemRead:
-        source = sources[item.source_message_id]
-        return MemoryItemRead(
-            text=item.text,
-            source_message_id=item.source_message_id,
-            source_role=source.role,
-            source_created_at=source.created_at,
-        )
-
-    values = {
-        category: [item_read(item) for item in getattr(memory, category)]
-        for category in MEMORY_CATEGORIES
-    }
-    content = canonical_memory_json(memory)
-    return ConversationMemoryRead(
-        version=2,
-        token_count=token_count(content),
-        token_limit=token_limit,
-        boundary_message_id=conversation.memory_until_message_id,
-        **values,
-    )
-
-
-@router.post(
-    "/conversations/{conversation_id}/compact",
-    response_model=MemoryCompactRead,
+@router.get(
+    "/conversations/{conversation_id}/context-state",
+    response_model=ConversationContextStateRead,
 )
-async def compact_conversation(
+def get_conversation_context_state(
     conversation_id: str,
     session: Session = Depends(get_session),
 ):
     conversation = _active_conversation(session, conversation_id)
-    _ensure_no_active_run(session, conversation_id)
-    profile = session.get(ModelProfile, conversation.chat_profile_id)
-    if not profile or profile.kind != "chat" or not profile.is_enabled:
-        raise HTTPException(422, "对话模型配置无效")
-    try:
-        result = await maintain_conversation_memory(
-            conversation_id,
-            profile,
-            force=True,
-        )
-    except MemoryConflictError as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except MemoryMaintenanceError as exc:
-        raise HTTPException(502, str(exc)) from exc
-    return MemoryCompactRead(
-        status=result.status,
-        boundary_message_id=result.boundary_message_id,
+    generation = current_generation(session, conversation)
+    return ConversationContextStateRead(
+        generation=generation.generation,
+        compacted_through_seq=generation.compacted_through_seq,
+        state=ContextState.model_validate_json(generation.current_state_json),
+        created_at=generation.created_at,
     )
 
 
@@ -317,16 +243,8 @@ def clear_conversation(conversation_id: str, session: Session = Depends(get_sess
     _ensure_no_active_run(session, conversation_id)
     delete_conversation_runs(session, [conversation_id])
     session.execute(delete(Message).where(Message.conversation_id == conversation_id))
-    session.execute(
-        update(Conversation)
-        .where(Conversation.id == conversation.id)
-        .values(
-            memory_json=EMPTY_CONVERSATION_MEMORY,
-            memory_until_message_id=None,
-            memory_revision=Conversation.memory_revision + 1,
-            updated_at=utcnow(),
-        )
-    )
+    reset_conversation_context(session, conversation)
+    conversation.updated_at = utcnow()
     session.commit()
 
 
@@ -343,6 +261,7 @@ def delete_conversation(conversation_id: str, session: Session = Depends(get_ses
         )
     )
     session.execute(delete(Message).where(Message.conversation_id == conversation_id))
+    delete_conversation_context(session, conversation_id)
     session.delete(conversation)
     session.commit()
 
@@ -354,7 +273,7 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
         session.scalars(
             select(Message)
             .where(Message.conversation_id == conversation_id)
-            .order_by(Message.created_at)
+            .order_by(Message.seq)
         )
     )
     assistant_ids = [item.id for item in messages if item.role == "assistant"]

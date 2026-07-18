@@ -17,12 +17,6 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-EMPTY_CONVERSATION_MEMORY = (
-    '{"version":2,"goals":[],"preferences":[],"constraints":[],"decisions":[],'
-    '"facts":[],"entities":[],"open_items":[],"outcomes":[]}'
-)
-
-
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -298,9 +292,13 @@ class Conversation(Base, TimestampMixin):
     chat_profile_id: Mapped[str | None] = mapped_column(ForeignKey("model_profiles.id"))
     thinking_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     thinking_effort: Mapped[str] = mapped_column(String(16), default="medium")
-    memory_json: Mapped[str] = mapped_column(Text, default=EMPTY_CONVERSATION_MEMORY)
-    memory_until_message_id: Mapped[str | None] = mapped_column(String(36))
-    memory_revision: Mapped[int] = mapped_column(Integer, default=0)
+    current_generation_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    current_branch_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    active_head_run_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    context_revision: Mapped[int] = mapped_column(Integer, default=0)
+    next_message_seq: Mapped[int] = mapped_column(Integer, default=1)
+    forked_from_conversation_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    forked_from_checkpoint_id: Mapped[str | None] = mapped_column(String(36), index=True)
     messages: Mapped[list[Message]] = relationship(
         back_populates="conversation", cascade="all, delete-orphan"
     )
@@ -308,9 +306,14 @@ class Conversation(Base, TimestampMixin):
 
 class Message(Base):
     __tablename__ = "messages"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "seq", name="uq_message_conversation_seq"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
+    branch_id: Mapped[str] = mapped_column(String(36), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
     role: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
     citations_json: Mapped[str] = mapped_column(Text, default="[]")

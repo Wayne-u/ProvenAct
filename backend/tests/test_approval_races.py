@@ -16,6 +16,7 @@ from app.features.chat.models import (
 )
 from app.features.chat.router import cancel_run
 from app.features.chat.run_cleanup import delete_conversation_runs
+from tests.context_test_utils import activate_conversation, message_pair
 from app.features.chat.schemas import ToolApprovalDecision
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
@@ -45,24 +46,15 @@ def _awaiting_run(tmp_path: Path, approval_count: int = 1) -> dict[str, object]:
         session.add_all([profile, project])
         session.flush()
         conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
-        session.add(conversation)
-        session.flush()
-        user = Message(
-            conversation_id=conversation.id,
-            role="user",
-            content="执行命令",
-            status="succeeded",
-        )
-        assistant = Message(
-            conversation_id=conversation.id,
-            role="assistant",
-            content="",
-            status="running",
+        activate_conversation(session, conversation)
+        user, assistant = message_pair(
+            conversation, "执行命令", assistant_status="running"
         )
         session.add_all([user, assistant])
         session.flush()
         run = ConversationRun(
             conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
             user_message_id=user.id,
             assistant_message_id=assistant.id,
             status="awaiting_approval",

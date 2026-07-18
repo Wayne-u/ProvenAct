@@ -4,6 +4,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select, update
 
+from app.features.chat.context_store import initialize_conversation_context
 from app.features.chat.models import ConversationRun
 from app.features.chat.run_creation import create_conversation_run
 from app.features.chat.schemas import RunCreate
@@ -14,7 +15,7 @@ from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.workspace.paths import Workspace
 
 
-def test_run_creation_memory_cas_conflict_rolls_back(monkeypatch, tmp_path: Path):
+def test_run_creation_context_cas_conflict_rolls_back(monkeypatch, tmp_path: Path):
     init_database()
     workspace = Workspace.open(str(tmp_path))
     monkeypatch.setattr(
@@ -41,13 +42,15 @@ def test_run_creation_memory_cas_conflict_rolls_back(monkeypatch, tmp_path: Path
         stale_session.flush()
         conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
         stale_session.add(conversation)
+        stale_session.flush()
+        initialize_conversation_context(stale_session, conversation)
         stale_session.commit()
 
         with SessionLocal() as winner_session:
             winner_session.execute(
                 update(Conversation)
                 .where(Conversation.id == conversation.id)
-                .values(memory_revision=1)
+                .values(context_revision=conversation.context_revision + 1)
             )
             winner_session.commit()
 
@@ -62,12 +65,14 @@ def test_run_creation_memory_cas_conflict_rolls_back(monkeypatch, tmp_path: Path
         ids = (conversation.id, project.id, profile.id)
 
     with SessionLocal() as session:
-        assert session.get(Conversation, ids[0]).memory_revision == 1
+        saved = session.get(Conversation, ids[0])
+        assert saved.context_revision == 1
+        assert saved.next_message_seq == 1
         assert not session.scalar(
             select(ConversationRun).where(ConversationRun.conversation_id == ids[0])
         )
         assert not session.scalar(select(Message).where(Message.conversation_id == ids[0]))
-        session.delete(session.get(Conversation, ids[0]))
+        session.delete(saved)
         session.delete(session.get(Project, ids[1]))
         session.delete(session.get(ModelProfile, ids[2]))
         session.commit()

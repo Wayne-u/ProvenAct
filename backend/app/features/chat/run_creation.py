@@ -15,6 +15,7 @@ from ..projects.shell_policy import (
 )
 from ..tools.workspace_tools import chat_workspace_tools
 from .context_budget import prepare_chat_context
+from .context_models import ContextGeneration
 from .models import ConversationRun
 from .schemas import RunCreate
 from .scope import ScopeError, knowledge_tool_scopes, reference_snapshots, resolve_run_scope
@@ -41,9 +42,12 @@ def create_conversation_run(
         raise ScopeError(404, "project_not_found", "项目不存在")
     if project.archived_at is not None:
         raise ScopeError(409, "project_archived", "项目已归档，请先恢复")
-    memory_json = conversation.memory_json
-    memory_boundary = conversation.memory_until_message_id
-    memory_revision = conversation.memory_revision
+    branch_id = conversation.current_branch_id
+    generation_id = conversation.current_generation_id
+    context_revision = conversation.context_revision
+    next_seq = conversation.next_message_seq
+    if not branch_id or not generation_id:
+        raise RuntimeError("会话上下文尚未初始化")
     profile = _profile(session, conversation, body.chat_profile_id)
     resolved = resolve_run_scope(session, conversation.project_id, body.references)
     shell_policy = None
@@ -79,12 +83,16 @@ def create_conversation_run(
     )
     user_message = Message(
         conversation_id=conversation.id,
+        branch_id=branch_id,
+        seq=next_seq,
         role="user",
         content=body.content,
         references_json=references_json,
     )
     assistant = Message(
         conversation_id=conversation.id,
+        branch_id=branch_id,
+        seq=next_seq + 1,
         role="assistant",
         content="",
         model_label=f"{profile.name} · {profile.model}",
@@ -95,6 +103,7 @@ def create_conversation_run(
     settings = get_settings()
     run = ConversationRun(
         conversation_id=conversation.id,
+        branch_id=branch_id,
         user_message_id=user_message.id,
         assistant_message_id=assistant.id,
         model_profile_id=profile.id,
@@ -119,15 +128,29 @@ def create_conversation_run(
     if conversation.title == "新对话":
         conversation.title = " ".join(body.content.split())[:32]
     conversation.updated_at = utcnow()
+    generation = session.get(ContextGeneration, generation_id)
+    if not generation or generation.branch_id != branch_id:
+        raise RuntimeError("当前上下文 generation 无效")
+    raw_tail_ids = json.loads(generation.raw_tail_message_ids_json)
+    generation.raw_tail_message_ids_json = json.dumps(
+        [*raw_tail_ids, user_message.id, assistant.id]
+    )
+    session.flush()
     revision_update = session.execute(
         update(Conversation)
         .where(
             Conversation.id == conversation.id,
-            Conversation.memory_json == memory_json,
-            Conversation.memory_until_message_id == memory_boundary,
-            Conversation.memory_revision == memory_revision,
+            Conversation.current_branch_id == branch_id,
+            Conversation.current_generation_id == generation_id,
+            Conversation.context_revision == context_revision,
+            Conversation.next_message_seq == next_seq,
         )
-        .values(memory_revision=memory_revision + 1)
+        .values(
+            context_revision=context_revision + 1,
+            next_message_seq=next_seq + 2,
+            active_head_run_id=run.id,
+        )
+        .execution_options(synchronize_session=False)
     )
     if revision_update.rowcount != 1:
         raise ScopeError(

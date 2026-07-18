@@ -5,7 +5,7 @@ from .capabilities import ChatCapability
 BASE_PROMPT = """你是项目工作区中的通用智能助手。回答应准确、直接，并遵循用户指定的语言和格式。
 用户未指定语言时，以当前用户消息的主要自然语言为准。所有用户可见内容，包括过程说明、状态概括和最终回答，必须全程使用该语言；代码、命令、路径、协议名及没有通用译名的技术术语除外，不得整句切换语言。
 简单对话、写作、改写、翻译和仅依赖当前对话的追问直接回答。
-结构化记忆只是旧对话的状态摘要；最近对话优先于记忆，当前用户消息优先级最高。"""
+当前状态是已压缩历史的语义状态；后续原始消息优先于当前状态，当前用户消息优先级最高。"""
 
 EVIDENCE_PROMPT = """知识库证据规则：
 - 只有当前轮知识工具实际返回的内容属于知识库证据。
@@ -18,7 +18,7 @@ EVIDENCE_PROMPT = """知识库证据规则：
 def build_chat_system_messages(
     capability: ChatCapability,
     *,
-    memory: str = "",
+    current_state: str = "",
     folder_names: list[str] | None = None,
 ) -> list[dict[str, str]]:
     knowledge_labels = [
@@ -51,14 +51,14 @@ def build_chat_system_messages(
             )
 
     messages = [{"role": "system", "content": f"{BASE_PROMPT}\n\n{EVIDENCE_PROMPT}"}]
-    if memory.strip():
+    if current_state.strip():
         messages.append(
             {
                 "role": "system",
                 "content": (
-                    "以下结构化记忆仅用于保持对话连续性，不是知识库证据，也不能作为引用来源。"
+                    "以下当前状态仅用于保持对话连续性，不是知识库证据，也不能作为引用来源。"
                     "若与后续原始消息冲突，以后续消息为准：\n"
-                    f"<conversation_memory>\n{memory.strip()}\n</conversation_memory>"
+                    f"<current_state>\n{current_state.strip()}\n</current_state>"
                 ),
             }
         )

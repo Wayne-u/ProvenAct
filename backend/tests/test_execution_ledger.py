@@ -10,6 +10,7 @@ from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.tool_state import ToolLoopOutcome, ToolLoopState
 from app.runtime.workspace.paths import Workspace
+from tests.context_test_utils import activate_conversation, message_pair
 
 
 def test_execution_ledger_projects_results_without_raw_protocol_or_output(tmp_path):
@@ -33,14 +34,13 @@ def test_execution_ledger_projects_results_without_raw_protocol_or_output(tmp_pa
         session.add_all([profile, project])
         session.flush()
         conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
-        session.add(conversation)
-        session.flush()
-        user = Message(conversation_id=conversation.id, role="user", content="修复并运行")
-        assistant = Message(conversation_id=conversation.id, role="assistant", content="")
+        activate_conversation(session, conversation)
+        user, assistant = message_pair(conversation, "修复并运行")
         session.add_all([user, assistant])
         session.flush()
         run = ConversationRun(
             conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
             user_message_id=user.id,
             assistant_message_id=assistant.id,
             model_profile_id=profile.id,
