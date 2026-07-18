@@ -48,7 +48,8 @@ async def lifespan(_app: FastAPI):
     init_database()
     if settings.run_background_worker:
         await worker.start()
-    rag_runtime.start_background()
+    if settings.rag_auto_start:
+        rag_runtime.start_background()
     try:
         yield
     finally:

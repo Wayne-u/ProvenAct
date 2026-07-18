@@ -26,6 +26,23 @@ describe('ModelSettingsPage', () => {
     expect(String(fetchMock.mock.calls[0][0])).toBe('/api/local-models')
   })
 
+  it('enables RAG only after an explicit click', async () => {
+    const runtime = { enabled: true, auto_start: false, state: 'starting', error: '', embedding_ready: false, reranker_ready: false }
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(runtime), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ModelSettingsPage profiles={[]} refreshModelProfiles={vi.fn()} />)
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '启用 RAG' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/api/rag-runtime')
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'PUT', body: JSON.stringify({ enabled: true }) })
+    expect(await screen.findByRole('button', { name: '关闭 RAG' })).toBeInTheDocument()
+  })
+
   it('locks a model mutation and surfaces its API error', async () => {
     let resolveRequest!: (response: Response) => void
     const request = new Promise<Response>((resolve) => { resolveRequest = resolve })

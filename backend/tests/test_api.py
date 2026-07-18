@@ -31,6 +31,7 @@ def test_health_and_knowledge_base_crud():
         assert health.status_code == 200
         assert health.json()["database"] is True
         assert health.json()["rag_state"] in {
+            "disabled",
             "starting",
             "unavailable",
             "warming_embedding",
@@ -40,6 +41,7 @@ def test_health_and_knowledge_base_crud():
         }
         assert "embedding_ready" in health.json()
         assert "reranker_ready" in health.json()
+        assert health.json()["rag_auto_start"] is False
         assert health.headers["x-content-type-options"] == "nosniff"
         assert "frame-ancestors 'none'" in health.headers["content-security-policy"]
         assert client.get("/api/knowledge-bases").status_code == 401
@@ -47,6 +49,13 @@ def test_health_and_knowledge_base_crud():
         csrf = client.headers.pop("X-CSRF-Token")
         assert client.post("/api/knowledge-bases", json={"name": "CSRF"}).status_code == 403
         client.headers["X-CSRF-Token"] = csrf
+
+        enabled = client.put("/api/rag-runtime", json={"enabled": True})
+        assert enabled.status_code == 200
+        assert enabled.json()["enabled"] is True
+        disabled = client.put("/api/rag-runtime", json={"enabled": False})
+        assert disabled.status_code == 200
+        assert disabled.json()["state"] == "disabled"
 
         created = client.post(
             "/api/knowledge-bases",
@@ -79,7 +88,7 @@ def test_knowledge_base_can_be_created_without_embedding(monkeypatch):
         payload = created.json()
         assert payload["embedding_profile_id"] is None
         assert payload["retrieval_available"] is False
-        assert payload["retrieval_unavailable_reason"] == "embedding_not_configured"
+        assert payload["retrieval_unavailable_reason"] == "rag_disabled"
         assert client.delete(f"/api/knowledge-bases/{payload['id']}").status_code == 204
 
 

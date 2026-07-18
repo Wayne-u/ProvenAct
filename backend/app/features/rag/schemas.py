@@ -138,3 +138,18 @@ class HealthRead(BaseModel):
     rag_error: str
     embedding_ready: bool
     reranker_ready: bool
+    rag_enabled: bool
+    rag_auto_start: bool
+
+
+class RagRuntimeUpdate(BaseModel):
+    enabled: bool
+
+
+class RagRuntimeRead(BaseModel):
+    enabled: bool
+    auto_start: bool
+    state: str
+    error: str
+    embedding_ready: bool
+    reranker_ready: bool

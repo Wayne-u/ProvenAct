@@ -1,8 +1,8 @@
-import { Bot, Database, Eye, EyeOff, Pencil, Trash2, X } from 'lucide-react'
-import { type FormEvent, useRef, useState } from 'react'
+import { Bot, Database, Eye, EyeOff, Pencil, Power, Trash2, X } from 'lucide-react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { ConfirmDialog } from '../../shared/Dialog'
 import { api } from '../../shared/api'
-import type { ModelProfile } from '../../shared/types'
+import type { Health, ModelProfile, RagRuntime } from '../../shared/types'
 import { PageHeader } from '../../app/AppPrimitives'
 
 const openCodeGoModels = [
@@ -16,7 +16,7 @@ const openCodeGoModels = [
   'mimo-v2.5-pro',
 ]
 
-export function ModelSettingsPage({ profiles, refreshModelProfiles }: { profiles: ModelProfile[]; refreshModelProfiles: (force?: boolean) => Promise<void> }) {
+export function ModelSettingsPage({ profiles, refreshModelProfiles, health }: { profiles: ModelProfile[]; refreshModelProfiles: (force?: boolean) => Promise<void>; health?: Health | null }) {
   const emptyForm = { name: '', kind: 'chat', provider: 'ollama', base_url: 'http://localhost:11434/v1', model: '', dimensions: '', context_window: '200000', max_output_tokens: '16000', api_key: '' }
   const [form, setForm] = useState(emptyForm)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -26,9 +26,14 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles }: { profiles
   const [localModels, setLocalModels] = useState<string[]>([])
   const [refreshingLocalModels, setRefreshingLocalModels] = useState(false)
   const [busyAction, setBusyAction] = useState('')
+  const [ragRuntime, setRagRuntime] = useState<RagRuntime | null>(null)
   const editRequest = useRef(0)
   const busyActionRef = useRef('')
   const providerUrls: Record<string, string> = { ollama: 'http://localhost:11434/v1', openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com', siliconflow: 'https://api.siliconflow.cn/v1', opencode_go: 'https://opencode.ai/zen/go/v1', openai_compatible: '' }
+  useEffect(() => {
+    if (!health) return
+    setRagRuntime({ enabled: health.rag_enabled, auto_start: health.rag_auto_start, state: health.rag_state, error: health.rag_error, embedding_ready: health.embedding_ready, reranker_ready: health.reranker_ready })
+  }, [health])
   const performAction = async (key: string, action: () => Promise<void>) => {
     if (busyActionRef.current) return
     busyActionRef.current = key
@@ -88,11 +93,23 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles }: { profiles
     catch (value) { setMessage((value as Error).message) }
     finally { setRefreshingLocalModels(false) }
   }
+  const toggleRag = () => performAction('rag-runtime', async () => {
+    const enabled = !(ragRuntime?.enabled ?? false)
+    const runtime = await api<RagRuntime>('/rag-runtime', { method: 'PUT', body: JSON.stringify({ enabled }) })
+    setRagRuntime(runtime)
+    setMessage(enabled ? 'RAG 正在启动' : 'RAG 已关闭并释放模型')
+  })
+  const ragStateLabel: Record<string, string> = { disabled: '已关闭', starting: '正在启动', warming_embedding: '正在加载 Embedding', warming_reranker: '正在加载 Reranker', ready: '已就绪', unavailable: '配置不可用', failed: '启动失败', stopping: '正在关闭' }
   const modelList = form.provider === 'opencode_go' ? 'opencode-go-models' : form.provider === 'ollama' ? 'local-models' : undefined
   const lockedBaseUrl = ['deepseek', 'opencode_go'].includes(form.provider)
   return (
     <div className="page">
       <PageHeader eyebrow="MODEL PROFILES" title="模型设置" description="统一管理本地 Ollama 与 OpenAI 兼容供应商；API Key 会保存在本机密钥存储中。" />
+      <section className="runtime-card">
+        <span className="profile-icon"><Power size={20} /></span>
+        <div><strong>RAG 检索增强</strong><p>{ragStateLabel[ragRuntime?.state || 'disabled'] || ragRuntime?.state}</p><small>{ragRuntime?.auto_start ? '服务启动时自动启用' : '服务启动时保持关闭'}{ragRuntime?.error ? ` · ${ragRuntime.error}` : ''}</small></div>
+        <button className={ragRuntime?.enabled ? '' : 'primary'} disabled={Boolean(busyAction)} aria-pressed={Boolean(ragRuntime?.enabled)} onClick={() => void toggleRag()}>{busyAction === 'rag-runtime' ? '处理中…' : ragRuntime?.enabled ? '关闭 RAG' : '启用 RAG'}</button>
+      </section>
       <div className="settings-grid">
         <section className="settings-column">
           <div className="panel-heading column-heading"><div><span className="eyebrow">PROFILES</span><h2>已配置模型</h2><p>查看连接信息，设置默认模型并执行测试。</p></div></div>

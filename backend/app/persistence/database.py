@@ -496,6 +496,30 @@ def migrate_database() -> None:
                 "INSERT INTO schema_migrations (version) VALUES (?)",
                 (local_rag_defaults_migration,),
             )
+        local_models_off_migration = "20260718_local_models_off_by_default_v2"
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (local_models_off_migration,),
+        ).first()
+        if not migrated:
+            local_condition = (
+                "provider = 'ollama' OR lower(base_url) LIKE '%localhost%' "
+                "OR lower(base_url) LIKE '%127.0.0.1%' OR lower(base_url) LIKE '%:11434%'"
+            )
+            if not settings.local_chat_enabled:
+                connection.exec_driver_sql(
+                    "UPDATE model_profiles SET is_enabled = 0, is_default = 0 "
+                    f"WHERE kind = 'chat' AND ({local_condition})"
+                )
+            if not settings.local_embedding_enabled:
+                connection.exec_driver_sql(
+                    "UPDATE model_profiles SET is_enabled = 0, is_default = 0 "
+                    f"WHERE kind = 'embedding' AND ({local_condition})"
+                )
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (local_models_off_migration,),
+            )
         connection.exec_driver_sql(
             "UPDATE model_profiles SET max_output_tokens = "
             "16000 WHERE kind = 'chat' AND max_output_tokens IS NULL"

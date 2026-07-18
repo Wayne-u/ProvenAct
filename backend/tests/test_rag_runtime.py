@@ -2,16 +2,26 @@ import asyncio
 
 import pytest
 
-from app.core.config import get_settings
 from app.features.models.client import ModelClient
 from app.persistence.database import init_database
 from app.runtime.rag_runtime import RagRuntime, RagUnavailable
 
 
 @pytest.mark.asyncio
+async def test_rag_runtime_is_disabled_until_explicitly_started():
+    runtime = RagRuntime()
+
+    assert runtime.status.enabled is False
+    assert runtime.status.state == "disabled"
+    runtime.restart_background()
+    assert runtime._task is None
+    with pytest.raises(RagUnavailable, match="RAG 已禁用"):
+        await runtime.wait_ready()
+
+
+@pytest.mark.asyncio
 async def test_rag_runtime_warms_in_background_and_stays_ready(monkeypatch):
     init_database()
-    monkeypatch.setattr(get_settings(), "rag_preload_enabled", True)
     embedding_started = asyncio.Event()
     release_embedding = asyncio.Event()
     warmup_order: list[str] = []
@@ -47,14 +57,13 @@ async def test_rag_runtime_warms_in_background_and_stays_ready(monkeypatch):
     assert runtime.status.state == "ready"
     assert runtime.status.embedding_ready is True
     assert runtime.status.reranker_ready is True
-    assert warmup_order == ["reranker", "embedding"]
+    assert warmup_order == ["embedding", "reranker"]
     await runtime.stop()
 
 
 @pytest.mark.asyncio
 async def test_rag_runtime_failure_does_not_raise_from_background_start(monkeypatch):
     init_database()
-    monkeypatch.setattr(get_settings(), "rag_preload_enabled", True)
     unloaded: list[str] = []
 
     async def fail(_client, _texts, *, unload_local=True):

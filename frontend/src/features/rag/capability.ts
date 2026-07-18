@@ -1,6 +1,7 @@
 import type { KnowledgeBase } from '../../shared/types'
 
 const reasons: Record<string, string> = {
+  rag_disabled: 'RAG 已关闭，普通聊天仍可使用。',
   embedding_not_configured: '当前知识库未绑定 Embedding，普通聊天仍可使用。',
   embedding_invalid: '当前知识库的 Embedding 配置无效，普通聊天仍可使用。',
   embedding_disabled: '当前知识库绑定的 Embedding 已禁用，普通聊天仍可使用。',

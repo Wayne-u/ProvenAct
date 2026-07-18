@@ -239,6 +239,9 @@ class JobWorker:
                 await asyncio.sleep(0.5)
                 continue
             rag_state = rag_runtime.status.state
+            if rag_state == "disabled":
+                await asyncio.sleep(0.5)
+                continue
             if rag_state in {"starting", "warming_embedding", "warming_reranker"}:
                 await asyncio.sleep(0.5)
                 continue

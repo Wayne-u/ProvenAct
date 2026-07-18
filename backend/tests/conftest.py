@@ -12,7 +12,7 @@ os.environ["RAG_WORKSPACE_SNAPSHOT_DIR"] = os.path.join(
     "workspace-snapshots",
 )
 os.environ["RAG_RUN_BACKGROUND_WORKER"] = "false"
-os.environ["RAG_RAG_PRELOAD_ENABLED"] = "false"
+os.environ["RAG_AUTO_START"] = "false"
 os.environ["RAG_LOCAL_CHAT_ENABLED"] = "true"
 os.environ["RAG_LOCAL_EMBEDDING_ENABLED"] = "true"
 

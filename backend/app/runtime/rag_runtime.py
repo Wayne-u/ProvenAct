@@ -7,7 +7,6 @@ from typing import Literal
 
 from sqlalchemy import select
 
-from ..core.config import get_settings
 from ..features.models.client import ModelClient
 from ..features.rag.local_reranker import reranker
 from ..persistence.database import SessionLocal
@@ -15,6 +14,7 @@ from ..persistence.models import ModelProfile
 
 logger = logging.getLogger(__name__)
 RagState = Literal[
+    "disabled",
     "starting",
     "warming_embedding",
     "warming_reranker",
@@ -31,6 +31,7 @@ class RagUnavailable(RuntimeError):
 
 @dataclass(frozen=True)
 class RagStatus:
+    enabled: bool
     state: RagState
     error: str
     embedding_ready: bool
@@ -42,7 +43,8 @@ class RagRuntime:
         self._task: asyncio.Task[None] | None = None
         self._restart_task: asyncio.Task[None] | None = None
         self._embedding_profile_id: str | None = None
-        self._state: RagState = "unavailable"
+        self._enabled = False
+        self._state: RagState = "disabled"
         self._error = ""
         self._embedding_ready = False
         self._reranker_ready = False
@@ -50,6 +52,7 @@ class RagRuntime:
     @property
     def status(self) -> RagStatus:
         return RagStatus(
+            enabled=self._enabled,
             state=self._state,
             error=self._error,
             embedding_ready=self._embedding_ready,
@@ -59,6 +62,7 @@ class RagRuntime:
     def start_background(self) -> None:
         if self._task and not self._task.done():
             return
+        self._enabled = True
         self._state = "starting"
         self._error = ""
         self._embedding_ready = False
@@ -66,20 +70,18 @@ class RagRuntime:
         self._task = asyncio.create_task(self._initialize(), name="rag-runtime-start")
 
     def restart_background(self) -> None:
+        if not self._enabled:
+            return
         if self._restart_task and not self._restart_task.done():
             return
         self._restart_task = asyncio.create_task(self._restart(), name="rag-runtime-restart")
 
     async def _restart(self) -> None:
         await self._stop_components()
-        self.start_background()
+        if self._enabled:
+            self.start_background()
 
     async def _initialize(self) -> None:
-        settings = get_settings()
-        if not settings.rag_preload_enabled:
-            self._state = "unavailable"
-            self._error = "RAG 后台预热已关闭"
-            return
         try:
             with SessionLocal() as session:
                 profile = session.scalar(
@@ -95,14 +97,14 @@ class RagRuntime:
                     return
                 session.expunge(profile)
 
-            self._state = "warming_reranker"
-            await asyncio.to_thread(reranker.warmup)
-            self._reranker_ready = True
-
             self._embedding_profile_id = profile.id
             self._state = "warming_embedding"
             await ModelClient(profile).embeddings(["RAG 预热"], unload_local=False)
             self._embedding_ready = True
+
+            self._state = "warming_reranker"
+            await asyncio.to_thread(reranker.warmup)
+            self._reranker_ready = True
             self._state = "ready"
             self._error = ""
         except asyncio.CancelledError:
@@ -119,7 +121,8 @@ class RagRuntime:
         if task and not task.done():
             await asyncio.shield(task)
         if self._state != "ready":
-            raise RagUnavailable(self._error or "RAG 当前不可用")
+            message = "RAG 已禁用" if self._state == "disabled" else "RAG 当前不可用"
+            raise RagUnavailable(self._error or message)
 
     async def _unload_components(self) -> None:
         if self._embedding_profile_id:
@@ -146,7 +149,13 @@ class RagRuntime:
             except asyncio.CancelledError:
                 pass
         await self._unload_components()
-        self._state = "unavailable"
+        self._state = "disabled" if not self._enabled else "unavailable"
+
+    async def disable(self) -> None:
+        self._enabled = False
+        await self.stop()
+        self._error = ""
+        self._state = "disabled"
 
     async def stop(self) -> None:
         restart_task = self._restart_task

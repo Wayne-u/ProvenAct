@@ -13,10 +13,22 @@ from ..models.client import ModelClient
 from ..models.credentials import delete_api_key, read_api_key, save_api_key
 from ..models.providers import provider_adapter
 from ..models.schemas import ModelProfileCreate, ModelProfileRead, ModelProfileUpdate
-from .schemas import HealthRead
+from .schemas import HealthRead, RagRuntimeRead, RagRuntimeUpdate
 
 settings = get_settings()
 router = APIRouter(tags=["models"])
+
+
+def _runtime_read() -> RagRuntimeRead:
+    status = rag_runtime.status
+    return RagRuntimeRead(
+        enabled=status.enabled,
+        auto_start=settings.rag_auto_start,
+        state=status.state,
+        error=status.error,
+        embedding_ready=status.embedding_ready,
+        reranker_ready=status.reranker_ready,
+    )
 
 @router.get("/health", response_model=HealthRead)
 async def health(session: Session = Depends(get_session)) -> HealthRead:
@@ -53,7 +65,23 @@ async def health(session: Session = Depends(get_session)) -> HealthRead:
         rag_error=rag_status.error,
         embedding_ready=rag_status.embedding_ready,
         reranker_ready=rag_status.reranker_ready,
+        rag_enabled=rag_status.enabled,
+        rag_auto_start=settings.rag_auto_start,
     )
+
+
+@router.get("/rag-runtime", response_model=RagRuntimeRead)
+def get_rag_runtime():
+    return _runtime_read()
+
+
+@router.put("/rag-runtime", response_model=RagRuntimeRead)
+async def update_rag_runtime(body: RagRuntimeUpdate):
+    if body.enabled:
+        rag_runtime.start_background()
+    else:
+        await rag_runtime.disable()
+    return _runtime_read()
 
 
 @router.get("/model-profiles", response_model=list[ModelProfileRead])

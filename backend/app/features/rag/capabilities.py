@@ -35,6 +35,14 @@ def retrieval_capability(session: Session, kb: KnowledgeBase) -> RetrievalCapabi
         if kb.embedding_profile_id
         else None
     )
+    if rag_runtime.status.state == "disabled":
+        configured = bool(
+            profile
+            and profile.kind == "embedding"
+            and profile.dimensions
+            and profile.is_enabled
+        )
+        return RetrievalCapability(configured, False, "rag_disabled", profile)
     if not kb.embedding_profile_id:
         return RetrievalCapability(False, False, "embedding_not_configured", None)
     if not profile or profile.kind != "embedding" or not profile.dimensions:

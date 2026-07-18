@@ -82,10 +82,10 @@ Get-NetTCPConnection -LocalPort 8000,5173 -State Listen -ErrorAction SilentlyCon
 ## 本地模型与上下文
 
 - 对话：本地 Chat 默认禁用；启用时按模型 Profile 配置上下文窗口，与 API 模型使用同一工作流
-- Embedding：`qwen3-embedding:0.6b-rag`，1024 维，2048 上下文
-- Reranker：`Qwen/Qwen3-Reranker-0.6B`，后端启动后在后台预热并常驻
+- Embedding：`qwen3-embedding:0.6b-rag`，1024 维，2048 上下文，默认禁用
+- Reranker：`Qwen/Qwen3-Reranker-0.6B`，仅在启用 RAG 后加载
 
-内置的 Ollama Chat 配置默认禁用；Ollama Embedding 默认启用并设为默认。RAG 预热在后台执行，不会阻塞后端和普通 Chat 启动；Ollama 不可用时知识检索暂停，普通 Chat 仍可使用。禁用的对话模型不会出现在聊天模型列表中。
+内置的 Ollama Chat 和 Embedding 配置都默认禁用，RAG 也默认关闭。可在“模型设置”中启停当前进程的 RAG；`RAG_AUTO_START=true` 可改为随服务启动。默认启动不会探测 Ollama，未安装 Ollama 也不影响远程模型聊天、项目和工作区工具。禁用的对话模型不会出现在聊天模型列表中。
 
 RAG 模型配置位于 `scripts/qwen3.5-rag.Modelfile`。修改 `num_ctx` 后需要重新创建模型并停止旧实例：
 
@@ -101,7 +101,7 @@ ollama ps
 .\scripts\check-models.ps1
 ```
 
-Embedding 和 Reranker 默认预热后常驻，`RAG_RERANKER_IDLE_TIMEOUT_SECONDS=0` 表示不按空闲时间卸载。本地生成模型不会触发 Reranker 卸载；启用本地 Chat 前应确认显存与系统提交额度足够。Windows 建议启用系统管理的页文件；修改页文件后需要重启系统才会生效。
+启用 RAG 后 Embedding 和 Reranker 会预热并常驻；关闭 RAG 会卸载二者。`RAG_RERANKER_IDLE_TIMEOUT_SECONDS=0` 表示启用期间不按空闲时间卸载。本地生成模型不会触发 Reranker 卸载；启用本地 Chat 前应确认显存与系统提交额度足够。Windows 建议启用系统管理的页文件；修改页文件后需要重启系统才会生效。
 
 ## Zotero
 

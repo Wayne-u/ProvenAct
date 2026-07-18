@@ -14,8 +14,6 @@ Stop-ManagedProcess -Name "reranker-worker"
 Assert-PortAvailable -Port 5173
 Assert-PortAvailable -Port 8000
 
-& (Join-Path $PSScriptRoot "ensure-ollama.ps1")
-
 Push-Location (Join-Path $Root "frontend")
 try { npm run build } finally { Pop-Location }
 
@@ -50,6 +48,8 @@ try {
 
     if ($health.rag_state -eq "ready") {
         Write-Host "Local RAG 已启动：http://127.0.0.1:8000" -ForegroundColor Green
+    } elseif ($health.rag_state -eq "disabled") {
+        Write-Host "Local Agent 已启动（RAG 默认关闭）：http://127.0.0.1:8000" -ForegroundColor Green
     } else {
         Write-Warning "服务已启动，但 RAG 未就绪：$($health.rag_error)"
     }

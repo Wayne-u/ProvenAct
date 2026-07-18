@@ -52,7 +52,7 @@ export function KnowledgeHomePage({ knowledgeBases, loadState, upsertKnowledgeBa
           <StatusRow label="Ollama" value={health?.ollama ? '已连接' : health?.ollama_enabled ? '连接失败' : '未启用'} ok={!!health && (health.ollama || !health.ollama_enabled)} />
           <StatusRow label="对话模型" value={health?.chat_model || '—'} ok={!!health} />
           <StatusRow label="Embedding" value={health?.embedding_model || '—'} ok={!!health} />
-          <StatusRow label="RAG Runtime" value={health?.rag_state || '—'} ok={health?.rag_state === 'ready'} />
+          <StatusRow label="RAG Runtime" value={health?.rag_state === 'disabled' ? '已关闭' : health?.rag_state || '—'} ok={health?.rag_state === 'ready' || health?.rag_state === 'disabled'} />
         </div>
       </section>
       <section className="section-block">

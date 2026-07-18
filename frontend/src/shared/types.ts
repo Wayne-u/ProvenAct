@@ -22,6 +22,17 @@ export interface Health {
   rag_error: string
   embedding_ready: boolean
   reranker_ready: boolean
+  rag_enabled: boolean
+  rag_auto_start: boolean
+}
+
+export interface RagRuntime {
+  enabled: boolean
+  auto_start: boolean
+  state: string
+  error: string
+  embedding_ready: boolean
+  reranker_ready: boolean
 }
 
 export interface Document {
