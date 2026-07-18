@@ -2,7 +2,7 @@ import { Brain, ChevronDown, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Modal } from '../../app/AppPrimitives'
 import { api, previewProjectContext } from '../../shared/api'
-import type { ContextBudget, ConversationMemory, MemoryCompactResult, MemoryItem, RunMode, RunReference } from '../../shared/types'
+import type { ContextBudget, ConversationMemory, MemoryCompactResult, MemoryItem, RunReference } from '../../shared/types'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
 type MemoryCategory = keyof Pick<ConversationMemory, 'goals' | 'preferences' | 'constraints' | 'decisions' | 'facts' | 'entities' | 'open_items' | 'outcomes'>
@@ -54,7 +54,6 @@ export function ContextPanel({
   conversationId,
   profileId,
   thinking,
-  mode,
   references,
   open,
   onOpen,
@@ -66,7 +65,6 @@ export function ContextPanel({
   conversationId?: string
   profileId: string
   thinking: ThinkingEffort
-  mode: RunMode
   references: RunReference[]
   open: boolean
   onOpen: (open: boolean) => void
@@ -98,7 +96,6 @@ export function ContextPanel({
       const result = await previewProjectContext(projectId, {
         profile_id: profileId,
         ...(conversationId ? { conversation_id: conversationId } : {}),
-        mode,
         thinking_effort: thinking,
         references: scope.current,
       })
@@ -113,7 +110,7 @@ export function ContextPanel({
     } finally {
       if (currentRequest === requestId.current) setLoading(false)
     }
-  }, [conversationId, mode, profileId, projectId, thinking])
+  }, [conversationId, profileId, projectId, thinking])
 
   const loadMemory = useCallback(async () => {
     if (!conversationId) return null
@@ -212,7 +209,7 @@ export function ContextPanel({
               <BudgetRow label="安全预留" value={preview.safety_tokens} total={preview.context_window} />
             </div>
           )}
-          <p className="context-note">不统计未发送草稿；发送后按真实输入校验。{active ? '工具运行期间不实时轮询，结束后刷新实际数据。' : ''}{mode === 'deep_research' ? 'Deep Research 各阶段独立分配上下文；此处只显示入口限制，实际消耗见运行披露。' : ''}</p>
+          <p className="context-note">不统计未发送草稿；发送后按真实输入校验。{active ? '工具运行期间不实时轮询，结束后刷新实际数据。' : ''}</p>
           <div className="memory-head">
             <button type="button" className="memory-toggle" aria-expanded={memoryOpen} onClick={toggleMemory} disabled={!conversationId}>
               <Brain size={15} /><span>记忆详情</span>{memory && <small>{tokenLabel(memory.token_count)} / {tokenLabel(memory.token_limit)}</small>}<ChevronDown size={14} />

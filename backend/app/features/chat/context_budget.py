@@ -61,36 +61,6 @@ class _ChatContextParts:
     tool_schema_tokens: int
 
 
-def preview_deep_research_context(
-    profile: ModelProfile,
-    thinking_effort: str,
-    registry: ToolRegistry,
-    scope_instruction: str,
-) -> ContextBudgetPreview:
-    tool_schema_tokens = _tool_schema_tokens(registry)
-    system_tokens = serialized_tokens(
-        [{"role": "system", "content": scope_instruction}]
-    )
-    fixed_tokens = system_tokens + tool_schema_tokens
-    limits = context_limits(
-        profile,
-        "deep",
-        thinking_effort,
-        fixed_tokens,
-        tools_enabled=bool(registry.names),
-    )
-    return ContextBudgetPreview(
-        limits=limits,
-        system_tokens=system_tokens,
-        memory_tokens=0,
-        history_tokens=0,
-        tool_schema_tokens=tool_schema_tokens,
-        available_tokens=max(0, limits.input_tokens - fixed_tokens - limits.tool_min_tokens),
-        tool_current_tokens=0,
-        tool_hard_tokens=limits.tool_hard_tokens,
-    )
-
-
 def _previous_messages(
     session: Session,
     conversation: Conversation,

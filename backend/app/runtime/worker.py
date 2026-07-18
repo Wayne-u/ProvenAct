@@ -5,9 +5,9 @@ import json
 import logging
 import threading
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, func, select, update
 
-from ..features.chat.models import ConversationRun, ResearchStep, RunEvent, ToolExecution
+from ..features.chat.models import ConversationRun
 from ..features.chat.recovery import (
     recover_canceling_runs,
     recover_interrupted_chat_runs,
@@ -63,47 +63,6 @@ class JobWorker:
                 .values(status="canceled", error="服务重启，取消状态丢失", finished_at=func.now())
             )
             recover_interrupted_chat_runs(session)
-            interrupted_research_runs = list(
-                session.scalars(
-                    select(ConversationRun).where(
-                        ConversationRun.mode == "deep_research",
-                        ConversationRun.status == "running",
-                    )
-                )
-            )
-            for run in interrupted_research_runs:
-                running_execution_ids = list(
-                    session.scalars(
-                        select(ToolExecution.id).where(
-                            ToolExecution.run_id == run.id,
-                            ToolExecution.status == "running",
-                        )
-                    )
-                )
-                if running_execution_ids:
-                    session.execute(
-                        delete(RunEvent).where(
-                            RunEvent.tool_execution_id.in_(running_execution_ids)
-                        )
-                    )
-                    session.execute(
-                        delete(ToolExecution).where(ToolExecution.id.in_(running_execution_ids))
-                    )
-                session.execute(
-                    update(ResearchStep)
-                    .where(ResearchStep.run_id == run.id, ResearchStep.status == "running")
-                    .values(status="pending", current_activity="服务重启后重新调度")
-                )
-                session.execute(
-                    update(ResearchStep)
-                    .where(
-                        ResearchStep.run_id == run.id,
-                        ResearchStep.status == "reviewing_active",
-                    )
-                    .values(status="reviewing", current_activity="已提交评审")
-                )
-                run.status = "queued"
-                run.current_activity = "服务重启后恢复研究"
             recover_canceling_runs(session)
             session.execute(
                 update(StorageOperation)

@@ -46,9 +46,7 @@ class MessageRead(ORMModel):
     status: str = "succeeded"
     error: str | None = None
     references: list[dict[str, Any]] = Field(default_factory=list)
-    report_summary: str = ""
     run_id: str | None = None
-    run_mode: str | None = None
     run_status: str | None = None
     created_at: datetime
 
@@ -81,7 +79,6 @@ class MemoryCompactRead(BaseModel):
 
 
 class ContextBudgetRead(BaseModel):
-    mode: Literal["chat", "deep_research"]
     context_window: int
     input_limit: int
     available_tokens: int
@@ -131,7 +128,6 @@ class ContextPreviewCreate(BaseModel):
 
     profile_id: str
     conversation_id: str | None = None
-    mode: Literal["chat", "deep_research"] = "chat"
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
     references: list[RunReference] = Field(default_factory=list, max_length=100)
 
@@ -139,13 +135,10 @@ class ContextPreviewCreate(BaseModel):
 class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    mode: Literal["chat", "deep_research"] = "chat"
     content: str = Field(min_length=1, max_length=100_000)
     chat_profile_id: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
     references: list[RunReference] = Field(default_factory=list, max_length=100)
-    max_parallel_agents: int = Field(default=3, ge=1, le=3)
-    max_tool_calls: int = Field(default=24, ge=16, le=64)
 
 
 class DisplayFieldRead(BaseModel):
@@ -167,30 +160,12 @@ class ToolExecutionRead(BaseModel):
     error: str | None = None
 
 
-class ResearchStepRead(BaseModel):
-    id: str
-    key: str
-    title: str
-    position: int
-    depends_on: list[str]
-    acceptance_criteria: str
-    status: str
-    supplemental: bool
-    evidence_count: int
-    current_activity: str
-    result_summary: str
-    termination_reason: str
-    review_summary: str
-    missing_evidence: list[str]
-
-
 class RunEventRead(BaseModel):
     id: int
     event_type: str
     status: str
     title: str
     detail: str
-    step_id: str | None = None
     fields: list[DisplayFieldRead] = Field(default_factory=list)
     citations: list[dict[str, Any]] = Field(default_factory=list)
     tool: ToolExecutionRead | None = None
@@ -229,19 +204,15 @@ class ConversationRunRead(BaseModel):
     workspace_change_count: int = 0
     can_revert: bool = False
     reverted_at: datetime | None = None
-    mode: str
     status: str
     stage: str
     model_profile_id: str
     thinking_effort: str
     scope: dict[str, Any]
     workspace_root: str
-    max_parallel_agents: int
     max_tool_calls: int
     tool_calls_used: int
     current_activity: str
-    report_summary: str
-    has_evidence_gaps: bool
     input_tokens: int
     output_tokens: int
     reasoning_tokens: int
@@ -249,9 +220,7 @@ class ConversationRunRead(BaseModel):
     model_calls: int
     peak_input_tokens: int
     error: str | None
-    active_agent_count: int = 0
     pending_approvals: list[ToolApprovalRead] = Field(default_factory=list)
-    steps: list[ResearchStepRead] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
     started_at: datetime | None

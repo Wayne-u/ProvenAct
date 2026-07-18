@@ -11,7 +11,6 @@ from app.features.chat.memory import (
     complete_turns,
     maintain_conversation_memory,
     memory_token_limit,
-    merge_research_outcome,
 )
 from app.features.chat.memory_schema import ConversationMemoryV2, validate_memory
 from app.features.chat.models import ConversationRun
@@ -312,60 +311,6 @@ async def test_history_pressure_compacts_to_two_turns_with_unchanged_memory(monk
             conversation = session.get(Conversation, conversation_id)
             assert conversation.memory_json == EMPTY_CONVERSATION_MEMORY
             assert conversation.memory_until_message_id == assistant_ids[2]
-    finally:
-        _delete_conversation(conversation_id, kb_id)
-
-
-@pytest.mark.asyncio
-async def test_deep_research_adds_one_outcome_from_report_summary(monkeypatch):
-    conversation_id, kb_id, profile, user_ids, assistant_ids = _conversation_with_turns(1)
-    with SessionLocal() as session:
-        assistant = session.get(Message, assistant_ids[0])
-        assistant.content = "不应进入记忆模型的完整长报告"
-        assistant.report_summary = "研究确认了轻量上下文方案的关键取舍"
-        session.commit()
-    calls = []
-
-    class MemoryClient:
-        def __init__(self, _profile):
-            pass
-
-        @staticmethod
-        async def complete_with_usage(messages, **_kwargs):
-            calls.append(messages)
-            return json.dumps(
-                {
-                    "version": 2,
-                    "goals": [],
-                    "preferences": [],
-                    "constraints": [],
-                    "decisions": [],
-                    "facts": [],
-                    "entities": [],
-                    "open_items": [],
-                    "outcomes": [
-                        {
-                            "text": "轻量上下文方案的关键取舍已确认",
-                            "source_message_id": assistant_ids[0],
-                        }
-                    ],
-                },
-                ensure_ascii=False,
-            ), {"input_tokens": 20, "output_tokens": 5}
-
-    monkeypatch.setattr("app.features.chat.memory.ModelClient", MemoryClient)
-    try:
-        result = await merge_research_outcome(
-            conversation_id,
-            profile,
-            user_ids[0],
-            assistant_ids[0],
-        )
-
-        assert result.status == "refreshed"
-        request = json.loads(calls[0][1]["content"])
-        assert request["new_dialogue"][1]["content"] == "研究确认了轻量上下文方案的关键取舍"
-        assert "完整长报告" not in calls[0][1]["content"]
     finally:
         _delete_conversation(conversation_id, kb_id)
 

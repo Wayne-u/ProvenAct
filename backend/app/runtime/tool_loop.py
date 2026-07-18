@@ -446,7 +446,7 @@ async def run_tool_loop(
                 state.tool_calls_used += cost
                 try:
                     artifact_id = (
-                        f"{context.step_id}-{plan.call_id}" if context.step_id else plan.call_id
+                        plan.call_id
                     )
                     invoked = await runtime.invoke(
                         context,

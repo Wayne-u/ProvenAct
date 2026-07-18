@@ -13,7 +13,7 @@ from ...persistence.models import utcnow
 from ...runtime.internal_protocol import contains_internal_tool_protocol
 from ...runtime.tool_contracts import DisplayField, ToolRegistry
 from ...runtime.tool_state import ToolActivity
-from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
+from .models import ConversationRun, RunEvent, ToolExecution
 from .run_locking import claim_run_project_write
 
 
@@ -80,7 +80,6 @@ def add_event(
     *,
     status: str = "succeeded",
     detail: str = "",
-    step_id: str | None = None,
     tool_execution_id: str | None = None,
     fields: list[dict[str, Any]] | None = None,
     citations: list[dict[str, Any]] | None = None,
@@ -91,7 +90,6 @@ def add_event(
         status=status,
         title=title,
         detail=detail,
-        step_id=step_id,
         tool_execution_id=tool_execution_id,
         fields_json=json.dumps(fields or [], ensure_ascii=False),
         citations_json=json.dumps(citations or [], ensure_ascii=False),
@@ -103,7 +101,7 @@ def add_event(
 _NARRATIVE_MAX_CHARS = 4_000
 
 
-def narrative_observer(run_id: str, step_id: str | None = None):
+def narrative_observer(run_id: str):
     async def emit(text: str) -> None:
         narrative = text.strip()
         if not narrative or contains_internal_tool_protocol(narrative):
@@ -120,7 +118,6 @@ def narrative_observer(run_id: str, step_id: str | None = None):
                 "assistant_note",
                 "过程说明",
                 detail=narrative[:_NARRATIVE_MAX_CHARS],
-                step_id=step_id,
             )
             session.commit()
 
@@ -130,7 +127,6 @@ def narrative_observer(run_id: str, step_id: str | None = None):
 def tool_observer(
     run_id: str,
     registry: ToolRegistry,
-    step_id: str | None = None,
 ):
     executions: dict[str, tuple[str, float]] = {}
 
@@ -153,7 +149,7 @@ def tool_observer(
                 "failed",
             }:
                 return
-            stored_call_id = f"{step_id}:{activity.call_id}" if step_id else activity.call_id
+            stored_call_id = activity.call_id
             execution_id, started = executions.get(
                 activity.call_id,
                 ("", 0.0),
@@ -174,7 +170,6 @@ def tool_observer(
                     raise RuntimeError(f"工具调用标识重复：{activity.call_id}")
                 execution = ToolExecution(
                     run_id=run_id,
-                    step_id=step_id,
                     call_id=stored_call_id,
                     tool_name=activity.tool_name,
                     effect=effect,
@@ -193,19 +188,12 @@ def tool_observer(
                 execution.status = "running"
                 execution.side_effect_started = effect == "mutating"
                 run.current_activity = f"正在{display_name}"
-                if step_id:
-                    session.execute(
-                        update(ResearchStep)
-                        .where(ResearchStep.id == step_id)
-                        .values(current_activity=f"正在{display_name}")
-                    )
                 add_event(
                     session,
                     run_id,
                     "tool_started",
                     display_name,
                     status="running",
-                    step_id=step_id,
                     tool_execution_id=execution.id,
                     fields=fields,
                 )
@@ -223,7 +211,6 @@ def tool_observer(
                     display_name,
                     status="running",
                     detail=activity.progress_text[-8_000:],
-                    step_id=step_id,
                     tool_execution_id=execution.id,
                     fields=[
                         {
@@ -274,12 +261,6 @@ def tool_observer(
                         .where(ConversationRun.id == run_id)
                         .values(tool_calls_used=ConversationRun.tool_calls_used + 1)
                     )
-                    if step_id:
-                        session.execute(
-                            update(ResearchStep)
-                            .where(ResearchStep.id == step_id)
-                            .values(tool_calls_used=ResearchStep.tool_calls_used + 1)
-                        )
                 add_event(
                     session,
                     run_id,
@@ -291,7 +272,6 @@ def tool_observer(
                         if activity.cached
                         else activity.invoked.result.summary
                     ),
-                    step_id=step_id,
                     tool_execution_id=execution.id,
                     fields=fields,
                     citations=activity.invoked.result.citations,
@@ -311,12 +291,6 @@ def tool_observer(
                         .where(ConversationRun.id == run_id)
                         .values(tool_calls_used=ConversationRun.tool_calls_used + 1)
                     )
-                    if step_id:
-                        session.execute(
-                            update(ResearchStep)
-                            .where(ResearchStep.id == step_id)
-                            .values(tool_calls_used=ResearchStep.tool_calls_used + 1)
-                        )
                 add_event(
                     session,
                     run_id,
@@ -324,7 +298,6 @@ def tool_observer(
                     display_name,
                     status="failed",
                     detail=_cap_display(activity.error or "", _ERROR_MAX),
-                    step_id=step_id,
                     tool_execution_id=execution.id,
                 )
             session.commit()

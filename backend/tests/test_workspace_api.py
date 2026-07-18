@@ -60,7 +60,6 @@ def test_run_persists_project_workspace_and_code_scope(tmp_path: Path):
         response = client.post(
             f"/api/conversations/{conversation['id']}/runs",
             json={
-                "mode": "chat",
                 "content": "检查仓库",
                 "chat_profile_id": profile["id"],
             },
@@ -89,7 +88,6 @@ def test_approval_is_call_scoped_and_closes_pending_on_cancel(tmp_path: Path):
         accepted = client.post(
             f"/api/conversations/{conversation['id']}/runs",
             json={
-                "mode": "chat",
                 "content": "执行命令",
                 "chat_profile_id": profile["id"],
             },

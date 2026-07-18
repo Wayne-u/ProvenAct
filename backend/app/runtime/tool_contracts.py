@@ -29,7 +29,6 @@ class ToolInputError(ValueError):
 @dataclass(frozen=True)
 class ToolContext:
     run_id: str
-    step_id: str | None = None
     call_id: str | None = None
     progress_sink: Callable[[str, str], Awaitable[None]] | None = field(
         default=None,

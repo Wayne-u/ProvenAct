@@ -31,7 +31,6 @@ def test_conversation_run_schema_is_created():
     names = set(inspect(engine).get_table_names())
     assert {
         "conversation_runs",
-        "research_steps",
         "tool_executions",
         "tool_approvals",
         "conversation_permission_grants",
@@ -62,10 +61,7 @@ def test_conversation_run_schema_is_created():
         item["name"] for item in inspect(engine).get_columns("tool_executions")
     }
     assert {"effect", "side_effect_started"} <= execution_columns
-    research_columns = {
-        item["name"] for item in inspect(engine).get_columns("research_steps")
-    }
-    assert "messages_json" not in research_columns
+    assert "research_steps" not in names
 
 
 def test_migration_drops_multiple_obsolete_columns_in_one_transaction():

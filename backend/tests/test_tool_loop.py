@@ -21,7 +21,6 @@ from tests.tool_runtime_support import FakeRuntime, fake_spec, tool_context
 def test_tool_context_only_carries_orchestration_state():
     assert set(ToolContext.__dataclass_fields__) == {
         "run_id",
-        "step_id",
         "call_id",
         "progress_sink",
         "preflight",

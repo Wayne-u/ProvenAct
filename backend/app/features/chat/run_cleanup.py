@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 from ...runtime.tool_artifacts import delete_run_artifacts
 from .models import (
     ConversationRun,
-    ResearchStep,
     RunEvent,
     ToolApproval,
     ToolExecution,
@@ -29,5 +28,4 @@ def delete_conversation_runs(session: Session, conversation_ids: list[str]) -> N
     session.execute(delete(WorkspacePatch).where(WorkspacePatch.run_id.in_(run_ids)))
     session.execute(delete(ToolExecution).where(ToolExecution.run_id.in_(run_ids)))
     session.execute(delete(ToolApproval).where(ToolApproval.run_id.in_(run_ids)))
-    session.execute(delete(ResearchStep).where(ResearchStep.run_id.in_(run_ids)))
     session.execute(delete(ConversationRun).where(ConversationRun.id.in_(run_ids)))

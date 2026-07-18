@@ -8,7 +8,6 @@ import type { MemoryCompactResult, RunReference } from '../shared/types'
 vi.mock('../shared/api', () => ({ api: vi.fn(), previewProjectContext: vi.fn() }))
 
 const preview = {
-  mode: 'chat' as const,
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
   context_window: 128000,
   input_limit: 108000,
@@ -36,7 +35,7 @@ const memory = {
 
 function Harness({ references, projectId = 'project-1', profileId = 'profile-1', onCompact = vi.fn().mockResolvedValue({ status: 'not_needed', boundary_message_id: null }) }: { references: RunReference[]; projectId?: string; profileId?: string; onCompact?: () => Promise<MemoryCompactResult> }) {
   const [open, setOpen] = useState(false)
-  return <ContextPanel projectId={projectId} conversationId="chat-1" profileId={profileId} thinking="off" mode="chat" references={references} open={open} onOpen={setOpen} refreshVersion={0} active={false} onCompact={onCompact} />
+  return <ContextPanel projectId={projectId} conversationId="chat-1" profileId={profileId} thinking="off" references={references} open={open} onOpen={setOpen} refreshVersion={0} active={false} onCompact={onCompact} />
 }
 
 describe('ContextPanel', () => {

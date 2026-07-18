@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from app.features.chat.models import ConversationRun, ResearchStep, ToolExecution
+from app.features.chat.models import ConversationRun, ToolExecution
 from app.features.chat.recovery import (
     INTERRUPTED_MUTATION_ERROR,
     recover_canceling_runs,
@@ -15,7 +15,6 @@ from app.features.chat.recovery import (
 )
 from app.features.chat.router import cancel_run
 from app.features.chat.run_dispatcher import process_conversation_run
-from app.features.chat.run_lifecycle import mark_run_failed
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
@@ -69,7 +68,6 @@ def _running_chat(
             conversation_id=conversation.id,
             user_message_id=user.id,
             assistant_message_id=assistant.id,
-            mode="chat",
             status="running",
             stage="tools",
             model_profile_id=profile.id,
@@ -327,30 +325,6 @@ def test_restart_atomically_finishes_a_pending_cancellation(tmp_path: Path):
         assert run.status == "canceled"
         assert assistant.status == "canceled"
         assert execution.status == "canceled"
-
-
-def test_failure_closes_a_research_step_already_waiting_for_review(tmp_path: Path):
-    run_id = _running_chat(tmp_path, effect="read_only")
-    with SessionLocal() as session:
-        run = session.get(ConversationRun, run_id)
-        run.mode = "deep_research"
-        step = ResearchStep(
-            run_id=run.id,
-            step_key="reviewing-step",
-            position=1,
-            title="reviewing",
-            acceptance_criteria="review",
-            status="reviewing",
-        )
-        session.add(step)
-        session.flush()
-        assistant = session.get(Message, run.assistant_message_id)
-        mark_run_failed(session, run, assistant, "forced failure")
-        session.commit()
-        session.refresh(step)
-
-        assert step.status == "failed"
-        assert step.error == "forced failure"
 
 
 def test_cancel_without_a_registered_task_still_closes_database_state(

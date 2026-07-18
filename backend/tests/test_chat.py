@@ -122,7 +122,12 @@ def test_rebuilt_chat_schema_contains_only_new_memory_and_current_run_scope():
     )
     assert "references_json" in message_columns
     assert "retrieval_folder_ids_json" not in message_columns
-    assert "global_review_json" in run_columns
+    assert not {
+        "mode",
+        "global_review_json",
+        "max_parallel_agents",
+        "has_evidence_gaps",
+    } & run_columns
     assert "retry_of_run_id" in run_columns
     assert "attempt_revision" not in run_columns
     assert {

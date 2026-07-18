@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.features.chat.context_budget import prepare_chat_context
-from app.features.chat.memory import maintain_conversation_memory, merge_research_outcome
+from app.features.chat.memory import maintain_conversation_memory
 from app.features.chat.memory_schema import ConversationMemoryV2
 from app.features.chat.models import ConversationRun
 from app.features.chat.scope import RunScopeSnapshot
@@ -32,20 +32,9 @@ def _project(session) -> Project:
     return project
 
 
-def _merge_snapshot(payload: dict, research: bool) -> dict:
+def _merge_snapshot(payload: dict) -> dict:
     memory = payload["existing_memory"]
     dialogue = payload["new_dialogue"]
-    if research:
-        assistant = dialogue[-1]
-        memory["outcomes"] = [
-            *memory["outcomes"],
-            {
-                "text": "缓存与结构化记忆方案已完成业务验证",
-                "source_message_id": assistant["message_id"],
-            },
-        ][-8:]
-        return memory
-
     prefixes = {
         "目标：": "goals",
         "偏好：": "preferences",
@@ -120,7 +109,7 @@ def _add_turn(conversation_id: str, user_content: str, assistant_content: str) -
 
 
 @pytest.mark.asyncio
-async def test_twenty_turn_project_memory_correction_and_research_outcome(monkeypatch):
+async def test_twenty_turn_project_memory_correction(monkeypatch):
     init_database()
     with SessionLocal() as session:
         profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
@@ -152,7 +141,7 @@ async def test_twenty_turn_project_memory_correction_and_research_outcome(monkey
             assert kwargs["response_format"] == {"type": "json_object"}
             model_requests.append(messages)
             payload = json.loads(messages[1]["content"])
-            snapshot = _merge_snapshot(payload, "Deep Research" in messages[0]["content"])
+            snapshot = _merge_snapshot(payload)
             return json.dumps(snapshot, ensure_ascii=False), {
                 "input_tokens": 100,
                 "output_tokens": 20,
@@ -237,29 +226,6 @@ async def test_twenty_turn_project_memory_correction_and_research_outcome(monkey
         dialogue = [item for item in prepared.messages if item["role"] != "system"]
         assert len(dialogue) == 5
 
-        research_user_id, research_assistant_id = _add_turn(
-            conversation_id,
-            "研究缓存和记忆方案的业务效果",
-            "完整研究报告" * 2_000,
-        )
-        with SessionLocal() as session:
-            assistant = session.get(Message, research_assistant_id)
-            assistant.report_summary = "缓存与结构化记忆方案已完成业务验证"
-            session.commit()
-        outcome = await merge_research_outcome(
-            conversation_id,
-            profile,
-            research_user_id,
-            research_assistant_id,
-        )
-        assert outcome.status == "refreshed"
-        with SessionLocal() as session:
-            stored = session.get(Conversation, conversation_id)
-            memory = ConversationMemoryV2.model_validate_json(stored.memory_json)
-        assert len(memory.outcomes) == 1
-        assert memory.outcomes[0].source_message_id == research_assistant_id
-        assert "完整研究报告" not in json.dumps(memory.model_dump(), ensure_ascii=False)
-        assert "完整研究报告" not in model_requests[-1][1]["content"]
     finally:
         with SessionLocal() as session:
             session.execute(

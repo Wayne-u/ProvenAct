@@ -88,7 +88,6 @@ def recover_interrupted_chat_runs(session: Session) -> None:
     runs = list(
         session.scalars(
             select(ConversationRun).where(
-                ConversationRun.mode == "chat",
                 ConversationRun.status == "running",
             )
         )

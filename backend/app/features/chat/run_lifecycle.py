@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from ...persistence.database import SessionLocal
 from ...persistence.models import Message, utcnow
-from .models import ConversationRun, ResearchStep, ToolApproval, ToolExecution
+from .models import ConversationRun, ToolApproval, ToolExecution
 from .run_events import add_event
 
 
@@ -35,15 +35,6 @@ def mark_run_canceled(
         )
         .values(status="canceled", error="运行已取消", finished_at=now)
     )
-    if run.mode == "deep_research":
-        session.execute(
-            update(ResearchStep)
-            .where(
-                ResearchStep.run_id == run.id,
-                ResearchStep.status.in_({"running", "reviewing", "reviewing_active"}),
-            )
-            .values(status="canceled", current_activity="已取消", finished_at=now)
-        )
     if assistant:
         assistant.status = "canceled"
         assistant.error = None
@@ -96,20 +87,6 @@ def mark_run_failed(
         )
         .values(status="error", error=detail, finished_at=now)
     )
-    if run.mode == "deep_research":
-        session.execute(
-            update(ResearchStep)
-            .where(
-                ResearchStep.run_id == run.id,
-                ResearchStep.status.in_({"running", "reviewing", "reviewing_active"}),
-            )
-            .values(
-                status="failed",
-                current_activity="运行失败",
-                error=detail,
-                finished_at=now,
-            )
-        )
     if assistant:
         assistant.status = "failed"
         assistant.error = detail

@@ -16,16 +16,9 @@ from ...persistence.models import (
 from ..projects.models import Project
 from ..projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from ..projects.locking import claim_project_write
-from ..research.scope_context import scope_instruction
 from .models import ACTIVE_RUN_STATUSES, ConversationPermissionGrant, ConversationRun
-from .context_budget import (
-    preview_chat_context,
-    preview_deep_research_context,
-)
+from .context_budget import preview_chat_context
 from .citations import mark_deleted_references, mark_deleted_sources
-from ..research.tools import research_registry
-from ..tools.code_read import code_read_tools
-from ..tools.knowledge import knowledge_tools
 from ..tools.workspace_tools import chat_workspace_tools
 from .memory import (
     MemoryConflictError,
@@ -165,41 +158,29 @@ def get_context_preview(
         folder_ids = [
             folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
         ]
-        research_tools = [
-            *knowledge_tools(knowledge_scopes),
-            *code_read_tools(resolved.workspace),
-        ]
-        if body.mode == "deep_research":
-            preview = preview_deep_research_context(
-                profile,
-                body.thinking_effort,
-                research_registry(tuple(research_tools)),
-                scope_instruction(resolved.snapshot),
-            )
-        else:
-            project = session.get(Project, project_id)
-            if not project:
-                raise ScopeError(404, "project_not_found", "项目不存在")
-            try:
-                shell_enabled = load_shell_policy(project).status == "valid"
-            except ShellPolicyFileError:
-                shell_enabled = False
-            preview = preview_chat_context(
-                session,
-                knowledge_scopes=knowledge_scopes,
-                conversation=conversation,
-                profile=profile,
-                thinking_effort=body.thinking_effort,
-                folder_ids=folder_ids,
-                knowledge_required=resolved.snapshot.knowledge_explicit,
-                workspace_paths=tuple(resolved.snapshot.workspace_paths),
-                extra_tools=tuple(
-                    chat_workspace_tools(
-                        resolved.workspace,
-                        shell_enabled=shell_enabled,
-                    )
-                ),
-            )
+        project = session.get(Project, project_id)
+        if not project:
+            raise ScopeError(404, "project_not_found", "项目不存在")
+        try:
+            shell_enabled = load_shell_policy(project).status == "valid"
+        except ShellPolicyFileError:
+            shell_enabled = False
+        preview = preview_chat_context(
+            session,
+            knowledge_scopes=knowledge_scopes,
+            conversation=conversation,
+            profile=profile,
+            thinking_effort=body.thinking_effort,
+            folder_ids=folder_ids,
+            knowledge_required=resolved.snapshot.knowledge_explicit,
+            workspace_paths=tuple(resolved.snapshot.workspace_paths),
+            extra_tools=tuple(
+                chat_workspace_tools(
+                    resolved.workspace,
+                    shell_enabled=shell_enabled,
+                )
+            ),
+        )
     except ScopeError as exc:
         raise HTTPException(
             exc.status_code,
@@ -209,7 +190,6 @@ def get_context_preview(
         raise HTTPException(422, str(exc)) from exc
     limits = preview.limits
     return ContextBudgetRead(
-        mode=body.mode,
         context_window=limits.context_window,
         input_limit=limits.input_tokens,
         available_tokens=preview.available_tokens,
@@ -415,9 +395,7 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
                 status=item.status,
                 error=item.error,
                 references=[next(marked_references) for _ in raw_references[item.id]],
-                report_summary=item.report_summary,
                 run_id=run.id if run else None,
-                run_mode=run.mode if run else None,
                 run_status=run.status if run else None,
                 created_at=item.created_at,
             )

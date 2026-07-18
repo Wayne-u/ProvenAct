@@ -318,7 +318,6 @@ class Message(Base):
     model_label: Mapped[str] = mapped_column(String(360), default="")
     status: Mapped[str] = mapped_column(String(24), default="succeeded", index=True)
     error: Mapped[str | None] = mapped_column(Text)
-    report_summary: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")

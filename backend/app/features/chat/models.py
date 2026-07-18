@@ -26,7 +26,6 @@ class ConversationRun(Base, TimestampMixin):
     retry_of_run_id: Mapped[str | None] = mapped_column(
         ForeignKey("conversation_runs.id", ondelete="SET NULL"), index=True
     )
-    mode: Mapped[str] = mapped_column(String(24), default="chat", index=True)
     status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
     stage: Mapped[str] = mapped_column(String(32), default="queued", index=True)
     model_profile_id: Mapped[str] = mapped_column(ForeignKey("model_profiles.id"))
@@ -35,13 +34,9 @@ class ConversationRun(Base, TimestampMixin):
     workspace_root: Mapped[str] = mapped_column(Text)
     shell_policy_json: Mapped[str] = mapped_column(Text, default="")
     shell_policy_hash: Mapped[str] = mapped_column(String(64), default="")
-    max_parallel_agents: Mapped[int] = mapped_column(Integer, default=1)
     max_tool_calls: Mapped[int] = mapped_column(Integer, default=8)
     tool_calls_used: Mapped[int] = mapped_column(Integer, default=0)
     current_activity: Mapped[str] = mapped_column(Text, default="等待执行")
-    report_summary: Mapped[str] = mapped_column(Text, default="")
-    global_review_json: Mapped[str] = mapped_column(Text, default="{}")
-    has_evidence_gaps: Mapped[bool] = mapped_column(Boolean, default=False)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     reasoning_tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -105,39 +100,12 @@ class ConversationPermissionGrant(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-class ResearchStep(Base, TimestampMixin):
-    __tablename__ = "research_steps"
-    __table_args__ = (UniqueConstraint("run_id", "step_key", name="uq_research_step_key"),)
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    run_id: Mapped[str] = mapped_column(ForeignKey("conversation_runs.id"), index=True)
-    step_key: Mapped[str] = mapped_column(String(48))
-    position: Mapped[int] = mapped_column(Integer)
-    title: Mapped[str] = mapped_column(String(500))
-    depends_on_json: Mapped[str] = mapped_column(Text, default="[]")
-    acceptance_criteria: Mapped[str] = mapped_column(Text)
-    supplemental: Mapped[bool] = mapped_column(Boolean, default=False)
-    status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
-    review_round: Mapped[int] = mapped_column(Integer, default=0)
-    tool_calls_used: Mapped[int] = mapped_column(Integer, default=0)
-    no_new_evidence_count: Mapped[int] = mapped_column(Integer, default=0)
-    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
-    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
-    current_activity: Mapped[str] = mapped_column(Text, default="等待调度")
-    evidence_json: Mapped[str] = mapped_column(Text, default="[]")
-    result_json: Mapped[str] = mapped_column(Text, default="{}")
-    review_json: Mapped[str] = mapped_column(Text, default="{}")
-    error: Mapped[str | None] = mapped_column(Text)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-
 class ToolExecution(Base):
     __tablename__ = "tool_executions"
     __table_args__ = (UniqueConstraint("run_id", "call_id", name="uq_run_tool_call"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     run_id: Mapped[str] = mapped_column(ForeignKey("conversation_runs.id"), index=True)
-    step_id: Mapped[str | None] = mapped_column(ForeignKey("research_steps.id"), index=True)
     call_id: Mapped[str] = mapped_column(String(160))
     tool_name: Mapped[str] = mapped_column(String(64))
     effect: Mapped[str] = mapped_column(String(24), default="mutating")
@@ -194,7 +162,6 @@ class RunEvent(Base):
     status: Mapped[str] = mapped_column(String(24), default="succeeded")
     title: Mapped[str] = mapped_column(Text)
     detail: Mapped[str] = mapped_column(Text, default="")
-    step_id: Mapped[str | None] = mapped_column(ForeignKey("research_steps.id"), index=True)
     tool_execution_id: Mapped[str | None] = mapped_column(
         ForeignKey("tool_executions.id"), index=True
     )

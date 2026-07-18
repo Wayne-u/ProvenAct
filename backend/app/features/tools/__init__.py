@@ -1,1 +1,1 @@
-"""Tools shared by intelligent chat and deep research."""
+"""Tools used by intelligent chat."""

@@ -4,7 +4,6 @@ from sqlalchemy import func, inspect, select
 
 from app.features.chat.models import (
     ConversationRun,
-    ResearchStep,
     RunEvent,
     ToolApproval,
     ToolExecution,
@@ -143,24 +142,16 @@ def _seed_legacy_records(test_db) -> dict[str, str]:
         )
         session.add(run)
         session.flush()
-        step = ResearchStep(
-            run_id=run.id,
-            step_key="legacy-step",
-            position=0,
-            title="Legacy research",
-            acceptance_criteria="Legacy criteria",
-        )
         approval = ToolApproval(
             run_id=run.id,
             call_id="legacy-approval",
             tool_name="shell",
             rule_key="legacy-rule",
         )
-        session.add_all([step, approval])
+        session.add(approval)
         session.flush()
         execution = ToolExecution(
             run_id=run.id,
-            step_id=step.id,
             call_id="legacy-tool",
             tool_name="read_file",
             status="succeeded",
@@ -172,7 +163,6 @@ def _seed_legacy_records(test_db) -> dict[str, str]:
                 run_id=run.id,
                 event_type="tool",
                 title="Legacy event",
-                step_id=step.id,
                 tool_execution_id=execution.id,
             )
         )
@@ -192,7 +182,6 @@ def _seed_legacy_records(test_db) -> dict[str, str]:
             "user_message": user_message.id,
             "assistant_message": assistant_message.id,
             "run": run.id,
-            "step": step.id,
             "approval": approval.id,
             "execution": execution.id,
         }
@@ -263,7 +252,6 @@ def test_project_chat_migration_clears_chat_and_preserves_global_data(
         assert session.get(Message, ids["user_message"]) is None
         assert session.get(Message, ids["assistant_message"]) is None
         assert session.get(ConversationRun, ids["run"]) is None
-        assert session.get(ResearchStep, ids["step"]) is None
         assert session.get(ToolApproval, ids["approval"]) is None
         assert session.get(ToolExecution, ids["execution"]) is None
         assert session.scalar(select(func.count()).select_from(RunEvent)) == 0
@@ -328,27 +316,103 @@ def test_project_chat_migration_retries_artifact_cleanup_failure(
         assert session.get(Conversation, ids["conversation"]) is None
 
 
-def test_existing_project_migration_drops_legacy_research_messages_column(
+def test_existing_project_migration_has_no_research_schema(
     isolated_migration_database,
 ):
     test_db = isolated_migration_database
     database.migrate_database()
     assert _project_migration_marker(test_db.engine)
-    with test_db.engine.begin() as connection:
-        connection.exec_driver_sql(
-            "ALTER TABLE research_steps ADD COLUMN messages_json "
-            "TEXT NOT NULL DEFAULT '[]'"
-        )
-    assert "messages_json" in {
-        item["name"]
-        for item in inspect(test_db.engine).get_columns("research_steps")
+    assert "research_steps" not in inspect(test_db.engine).get_table_names()
+    assert "mode" not in {
+        item["name"] for item in inspect(test_db.engine).get_columns("conversation_runs")
     }
 
+
+def test_deep_research_cutover_removes_legacy_run_and_messages(
+    isolated_migration_database,
+):
+    test_db = isolated_migration_database
+    database.migrate_database()
+    project_root = test_db.root / "legacy-research-project"
+    project_root.mkdir()
+    with test_db.session_factory() as session:
+        profile = ModelProfile(
+            name="Legacy research profile",
+            kind="chat",
+            provider="openai_compatible",
+            base_url="https://example.test/v1",
+            model="legacy-model",
+        )
+        project = Project(
+            name="Legacy research project",
+            root_path=str(project_root),
+            root_key=str(project_root).casefold(),
+        )
+        session.add_all([profile, project])
+        session.flush()
+        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
+        session.add(conversation)
+        session.flush()
+        user = Message(conversation_id=conversation.id, role="user", content="legacy")
+        assistant = Message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content="legacy report",
+        )
+        session.add_all([user, assistant])
+        session.flush()
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            model_profile_id=profile.id,
+            scope_json=(
+                '{"version":1,"workspace_paths":[],"knowledge_bases":[],'
+                '"knowledge_explicit":false,"warnings":[]}'
+            ),
+            workspace_root=str(project_root),
+            status="succeeded",
+        )
+        session.add(run)
+        session.commit()
+        ids = (conversation.id, user.id, assistant.id, run.id)
+
+    with test_db.engine.begin() as connection:
+        connection.exec_driver_sql(
+            "ALTER TABLE conversation_runs ADD COLUMN mode "
+            "VARCHAR(24) NOT NULL DEFAULT 'chat'"
+        )
+        connection.exec_driver_sql(
+            "UPDATE conversation_runs SET mode = 'deep_research' WHERE id = ?",
+            (ids[3],),
+        )
+        connection.exec_driver_sql(
+            "CREATE TABLE research_steps (id VARCHAR(36) PRIMARY KEY, "
+            "run_id VARCHAR(36) NOT NULL)"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO research_steps (id, run_id) VALUES ('legacy-step', ?)",
+            (ids[3],),
+        )
+        connection.exec_driver_sql(
+            "DELETE FROM schema_migrations WHERE version = "
+            "'20260718_remove_deep_research_v1'"
+        )
+
+    artifact = test_db.settings.artifact_dir / "runs" / ids[3] / "tools" / "legacy.json"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text("{}", encoding="utf-8")
     database.migrate_database()
 
-    assert "messages_json" not in {
-        item["name"]
-        for item in inspect(test_db.engine).get_columns("research_steps")
+    with test_db.session_factory() as session:
+        assert session.get(Conversation, ids[0]) is not None
+        assert session.get(Message, ids[1]) is None
+        assert session.get(Message, ids[2]) is None
+        assert session.get(ConversationRun, ids[3]) is None
+    assert not artifact.exists()
+    assert "research_steps" not in inspect(test_db.engine).get_table_names()
+    assert "mode" not in {
+        item["name"] for item in inspect(test_db.engine).get_columns("conversation_runs")
     }
 
 

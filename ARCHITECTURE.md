@@ -20,7 +20,6 @@ Every knowledge base owns a `children` table for Vector/FTS candidates and a `pa
 - `backend/app/features/files/`: folders, tags, versions, directory imports and trash.
 - `backend/app/features/rag/`: deterministic retrieval and evaluation.
 - `backend/app/features/chat/`: persistent conversations, runs, events, and intelligent chat.
-- `backend/app/features/research/`: planner, bounded parallel researchers, reviewers, and writer.
 - `backend/app/features/tools/` and `backend/app/runtime/`: scoped knowledge tools, context budgets,
   shared tool execution, inference coordination and background work.
 - `backend/app/migrations/file_management.py`: offline, idempotent file-management migration.
@@ -36,9 +35,8 @@ is parsed into a persisted AST plan before policy evaluation, then executed by t
 `CommandExecutor` only after the complete permission bundle is allowed.
 
 Workspace paths are canonicalized by the backend and model tool inputs remain relative. Chat can
-receive read, transactional patch, and Shell tools. Deep Research receives only
-`inspect_repository`, `search_code`, `read_file`, and `git_diff`, and treats their output as code
-evidence. Approval checkpoints and decisions are persisted, so waiting does not occupy the worker
+receive knowledge retrieval, code reading, transactional patch, and Shell tools. Approval
+checkpoints and decisions are persisted, so waiting does not occupy the worker
 and execution resumes from the original analyzed tool batch after a restart or user decision.
 Project rules live in `.my-rag/permissions.json`; invalid rules disable only Shell.
 

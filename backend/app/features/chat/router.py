@@ -5,7 +5,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,7 +16,6 @@ from .citations import mark_deleted_sources
 from .models import (
     ACTIVE_RUN_STATUSES,
     ConversationRun,
-    ResearchStep,
     RunEvent,
     ToolApproval,
     ToolExecution,
@@ -25,7 +24,6 @@ from .models import (
 from .schemas import (
     ConversationRunRead,
     DisplayFieldRead,
-    ResearchStepRead,
     RunAccepted,
     RunCreate,
     RunEventRead,
@@ -103,7 +101,6 @@ def _event_read(session: Session, event: RunEvent) -> RunEventRead:
         status=event.status,
         title=event.title,
         detail=event.detail,
-        step_id=event.step_id,
         fields=[DisplayFieldRead.model_validate(item) for item in _json(event.fields_json, [])],
         citations=mark_deleted_sources(session, _json(event.citations_json, [])),
         tool=_tool_read(session, execution) if execution else None,
@@ -140,21 +137,6 @@ def _approval_read(approval: ToolApproval) -> ToolApprovalRead:
 
 
 def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
-    steps = list(
-        session.scalars(
-            select(ResearchStep)
-            .where(ResearchStep.run_id == run.id)
-            .order_by(ResearchStep.position)
-        )
-    )
-    active_agents = session.scalar(
-        select(func.count())
-        .select_from(ResearchStep)
-        .where(
-            ResearchStep.run_id == run.id,
-            ResearchStep.status.in_({"running", "reviewing_active"}),
-        )
-    )
     pending_approvals = list(
         session.scalars(
             select(ToolApproval)
@@ -184,19 +166,15 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
             and source_change_count > 0
         ),
         reverted_at=run.reverted_at,
-        mode=run.mode,
         status=run.status,
         stage=run.stage,
         model_profile_id=run.model_profile_id,
         thinking_effort=run.thinking_effort,
         scope=RunScopeSnapshot.model_validate_json(run.scope_json).model_dump(mode="json"),
         workspace_root=run.workspace_root,
-        max_parallel_agents=run.max_parallel_agents,
         max_tool_calls=run.max_tool_calls,
         tool_calls_used=run.tool_calls_used,
         current_activity=run.current_activity,
-        report_summary=run.report_summary,
-        has_evidence_gaps=run.has_evidence_gaps,
         input_tokens=run.input_tokens,
         output_tokens=run.output_tokens,
         reasoning_tokens=run.reasoning_tokens,
@@ -204,27 +182,7 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         model_calls=run.model_calls,
         peak_input_tokens=run.peak_input_tokens,
         error=run.error,
-        active_agent_count=active_agents or 0,
         pending_approvals=[_approval_read(item) for item in pending_approvals],
-        steps=[
-            ResearchStepRead(
-                id=step.id,
-                key=step.step_key,
-                title=step.title,
-                position=step.position,
-                depends_on=_json(step.depends_on_json, []),
-                acceptance_criteria=step.acceptance_criteria,
-                status=step.status,
-                supplemental=step.supplemental,
-                evidence_count=len(_json(step.evidence_json, [])),
-                current_activity=step.current_activity,
-                result_summary=_json(step.result_json, {}).get("summary", ""),
-                termination_reason=_json(step.result_json, {}).get("termination_reason", ""),
-                review_summary=_json(step.review_json, {}).get("summary", ""),
-                missing_evidence=_json(step.review_json, {}).get("missing_evidence", []),
-            )
-            for step in steps
-        ],
         created_at=run.created_at,
         updated_at=run.updated_at,
         started_at=run.started_at,
@@ -329,16 +287,12 @@ def cancel_run(run_id: str, session: Session = Depends(get_session)):
         run.status = "canceling"
         run.current_activity = "正在取消"
     session.commit()
-    if run.mode == "chat" and run.status == "canceling":
+    if run.status == "canceling":
         from ...runtime.worker import worker
 
         if not worker.cancel_conversation_run(run.id):
             mark_run_canceled(session, run, session.get(Message, run.assistant_message_id))
             session.commit()
-    elif run.mode == "deep_research" and run.status == "canceling":
-        from ..research.scheduler import cancel_research_action
-
-        cancel_research_action(run.id)
     return run_read(session, run)
 
 
@@ -386,13 +340,10 @@ def restart_run(run_id: str, session: Session = Depends(get_session)):
             session,
             conversation,
             RunCreate(
-                mode=run.mode,
                 content=user_message.content,
                 chat_profile_id=run.model_profile_id,
                 thinking_effort=run.thinking_effort,
                 references=snapshot_references(snapshot),
-                max_parallel_agents=run.max_parallel_agents,
-                max_tool_calls=run.max_tool_calls,
             ),
         )
     except ScopeError as exc:

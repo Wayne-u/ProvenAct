@@ -1,6 +1,6 @@
 import json
-import sqlite3
 import shutil
+import sqlite3
 from collections.abc import Generator
 from pathlib import Path
 
@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from ..core.config import get_settings
+from .deep_research_removal import remove_deep_research
 
 
 class Base(DeclarativeBase):
@@ -115,7 +116,6 @@ def _reset_chat_tables(connection) -> None:
     from ..features.chat.models import (
         ConversationPermissionGrant,
         ConversationRun,
-        ResearchStep,
         RunEvent,
         ToolApproval,
         ToolExecution,
@@ -129,7 +129,6 @@ def _reset_chat_tables(connection) -> None:
         ConversationPermissionGrant.__table__,
         Message.__table__,
         ConversationRun.__table__,
-        ResearchStep.__table__,
         ToolExecution.__table__,
         WorkspacePatch.__table__,
         RunEvent.__table__,
@@ -273,7 +272,6 @@ def migrate_database() -> None:
             "memory_revision": "INTEGER NOT NULL DEFAULT 0",
         },
         "conversation_runs": {
-            "global_review_json": "TEXT NOT NULL DEFAULT '{}'",
             "cached_input_tokens": "INTEGER NOT NULL DEFAULT 0",
             "model_calls": "INTEGER NOT NULL DEFAULT 0",
             "peak_input_tokens": "INTEGER NOT NULL DEFAULT 0",
@@ -410,9 +408,9 @@ def migrate_database() -> None:
                 "INSERT INTO schema_migrations (version) VALUES (?)",
                 (SHELL_PREFLIGHT_CUTOVER,),
             )
+        remove_deep_research(connection, settings.artifact_dir)
         obsolete_columns = {
             "messages": ("failure_stage", "locally_retryable"),
-            "research_steps": ("messages_json",),
             "conversation_runs": ("attempt_revision",),
             "knowledge_bases": (
                 "planner_profile_id",

@@ -7,19 +7,14 @@ from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
 from ...persistence.models import Conversation, Message, ModelProfile, utcnow
-from ...runtime.context import serialized_tokens
-from ..research.scope_context import scope_instruction
 from ..projects.locking import claim_project_write
 from ..projects.shell_policy import (
     ShellPolicyFileError,
     canonical_policy_json,
     load_shell_policy,
 )
-from ..research.tools import research_registry
-from ..tools.code_read import code_read_tools
-from ..tools.knowledge import knowledge_tools
 from ..tools.workspace_tools import chat_workspace_tools
-from .context_budget import prepare_chat_context, preview_deep_research_context
+from .context_budget import prepare_chat_context
 from .models import ConversationRun
 from .schemas import RunCreate
 from .scope import ScopeError, knowledge_tool_scopes, reference_snapshots, resolve_run_scope
@@ -52,53 +47,31 @@ def create_conversation_run(
     profile = _profile(session, conversation, body.chat_profile_id)
     resolved = resolve_run_scope(session, conversation.project_id, body.references)
     shell_policy = None
-    if body.mode == "chat":
-        try:
-            shell_policy = load_shell_policy(project)
-        except ShellPolicyFileError:
-            pass
+    try:
+        shell_policy = load_shell_policy(project)
+    except ShellPolicyFileError:
+        pass
     snapshot = resolved.snapshot
     knowledge_scopes = knowledge_tool_scopes(snapshot, profile.id)
-    if body.mode == "chat":
-        prepare_chat_context(
-            session,
-            knowledge_scopes=knowledge_scopes,
-            conversation=conversation,
-            profile=profile,
-            current_content=body.content,
-            thinking_effort=body.thinking_effort,
-            folder_ids=[
-                folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
-            ],
-            knowledge_required=snapshot.knowledge_explicit,
-            workspace_paths=tuple(snapshot.workspace_paths),
-            extra_tools=tuple(
-                chat_workspace_tools(
-                    resolved.workspace,
-                    shell_enabled=bool(shell_policy and shell_policy.status == "valid"),
-                )
-            ),
-        )
-    else:
-        registry = research_registry(
-            tuple(
-                [
-                    *knowledge_tools(knowledge_scopes),
-                    *code_read_tools(resolved.workspace),
-                ]
+    prepare_chat_context(
+        session,
+        knowledge_scopes=knowledge_scopes,
+        conversation=conversation,
+        profile=profile,
+        current_content=body.content,
+        thinking_effort=body.thinking_effort,
+        folder_ids=[
+            folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
+        ],
+        knowledge_required=snapshot.knowledge_explicit,
+        workspace_paths=tuple(snapshot.workspace_paths),
+        extra_tools=tuple(
+            chat_workspace_tools(
+                resolved.workspace,
+                shell_enabled=bool(shell_policy and shell_policy.status == "valid"),
             )
-        )
-        preview = preview_deep_research_context(
-            profile,
-            body.thinking_effort,
-            registry,
-            scope_instruction(snapshot),
-        )
-        if (
-            serialized_tokens([{"role": "user", "content": body.content}])
-            > preview.available_tokens
-        ):
-            raise ValueError("当前消息与研究范围超过模型输入上限")
+        ),
+    )
 
     references_json = json.dumps(
         reference_snapshots(snapshot),
@@ -124,7 +97,6 @@ def create_conversation_run(
         conversation_id=conversation.id,
         user_message_id=user_message.id,
         assistant_message_id=assistant.id,
-        mode=body.mode,
         model_profile_id=profile.id,
         thinking_effort=body.thinking_effort,
         scope_json=snapshot.model_dump_json(),
@@ -135,10 +107,7 @@ def create_conversation_run(
             else ""
         ),
         shell_policy_hash=shell_policy.policy_hash if shell_policy else "",
-        max_parallel_agents=body.max_parallel_agents,
-        max_tool_calls=(
-            settings.chat_tool_max_calls if body.mode == "chat" else body.max_tool_calls
-        ),
+        max_tool_calls=settings.chat_tool_max_calls,
     )
     session.add(run)
     session.flush()

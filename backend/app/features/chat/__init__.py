@@ -1,1 +1,1 @@
-"""Conversation runs for intelligent chat and deep research."""
+"""Conversation runs for intelligent chat."""

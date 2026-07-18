@@ -32,7 +32,6 @@ def test_conversation_management(tmp_path: Path):
             json={
                 "profile_id": conversation["chat_profile_id"],
                 "conversation_id": conversation["id"],
-                "mode": "chat",
                 "thinking_effort": "off",
             },
         )
@@ -42,20 +41,6 @@ def test_conversation_management(tmp_path: Path):
         assert budget["available_tokens"] <= budget["input_limit"]
         assert budget["tool_current_tokens"] == 0
         assert "goals" not in budget
-        deep_preview = client.post(
-            f"/api/projects/{project['id']}/context-preview",
-            json={
-                "profile_id": conversation["chat_profile_id"],
-                "conversation_id": conversation["id"],
-                "mode": "deep_research",
-            },
-        ).json()
-        assert deep_preview["tool_schema_tokens"] > 0
-        assert deep_preview["system_tokens"] > 0
-        assert deep_preview["available_tokens"] < deep_preview["input_limit"]
-        assert deep_preview["memory_tokens"] == 0
-        assert deep_preview["history_tokens"] == 0
-        assert deep_preview["tool_min_tokens"] > 0
         invalid_scope = client.post(
             f"/api/projects/{project['id']}/context-preview",
             json={
@@ -86,7 +71,7 @@ def test_conversation_management(tmp_path: Path):
         assert updated["thinking_effort"] == "high"
         accepted = client.post(
             f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "敏感上下文", "mode": "chat"},
+            json={"content": "敏感上下文"},
         )
         assert accepted.status_code == 202
         run_id = accepted.json()["run"]["id"]
@@ -128,9 +113,7 @@ def test_conversation_management(tmp_path: Path):
         messages = client.get(f"/api/conversations/{conversation['id']}/messages").json()
         assistant = next(item for item in messages if item["role"] == "assistant")
         assert assistant["run_id"] == run_id
-        assert assistant["run_mode"] == "chat"
         assert assistant["run_status"] == "queued"
-        assert assistant["report_summary"] == ""
         with SessionLocal() as session:
             pending_run = session.get(ConversationRun, run_id)
             pending_run.status = "awaiting_approval"
@@ -252,51 +235,19 @@ def test_current_message_over_profile_input_limit_returns_422(tmp_path: Path):
         assert client.get(f"/api/conversations/{conversation['id']}/messages").json() == []
 
 
-def test_deep_scope_fixed_context_overflow_returns_422(monkeypatch, tmp_path: Path):
+def test_deep_research_mode_is_rejected(tmp_path: Path):
     with TestClient(app) as client:
         authenticate(client)
-        project = create_project(client, tmp_path / "deep-scope-limit-project")
-        profile = client.post(
-            "/api/model-profiles",
-            json={
-                "name": "研究范围边界测试",
-                "kind": "chat",
-                "provider": "openai_compatible",
-                "base_url": "https://example.test/v1",
-                "model": "scope-context-test",
-                "context_window": 16_000,
-                "max_output_tokens": 2_000,
-            },
-        ).json()
+        project = create_project(client, tmp_path / "chat-only-project")
         conversation = client.post(
             f"/api/projects/{project['id']}/conversations",
-            json={"chat_profile_id": profile["id"]},
+            json={"title": "普通聊天"},
         ).json()
-        oversized_scope = "scope " * 20_000
-        monkeypatch.setattr(
-            "app.features.chat.conversation_routes.scope_instruction",
-            lambda _scope: oversized_scope,
-        )
-        monkeypatch.setattr(
-            "app.features.chat.run_creation.scope_instruction",
-            lambda _scope: oversized_scope,
-        )
-
-        preview = client.post(
-            f"/api/projects/{project['id']}/context-preview",
-            json={
-                "profile_id": profile["id"],
-                "conversation_id": conversation["id"],
-                "mode": "deep_research",
-            },
-        )
-        assert preview.status_code == 422
-        assert preview.json()["detail"]["message"] == "固定上下文超过模型输入上限"
 
         run = client.post(
             f"/api/conversations/{conversation['id']}/runs",
             json={"mode": "deep_research", "content": "比较两种方法"},
         )
         assert run.status_code == 422
-        assert run.json()["detail"]["message"] == "固定上下文超过模型输入上限"
+        assert run.json()["detail"]["code"] == "validation_error"
         assert client.get(f"/api/conversations/{conversation['id']}/messages").json() == []

@@ -163,9 +163,7 @@ export interface Message {
   status?: 'queued' | 'running' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
   error?: string | null
   references: MessageReference[]
-  report_summary?: string
   run_id?: string | null
-  run_mode?: RunMode | null
   run_status?: RunStatus | null
   created_at?: string
 }
@@ -182,7 +180,6 @@ export interface Conversation {
 }
 
 export interface ContextBudget {
-  mode: RunMode
   scope: RunScope
   context_window: number
   input_limit: number
@@ -311,7 +308,6 @@ export interface EvaluationCase {
   status: 'draft' | 'approved'
 }
 
-export type RunMode = 'chat' | 'deep_research'
 type RunStatus = 'queued' | 'running' | 'awaiting_approval' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
 
 export interface ToolApproval {
@@ -358,23 +354,6 @@ export interface ToolExecution {
   error: string | null
 }
 
-export interface ResearchStep {
-  id: string
-  key: string
-  title: string
-  position: number
-  depends_on: string[]
-  acceptance_criteria: string
-  status: string
-  supplemental: boolean
-  evidence_count: number
-  current_activity: string
-  result_summary: string
-  termination_reason?: string
-  review_summary: string
-  missing_evidence: string[]
-}
-
 export interface ConversationRun {
   id: string
   conversation_id: string
@@ -384,19 +363,15 @@ export interface ConversationRun {
   workspace_change_count: number
   can_revert: boolean
   reverted_at: string | null
-  mode: RunMode
   status: RunStatus
   stage: string
   model_profile_id: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
   scope: RunScope
   workspace_root: string
-  max_parallel_agents: number
   max_tool_calls: number
   tool_calls_used: number
   current_activity: string
-  report_summary: string
-  has_evidence_gaps: boolean
   input_tokens: number
   output_tokens: number
   reasoning_tokens: number
@@ -404,9 +379,7 @@ export interface ConversationRun {
   model_calls: number
   peak_input_tokens: number
   error: string | null
-  active_agent_count: number
   pending_approvals: ToolApproval[]
-  steps: ResearchStep[]
   created_at: string
   updated_at: string
   started_at: string | null
@@ -419,7 +392,6 @@ export interface RunEvent {
   status: string
   title: string
   detail: string
-  step_id: string | null
   fields: DisplayField[]
   citations: EvidenceReference[]
   tool: ToolExecution | null
@@ -433,13 +405,10 @@ export interface RunAccepted {
 }
 
 export interface RunCreateInput {
-  mode: RunMode
   content: string
   chat_profile_id?: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
   references: RunReference[]
-  max_parallel_agents: number
-  max_tool_calls: number
 }
 
 export interface WorkspaceBrowse {

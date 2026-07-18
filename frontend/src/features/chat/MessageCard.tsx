@@ -1,5 +1,4 @@
-import { Bot, ChevronRight, UserRound } from 'lucide-react'
-import { useState } from 'react'
+import { Bot, UserRound } from 'lucide-react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, Message, MessageReference, RunEvent } from '../../shared/types'
 import { RunDisclosure } from './RunDisclosure'
@@ -14,10 +13,6 @@ function messageText(message: Message, run?: ConversationRun) {
 
 function tokenLabel(value: number) {
   return value < 1000 ? `${value}` : `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)}K`
-}
-
-function reportText(text: string) {
-  return text.split(/\n#{1,3}\s*(?:引用清单|参考文献|References)\s*\n/i, 1)[0].trim()
 }
 
 function referenceLabel(reference: MessageReference) {
@@ -51,9 +46,7 @@ export function MessageCard({
   onLoadEvents: () => void
   actionBusy?: boolean
 }) {
-  const [fullReport, setFullReport] = useState(false)
   const text = messageText(message, run)
-  const report = run?.mode === 'deep_research' && Boolean(message.content)
   const citations = message.citations.length > 0 && (
     <div className="citation-chips">{message.citations.map((citation) => (
       citationHref(citation)
@@ -62,31 +55,20 @@ export function MessageCard({
     ))}</div>
   )
   return (
-    <article className={`message ${message.role} ${run?.mode || ''}`}>
+    <article className={`message ${message.role}`}>
       <span className="message-avatar">{message.role === 'user' ? <UserRound size={16} /> : <Bot size={17} />}</span>
       <div className="message-body">
-        <div className="message-label">{message.role === 'user' ? '你' : run?.mode === 'deep_research' ? '深度研究' : '智能助手'}</div>
+        <div className="message-label">{message.role === 'user' ? '你' : '智能助手'}</div>
         {message.role === 'assistant' && run && (
           <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onRevert={onRevert} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
         )}
-        {report ? (
-          <section className={`report-disclosure ${fullReport ? 'open' : ''}`}>
-            <button className="report-disclosure-toggle" type="button" aria-expanded={fullReport} onClick={() => setFullReport((value) => !value)}>
-              <ChevronRight size={14} />
-              <span>{fullReport ? '收起完整报告' : '展开完整报告'}</span>
-            </button>
-            <div className={`report-content ${fullReport ? '' : 'collapsed'}`}>
-              <MarkdownContent enabled text={reportText(message.content)} />
-            </div>
-            {fullReport && citations}
-          </section>
-        ) : text && <MarkdownContent enabled={message.role === 'assistant'} text={text} />}
+        {text && <MarkdownContent enabled={message.role === 'assistant'} text={text} />}
         {message.role === 'user' && message.references.length ? (
           <small className="message-scope">
             {message.references.map(referenceLabel).join('、')}
           </small>
         ) : null}
-        {!report && citations}
+        {citations}
         {message.role === 'assistant' && (run || message.model_label) && (
           <small className="message-model">
             {run ? `总输入 ${tokenLabel(run.input_tokens)} · 缓存命中 ${tokenLabel(run.cached_input_tokens)}·${run.input_tokens ? Math.round(run.cached_input_tokens / run.input_tokens * 100) : 0}% · 单次输入峰值 ${tokenLabel(run.peak_input_tokens)} · 模型调用 ${run.model_calls}` : ''}{run && message.model_label ? ' · ' : ''}{message.model_label || ''}

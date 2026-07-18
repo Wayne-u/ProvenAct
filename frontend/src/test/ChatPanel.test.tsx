@@ -8,7 +8,7 @@ import type { Conversation, ConversationRun, KnowledgeBase, Message, ModelProfil
 vi.mock('../shared/api', () => ({
   api: vi.fn(() => Promise.resolve([])),
   previewProjectContext: vi.fn(() => Promise.resolve({
-    mode: 'chat', context_window: 128000, input_limit: 108000, available_tokens: 100000,
+    context_window: 128000, input_limit: 108000, available_tokens: 100000,
     scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
     system_tokens: 1000, memory_tokens: 0, history_tokens: 0, tool_schema_tokens: 0,
     tool_current_tokens: 0, tool_min_tokens: 0, tool_soft_tokens: 0, tool_hard_tokens: 0,
@@ -46,12 +46,12 @@ const activeRun: ConversationRun = {
   id: 'run-1', conversation_id: conversation.id, user_message_id: 'user-1', assistant_message_id: 'assistant-1',
   retry_of_run_id: null,
   workspace_change_count: 0, can_revert: false, reverted_at: null,
-  mode: 'chat', status: 'running', stage: 'answer', model_profile_id: profile.id, thinking_effort: 'off',
+  status: 'running', stage: 'answer', model_profile_id: profile.id, thinking_effort: 'off',
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
-  workspace_root: project.root_path, max_parallel_agents: 1, max_tool_calls: 24, tool_calls_used: 0,
-  current_activity: '正在回答', report_summary: '', has_evidence_gaps: false,
+  workspace_root: project.root_path, max_tool_calls: 24, tool_calls_used: 0,
+  current_activity: '正在回答',
   input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, cached_input_tokens: 0, model_calls: 1, peak_input_tokens: 0,
-  error: null, active_agent_count: 1, pending_approvals: [], steps: [],
+  error: null, pending_approvals: [],
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:01Z', started_at: '2026-07-14T00:00:00Z', finished_at: null,
 }
 
@@ -103,7 +103,7 @@ describe('ChatPanel model selection', () => {
     })
     vi.mocked(getRun).mockResolvedValueOnce(activeRun).mockResolvedValue({ ...activeRun, status: 'succeeded', finished_at: '2026-07-14T00:00:02Z' })
     vi.mocked(streamRun).mockImplementation(async (_runId, _afterId, onEvent) => {
-      onEvent({ id: 1, event_type: 'progress', status: 'running', title: '生成回答', detail: '', step_id: null, fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:01Z' })
+      onEvent({ id: 1, event_type: 'progress', status: 'running', title: '生成回答', detail: '', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:01Z' })
       await new Promise((resolve) => window.setTimeout(resolve, 90))
       return 1
     })
@@ -127,7 +127,6 @@ describe('ChatPanel model selection', () => {
         status: 'failed',
         title: '读取文件',
         detail: '预算不足，未执行',
-        step_id: null,
         fields: [],
         citations: [],
         tool: {

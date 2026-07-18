@@ -72,7 +72,6 @@ export function getRunEvents(runId: string, afterId = 0): Promise<RunEvent[]> {
 export function previewProjectContext(projectId: string, input: {
   profile_id: string
   conversation_id?: string
-  mode: RunCreateInput['mode']
   thinking_effort: RunCreateInput['thinking_effort']
   references: RunReference[]
 }): Promise<ContextBudget> {
