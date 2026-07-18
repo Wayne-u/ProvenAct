@@ -11,6 +11,7 @@ from app.features.projects.shell_policy import (
     policy_hash,
 )
 from app.features.tools.shell_permission import ShellPermissionPolicy
+from app.features.tools.workspace_tools import chat_workspace_tools
 from app.runtime.tool_contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from app.runtime.tool_runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
@@ -229,3 +230,107 @@ async def test_conversation_grant_satisfies_ask_without_overriding_deny(tmp_path
     )
 
     assert allowed.action == "allow"
+
+
+@pytest.mark.asyncio
+async def test_code_tools_require_external_path_approval_and_accept_grant(
+    tmp_path: Path,
+):
+    root = tmp_path / "workspace"
+    outside = tmp_path / "outside" / "module.py"
+    root.mkdir()
+    outside.parent.mkdir()
+    outside.write_text("value = 1\n", encoding="utf-8")
+    workspace = Workspace.open(str(root))
+    policy = default_shell_policy()
+
+    def runtime(grants=None):
+        return ToolRuntime(
+            ToolRegistry(chat_workspace_tools(workspace, shell_enabled=False)),
+            policy=ShellPermissionPolicy(
+                workspace,
+                policy,
+                policy_hash(policy),
+                grants,
+            ),
+        )
+
+    prepared = runtime().prepare("read_file", {"path": str(outside)})
+    pending = (await runtime().preflight(
+        ToolContext("external-read"),
+        [("call", prepared)],
+    ))["call"]
+    request = pending.requests[0]
+    allowed = (await runtime({request.permission: request.always_patterns}).preflight(
+        ToolContext("external-read"),
+        [("call", prepared)],
+    ))["call"]
+
+    assert pending.action == "approval"
+    assert request.permission == "external_directory_read"
+    assert request.targets == (outside.resolve().as_posix(),)
+    assert request.always_patterns == (outside.resolve().as_posix(),)
+    assert allowed.action == "allow"
+
+
+@pytest.mark.asyncio
+async def test_code_tool_external_write_uses_write_permission(tmp_path: Path):
+    root = tmp_path / "workspace"
+    outside = tmp_path / "outside" / "created.py"
+    root.mkdir()
+    outside.parent.mkdir()
+    workspace = Workspace.open(str(root))
+    policy = default_shell_policy()
+    runtime = ToolRuntime(
+        ToolRegistry(chat_workspace_tools(workspace, shell_enabled=False)),
+        policy=ShellPermissionPolicy(workspace, policy, policy_hash(policy)),
+    )
+    prepared = runtime.prepare(
+        "edit_file",
+        {
+            "operations": [{
+                "operation": "create",
+                "path": str(outside),
+                "old_text": "",
+                "new_text": "value = 1\n",
+                "expected_sha256": "",
+            }],
+        },
+    )
+
+    decision = (await runtime.preflight(
+        ToolContext("external-write"),
+        [("call", prepared)],
+    ))["call"]
+
+    assert decision.action == "approval"
+    assert decision.requests[0].permission == "external_directory_write"
+    assert decision.execution_context["external_paths"][0]["write"] is True
+
+
+@pytest.mark.asyncio
+async def test_external_shell_cwd_requires_path_approval(tmp_path: Path):
+    root = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    workspace = Workspace.open(str(root))
+    runtime = _runtime(workspace, default_shell_policy())
+    prepared = runtime.prepare(
+        "shell",
+        {"command": "Get-Location", "cwd": str(outside)},
+    )
+
+    decision = (await runtime.preflight(
+        ToolContext("external-cwd"),
+        [("call", prepared)],
+    ))["call"]
+    request = decision.requests[0]
+
+    assert decision.action == "approval"
+    assert request.permission == "external_directory_read"
+    assert request.targets == (outside.resolve().as_posix(),)
+    assert request.always_patterns == (
+        outside.resolve().as_posix(),
+        f"{outside.resolve().as_posix()}/*",
+    )

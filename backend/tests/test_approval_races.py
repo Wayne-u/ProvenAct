@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 
-from app.features.chat.approval_routes import decide_tool_approval, reset_shell_grants
+from app.features.chat.approval_routes import decide_tool_approval, reset_tool_grants
 from app.features.chat.models import (
     ConversationPermissionGrant,
     ConversationRun,
@@ -229,6 +229,10 @@ def test_conversation_approval_persists_and_reset_clears_scoped_grants(tmp_path:
                             "permission": "shell",
                             "always_patterns": [],
                         },
+                        {
+                            "permission": "external_directory_read",
+                            "always_patterns": ["C:/outside/module.py"],
+                        },
                     ],
                     "execution_context": {"policy_hash": "a" * 64},
                 }
@@ -254,9 +258,10 @@ def test_conversation_approval_persists_and_reset_clears_scoped_grants(tmp_path:
             assert {item.pattern for item in grants} == {
                 "python demo.py",
                 "python demo.py *",
+                "C:/outside/module.py",
             }
             assert all(item.policy_hash == "a" * 64 for item in grants)
-            reset_shell_grants(str(ids["conversation"]), session)
+            reset_tool_grants(str(ids["conversation"]), session)
         with SessionLocal() as session:
             assert not session.scalar(
                 select(ConversationPermissionGrant).where(

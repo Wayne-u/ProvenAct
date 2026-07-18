@@ -44,6 +44,16 @@ async def test_git_reader_returns_relative_non_sensitive_status_and_diff(tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_git_reader_reports_non_git_workspace_concisely(tmp_path: Path):
+    if not shutil.which("git"):
+        pytest.skip("git 不可用")
+    with pytest.raises(ValueError, match="不是 git 仓库") as exc_info:
+        await GitReader(Workspace.open(str(tmp_path))).diff("all", 10)
+    assert "usage:" not in str(exc_info.value)
+    assert len(str(exc_info.value)) < 100
+
+
+@pytest.mark.asyncio
 async def test_git_reader_includes_safe_untracked_text_in_working_diff(tmp_path: Path):
     if not shutil.which("git"):
         pytest.skip("git 不可用")

@@ -41,7 +41,7 @@ async def test_repeated_malformed_tool_request_stops_without_approval():
                     {
                         "id": f"bad-{self.calls}",
                         "type": "function",
-                        "function": {"name": "apply_patch", "arguments": "{"},
+                        "function": {"name": "edit_file", "arguments": "{"},
                     }
                 ],
             }, {}
@@ -49,8 +49,8 @@ async def test_repeated_malformed_tool_request_stops_without_approval():
     registry = ToolRegistry(
         [
             ToolSpec(
-                "apply_patch",
-                "应用补丁",
+                "edit_file",
+                "编辑文件",
                 "test",
                 EmptyInput,
                 _unused,
@@ -119,9 +119,9 @@ def test_large_tool_arguments_are_hashed_in_followup_context():
     raw = {
         "id": "large-call",
         "type": "function",
-        "function": {"name": "apply_patch", "arguments": arguments},
+        "function": {"name": "edit_file", "arguments": arguments},
     }
-    plan = ToolCallPlan(raw, "large-call", "apply_patch", {}, "invalid", None, None, False)
+    plan = ToolCallPlan(raw, "large-call", "edit_file", {}, "invalid", None, None, False)
 
     message = assistant_tool_message({"content": "", "tool_calls": [raw]}, [plan])
     projected = json.loads(message["tool_calls"][0]["function"]["arguments"])

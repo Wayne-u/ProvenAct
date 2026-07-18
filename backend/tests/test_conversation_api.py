@@ -91,7 +91,7 @@ def test_conversation_management(tmp_path: Path):
         assert accepted.status_code == 202
         run_id = accepted.json()["run"]["id"]
         user_message_id = accepted.json()["user_message_id"]
-        assert accepted.json()["run"]["max_tool_calls"] == 16
+        assert accepted.json()["run"]["max_tool_calls"] == 64
         assert accepted.json()["run"]["cached_input_tokens"] == 0
         assert accepted.json()["run"]["model_calls"] == 0
         assert accepted.json()["run"]["peak_input_tokens"] == 0

@@ -10,14 +10,25 @@ from sqlalchemy.orm import Session
 
 from ...persistence.database import SessionLocal
 from ...persistence.models import utcnow
+from ...runtime.internal_protocol import contains_internal_tool_protocol
 from ...runtime.tool_contracts import DisplayField, ToolRegistry
 from ...runtime.tool_state import ToolActivity
 from .models import ConversationRun, ResearchStep, RunEvent, ToolExecution
 from .run_locking import claim_run_project_write
 
 
+_DISPLAY_VALUE_MAX = 2_000
+_ERROR_MAX = 1_000
+
+
+def _cap_display(value: str | list[str], limit: int = _DISPLAY_VALUE_MAX) -> str | list[str]:
+    if isinstance(value, list):
+        return [_cap_display(item, limit) for item in value]
+    return value if len(value) <= limit else f"{value[:limit]} …"
+
+
 def _field_dicts(fields: list[DisplayField]) -> list[dict[str, Any]]:
-    return [{"label": item.label, "value": item.value} for item in fields]
+    return [{"label": item.label, "value": _cap_display(item.value)} for item in fields]
 
 
 _SENSITIVE_LABEL = re.compile(r"(?i)(?:api.?key|token|password|passwd|secret|credential)")
@@ -89,6 +100,33 @@ def add_event(
     return event
 
 
+_NARRATIVE_MAX_CHARS = 4_000
+
+
+def narrative_observer(run_id: str, step_id: str | None = None):
+    async def emit(text: str) -> None:
+        narrative = text.strip()
+        if not narrative or contains_internal_tool_protocol(narrative):
+            return
+        with SessionLocal() as session:
+            if not claim_run_project_write(session, run_id):
+                return
+            run = session.get(ConversationRun, run_id)
+            if not run or run.status in {"canceling", "canceled", "failed"}:
+                return
+            add_event(
+                session,
+                run_id,
+                "assistant_note",
+                "过程说明",
+                detail=narrative[:_NARRATIVE_MAX_CHARS],
+                step_id=step_id,
+            )
+            session.commit()
+
+    return emit
+
+
 def tool_observer(
     run_id: str,
     registry: ToolRegistry,
@@ -118,7 +156,7 @@ def tool_observer(
             stored_call_id = f"{step_id}:{activity.call_id}" if step_id else activity.call_id
             execution_id, started = executions.get(
                 activity.call_id,
-                ("", time.perf_counter()),
+                ("", 0.0),
             )
             execution = session.get(ToolExecution, execution_id) if execution_id else session.scalar(
                 select(ToolExecution).where(
@@ -146,10 +184,12 @@ def tool_observer(
                 )
                 session.add(execution)
                 session.flush()
-                executions[activity.call_id] = (execution.id, started)
+                executions[activity.call_id] = (execution.id, 0.0)
             elif activity.phase == "started":
                 if not execution:
                     raise RuntimeError(f"工具调用缺少计划审计：{activity.call_id}")
+                started = time.perf_counter()
+                executions[activity.call_id] = (execution.id, started)
                 execution.status = "running"
                 execution.side_effect_started = effect == "mutating"
                 run.current_activity = f"正在{display_name}"
@@ -195,16 +235,19 @@ def tool_observer(
             elif activity.phase == "finished" and activity.invoked:
                 if not execution:
                     return
-                elapsed = int((time.perf_counter() - started) * 1000)
+                elapsed = int((time.perf_counter() - started) * 1000) if started else 0
                 fields = _field_dicts(activity.invoked.result.fields)
                 if activity.cached:
                     fields.insert(0, {"label": "缓存", "value": "运行内命中"})
-                execution.status = "completed"
+                result_failed = activity.invoked.result.is_error
+                execution.status = "error" if result_failed else "completed"
+                execution.error = activity.invoked.result.summary if result_failed else None
                 persisted = {
                     "display_name": activity.invoked.display_name,
                     "summary": activity.invoked.result.summary,
                     "fields": fields,
                     "cache_hit": activity.cached,
+                    "is_error": result_failed,
                     "artifact_path": activity.invoked.result.artifact_path,
                     "data": activity.invoked.result.data,
                 }
@@ -242,6 +285,7 @@ def tool_observer(
                     run_id,
                     "tool_finished",
                     activity.invoked.display_name,
+                    status="failed" if result_failed else "succeeded",
                     detail=(
                         f"{activity.invoked.result.summary}（缓存命中）"
                         if activity.cached
@@ -256,8 +300,10 @@ def tool_observer(
                 if not execution:
                     raise RuntimeError(f"失败工具调用缺少计划审计：{activity.call_id}")
                 execution.status = "error"
-                execution.error = activity.error
-                execution.elapsed_ms = int((time.perf_counter() - started) * 1000)
+                execution.error = _cap_display(activity.error or "", _ERROR_MAX) or None
+                execution.elapsed_ms = (
+                    int((time.perf_counter() - started) * 1000) if started else 0
+                )
                 execution.finished_at = utcnow()
                 if activity.counts_toward_budget and counts_toward_budget(activity.tool_name):
                     session.execute(
@@ -277,7 +323,7 @@ def tool_observer(
                     "tool_finished",
                     display_name,
                     status="failed",
-                    detail=activity.error,
+                    detail=_cap_display(activity.error or "", _ERROR_MAX),
                     step_id=step_id,
                     tool_execution_id=execution.id,
                 )

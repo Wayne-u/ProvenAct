@@ -33,23 +33,19 @@ try {
     while ((Get-Date) -lt $deadline) {
         try {
             $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/health" -TimeoutSec 2
-            if ($health.status -eq "ok") { break }
-        } catch {
-            Start-Sleep -Milliseconds 300
+            if (
+                $health.status -eq "ok" -and
+                $health.rag_state -notin @("starting", "warming_embedding", "warming_reranker")
+            ) { break }
+            if ($health.status -ne "ok") { $health = $null }
         }
+        catch {
+            $health = $null
+        }
+        Start-Sleep -Milliseconds 500
     }
     if ($null -eq $health -or $health.status -ne "ok") {
         throw "后端未能在 180 秒内完成启动，请检查 logs\backend.error.log。"
-    }
-
-    $deadline = (Get-Date).AddSeconds(180)
-    while (
-        $health.rag_state -in @("starting", "warming_embedding", "warming_reranker") -and
-        (Get-Date) -lt $deadline
-    ) {
-        Start-Sleep -Milliseconds 500
-        $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/health" -TimeoutSec 2
-        if ($health.status -ne "ok") { throw "后端健康检查返回非 ok 状态。" }
     }
 
     if ($health.rag_state -eq "ready") {

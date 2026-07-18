@@ -193,6 +193,94 @@ async def test_write_invalidates_run_read_cache_before_same_group_read():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("changed_path", "expected_read_invocations"),
+    [("other.txt", 1), ("target.txt", 2)],
+)
+async def test_workspace_change_only_invalidates_dependent_read_cache(
+    changed_path: str,
+    expected_read_invocations: int,
+):
+    read_invocations = 0
+
+    async def read(_context, value):
+        nonlocal read_invocations
+        read_invocations += 1
+        return ToolResult(
+            {"value": value.value},
+            "读取完成",
+            cache_paths=("target.txt",),
+        )
+
+    async def write(_context, value):
+        return ToolResult(
+            {"value": value.value},
+            "写入完成",
+            workspace_changes=(changed_path,),
+        )
+
+    registry = ToolRegistry(
+        [
+            ToolSpec(
+                "read",
+                "读取",
+                "读取数据",
+                MemoInput,
+                read,
+                lambda _value: [],
+                cache_scope="run",
+            ),
+            ToolSpec(
+                "write",
+                "写入",
+                "写入数据",
+                MemoInput,
+                write,
+                lambda _value: [],
+                effect="mutating",
+            ),
+        ]
+    )
+    rounds = [
+        [tool_call("read-1", "read", "same")],
+        [
+            tool_call("write", "write", "change"),
+            tool_call("read-2", "read", "same"),
+        ],
+    ]
+
+    class Client:
+        index = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            if self.index < len(rounds):
+                calls = rounds[self.index]
+                self.index += 1
+                return {"content": "", "tool_calls": calls}, {}
+            return {"content": "完成", "tool_calls": []}, {}
+
+    async def observe(_activity):
+        return None
+
+    result = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "按路径失效缓存"}]),
+        ToolRuntime(registry),
+        tool_context("path-cache-run"),
+        max_rounds=3,
+        max_tool_calls=4,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=2_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert result.stop_reason == "completed"
+    assert read_invocations == expected_read_invocations
+
+
+@pytest.mark.asyncio
 async def test_cache_hit_reuses_the_original_large_output_artifact():
     run_id = f"memo-artifact-{uuid4()}"
     invocations = 0

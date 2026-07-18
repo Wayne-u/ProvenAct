@@ -62,10 +62,25 @@ class PowerShellExecutor:
         planned_shell = Path(plan.shell_path)
         if os.path.normcase(str(expected_shell)) != os.path.normcase(str(planned_shell)):
             raise ValueError("PowerShell 可执行文件在分析后发生变化")
-        try:
-            cwd = workspace.resolve(plan.cwd)
-        except WorkspacePathError as exc:
-            raise ValueError(str(exc)) from exc
+        planned_cwd = Path(plan.cwd).expanduser()
+        if planned_cwd.is_absolute():
+            try:
+                cwd = planned_cwd.resolve(strict=True)
+            except OSError as exc:
+                raise ValueError("Shell cwd 不存在或不可访问") from exc
+            approved = any(
+                path.external
+                and not path.write
+                and os.path.normcase(path.resolved) == os.path.normcase(cwd.as_posix())
+                for path in plan.paths
+            )
+            if not approved:
+                raise ValueError("Shell 外部 cwd 缺少已验证的路径计划")
+        else:
+            try:
+                cwd = workspace.resolve(plan.cwd)
+            except WorkspacePathError as exc:
+                raise ValueError(str(exc)) from exc
         if not cwd.is_dir():
             raise ValueError("Shell cwd 不是目录")
         result = await CommandExecutor().run(

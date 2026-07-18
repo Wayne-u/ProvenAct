@@ -95,7 +95,7 @@ def test_context_limits_use_the_same_workflow_for_large_context_profiles():
     limits_128k = context_limits(profile(128_000, 16_000), "comparison", "high", 1_000)
     limits_200k = context_limits(profile(200_000, 16_000), "comparison", "high", 2_000)
 
-    assert limits_128k.output_tokens == limits_200k.output_tokens == 10_000
+    assert limits_128k.output_tokens == limits_200k.output_tokens == 16_000
     assert limits_128k.evidence_tokens == limits_200k.evidence_tokens == 48_000
     assert limits_128k.history_tokens == limits_200k.history_tokens == 24_000
     assert limits_128k.tool_tokens == limits_200k.tool_tokens == 32_000

@@ -6,6 +6,7 @@ import { ToolExecutionDetails } from './ToolExecutionDetails'
 import { citationKey } from './citations'
 
 const terminal = new Set(['canceled', 'succeeded', 'failed'])
+const syntheticEmptyNotePrefix = '模型本轮未返回可见说明；'
 
 function elapsed(run: ConversationRun) {
   if (!run.started_at) return ''
@@ -17,12 +18,8 @@ function evidenceCount(events: RunEvent[]) {
   return new Set(events.flatMap((event) => event.citations.map((citation) => citation.evidence_id || citationKey(citation)))).size
 }
 
-function tokenLabel(value: number) {
-  return value < 1000 ? `${value}` : `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)}K`
-}
-
 function compactStatus(run: ConversationRun, events: RunEvent[], citationCount: number) {
-  if (run.status === 'awaiting_approval') return `等待批准 · ${run.pending_approvals.length} 个命令`
+  if (run.status === 'awaiting_approval') return `等待批准 · ${run.pending_approvals.length} 个调用`
   if (run.mode === 'chat') {
     if (!terminal.has(run.status)) return `${run.current_activity || '正在回答'} · 工具 ${run.tool_calls_used}/${run.max_tool_calls}`
     if (run.status === 'failed') return `回答失败 · ${run.error || '运行异常'}`
@@ -40,11 +37,17 @@ function compactStatus(run: ConversationRun, events: RunEvent[], citationCount: 
 function visibleEvents(events: RunEvent[]) {
   const lastToolEvent = new Map<string, number>()
   events.forEach((event) => { if (event.tool) lastToolEvent.set(event.tool.id, event.id) })
-  return events.filter((event) => !event.tool || lastToolEvent.get(event.tool.id) === event.id)
+  return events.filter((event) => {
+    if (event.event_type === 'assistant_note' && event.detail.startsWith(syntheticEmptyNotePrefix)) return false
+    return !event.tool || lastToolEvent.get(event.tool.id) === event.id
+  })
 }
 
 function EventRow({ event }: { event: RunEvent }) {
   if (event.tool) return <ToolExecutionDetails tool={event.tool} progress={event.event_type === 'tool_progress' ? event.detail : ''} />
+  if (event.event_type === 'assistant_note') {
+    return <div className="run-note"><MarkdownContent enabled text={event.detail} /></div>
+  }
   return (
     <div className={`run-event ${event.status}`}>
       <span className="run-event-marker">{event.status === 'running' ? <LoaderCircle className="spin" size={13} /> : event.status === 'failed' ? <CircleAlert size={13} /> : <i />}</span>
@@ -54,9 +57,13 @@ function EventRow({ event }: { event: RunEvent }) {
   )
 }
 
+function Timeline({ events }: { events: RunEvent[] }) {
+  return <>{events.map((event) => <EventRow key={event.tool?.id ?? event.id} event={event} />)}</>
+}
+
 function StepDisclosure({ step, events, dependencies }: { step: ResearchStep; events: RunEvent[]; dependencies: number[] }) {
   const [open, setOpen] = useState(['running', 'reviewing_active'].includes(step.status))
-  const toolEvents = visibleEvents(events).filter((event) => Boolean(event.tool))
+  const timelineEvents = visibleEvents(events).filter((event) => Boolean(event.tool) || event.event_type === 'assistant_note')
   return (
     <details className={`research-step ${step.status}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
@@ -74,7 +81,7 @@ function StepDisclosure({ step, events, dependencies }: { step: ResearchStep; ev
         )}
         {step.review_summary && <p><b>评审：</b>{step.review_summary}</p>}
         {step.missing_evidence.length > 0 && <p className="evidence-gap"><b>证据缺口：</b>{step.missing_evidence.join('；')}</p>}
-        {toolEvents.map((event) => <EventRow key={event.tool?.id ?? event.id} event={event} />)}
+        <Timeline events={timelineEvents} />
       </div>
     </details>
   )
@@ -100,21 +107,24 @@ export function RunDisclosure({
   actionBusy?: boolean
 }) {
   const active = !terminal.has(run.status)
+  const [open, setOpen] = useState(active)
   const globalEvents = events.filter((event) => !event.step_id)
   const displayedGlobalEvents = run.mode === 'chat'
-    ? visibleEvents(globalEvents).filter((event) => Boolean(event.tool))
+    ? visibleEvents(globalEvents).filter((event) => Boolean(event.tool) || event.event_type === 'assistant_note')
     : visibleEvents(globalEvents).filter((event) => !event.title.startsWith('并行执行'))
   const stepNumbers = new Map(run.steps.map((step, index) => [step.key, index + 1]))
   return (
-    <details className={`run-disclosure ${run.mode} ${run.status}`} onToggle={(event) => { if (event.currentTarget.open) onLoadEvents() }}>
+    <details
+      className={`run-disclosure ${run.mode} ${run.status}`}
+      open={open}
+      onToggle={(event) => {
+        const next = event.currentTarget.open
+        setOpen(next)
+        if (next) onLoadEvents()
+      }}
+    >
       <summary><ChevronRight size={14} /><span>{compactStatus(run, events, citationCount)}{run.scope.warnings.length ? ` · 范围警告 ${run.scope.warnings.length}` : ''}</span></summary>
       <div className="run-disclosure-body">
-        <dl className="run-metrics">
-          <div><dt>总输入</dt><dd>{tokenLabel(run.input_tokens)}</dd></div>
-          <div><dt>缓存命中</dt><dd>{tokenLabel(run.cached_input_tokens)} · {run.input_tokens ? Math.round(run.cached_input_tokens / run.input_tokens * 100) : 0}%</dd></div>
-          <div><dt>模型调用</dt><dd>{run.model_calls}</dd></div>
-          <div><dt>单次输入峰值</dt><dd>{tokenLabel(run.peak_input_tokens)}</dd></div>
-        </dl>
         {run.scope.warnings.length > 0 && <div className="scope-warning" role="alert">{run.scope.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
         {run.mode === 'deep_research' && run.steps.length > 0
           ? <div className="research-steps">{run.steps.map((step) => (
@@ -126,7 +136,7 @@ export function RunDisclosure({
             />
           ))}</div>
           : null}
-        {displayedGlobalEvents.map((event) => <EventRow key={event.tool?.id ?? event.id} event={event} />)}
+        <Timeline events={displayedGlobalEvents} />
         {run.workspace_change_count > 0 && (
           <p className="run-change-note">
             本次记录 {run.workspace_change_count} 个工作区文件变化；构建目录和二进制不参与回退。

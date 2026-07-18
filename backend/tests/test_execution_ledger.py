@@ -54,7 +54,7 @@ def test_execution_ledger_projects_results_without_raw_protocol_or_output(tmp_pa
                 ToolExecution(
                     run_id=run.id,
                     call_id="patch",
-                    tool_name="apply_patch",
+                    tool_name="edit_file",
                     arguments_json='[{"label":"目标文件","value":["src/app.py"]}]',
                     status="completed",
                     result_json=json.dumps(

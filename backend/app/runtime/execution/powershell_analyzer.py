@@ -70,6 +70,18 @@ CONTROL_ANCESTORS = {
 }
 OPAQUE_COMMANDS = {"iex", "invoke-expression"}
 ENCODED_FLAGS = {"-e", "-ec", "-enc", "-encodedcommand"}
+_SAFE_SELECT_CALCULATED_PROPERTY = re.compile(
+    r"(?is)^(?:[a-z_][a-z0-9_]*\s*,\s*)*@\{\s*"
+    r"(?:n|name)\s*=\s*(['\"])[^'\"\r\n]{1,80}\1\s*;\s*"
+    r"(?:e|expression)\s*=\s*\{\s*\[math\]::round\(\s*\$_\."
+    r"[a-z_][a-z0-9_]*\s*/\s*(?:1kb|[0-9]+(?:\.[0-9]+)?)\s*,\s*[0-9]+\s*\)\s*\}\s*\}$"
+)
+_SAFE_WHERE_PREDICATE = re.compile(
+    r"(?is)^\{\s*\$_(?:\.[a-z_][a-z0-9_]*)?\s+"
+    r"-(?:eq|ne|like|notlike|match|notmatch|contains|notcontains)\s+"
+    r"(?:(['\"])[^'\"$`\r\n]{0,240}\1|-?[0-9]+(?:\.[0-9]+)?|\$(?:true|false|null))"
+    r"\s*\}$"
+)
 
 
 class ShellAnalysisError(ValueError):
@@ -98,15 +110,29 @@ def powershell_path(workspace: Workspace) -> Path:
         raise ShellAnalysisError(str(exc)) from exc
 
 
-def _static_arguments(elements: list[dict[str, Any]]) -> tuple[list[str], bool]:
+def _static_arguments(name: str, elements: list[dict[str, Any]]) -> tuple[list[str], bool]:
     arguments: list[str] = []
     opaque = False
+    calculated_properties = name.casefold() in {"select-object", "select"}
+    where_predicate = name.casefold() in {"where-object", "where", "?"}
     for index, element in enumerate(elements):
         if index == 0:
             continue
         if not element.get("static"):
+            text = str(element.get("text") or "")
+            if (
+                calculated_properties
+                and element.get("kind") in {"ArrayLiteralAst", "HashtableAst"}
+                and _SAFE_SELECT_CALCULATED_PROPERTY.fullmatch(text)
+            ) or (
+                where_predicate
+                and element.get("kind") == "ScriptBlockExpressionAst"
+                and _SAFE_WHERE_PREDICATE.fullmatch(text)
+            ):
+                arguments.append(text)
+                continue
             opaque = True
-            arguments.append(str(element.get("text") or ""))
+            arguments.append(text)
             continue
         arguments.append(str(element.get("value") or element.get("text") or ""))
     return arguments, opaque
@@ -197,7 +223,7 @@ def _display_cwd(workspace: Workspace, cwd: Path) -> str:
     return workspace.relative(cwd) if _within(workspace.root, cwd) else cwd.as_posix()
 
 
-def _path_access(
+def path_access(
     workspace: Workspace,
     cwd: Path,
     raw: str,
@@ -230,10 +256,9 @@ def _path_access(
     external = not _within(workspace.root, resolved)
     relative = workspace.relative(resolved) if not external else resolved.as_posix()
     sensitive = Workspace.is_sensitive(relative)
-    policy_file = (
-        not external
-        and relative.casefold() == ".my-rag/permissions.json"
-    )
+    policy_file = relative.replace("\\", "/").casefold().endswith(
+        "/.my-rag/permissions.json"
+    ) or relative.casefold() == ".my-rag/permissions.json"
     return ShellPathAccess(
         raw=raw,
         resolved=resolved.as_posix(),
@@ -269,10 +294,16 @@ class PowerShellAnalyzer:
         cwd: str = ".",
     ) -> ShellPlan:
         normalized = normalized_shell_command(command)
-        try:
-            cwd_path = workspace.resolve(cwd)
-        except ValueError as exc:
-            raise ShellAnalysisError(str(exc)) from exc
+        raw_cwd = Path(cwd).expanduser()
+        cwd_access = None
+        if raw_cwd.is_absolute():
+            cwd_access = path_access(workspace, workspace.root, cwd, write=False)
+            cwd_path = Path(cwd_access.resolved)
+        else:
+            try:
+                cwd_path = workspace.resolve(cwd)
+            except ValueError as exc:
+                raise ShellAnalysisError(str(exc)) from exc
         if not cwd_path.is_dir():
             raise ShellAnalysisError("Shell cwd 不是目录")
         shell_path = powershell_path(workspace)
@@ -320,6 +351,8 @@ class PowerShellAnalyzer:
         current_cwd = cwd_path
         command_plans: list[ShellCommandPlan] = []
         all_paths: dict[tuple[str, bool], ShellPathAccess] = {}
+        if cwd_access and cwd_access.external:
+            all_paths[(cwd_access.resolved.casefold(), False)] = cwd_access
         patterns: list[str] = []
         always_patterns: list[str] = []
         raw_commands = sorted(payload.get("commands") or [], key=lambda item: item.get("start", 0))
@@ -327,7 +360,7 @@ class PowerShellAnalyzer:
             text = str(raw_command.get("text") or "").strip()
             name = str(raw_command.get("name") or "").strip()
             elements = list(raw_command.get("elements") or [])
-            arguments, element_opaque = _static_arguments(elements)
+            arguments, element_opaque = _static_arguments(name, elements)
             ancestors = [str(item) for item in raw_command.get("ancestors") or []]
             control_opaque = bool(CONTROL_ANCESTORS.intersection(ancestors))
             lowered = name.casefold()
@@ -343,7 +376,7 @@ class PowerShellAnalyzer:
             )
             paths: list[ShellPathAccess] = []
             for raw_path, write in _argument_paths(name, elements, current_cwd):
-                access = _path_access(workspace, current_cwd, raw_path, write=write)
+                access = path_access(workspace, current_cwd, raw_path, write=write)
                 paths.append(access)
                 all_paths[(access.resolved.casefold(), access.write)] = access
             redirections: list[str] = []
@@ -359,7 +392,7 @@ class PowerShellAnalyzer:
                 if redirection.get("static") and location.casefold() == "$null":
                     continue
                 if redirection.get("static") and location:
-                    access = _path_access(workspace, current_cwd, location, write=True)
+                    access = path_access(workspace, current_cwd, location, write=True)
                     paths.append(access)
                     all_paths[(access.resolved.casefold(), True)] = access
                 else:
@@ -402,7 +435,7 @@ class PowerShellAnalyzer:
             "shell_path": shell_path.as_posix(),
             "shell_version": version,
             "command": normalized,
-            "cwd": workspace.relative(cwd_path),
+            "cwd": _display_cwd(workspace, cwd_path),
             "commands": [item.model_dump(mode="json") for item in command_plans],
             "connectors": [item.model_dump(mode="json") for item in connectors],
             "paths": [item.model_dump(mode="json") for item in all_paths.values()],

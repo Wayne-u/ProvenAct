@@ -130,11 +130,12 @@ async def test_runtime_records_patch_and_build_metadata_inside_reentrant_lock(tm
         mutation_recorder=WorkspaceMutationRecorder(workspace, tmp_path / "stores"),
     )
     try:
-        await runtime.invoke(
+        invoked = await runtime.invoke(
             ToolContext(run_id),
             runtime.prepare("mutate", {}),
             artifact_call_id="call-1",
         )
+        assert invoked.result.workspace_changes == ("build/app.bin", "main.py")
         with SessionLocal() as session:
             patches = list(
                 session.scalars(

@@ -12,6 +12,7 @@ from ...runtime.tool_contracts import (
     ToolResult,
     ToolSpec,
 )
+from ...runtime.workspace.authorized_paths import bind_directory_path, bind_file_path
 from ...runtime.workspace.git_reader import GitReader
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from ...runtime.workspace.reader import WorkspaceReader
@@ -22,9 +23,17 @@ class InspectRepositoryInput(BaseModel):
 
 
 class ReadFileInput(BaseModel):
-    path: str = Field(min_length=1, max_length=500)
-    start_line: int = Field(default=1, ge=1)
-    end_line: int | None = Field(default=None, ge=1)
+    path: str = Field(
+        min_length=1,
+        max_length=500,
+        description="项目内相对文件路径，或经用户审批的外部绝对文件路径；不能传目录",
+    )
+    start_line: int = Field(default=1, ge=1, description="起始行，包含该行")
+    end_line: int | None = Field(
+        default=None,
+        ge=1,
+        description="结束行，包含该行；最多为 start_line + 399",
+    )
 
     @model_validator(mode="after")
     def validate_range(self) -> "ReadFileInput":
@@ -64,19 +73,24 @@ async def inspect_repository(
         ],
         model_payload=data,
         context_key="workspace:inspection",
+        cache_paths=(".",),
     )
 
 
 async def read_file(
-    workspace: Workspace, _context: ToolContext, value: BaseModel
+    workspace: Workspace, context: ToolContext, value: BaseModel
 ) -> ToolResult:
     params = ReadFileInput.model_validate(value)
     try:
-        data = WorkspaceReader(workspace).read(
-            params.path, params.start_line, params.end_line
+        binding = bind_file_path(workspace, context, params.path, write=False)
+        data = WorkspaceReader(binding.workspace).read(
+            binding.relative, params.start_line, params.end_line
         )
     except WorkspacePathError as exc:
         raise ToolInputError(str(exc)) from exc
+    if binding.external:
+        data["path"] = binding.display
+        data["citation"]["path"] = binding.display
     citation = data.pop("citation")
     model_payload = {**data, "sha256": data["content_hash"]}
     model_payload.pop("content_hash")
@@ -89,26 +103,29 @@ async def read_file(
         ],
         [citation],
         model_payload=model_payload,
-        context_key=(
-            f"workspace:file:{data['path']}:{data['start_line']}:{data['end_line']}"
-        ),
+        context_key=f"workspace:file:{data['path']}:{data['start_line']}:{data['end_line']}",
+        cache_paths=(binding.display,),
     )
 
 
 async def search_code(
-    workspace: Workspace, _context: ToolContext, value: BaseModel
+    workspace: Workspace, context: ToolContext, value: BaseModel
 ) -> ToolResult:
     params = SearchCodeInput.model_validate(value)
     try:
-        data = WorkspaceReader(workspace).search(
+        binding = bind_directory_path(workspace, context, params.path)
+        data = WorkspaceReader(binding.workspace).search(
             params.query,
-            params.path,
+            binding.relative,
             regex=params.regex,
             glob=params.glob,
             max_results=params.max_results,
         )
     except (WorkspacePathError, ValueError) as exc:
         raise ToolInputError(str(exc)) from exc
+    if binding.external:
+        for item in [*data["matches"], *data["citations"]]:
+            item["path"] = (binding.target / item["path"]).as_posix()
     citations = data.pop("citations")
     return ToolResult(
         data,
@@ -116,7 +133,8 @@ async def search_code(
         [DisplayField("匹配数量", str(len(data["matches"])))],
         citations,
         model_payload=data,
-        context_key=f"workspace:search:{params.path}:{params.query}",
+        context_key=f"workspace:search:{binding.display}:{params.query}",
+        cache_paths=(binding.display,),
     )
 
 
@@ -141,6 +159,7 @@ async def git_diff(
         result.citations,
         model_payload=data,
         context_key=f"workspace:git_diff:{params.scope}",
+        cache_paths=(".",),
     )
 
 
@@ -169,7 +188,7 @@ def code_read_tools(workspace: Workspace) -> list[ToolSpec]:
         ToolSpec(
             "search_code",
             "搜索代码",
-            "按文本或正则搜索工作区内 UTF-8 代码，返回带文件和行号的代码证据。",
+            "按文本或正则搜索项目内或经路径审批的外部目录中的 UTF-8 代码，返回带文件和行号的代码证据。",
             SearchCodeInput,
             partial(search_code, workspace),
             _fields,
@@ -181,8 +200,9 @@ def code_read_tools(workspace: Workspace) -> list[ToolSpec]:
             "read_file",
             "读取代码文件",
             (
-                "读取已定位文件的指定行，单次最多 400 行，返回可引用的代码证据。"
-                "content 保留文件原始换行符；构造 apply_patch.old_text 时应直接复制其中的精确子串。"
+                "读取已定位文件的指定行，单次最多 400 行，返回可引用的代码证据。项目外绝对"
+                "路径会暂停等待用户按路径批准。"
+                "content 保留文件原始换行符；构造 edit_file.old_text 时应直接复制其中的精确子串。"
             ),
             ReadFileInput,
             partial(read_file, workspace),

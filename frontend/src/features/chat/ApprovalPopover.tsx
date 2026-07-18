@@ -36,7 +36,7 @@ export function ApprovalPopover({
   return (
     <section className={`approval-popover ${open ? 'open' : ''}`}>
       {open && (
-        <div className="approval-popover-panel" role="dialog" aria-label="Shell 命令审批">
+        <div className="approval-popover-panel" role="dialog" aria-label="工具调用审批">
           <div className="approval-popover-list">
             {approvals.map((approval) => (
               <ApprovalCard
@@ -50,7 +50,7 @@ export function ApprovalPopover({
           <footer>
             {resetError && <span className="tool-error">清除授权失败：{resetError}</span>}
             <button type="button" disabled={disabled || resetting} onClick={() => void resetGrants()}>
-              清除本聊天 Shell 授权
+              清除本聊天工具授权
             </button>
           </footer>
         </div>
@@ -62,7 +62,7 @@ export function ApprovalPopover({
         onClick={() => setOpen((value) => !value)}
       >
         <ShieldAlert size={15} />
-        <span>待批准命令 {approvals.length}</span>
+        <span>待批准调用 {approvals.length}</span>
         {open ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
       </button>
     </section>

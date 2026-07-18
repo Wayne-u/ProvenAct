@@ -83,7 +83,7 @@ def _running_chat(
             ToolExecution(
                 run_id=run.id,
                 call_id=call_id or f"call-{uuid4()}",
-                tool_name="apply_patch" if effect == "mutating" else "read_file",
+                tool_name="edit_file" if effect == "mutating" else "read_file",
                 effect=effect,
                 side_effect_started=side_effect_started,
                 status=execution_status,
@@ -104,7 +104,7 @@ def _approval_checkpoint(completed_call_ids: list[str], pending_call_id: str) ->
                     "tool_calls": [
                         {
                             "id": call_id,
-                            "function": {"name": "apply_patch", "arguments": "{}"},
+                            "function": {"name": "edit_file", "arguments": "{}"},
                         }
                     ],
                 },
@@ -133,7 +133,7 @@ def _approval_checkpoint(completed_call_ids: list[str], pending_call_id: str) ->
         {
             "version": 2,
             "state": state.to_dict(),
-            "tool_names": ["apply_patch", "shell"],
+            "tool_names": ["edit_file", "shell"],
             "tool_policy": "auto",
             "required_first_tool_names": [],
             "max_rounds": 8,

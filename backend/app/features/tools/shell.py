@@ -87,6 +87,7 @@ async def run_shell(
         model_payload=data,
         context_key=f"workspace:shell:{plan.plan_sha256}",
         artifact_path=artifact_path,
+        is_error=result.timed_out or result.exit_code != 0,
     )
 
 

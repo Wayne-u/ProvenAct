@@ -134,6 +134,7 @@ class ToolLoopOutcome:
 
 
 ToolObserver = Callable[[ToolActivity], Awaitable[None]]
+NarrativeObserver = Callable[[str], Awaitable[None]]
 AfterTool = Callable[[InvokedTool, ToolLoopState], str | None]
 
 

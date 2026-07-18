@@ -23,7 +23,7 @@ from .execution_ledger import build_execution_ledger
 from .memory import maintain_conversation_memory, record_memory_maintenance
 from .mutation_recorder import WorkspaceMutationRecorder
 from .models import ConversationPermissionGrant, ConversationRun, ToolApproval
-from .run_events import add_event, tool_observer
+from .run_events import add_event, narrative_observer, tool_observer
 from .run_lifecycle import mark_run_canceled, mark_run_failed
 from .scope import RunScopeSnapshot, knowledge_tool_scopes, validate_persisted_scope
 from .tool_finalizer import write_incomplete_answer
@@ -219,8 +219,11 @@ async def process_chat_run(run_id: str) -> None:
             max_context_tokens=tool_session.max_context_tokens,
             thinking_effort=thinking_effort,
             observer=tool_observer(run_id, registry),
+            narrative=narrative_observer(run_id),
             tool_policy=tool_session.tool_policy,
             required_first_tool_names=tool_session.required_first_tool_names,
+            max_calls_per_round=get_settings().chat_tool_max_calls_per_round,
+            max_single_tool_result_tokens=get_settings().chat_tool_result_max_tokens,
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
         )

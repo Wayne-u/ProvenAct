@@ -84,7 +84,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     setCommandFeedback(message)
     if (key === 'clear') setClearError(message)
   }, () => setCommandFeedback(''))
-  const { decideApproval, resetShellGrants } = approvalActions(conversation?.id, setRuns, performChatAction)
+  const { decideApproval, resetToolGrants } = approvalActions(conversation?.id, setRuns, performChatAction)
 
   const loadMessages = useCallback(async (conversationId: string) => {
     const request = ++requestSequence.current
@@ -212,22 +212,20 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         return prior.some((item) => item.id === event.id) ? current : { ...current, [activeRunId]: [...prior, event] }
       })
       if (event.event_type.startsWith('tool_')) {
-        if (event.event_type !== 'tool_progress') {
+        if (event.event_type === 'tool_started') {
           setRuns((current) => {
             const run = current[activeRunId]
             if (!run) return current
-            const counted = event.event_type === 'tool_finished' && event.tool?.tool_name !== 'submit_research_step'
             return {
               ...current,
               [activeRunId]: {
                 ...run,
-                current_activity: event.event_type === 'tool_started' ? `正在${event.title}` : `${event.title}已完成`,
-                tool_calls_used: Math.min(run.max_tool_calls, run.tool_calls_used + Number(counted)),
+                current_activity: `正在${event.title}`,
               },
             }
           })
         }
-        return
+        if (event.event_type !== 'tool_finished') return
       }
       window.clearTimeout(snapshotTimer)
       snapshotTimer = window.setTimeout(() => {
@@ -503,7 +501,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
             approvals={activeRun.pending_approvals}
             disabled={Boolean(actionBusy)}
             onDecision={(approvalId, decision) => decideApproval(activeRun, approvalId, decision)}
-            onResetGrants={resetShellGrants}
+            onResetGrants={resetToolGrants}
           />
         ) : null}
         <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} deepResearch={deepResearch} onDeepResearch={setDeepResearch} researchPreferences={preferences} onResearchPreferences={setPreferences} settingsOpen={settingsOpen} onSettingsOpen={setSettingsOpen} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} mode={deepResearch ? 'deep_research' : 'chat'} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} onCompact={compactMemory} />} />

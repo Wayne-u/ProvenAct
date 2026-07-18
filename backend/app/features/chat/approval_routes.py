@@ -139,10 +139,10 @@ def decide_tool_approval(
 
 
 @router.post(
-    "/conversations/{conversation_id}/shell-grants/reset",
+    "/conversations/{conversation_id}/tool-grants/reset",
     status_code=204,
 )
-def reset_shell_grants(
+def reset_tool_grants(
     conversation_id: str,
     session: Session = Depends(get_session),
 ) -> Response:

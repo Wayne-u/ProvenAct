@@ -130,6 +130,10 @@ def _tool_schema_tokens(registry: ToolRegistry) -> int:
     return token_count(json.dumps(definitions, ensure_ascii=False, separators=(",", ":")))
 
 
+def _chat_budget_intent(registry: ToolRegistry) -> str:
+    return "agent" if any(spec.effect == "mutating" for spec in registry.specs) else "fact"
+
+
 def _context_parts(
     session: Session,
     knowledge_scopes: tuple[KnowledgeScope, ...],
@@ -176,6 +180,23 @@ def _context_parts(
         memory=memory,
         folder_names=_folder_names(session, folder_ids),
     )
+    if registry.names:
+        settings = get_settings()
+        system_messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "工具按批次使用：一次响应可以返回多个 tool_calls，服务端会严格按返回顺序"
+                    f"串行执行，每批最多 {settings.chat_tool_max_calls_per_round} 个；整批结果全部"
+                    "写回上下文后才进入下一次模型调用。只有后续调用依赖前一个结果时才拆到"
+                    "下一批。每次返回 tool_calls 时，content 必须同时给出 1 至 3 句用户可见的"
+                    "过程说明：首批说明目标，后续批次概括上一批结果并说明本批动作。过程说明"
+                    "必须使用当前用户消息的主要语言，不得包含隐藏推理、XML、DSML 或任何工具"
+                    "协议。证据或验证足够时立即回答。"
+                    f"普通聊天单次运行最多执行 {settings.chat_tool_max_calls} 个计费工具动作。"
+                ),
+            }
+        )
     if extra_tools:
         can_change = any(tool.effect == "mutating" for tool in extra_tools)
         can_execute = any(tool.name == "shell" for tool in extra_tools)
@@ -200,9 +221,15 @@ def _context_parts(
                     + available_tools
                     + "；不得臆造工具名，也不得在正文中书写 XML、DSML 或工具协议。"
                     + (
-                        "需要修改时使用 apply_patch；read_file 返回的 sha256 可直接用于"
-                        "expected_sha256，不要再用 Shell 计算哈希。实现保持聚焦、模块边界清楚，"
-                        "避免把简单任务扩写成巨型单文件；修改后先用 git_diff 审查。"
+                        "所有文件修改统一使用 edit_file，顶层只传 operations 数组，并显式选择 create、"
+                        "overwrite 或 replace；单次可原子修改多个文件，同一文件的多个 replace "
+                        "按顺序放在同一 operations 数组。修改现有文件时使用 read_file 返回的 sha256 "
+                        "作为 expected_sha256；文件修改后，旧 read_file 哈希立即失效，后续覆盖"
+                        "必须使用修改结果 files[].sha256 或重新读取，不要再用 Shell 计算哈希。"
+                        "实现保持聚焦、模块边界清楚，"
+                        "避免把简单任务扩写成巨型单文件；新项目按职责拆分文件，不要在一次"
+                        "edit_file 调用中生成整个多模块项目。若工具参数因输出上限而截断，下一轮"
+                        "必须缩小单个文件或调用内容并返回完整 JSON。修改后先用 git_diff 审查。"
                         + (
                             "运行代码、构建、测试和其他终端操作统一使用 shell。shell 支持"
                             "Windows PowerShell 7 管道、重定向和顺序命令；依赖前一步成功时使用"
@@ -298,7 +325,7 @@ def preview_chat_context(
     fixed_tokens = serialized_tokens(parts.system_messages) + parts.tool_schema_tokens
     limits = context_limits(
         profile,
-        "fact",
+        _chat_budget_intent(parts.registry),
         thinking_effort,
         fixed_tokens,
         tools_enabled=bool(parts.registry.names),
@@ -364,7 +391,7 @@ def prepare_chat_context(
     user_message = {"role": "user", "content": current_content}
     bare_limits = context_limits(
         profile,
-        "fact",
+        _chat_budget_intent(parts.registry),
         thinking_effort,
         tools_enabled=bool(parts.registry.names),
     )
@@ -376,7 +403,7 @@ def prepare_chat_context(
     )
     limits = context_limits(
         profile,
-        "fact",
+        _chat_budget_intent(parts.registry),
         thinking_effort,
         fixed_tokens,
         tools_enabled=bool(parts.registry.names),

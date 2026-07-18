@@ -204,7 +204,7 @@ class FullChainAcceptance(ApprovalScenario):
             record,
         )
         self.require(
-            "apply_patch" in names and "shell" in names,
+            "edit_file" in names and "shell" in names,
             "模型实际修改并执行项目",
             record,
         )
@@ -308,7 +308,7 @@ class FullChainAcceptance(ApprovalScenario):
             )
         names = [item["tool"]["tool_name"] for item in tool_events(events)]
         self.require(
-            "apply_patch" in names and "git_diff" in names,
+            "edit_file" in names and "git_diff" in names,
             "前端修改经过 diff 审查",
             record,
         )
@@ -461,7 +461,7 @@ class FullChainAcceptance(ApprovalScenario):
             item["tool"]["tool_name"] for item in tool_events(research_events)
         }
         self.require(
-            not research_tools.intersection({"shell", "apply_patch"}),
+            not research_tools.intersection({"shell", "edit_file"}),
             "Deep Research 保持只读隔离",
             record,
         )

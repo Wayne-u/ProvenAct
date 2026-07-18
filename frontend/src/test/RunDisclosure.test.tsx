@@ -71,11 +71,11 @@ describe('RunDisclosure', () => {
     expect(screen.getByText('联网、工作区外路径')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '仅本次' }))
     expect(onApproval).toHaveBeenCalledWith('approval-1', 'once')
-    fireEvent.click(screen.getByRole('button', { name: '清除本聊天 Shell 授权' }))
+    fireEvent.click(screen.getByRole('button', { name: '清除本聊天工具授权' }))
     expect(onResetGrants).toHaveBeenCalledOnce()
 
-    fireEvent.click(screen.getByRole('button', { name: /待批准命令 1/ }))
-    expect(screen.queryByRole('dialog', { name: 'Shell 命令审批' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /待批准调用 1/ }))
+    expect(screen.queryByRole('dialog', { name: '工具调用审批' })).not.toBeInTheDocument()
   })
 
   it('keeps a failed approval retryable and displays the error in the card', async () => {
@@ -116,10 +116,32 @@ describe('RunDisclosure', () => {
 
     expect(screen.getByRole('button', { name: '仅本次' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '拒绝' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: /待批准命令 1/ }))
+    fireEvent.click(screen.getByRole('button', { name: /待批准调用 1/ }))
     fireEvent.click(screen.getByText(/等待批准/))
     expect(screen.queryByText('tool')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '取消回答' })).toBeDisabled()
+  })
+
+  it('renders external code-tool approval without shell-only fields', () => {
+    const approval = {
+      id: 'approval-read', call_id: 'call-read', tool_name: 'read_file', status: 'pending', decision: '',
+      reason: '本次调用将读取项目工作区之外的路径', risk_types: ['outside_workspace'],
+      targets: ['C:/outside/module.py'], command: '', cwd: '',
+      permission_requests: [{
+        permission: 'external_directory_read', reason: '需要批准', patterns: ['C:/outside/module.py'],
+        always_patterns: ['C:/outside/module.py'], risk_types: ['outside_workspace'],
+        targets: ['C:/outside/module.py'], details: { write: false },
+      }],
+      plan_hash: '', policy_hash: 'policy', can_grant_conversation: true,
+    }
+
+    render(<ApprovalPopover approvals={[approval]} onDecision={vi.fn()} onResetGrants={vi.fn()} />)
+
+    expect(screen.getByText('工具需要批准')).toBeInTheDocument()
+    expect(screen.getByText('读取外部路径')).toBeInTheDocument()
+    expect(screen.queryByText('命令')).not.toBeInTheDocument()
+    expect(screen.queryByText('cwd')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '当前聊天始终允许' })).toBeEnabled()
   })
 
   it('shows default-scope warnings once in the run disclosure', () => {
@@ -179,10 +201,7 @@ describe('RunDisclosure', () => {
     render(<RunDisclosure run={run} events={events} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
     expect(document.querySelector('.tool-execution > summary')).toHaveTextContent('找到 1 条证据')
     fireEvent.click(screen.getByText(/研究完成/))
-    expect(screen.getByText('总输入').parentElement).toHaveTextContent('10')
-    expect(screen.getByText('缓存命中').parentElement).toHaveTextContent('4 · 40%')
-    expect(screen.getByText('模型调用').parentElement).toHaveTextContent('2')
-    expect(screen.getByText('单次输入峰值').parentElement).toHaveTextContent('7')
+    expect(document.querySelector('.run-metrics')).toBeNull()
     fireEvent.click(screen.getByText('查找证据'))
     fireEvent.click(screen.getByText('搜索知识库'))
     expect(screen.getByText('达到步骤知识工具预算')).toBeInTheDocument()
@@ -370,7 +389,69 @@ describe('RunDisclosure', () => {
     expect(screen.getByText(/文档 A/)).toBeInTheDocument()
   })
 
-  it('places the execution disclosure after the answer', () => {
+  it('renders intermediate model notes between tool rows in chat mode', () => {
+    const chatRun = { ...run, mode: 'chat' as const }
+    const noteEvent: RunEvent = {
+      id: 6, event_type: 'assistant_note', status: 'succeeded', title: '过程说明', detail: '先建立基线，**再逐阶段**修复。', step_id: null, fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:01Z',
+    }
+    render(<RunDisclosure run={chatRun} events={[noteEvent, { ...events[0], id: 7, step_id: null }]} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    fireEvent.click(screen.getByText(/调用 1 个工具/))
+    const note = document.querySelector('.run-note')
+    expect(note).toHaveTextContent('先建立基线')
+    expect(note?.querySelector('strong')).toHaveTextContent('再逐阶段')
+    expect(screen.getByText('搜索知识库')).toBeInTheDocument()
+  })
+
+  it('hides legacy synthetic notes for empty model output', () => {
+    const chatRun = { ...run, mode: 'chat' as const }
+    const noteEvent: RunEvent = {
+      id: 6, event_type: 'assistant_note', status: 'succeeded', title: '过程说明', detail: '模型本轮未返回可见说明；将按顺序执行：读取文件。', step_id: null, fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:01Z',
+    }
+    render(<RunDisclosure run={chatRun} events={[noteEvent, { ...events[0], id: 7, step_id: null }]} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    fireEvent.click(screen.getByText(/调用 1 个工具/))
+    expect(screen.queryByText(/模型本轮未返回可见说明/)).not.toBeInTheDocument()
+    expect(screen.getByText('搜索知识库')).toBeInTheDocument()
+  })
+
+  it('keeps every tool call as its own row in chronological order without grouping', () => {
+    const chatRun = { ...run, mode: 'chat' as const, tool_calls_used: 2 }
+    const editTool = (id: number, summary: string): RunEvent => ({
+      ...events[0],
+      id,
+      step_id: null,
+      tool: { ...events[0].tool!, id: `tool-${id}`, call_id: `tool-${id}`, display_name: '编辑文件', summary },
+    })
+    const noteEvent: RunEvent = {
+      id: 12, event_type: 'assistant_note', status: 'succeeded', title: '过程说明', detail: '继续下一步。', step_id: null, fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:02Z',
+    }
+    const { container } = render(<RunDisclosure run={chatRun} events={[editTool(10, 'a.py +1 -0'), noteEvent, editTool(11, 'b.py +2 -1')]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    fireEvent.click(screen.getByText(/调用 2 个工具/))
+    expect(container.querySelector('.tool-group')).toBeNull()
+    const rows = [...container.querySelectorAll('.tool-execution, .run-note')]
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toHaveTextContent('a.py +1 -0')
+    expect(rows[1]).toHaveTextContent('继续下一步。')
+    expect(rows[2]).toHaveTextContent('b.py +2 -1')
+  })
+
+  it('shows run metrics next to the model label below the answer', () => {
+    const message: Message = { role: 'assistant', content: '回答。', citations: [], references: [], model_label: 'OpenCode Go · test-model' }
+    render(<MessageCard message={message} run={{ ...run, mode: 'chat' }} events={[]} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    const footer = document.querySelector('.message-model')
+    expect(footer).toHaveTextContent('总输入 10')
+    expect(footer).toHaveTextContent('缓存命中 4·40%')
+    expect(footer).toHaveTextContent('单次输入峰值 7')
+    expect(footer).toHaveTextContent('模型调用 2')
+    expect(footer).toHaveTextContent('OpenCode Go · test-model')
+    expect(footer?.textContent?.indexOf('模型调用 2')).toBeLessThan(footer?.textContent?.indexOf('OpenCode Go') ?? 0)
+    expect(document.querySelector('.run-metrics')).toBeNull()
+  })
+
+  it('places the execution disclosure before the final answer', () => {
     const message: Message = { role: 'assistant', content: '这是最终回答。', citations: [], references: [] }
     const { container } = render(
       <MessageCard
@@ -384,6 +465,6 @@ describe('RunDisclosure', () => {
     )
     const answer = screen.getByText('这是最终回答。')
     const disclosure = container.querySelector('.run-disclosure')
-    expect(answer.compareDocumentPosition(disclosure!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(disclosure!.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })

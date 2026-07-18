@@ -2,7 +2,6 @@ import json
 
 import pytest
 
-from app.features.chat.tool_finalizer import write_incomplete_answer
 from app.runtime.tool_contracts import InvokedTool, ToolResult
 from app.runtime.tool_loop import run_tool_loop
 from app.runtime.tool_state import ToolLoopState
@@ -205,10 +204,11 @@ async def test_budget_finalization_does_not_force_a_budget_exempt_submit_call():
         decisions = 0
         finalizations = 0
 
-        async def tool_decision_with_usage(self, *_args, **_kwargs):
+        async def tool_decision_with_usage(self, _messages, tools, **_kwargs):
             self.decisions += 1
-            if self.decisions > 1:
-                raise AssertionError("预算耗尽后不应再请求 submit 工具")
+            if self.decisions == 2:
+                assert tools == []
+                return {"content": "达到预算后的证据摘要", "tool_calls": []}, {}
             return (
                 {
                     "content": "",
@@ -244,19 +244,11 @@ async def test_budget_finalization_does_not_force_a_budget_exempt_submit_call():
         observer=observe,
     )
 
-    assert client.decisions == 1
-    assert result.stop_reason == "budget_exhausted"
+    assert client.decisions == 2
+    assert result.stop_reason == "completed"
     assert result.terminated_by_tool == ""
-    assert result.content == ""
-    assert client.finalizations == 0
-    result = await write_incomplete_answer(
-        client,
-        result,
-        {"user_goal": "研究问题", "stop": {"reason": "budget_exhausted"}},
-        1000,
-    )
     assert result.content == "达到预算后的证据摘要"
-    assert client.finalizations == 1
+    assert client.finalizations == 0
 
 
 @pytest.mark.asyncio
@@ -340,8 +332,9 @@ async def test_disallowed_new_call_after_cached_reads_reports_budget_exhausted()
         observer=observe,
     )
 
-    assert client.decisions == 1
+    assert client.decisions == 2
     assert result.stop_reason == "budget_exhausted"
+    assert result.stop_detail == "final_answer_requested_tool"
     assert result.content == ""
     assert result.tool_calls_used == 1
 

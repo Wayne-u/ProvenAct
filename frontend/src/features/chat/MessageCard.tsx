@@ -12,6 +12,10 @@ function messageText(message: Message, run?: ConversationRun) {
   return ''
 }
 
+function tokenLabel(value: number) {
+  return value < 1000 ? `${value}` : `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)}K`
+}
+
 function reportText(text: string) {
   return text.split(/\n#{1,3}\s*(?:引用清单|参考文献|References)\s*\n/i, 1)[0].trim()
 }
@@ -62,6 +66,9 @@ export function MessageCard({
       <span className="message-avatar">{message.role === 'user' ? <UserRound size={16} /> : <Bot size={17} />}</span>
       <div className="message-body">
         <div className="message-label">{message.role === 'user' ? '你' : run?.mode === 'deep_research' ? '深度研究' : '智能助手'}</div>
+        {message.role === 'assistant' && run && (
+          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onRevert={onRevert} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
+        )}
         {report ? (
           <section className={`report-disclosure ${fullReport ? 'open' : ''}`}>
             <button className="report-disclosure-toggle" type="button" aria-expanded={fullReport} onClick={() => setFullReport((value) => !value)}>
@@ -80,10 +87,11 @@ export function MessageCard({
           </small>
         ) : null}
         {!report && citations}
-        {message.role === 'assistant' && run && (
-          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onRevert={onRevert} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
+        {message.role === 'assistant' && (run || message.model_label) && (
+          <small className="message-model">
+            {run ? `总输入 ${tokenLabel(run.input_tokens)} · 缓存命中 ${tokenLabel(run.cached_input_tokens)}·${run.input_tokens ? Math.round(run.cached_input_tokens / run.input_tokens * 100) : 0}% · 单次输入峰值 ${tokenLabel(run.peak_input_tokens)} · 模型调用 ${run.model_calls}` : ''}{run && message.model_label ? ' · ' : ''}{message.model_label || ''}
+          </small>
         )}
-        {message.role === 'assistant' && message.model_label && <small className="message-model">{message.model_label}</small>}
       </div>
     </article>
   )

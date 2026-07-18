@@ -61,6 +61,9 @@ class ToolResult:
     context_key: str = ""
     artifact_path: str = ""
     model_usages: list[dict[str, Any]] = field(default_factory=list)
+    cache_paths: tuple[str, ...] = ()
+    workspace_changes: tuple[str, ...] | None = None
+    is_error: bool = False
 
     def visible_payload(self) -> dict[str, Any]:
         payload = dict(self.model_payload if self.model_payload is not None else self.data)
@@ -144,6 +147,10 @@ class ToolRegistry:
     @property
     def specs(self) -> tuple[ToolSpec, ...]:
         return tuple(self._specs.values())
+
+    @property
+    def has_budget_exempt_tools(self) -> bool:
+        return any(spec.budget_cost == 0 for spec in self._specs.values())
 
 
 @dataclass(frozen=True)

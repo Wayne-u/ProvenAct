@@ -1,10 +1,14 @@
+import hashlib
 from dataclasses import fields
 from pathlib import Path
 
 import pytest
 
+from app.features.tools.code_change import EditFileInput
 from app.features.tools.code_read import code_read_tools
+from app.features.tools.shell_permission import ShellPermissionPolicy
 from app.features.tools.workspace_tools import chat_workspace_tools
+from app.features.projects.shell_policy import default_shell_policy, policy_hash
 from app.runtime.tool_contracts import ToolContext, ToolInputError, ToolRegistry
 from app.runtime.tool_runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
@@ -75,7 +79,7 @@ def test_code_registry_is_read_only_and_has_expected_tools(tmp_path: Path):
     assert all(spec.capabilities == frozenset({"workspace_read"}) for spec in specs)
 
 
-def test_chat_workspace_registry_adds_patch_and_shell_tools(tmp_path: Path):
+def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
     specs = {
         spec.name: spec
         for spec in chat_workspace_tools(
@@ -89,14 +93,14 @@ def test_chat_workspace_registry_adds_patch_and_shell_tools(tmp_path: Path):
         "search_code",
         "read_file",
         "git_diff",
-        "apply_patch",
+        "edit_file",
         "shell",
     }
-    assert specs["apply_patch"].capabilities == frozenset({"workspace_write"})
+    assert specs["edit_file"].capabilities == frozenset({"workspace_write"})
     assert specs["shell"].capabilities == frozenset({"process_execute"})
     assert {
         specs[name].concurrency
-        for name in ("apply_patch", "shell")
+        for name in ("edit_file", "shell")
     } == {"workspace"}
 
 
@@ -111,12 +115,130 @@ def test_invalid_shell_policy_can_omit_only_shell_tool(tmp_path: Path):
         "search_code",
         "read_file",
         "git_diff",
-        "apply_patch",
+        "edit_file",
     }
 
 
 @pytest.mark.asyncio
-async def test_apply_patch_cannot_modify_shell_policy_file(tmp_path: Path):
+async def test_edit_file_batches_create_overwrite_and_replace_atomically(
+    tmp_path: Path,
+):
+    overwrite = tmp_path / "overwrite.py"
+    replace = tmp_path / "replace.py"
+    overwrite.write_text("old = 1\n", encoding="utf-8")
+    replace.write_text("left = 1\nright = 2\n", encoding="utf-8")
+    runtime = ToolRuntime(
+        ToolRegistry(
+            chat_workspace_tools(Workspace.open(str(tmp_path)), shell_enabled=False)
+        )
+    )
+
+    invoked = await runtime.invoke(
+        ToolContext("run"),
+        runtime.prepare(
+            "edit_file",
+            {
+                "operations": [
+                    {
+                        "operation": "create",
+                        "path": "created.py",
+                        "old_text": "",
+                        "new_text": "created = True\n",
+                        "expected_sha256": "",
+                    },
+                    {
+                        "operation": "overwrite",
+                        "path": "overwrite.py",
+                        "old_text": "",
+                        "new_text": "new = 2\n",
+                        "expected_sha256": hashlib.sha256(
+                            overwrite.read_bytes()
+                        ).hexdigest(),
+                    },
+                    {
+                        "operation": "replace",
+                        "path": "replace.py",
+                        "old_text": "left = 1",
+                        "new_text": "left = 10",
+                        "expected_sha256": hashlib.sha256(
+                            replace.read_bytes()
+                        ).hexdigest(),
+                    },
+                    {
+                        "operation": "replace",
+                        "path": "replace.py",
+                        "old_text": "right = 2",
+                        "new_text": "right = 20",
+                        "expected_sha256": hashlib.sha256(
+                            replace.read_bytes()
+                        ).hexdigest(),
+                    },
+                ]
+            },
+        ),
+        artifact_call_id="batch",
+    )
+
+    assert (tmp_path / "created.py").read_text(encoding="utf-8") == "created = True\n"
+    assert overwrite.read_text(encoding="utf-8") == "new = 2\n"
+    assert replace.read_text(encoding="utf-8") == "left = 10\nright = 20\n"
+    assert [item["operation"] for item in invoked.result.data["files"]] == [
+        "create",
+        "overwrite",
+        "replace",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_edit_file_requires_current_hash_to_overwrite(tmp_path: Path):
+    (tmp_path / "module.py").write_text("value = 1\n", encoding="utf-8")
+    runtime = ToolRuntime(
+        ToolRegistry(
+            chat_workspace_tools(
+                Workspace.open(str(tmp_path)),
+                shell_enabled=False,
+            )
+        )
+    )
+
+    with pytest.raises(ToolInputError, match="目标已存在"):
+        await runtime.invoke(
+            ToolContext("run"),
+            runtime.prepare(
+                "edit_file",
+                {
+                    "operations": [{
+                        "operation": "create",
+                        "path": "module.py",
+                        "old_text": "",
+                        "new_text": "value = 2\n",
+                        "expected_sha256": "",
+                    }],
+                },
+            ),
+            artifact_call_id="rewrite",
+        )
+    with pytest.raises(ToolInputError, match="文件哈希已变化"):
+        await runtime.invoke(
+            ToolContext("run"),
+            runtime.prepare(
+                "edit_file",
+                {
+                    "operations": [{
+                        "operation": "overwrite",
+                        "path": "module.py",
+                        "old_text": "",
+                        "new_text": "value = 2\n",
+                        "expected_sha256": "0" * 64,
+                    }],
+                },
+            ),
+            artifact_call_id="stale-rewrite",
+        )
+
+
+@pytest.mark.asyncio
+async def test_edit_file_cannot_modify_shell_policy_file(tmp_path: Path):
     runtime = ToolRuntime(
         ToolRegistry(
             chat_workspace_tools(
@@ -126,15 +248,155 @@ async def test_apply_patch_cannot_modify_shell_policy_file(tmp_path: Path):
         )
     )
     prepared = runtime.prepare(
-        "apply_patch",
+        "edit_file",
         {
             "operations": [{
                 "operation": "create",
                 "path": ".my-rag/permissions.json",
+                "old_text": "",
                 "new_text": "{}",
+                "expected_sha256": "",
             }]
         },
     )
 
     with pytest.raises(ToolInputError, match="项目设置"):
         await runtime.invoke(ToolContext("run"), prepared, artifact_call_id="call")
+
+def test_edit_file_schema_is_flat_and_explicit():
+    schema = EditFileInput.model_json_schema()
+    operation_schema = schema["properties"]["operations"]["items"]
+    assert "$defs" not in schema
+    assert set(operation_schema["required"]) == {
+        "operation",
+        "path",
+        "old_text",
+        "new_text",
+        "expected_sha256",
+    }
+    assert set(operation_schema["properties"]["operation"]["enum"]) == {
+        "create",
+        "overwrite",
+        "replace",
+    }
+
+
+@pytest.mark.asyncio
+async def test_multi_replace_failure_keeps_original_file(tmp_path: Path):
+    source = "left = 1\nright = 2\n"
+    target = tmp_path / "module.py"
+    target.write_text(source, encoding="utf-8")
+    current_hash = hashlib.sha256(target.read_bytes()).hexdigest()
+    runtime = ToolRuntime(
+        ToolRegistry(
+            chat_workspace_tools(Workspace.open(str(tmp_path)), shell_enabled=False)
+        )
+    )
+    prepared = runtime.prepare(
+        "edit_file",
+        {
+            "operations": [
+                {
+                    "operation": "replace",
+                    "path": "module.py",
+                    "old_text": "left = 1",
+                    "new_text": "left = 10",
+                    "expected_sha256": current_hash,
+                },
+                {
+                    "operation": "replace",
+                    "path": "module.py",
+                    "old_text": "missing = 2",
+                    "new_text": "right = 20",
+                    "expected_sha256": current_hash,
+                },
+            ]
+        },
+    )
+
+    with pytest.raises(ToolInputError, match="实际 0 次"):
+        await runtime.invoke(
+            ToolContext("run"), prepared, artifact_call_id="failed-multi-replace"
+        )
+    assert target.read_text(encoding="utf-8") == source
+
+
+def _approved_workspace_runtime(workspace: Workspace) -> ToolRuntime:
+    policy = default_shell_policy()
+    return ToolRuntime(
+        ToolRegistry(chat_workspace_tools(workspace, shell_enabled=False)),
+        policy=ShellPermissionPolicy(workspace, policy, policy_hash(policy)),
+    )
+
+
+@pytest.mark.asyncio
+async def test_approved_external_code_read_and_write_execute(tmp_path: Path):
+    root = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    target = outside / "module.py"
+    target.write_text("value = 1\n", encoding="utf-8")
+    workspace = Workspace.open(str(root))
+    runtime = _approved_workspace_runtime(workspace)
+
+    read = runtime.prepare("read_file", {"path": str(target)})
+    read_decision = (await runtime.preflight(
+        ToolContext("external-code"),
+        [("read", read)],
+    ))["read"]
+    read_result = await runtime.invoke(
+        ToolContext("external-code"),
+        read,
+        artifact_call_id="read",
+        preflight_context=read_decision.execution_context,
+    )
+    current_hash = read_result.result.data["content_hash"]
+
+    edit = runtime.prepare(
+        "edit_file",
+        {
+            "operations": [{
+                "operation": "overwrite",
+                "path": str(target),
+                "old_text": "",
+                "new_text": "value = 2\n",
+                "expected_sha256": current_hash,
+            }],
+        },
+    )
+    edit_decision = (await runtime.preflight(
+        ToolContext("external-code"),
+        [("edit", edit)],
+    ))["edit"]
+    edit_result = await runtime.invoke(
+        ToolContext("external-code"),
+        edit,
+        artifact_call_id="edit",
+        preflight_context=edit_decision.execution_context,
+    )
+
+    assert read_decision.action == "approval"
+    assert read_result.result.data["path"] == target.resolve().as_posix()
+    assert edit_decision.action == "approval"
+    assert target.read_text(encoding="utf-8") == "value = 2\n"
+    assert edit_result.result.workspace_changes == (target.resolve().as_posix(),)
+
+
+@pytest.mark.asyncio
+async def test_external_code_path_cannot_execute_without_matching_preflight(
+    tmp_path: Path,
+):
+    root = tmp_path / "workspace"
+    outside = tmp_path / "outside.py"
+    root.mkdir()
+    outside.write_text("value = 1\n", encoding="utf-8")
+    runtime = _approved_workspace_runtime(Workspace.open(str(root)))
+    prepared = runtime.prepare("read_file", {"path": str(outside)})
+
+    with pytest.raises(ToolInputError, match="缺少本次调用的有效审批"):
+        await runtime.invoke(
+            ToolContext("external-denied"),
+            prepared,
+            artifact_call_id="read",
+        )

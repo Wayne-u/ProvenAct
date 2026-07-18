@@ -271,6 +271,8 @@ Describe "service script safety" {
     It "rejects empty or non-ok startup health and cleans reranker in every mode" {
         $start = Get-Content (Join-Path $script:ScriptsRoot "start.ps1") -Raw
         $start | Should Match '\$null -eq \$health -or \$health\.status -ne "ok"'
+        ([regex]::Matches($start, 'Invoke-RestMethod[^\r\n]+/api/health')).Count | Should Be 1
+        $start | Should Match '(?s)Invoke-RestMethod.+catch\s*\{\s*\$health = \$null'
         foreach ($name in @("start.ps1", "dev.ps1", "start-public.ps1")) {
             $source = Get-Content (Join-Path $script:ScriptsRoot $name) -Raw
             $source | Should Match 'Stop-ManagedProcess -Name "reranker-worker"'

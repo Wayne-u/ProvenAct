@@ -14,6 +14,17 @@ from .paths import Workspace, WorkspacePathError, read_text_file
 
 DiffScope = Literal["working", "staged", "all"]
 
+_GIT_STDERR_MAX = 500
+
+
+def _git_error(stderr: str, fallback: str) -> ValueError:
+    text = stderr.strip()
+    if "not a git repository" in text.lower():
+        return ValueError("当前工作区不是 git 仓库")
+    if len(text) > _GIT_STDERR_MAX:
+        text = f"{text[:_GIT_STDERR_MAX]} …"
+    return ValueError(text or fallback)
+
 
 @dataclass(frozen=True)
 class GitDiffResult:
@@ -113,7 +124,7 @@ class GitReader:
             arguments.append("--")
             result = await self._git(*arguments)
             if result.exit_code != 0:
-                raise ValueError(result.stderr.strip() or "无法读取 Git diff")
+                raise _git_error(result.stderr, "无法读取 Git diff")
             for path in result.stdout.split("\x00"):
                 if not path or path in files:
                     continue
@@ -130,7 +141,7 @@ class GitReader:
                 "--",
             )
             if result.exit_code != 0:
-                raise ValueError(result.stderr.strip() or "无法读取未跟踪文件")
+                raise _git_error(result.stderr, "无法读取未跟踪文件")
             for path in result.stdout.split("\x00"):
                 if not path:
                     continue

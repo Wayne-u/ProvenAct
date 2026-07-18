@@ -104,14 +104,16 @@ class WorkspaceMutationRecorder:
         execution_id: str,
         before: WorkspaceSnapshot,
         after: WorkspaceSnapshot,
-    ) -> None:
+    ) -> tuple[str, ...]:
         paths = sorted(set(before.entries) | set(after.entries), key=str.casefold)
+        changed_paths = []
         with SessionLocal() as session:
             for path in paths:
                 previous = before.entries.get(path)
                 current = after.entries.get(path)
                 if not _changed(previous, current):
                     continue
+                changed_paths.append(path)
                 session.add(
                     WorkspacePatch(
                         run_id=run_id,
@@ -134,15 +136,16 @@ class WorkspaceMutationRecorder:
                     )
                 )
             session.commit()
+        return tuple(changed_paths)
 
     def _capture_after(
         self,
         run_id: str,
         execution_id: str,
         before: WorkspaceSnapshot,
-    ) -> None:
+    ) -> tuple[str, ...]:
         after = self.store.capture()
-        self._persist(run_id, execution_id, before, after)
+        return self._persist(run_id, execution_id, before, after)
 
     @asynccontextmanager
     async def record(self, run_id: str, call_id: str, tool_name: str):
@@ -154,20 +157,25 @@ class WorkspaceMutationRecorder:
                 tool_name,
             )
             before = await _durable_thread_call(self.store.capture)
+            changed_paths: set[str] = set()
             try:
-                yield
+                yield changed_paths
             except BaseException:
-                await _durable_thread_call(
-                    self._capture_after,
-                    run_id,
-                    execution_id,
-                    before,
+                changed_paths.update(
+                    await _durable_thread_call(
+                        self._capture_after,
+                        run_id,
+                        execution_id,
+                        before,
+                    )
                 )
                 raise
             else:
-                await _durable_thread_call(
-                    self._capture_after,
-                    run_id,
-                    execution_id,
-                    before,
+                changed_paths.update(
+                    await _durable_thread_call(
+                        self._capture_after,
+                        run_id,
+                        execution_id,
+                        before,
+                    )
                 )

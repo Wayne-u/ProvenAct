@@ -13,6 +13,7 @@ from app.features.chat.prompts import build_chat_system_messages
 from app.features.chat.citations import mark_deleted_sources, used_citations
 from app.features.chat.service import process_chat_run
 from app.features.chat.run_dispatcher import process_conversation_run
+from app.features.chat.run_events import _cap_display, _field_dicts
 from app.features.chat.scope import resolve_run_scope
 from app.features.projects.models import Project, ProjectKnowledgeBase
 from app.features.projects.shell_policy import (
@@ -47,6 +48,16 @@ def _project(session, root, name: str = "test-project") -> Project:
     session.add(project)
     session.flush()
     return project
+
+
+def test_run_event_display_caps_oversized_tool_output():
+    from app.runtime.tool_contracts import DisplayField
+
+    fields = _field_dicts([DisplayField("输出", "x" * 3_000)])
+    assert fields[0]["value"] == "x" * 2_000 + " …"
+    assert _field_dicts([DisplayField("输出", ["y" * 3_000])])[0]["value"] == ["y" * 2_000 + " …"]
+    assert _cap_display("e" * 1_500, 1_000) == "e" * 1_000 + " …"
+    assert _cap_display("short", 1_000) == "short"
 
 
 def test_only_citations_used_in_answer_are_persisted():
@@ -174,12 +185,13 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(
 
     prompt = "\n".join(message["content"] for message in prepared.messages)
     assert prepared.tool_policy == "auto"
+    assert prepared.limits.output_tokens == 16_000
     assert prepared.registry.names == {
         "inspect_repository",
         "search_code",
         "read_file",
         "git_diff",
-        "apply_patch",
+        "edit_file",
         "shell",
     }
     assert "本轮未提供知识工具" in prompt
@@ -189,6 +201,12 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(
     assert "不要假设 /workspace 存在" in prompt
     assert "退出码 0 只证明进程结束成功" in prompt
     assert "read_file 返回的 sha256" in prompt
+    assert "不要在一次edit_file调用中生成整个多模块项目" in prompt.replace(" ", "")
+    assert "严格按返回顺序串行执行，每批最多 8 个" in prompt
+    assert "content 必须同时给出 1 至 3 句用户可见的过程说明" in prompt
+    assert "过程说明、状态概括和最终回答" in prompt
+    assert "过程说明必须使用当前用户消息的主要语言" in prompt
+    assert "旧 read_file 哈希立即失效" in prompt
     assert "本轮可使用知识工具" not in prompt
 
 
@@ -299,13 +317,91 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
             "search_code",
             "read_file",
             "git_diff",
-            "apply_patch",
+            "edit_file",
             "shell",
         }
         assert session.scalar(
             select(RunEvent).where(RunEvent.run_id == run.id, RunEvent.event_type == "done")
         )
         session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
+        session.delete(run)
+        session.execute(delete(Message).where(Message.conversation_id == ids[2]))
+        session.execute(delete(Conversation).where(Conversation.id == ids[2]))
+        session.execute(delete(Project).where(Project.id == ids[3]))
+        session.commit()
+
+
+@pytest.mark.asyncio
+async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_path):
+    init_database()
+
+    class NarrativeClient:
+        def __init__(self, _profile):
+            self.responses = [
+                {
+                    "content": "我先查看项目结构，再决定下一步。",
+                    "tool_calls": [{
+                        "id": "inspect",
+                        "function": {
+                            "name": "inspect_repository",
+                            "arguments": json.dumps({"include_git_status": False}),
+                        },
+                    }],
+                },
+                {"content": "项目结构已确认，回答完毕。", "tool_calls": []},
+            ]
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            return self.responses.pop(0), {"input_tokens": 6, "output_tokens": 2}
+
+    monkeypatch.setattr("app.features.chat.service.ModelClient", NarrativeClient)
+    with SessionLocal() as session:
+        profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        project = _project(session, tmp_path, "narrative")
+        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
+        session.add(conversation)
+        session.flush()
+        user = Message(conversation_id=conversation.id, role="user", content="检查项目")
+        assistant = Message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content="",
+            status="queued",
+        )
+        session.add_all([user, assistant])
+        session.flush()
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            model_profile_id=profile.id,
+            scope_json=resolve_run_scope(session, project.id, []).snapshot.model_dump_json(),
+            workspace_root=project.root_path,
+            shell_policy_json=canonical_policy_json(default_shell_policy()),
+            shell_policy_hash=policy_hash(default_shell_policy()),
+            max_tool_calls=8,
+        )
+        session.add(run)
+        session.commit()
+        ids = run.id, assistant.id, conversation.id, project.id
+
+    await process_chat_run(ids[0])
+
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, ids[0])
+        assistant = session.get(Message, ids[1])
+        assert run.status == "succeeded"
+        assert assistant.content == "项目结构已确认，回答完毕。"
+        notes = session.scalars(
+            select(RunEvent).where(
+                RunEvent.run_id == ids[0],
+                RunEvent.event_type == "assistant_note",
+            )
+        ).all()
+        assert len(notes) == 1
+        assert notes[0].detail == "我先查看项目结构，再决定下一步。"
+        session.execute(delete(RunEvent).where(RunEvent.run_id == ids[0]))
+        session.execute(delete(ToolExecution).where(ToolExecution.run_id == ids[0]))
         session.delete(run)
         session.execute(delete(Message).where(Message.conversation_id == ids[2]))
         session.execute(delete(Conversation).where(Conversation.id == ids[2]))
@@ -400,6 +496,7 @@ async def test_chat_stop_writes_once_from_projected_ledger(
 ):
     init_database()
     captured_messages = []
+    captured_batch_limits = []
 
     class FinalClient:
         calls = 0
@@ -417,6 +514,7 @@ async def test_chat_stop_writes_once_from_projected_ledger(
             }
 
     async def stopped_loop(_client, state, *_args, **_kwargs):
+        captured_batch_limits.append(_kwargs["max_calls_per_round"])
         state.model_calls = 1
         state.input_tokens = 4
         state.output_tokens = 2
@@ -461,6 +559,7 @@ async def test_chat_stop_writes_once_from_projected_ledger(
     await process_conversation_run(ids[0])
 
     assert FinalClient.calls == 1
+    assert captured_batch_limits == [8]
     assert {message["role"] for message in captured_messages} == {"system", "user"}
     serialized = json.dumps(captured_messages, ensure_ascii=False)
     assert "修复并运行代码" in serialized

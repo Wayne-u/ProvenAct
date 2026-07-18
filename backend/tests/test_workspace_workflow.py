@@ -48,7 +48,7 @@ class WorkflowClient:
             _tool_call("read", "read_file", {"path": "calculator.py"}),
             _tool_call(
                 "patch",
-                "apply_patch",
+                "edit_file",
                 {
                     "operations": [
                         {
@@ -89,13 +89,15 @@ class RunCodeClient:
             _tool_call("inspect", "inspect_repository", {"include_git_status": False}),
             _tool_call(
                 "patch",
-                "apply_patch",
+                "edit_file",
                 {
                     "operations": [
                         {
                             "operation": "create",
                             "path": "quicksort.py",
+                            "old_text": "",
                             "new_text": source,
+                            "expected_sha256": "",
                         }
                     ]
                 },
@@ -187,7 +189,7 @@ async def test_chat_workspace_tools_complete_reviewed_and_tested_change(tmp_path
         "inspect_repository",
         "search_code",
         "read_file",
-        "apply_patch",
+        "edit_file",
         "git_diff",
         "shell",
     ]
@@ -239,6 +241,6 @@ async def test_chat_workspace_runs_new_python_code_without_test_configuration(
     assert not (tmp_path / "pytest.ini").exists()
     assert [name for phase, name in activities if phase == "finished"] == [
         "inspect_repository",
-        "apply_patch",
+        "edit_file",
         "shell",
     ]

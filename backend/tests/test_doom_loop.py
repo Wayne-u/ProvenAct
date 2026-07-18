@@ -20,7 +20,7 @@ class SequenceClient:
         self.calls = 0
 
     async def tool_decision_with_usage(self, *_args, **_kwargs):
-        name = self.names[self.calls]
+        name = self.names[self.calls] if self.calls < len(self.names) else "unused"
         self.calls += 1
         return {
             "content": "",

@@ -29,12 +29,12 @@ export function approvalActions(
     }, { rethrow: true })
   }
 
-  const resetShellGrants = async () => {
+  const resetToolGrants = async () => {
     if (!conversationId) return
-    await runAction('reset-shell-grants', '清除 Shell 授权', async () => {
-      await api(`/conversations/${conversationId}/shell-grants/reset`, { method: 'POST' })
+    await runAction('reset-tool-grants', '清除工具授权', async () => {
+      await api(`/conversations/${conversationId}/tool-grants/reset`, { method: 'POST' })
     }, { rethrow: true })
   }
 
-  return { decideApproval, resetShellGrants }
+  return { decideApproval, resetToolGrants }
 }

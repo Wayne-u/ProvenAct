@@ -41,6 +41,29 @@ class RunToolMemo:
         if key:
             self.entries[key] = copy.deepcopy(invoked)
 
-    def invalidate_after(self, spec: ToolSpec) -> None:
-        if spec.effect == "mutating":
+    def invalidate_after(
+        self,
+        spec: ToolSpec,
+        workspace_changes: tuple[str, ...] | None = None,
+    ) -> None:
+        if spec.effect != "mutating":
+            return
+        if workspace_changes is None:
             self.entries.clear()
+            return
+        changed = tuple(path.replace("\\", "/").casefold() for path in workspace_changes)
+        if not changed:
+            return
+
+        def affected(invoked: InvokedTool) -> bool:
+            for dependency in invoked.result.cache_paths:
+                normalized = dependency.replace("\\", "/").strip("/").casefold()
+                if not normalized or normalized == ".":
+                    return True
+                if any(path == normalized or path.startswith(f"{normalized}/") for path in changed):
+                    return True
+            return False
+
+        self.entries = {
+            key: invoked for key, invoked in self.entries.items() if not affected(invoked)
+        }

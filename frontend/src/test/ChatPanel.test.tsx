@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatPanel } from '../features/chat/ChatPanel'
 import { api, getRun, getRunEvents, streamRun } from '../shared/api'
-import type { Conversation, ConversationRun, KnowledgeBase, Message, ModelProfile } from '../shared/types'
+import type { Conversation, ConversationRun, KnowledgeBase, Message, ModelProfile, RunEvent } from '../shared/types'
 
 vi.mock('../shared/api', () => ({
   api: vi.fn(() => Promise.resolve([])),
@@ -112,6 +112,40 @@ describe('ChatPanel model selection', () => {
 
     expect(await screen.findByText('最终答案已持久化')).toBeInTheDocument()
     expect(messageLoads).toBe(2)
+  })
+
+  it('refreshes the authoritative tool count instead of incrementing every finished event', async () => {
+    const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], run_id: activeRun.id }
+    let resolveSnapshot!: (value: ConversationRun) => void
+    const snapshot = new Promise<ConversationRun>((resolve) => { resolveSnapshot = resolve })
+    vi.mocked(api).mockImplementation((path) => Promise.resolve(path.includes('/messages') ? [message] : []) as never)
+    vi.mocked(getRun).mockResolvedValueOnce(activeRun).mockImplementation(() => snapshot)
+    vi.mocked(streamRun).mockImplementation(async (_runId, _afterId, onEvent) => {
+      const event: RunEvent = {
+        id: 1,
+        event_type: 'tool_finished',
+        status: 'failed',
+        title: '读取文件',
+        detail: '预算不足，未执行',
+        step_id: null,
+        fields: [],
+        citations: [],
+        tool: {
+          id: 'tool-1', call_id: 'call-1', tool_name: 'read_file', display_name: '读取文件',
+          status: 'error', summary: '', elapsed_ms: 0, parameters: [], results: [], citations: [],
+          error: '预算不足，未执行',
+        },
+        created_at: '2026-07-14T00:00:01Z',
+      }
+      onEvent(event)
+      return await new Promise<number>(() => undefined)
+    })
+
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+
+    expect(await screen.findByText(/工具 0\/24/)).toBeInTheDocument()
+    await act(async () => { resolveSnapshot({ ...activeRun, tool_calls_used: 1 }); await snapshot })
+    expect(await screen.findByText(/工具 1\/24/)).toBeInTheDocument()
   })
 
   it('keeps the composer locked while a slash-command mutation is pending', async () => {

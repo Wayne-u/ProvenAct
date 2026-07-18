@@ -128,6 +128,24 @@ async def test_patch_rejects_duplicate_paths_and_existing_create_target(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_failed_patch_removes_new_parent_directories(tmp_path: Path):
+    source = tmp_path / "main.py"
+    source.write_text("value = 1\n", encoding="utf-8")
+
+    with pytest.raises(WorkspacePathError, match="哈希已变化"):
+        await apply_workspace_patch(
+            Workspace.open(str(tmp_path)),
+            [
+                PatchOperation("create", "package/nested/new.py", "created = True\n"),
+                PatchOperation("replace", "main.py", "value = 2", "value = 1", "0" * 64),
+            ],
+        )
+
+    assert source.read_text(encoding="utf-8") == "value = 1\n"
+    assert not (tmp_path / "package").exists()
+
+
+@pytest.mark.asyncio
 async def test_patch_rejects_sensitive_paths_and_linked_parent_escape(tmp_path: Path):
     workspace_root = tmp_path / "workspace"
     outside = tmp_path / "outside"

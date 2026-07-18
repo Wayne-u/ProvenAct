@@ -88,6 +88,71 @@ async def test_powershell_analyzer_records_pipeline_and_rejects_background(tmp_p
 
 
 @pytest.mark.asyncio
+async def test_safe_select_calculated_property_is_not_opaque(tmp_path: Path):
+    output = tmp_path / "simulation" / "output"
+    output.mkdir(parents=True)
+    (output / "result.bin").write_bytes(b"data")
+    workspace = Workspace.open(str(tmp_path))
+    command = (
+        "Get-ChildItem simulation/output | Select-Object Name, "
+        "@{N='Size(KB)';E={[math]::Round($_.Length/1KB,1)}}"
+    )
+
+    plan = await PowerShellAnalyzer().analyze(workspace, command)
+    policy = default_shell_policy()
+    runtime = ToolRuntime(
+        ToolRegistry([shell_tool(workspace)]),
+        policy=ShellPermissionPolicy(workspace, policy, policy_hash(policy)),
+    )
+    prepared = runtime.prepare("shell", {"command": command})
+    decision = (await runtime.preflight(
+        ToolContext("safe-select"),
+        [("call", prepared)],
+    ))["call"]
+
+    assert plan.opaque is False
+    assert all(not item.opaque for item in plan.commands)
+    assert decision.action == "allow"
+
+    unsafe = await PowerShellAnalyzer().analyze(
+        workspace,
+        "Get-ChildItem simulation/output | "
+        "Select-Object @{N='Removed';E={Remove-Item $_.FullName}}",
+    )
+    assert unsafe.opaque is True
+
+
+@pytest.mark.asyncio
+async def test_safe_where_object_filter_does_not_require_approval(tmp_path: Path):
+    (tmp_path / "output").mkdir()
+    workspace = Workspace.open(str(tmp_path))
+    command = (
+        "Get-ChildItem -Recurse -Name -Exclude __pycache__ | "
+        'Where-Object { $_ -notlike "*__pycache__*" }'
+    )
+    policy = default_shell_policy()
+    runtime = ToolRuntime(
+        ToolRegistry([shell_tool(workspace)]),
+        policy=ShellPermissionPolicy(workspace, policy, policy_hash(policy)),
+    )
+
+    plan = await PowerShellAnalyzer().analyze(workspace, command)
+    prepared = runtime.prepare("shell", {"command": command})
+    decision = (await runtime.preflight(
+        ToolContext("safe-where"),
+        [("call", prepared)],
+    ))["call"]
+    dynamic = await PowerShellAnalyzer().analyze(
+        workspace,
+        'Get-ChildItem | Where-Object { $_.Name -like "$env:TEMP*" }',
+    )
+
+    assert plan.opaque is False
+    assert decision.action == "allow"
+    assert dynamic.opaque is True
+
+
+@pytest.mark.asyncio
 async def test_powershell_analyzer_accepts_safe_constants_null_and_build_paths(
     tmp_path: Path,
 ):
@@ -274,6 +339,7 @@ async def test_shell_tool_executes_verified_plan_and_returns_nonzero_result(tmp_
         assert "工具输出" in invoked.result.data["stdout_tail"]
         assert "错误输出" in invoked.result.data["stderr_tail"]
         assert invoked.result.context_key.startswith("workspace:shell:")
+        assert invoked.result.is_error is True
         assert (get_settings().data_dir / invoked.result.artifact_path).is_file()
     finally:
         delete_run_artifacts(["shell-tool-test"])

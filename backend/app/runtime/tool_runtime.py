@@ -172,11 +172,17 @@ class ToolRuntime:
                 context.run_id,
                 artifact_call_id,
                 prepared.spec.name,
-            ):
+            ) as changed_paths:
                 result = await prepared.spec.handler(
                     invocation_context,
                     prepared.parameters,
                 )
+            result.workspace_changes = tuple(
+                sorted(
+                    {*changed_paths, *(result.workspace_changes or ())},
+                    key=str.casefold,
+                )
+            )
         else:
             result = await prepared.spec.handler(
                 invocation_context,

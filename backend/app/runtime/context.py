@@ -18,6 +18,7 @@ INTENT_BUCKETS = {
     "code": "standard",
     "comparison": "deep",
     "exploratory": "deep",
+    "agent": "agent",
 }
 
 
