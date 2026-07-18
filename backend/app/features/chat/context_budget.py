@@ -48,6 +48,8 @@ class ContextBudgetPreview:
     available_tokens: int
     tool_current_tokens: int
     tool_hard_tokens: int
+    recent_input_tokens: int
+    recent_cached_input_tokens: int
 
 
 @dataclass(frozen=True)
@@ -346,6 +348,8 @@ def preview_chat_context(
         else 0
     )
     tool_current_tokens = 0
+    recent_input_tokens = 0
+    recent_cached_input_tokens = 0
     if conversation:
         from .models import ConversationRun
 
@@ -355,6 +359,8 @@ def preview_chat_context(
             .order_by(ConversationRun.created_at.desc())
         )
         tool_current_tokens = latest_run.tool_current_tokens if latest_run else 0
+        recent_input_tokens = latest_run.input_tokens if latest_run else 0
+        recent_cached_input_tokens = latest_run.cached_input_tokens if latest_run else 0
     return ContextBudgetPreview(
         limits=limits,
         system_tokens=parts.system_tokens,
@@ -364,6 +370,8 @@ def preview_chat_context(
         available_tokens=max(0, actual_remaining - limits.tool_min_tokens),
         tool_current_tokens=tool_current_tokens,
         tool_hard_tokens=tool_hard_tokens,
+        recent_input_tokens=recent_input_tokens,
+        recent_cached_input_tokens=recent_cached_input_tokens,
     )
 
 

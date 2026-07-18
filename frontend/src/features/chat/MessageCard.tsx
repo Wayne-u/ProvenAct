@@ -1,7 +1,9 @@
-import { Bot, UserRound } from 'lucide-react'
+import { Bot, GitFork, RotateCcw, UserRound } from 'lucide-react'
+import { useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, Message, MessageReference, RunEvent } from '../../shared/types'
 import { RunDisclosure } from './RunDisclosure'
+import { CodeChangesCard } from './CodeChangesCard'
 import { citationHref, citationKey, citationLabel } from './citations'
 
 function messageText(message: Message, run?: ConversationRun) {
@@ -35,6 +37,8 @@ export function MessageCard({
   onRestart,
   onRevert,
   onLoadEvents,
+  onRollback,
+  onFork,
   actionBusy = false,
 }: {
   message: Message
@@ -44,8 +48,11 @@ export function MessageCard({
   onRestart: () => void
   onRevert?: () => void
   onLoadEvents: () => void
+  onRollback?: (mode: 'code' | 'context' | 'both') => void
+  onFork?: () => void
   actionBusy?: boolean
 }) {
+  const [rollbackOpen, setRollbackOpen] = useState(false)
   const text = messageText(message, run)
   const citations = message.citations.length > 0 && (
     <div className="citation-chips">{message.citations.map((citation) => (
@@ -60,7 +67,7 @@ export function MessageCard({
       <div className="message-body">
         <div className="message-label">{message.role === 'user' ? '你' : '智能助手'}</div>
         {message.role === 'assistant' && run && (
-          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onRevert={onRevert} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
+          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
         )}
         {text && <MarkdownContent enabled={message.role === 'assistant'} text={text} />}
         {message.role === 'user' && message.references.length ? (
@@ -69,10 +76,16 @@ export function MessageCard({
           </small>
         ) : null}
         {citations}
+        {message.role === 'assistant' && run && <CodeChangesCard run={run} disabled={actionBusy} onRevert={onRevert} />}
         {message.role === 'assistant' && (run || message.model_label) && (
-          <small className="message-model">
-            {run ? `总输入 ${tokenLabel(run.input_tokens)} · 缓存命中 ${tokenLabel(run.cached_input_tokens)}·${run.input_tokens ? Math.round(run.cached_input_tokens / run.input_tokens * 100) : 0}% · 单次输入峰值 ${tokenLabel(run.peak_input_tokens)} · 模型调用 ${run.model_calls}` : ''}{run && message.model_label ? ' · ' : ''}{message.model_label || ''}
-          </small>
+          <div className="message-meta">
+            {run && ['succeeded', 'failed', 'canceled'].includes(run.status) && <div className="message-actions">
+              <button type="button" title="回滚" aria-label="回滚" disabled={actionBusy} onClick={() => setRollbackOpen((value) => !value)}><RotateCcw size={13} /></button>
+              {rollbackOpen && <div className="rollback-menu">{(['code', 'context', 'both'] as const).map((mode) => <button type="button" key={mode} onClick={() => { setRollbackOpen(false); onRollback?.(mode) }}>{mode === 'code' ? '仅代码' : mode === 'context' ? '仅会话' : '代码与会话'}</button>)}</div>}
+              <button type="button" title="从此处 Fork" aria-label="从此处 Fork" disabled={actionBusy} onClick={onFork}><GitFork size={13} /></button>
+            </div>}
+            <small className="message-model">{run ? `总输入 ${tokenLabel(run.input_tokens)} · 缓存命中 ${tokenLabel(run.cached_input_tokens)}·${run.input_tokens ? Math.round(run.cached_input_tokens / run.input_tokens * 100) : 0}% · 单次输入峰值 ${tokenLabel(run.peak_input_tokens)} · 模型调用 ${run.model_calls}` : ''}{run && message.model_label ? ' · ' : ''}{message.model_label || ''}</small>
+          </div>
         )}
       </div>
     </article>

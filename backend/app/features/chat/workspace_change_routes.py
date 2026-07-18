@@ -83,25 +83,30 @@ def get_workspace_changes(run_id: str, session: Session = Depends(get_session)):
             .order_by(WorkspacePatch.created_at, WorkspacePatch.id)
         )
     )
+    patches = [patch for patch, _tool_name in rows]
+    tool_names = {patch.tool_execution_id: tool_name for patch, tool_name in rows}
+    aggregated = aggregate_workspace_patches(patches)
     changes = [
         WorkspaceChangeRead(
-            id=patch.id,
-            tool_execution_id=patch.tool_execution_id,
-            tool_name=tool_name,
-            path=patch.path,
-            change_type=patch.change_type,
-            content_kind=patch.content_kind,
-            revertable=patch.content_kind == "text",
-            before_sha256=patch.before_sha256,
-            after_sha256=patch.after_sha256,
-            before_size=patch.before_size,
-            after_size=patch.after_size,
-            created_at=patch.created_at,
+            id=change.last.id,
+            tool_execution_id=change.last.tool_execution_id,
+            tool_name=tool_names[change.last.tool_execution_id],
+            path=change.path,
+            change_type=(
+                "created" if change.first.before_size is None
+                else "deleted" if change.last.after_size is None
+                else "modified"
+            ),
+            content_kind="text" if change.is_text else "metadata",
+            revertable=change.revertable,
+            before_sha256=change.first.before_sha256,
+            after_sha256=change.last.after_sha256,
+            before_size=change.first.before_size,
+            after_size=change.last.after_size,
+            created_at=change.last.created_at,
         )
-        for patch, tool_name in rows
+        for change in aggregated
     ]
-    patches = [patch for patch, _tool_name in rows]
-    aggregated = aggregate_workspace_patches(patches)
     return WorkspaceChangesRead(
         run_id=run.id,
         changes=changes,

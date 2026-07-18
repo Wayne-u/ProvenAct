@@ -377,6 +377,9 @@ def test_deep_research_cutover_removes_legacy_run_and_messages(
             (ids[3],),
         )
         connection.exec_driver_sql(
+            "CREATE INDEX ix_conversation_runs_mode ON conversation_runs (mode)"
+        )
+        connection.exec_driver_sql(
             "CREATE TABLE research_steps (id VARCHAR(36) PRIMARY KEY, "
             "run_id VARCHAR(36) NOT NULL)"
         )

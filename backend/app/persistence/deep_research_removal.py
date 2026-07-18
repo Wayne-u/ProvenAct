@@ -1,11 +1,68 @@
 import shutil
+import sqlite3
 from pathlib import Path
 
-from sqlalchemy import inspect
-from sqlalchemy.engine import Connection
+from sqlalchemy import MetaData, inspect
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.schema import CreateIndex, CreateTable
 
 
 DEEP_RESEARCH_CUTOVER = "20260718_remove_deep_research_v1"
+
+
+def rebuild_research_step_tables(
+    engine: Engine,
+    database_path: Path,
+    metadata: MetaData,
+) -> None:
+    inspector = inspect(engine)
+    targets = [
+        name
+        for name in ("tool_executions", "run_events")
+        if name in inspector.get_table_names()
+        and "step_id" in {column["name"] for column in inspector.get_columns(name)}
+    ]
+    if not targets:
+        return
+
+    rebuilds: list[tuple[str, str, list[str], list[str]]] = []
+    for name in targets:
+        temporary = f"{name}__without_research"
+        clone = MetaData()
+        for table in metadata.tables.values():
+            if table.name != name:
+                table.to_metadata(clone)
+        rebuilt = metadata.tables[name].to_metadata(clone, name=temporary)
+        existing = {column["name"] for column in inspector.get_columns(name)}
+        columns = [column.name for column in metadata.tables[name].columns if column.name in existing]
+        create_table = str(CreateTable(rebuilt).compile(engine))
+        create_indexes = [
+            str(CreateIndex(index).compile(engine)) for index in metadata.tables[name].indexes
+        ]
+        rebuilds.append((name, create_table, columns, create_indexes))
+
+    engine.dispose()
+    with sqlite3.connect(database_path) as connection:
+        connection.execute("PRAGMA foreign_keys = OFF")
+        connection.execute("BEGIN IMMEDIATE")
+        for name, create_table, columns, create_indexes in rebuilds:
+            temporary = f"{name}__without_research"
+            quoted_columns = ", ".join(f'"{column}"' for column in columns)
+            connection.execute(f'DROP TABLE IF EXISTS "{temporary}"')
+            connection.execute(create_table)
+            connection.execute(
+                f'INSERT INTO "{temporary}" ({quoted_columns}) '
+                f'SELECT {quoted_columns} FROM "{name}"'
+            )
+            connection.execute(f'DROP TABLE "{name}"')
+            connection.execute(f'ALTER TABLE "{temporary}" RENAME TO "{name}"')
+            for create_index in create_indexes:
+                connection.execute(create_index)
+        connection.commit()
+        connection.execute("PRAGMA foreign_keys = ON")
+        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise RuntimeError(f"Deep Research 表重建后外键校验失败: {violations[:3]}")
 
 
 def remove_deep_research(connection: Connection, artifact_dir: Path) -> None:
@@ -37,6 +94,7 @@ def remove_deep_research(connection: Connection, artifact_dir: Path) -> None:
         "tool_executions": ("step_id",),
         "run_events": ("step_id",),
     }
+    _drop_obsolete_indexes(connection, tables, obsolete_columns)
     for table, names in obsolete_columns.items():
         if table not in tables:
             continue
@@ -50,6 +108,21 @@ def remove_deep_research(connection: Connection, artifact_dir: Path) -> None:
         "INSERT INTO schema_migrations (version) VALUES (?)",
         (DEEP_RESEARCH_CUTOVER,),
     )
+
+
+def _drop_obsolete_indexes(
+    connection: Connection,
+    tables: set[str],
+    obsolete_columns: dict[str, tuple[str, ...]],
+) -> None:
+    quote = connection.dialect.identifier_preparer.quote
+    inspector = inspect(connection)
+    for table, columns in obsolete_columns.items():
+        if table not in tables:
+            continue
+        for index in inspector.get_indexes(table):
+            if set(index["column_names"]) & set(columns):
+                connection.exec_driver_sql(f"DROP INDEX {quote(index['name'])}")
 
 
 def _delete_research_runs(

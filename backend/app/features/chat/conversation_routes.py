@@ -202,6 +202,8 @@ def get_context_preview(
         tool_hard_tokens=preview.tool_hard_tokens,
         output_tokens=limits.output_tokens,
         safety_tokens=limits.safety_tokens,
+        recent_input_tokens=preview.recent_input_tokens,
+        recent_cached_input_tokens=preview.recent_cached_input_tokens,
         scope=resolved.snapshot.model_dump(mode="json"),
     )
 

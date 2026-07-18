@@ -194,6 +194,8 @@ export interface ContextBudget {
   tool_hard_tokens: number
   output_tokens: number
   safety_tokens: number
+  recent_input_tokens?: number
+  recent_cached_input_tokens?: number
 }
 
 interface RetrievalHit {
@@ -336,6 +338,7 @@ export interface ConversationRun {
   workspace_change_count: number
   can_revert: boolean
   reverted_at: string | null
+  code_validation_stale?: boolean
   status: RunStatus
   stage: string
   model_profile_id: string
@@ -382,6 +385,34 @@ export interface RunCreateInput {
   chat_profile_id?: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
   references: RunReference[]
+}
+
+interface WorkspaceChange {
+  id: string
+  path: string
+  change_type: 'created' | 'modified' | 'deleted'
+  content_kind: 'text' | 'metadata'
+  revertable: boolean
+  before_size: number | null
+  after_size: number | null
+}
+
+export interface WorkspaceChanges {
+  run_id: string
+  changes: WorkspaceChange[]
+  source_change_count: number
+  metadata_change_count: number
+  notice: string
+}
+
+export interface RollbackResult {
+  mode: 'code' | 'context' | 'both'
+  checkpoint_id: string
+  branch_id: string
+  generation: number
+  workspace_reverted: boolean
+  code_validation_invalidated: number
+  context_workspace_consistent: boolean
 }
 
 export interface WorkspaceBrowse {

@@ -25,14 +25,11 @@ const toolEvent: RunEvent = {
 }
 
 describe('RunDisclosure', () => {
-  it('shows the chat timeline and source revert action', () => {
-    const onRevert = vi.fn()
-    render(<RunDisclosure run={run} events={[toolEvent]} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onRevert={onRevert} onLoadEvents={vi.fn()} />)
+  it('shows the chat timeline without duplicating the code-change action', () => {
+    render(<RunDisclosure run={run} events={[toolEvent]} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
     expect(screen.getByText(/调用 1 个工具/)).toBeInTheDocument()
-    expect(screen.getByText(/本次记录 1 个工作区文件变化/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '回退本次源码改动' }))
-    expect(onRevert).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('button', { name: '回退本次源码改动' })).not.toBeInTheDocument()
   })
 
   it('loads events when a closed disclosure is opened', () => {
@@ -62,9 +59,23 @@ describe('MessageCard', () => {
     const message: Message = {
       id: 'assistant-1', role: 'assistant', content: '完成。', citations: [], references: [], model_label: 'MiMo 2.5',
     }
-    render(<MessageCard message={message} run={run} events={[]} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<MessageCard message={message} run={{ ...run, workspace_change_count: 0, can_revert: false }} events={[]} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
     expect(screen.getByText('完成。')).toBeInTheDocument()
     expect(screen.getByText(/缓存命中 60·60%/)).toBeInTheDocument()
+  })
+
+  it('offers the three rollback modes and fork', () => {
+    const onRollback = vi.fn()
+    const onFork = vi.fn()
+    const message: Message = { id: 'assistant-1', role: 'assistant', content: '完成。', citations: [], references: [] }
+    render(<MessageCard message={message} run={{ ...run, workspace_change_count: 0, can_revert: false }} events={[]} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onRollback={onRollback} onFork={onFork} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '回滚' }))
+    fireEvent.click(screen.getByRole('button', { name: '仅会话' }))
+    expect(onRollback).toHaveBeenCalledWith('context')
+    expect(screen.queryByRole('button', { name: '仅代码' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '从此处 Fork' }))
+    expect(onFork).toHaveBeenCalledOnce()
   })
 })

@@ -14,6 +14,7 @@ import type {
   Project,
   RunEvent,
   RunReference,
+  RollbackResult,
 } from '../../shared/types'
 import { ApprovalPopover } from './ApprovalPopover'
 import { approvalActions } from './approvalActions'
@@ -429,6 +430,23 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       await loadRunEvents(run.id)
     })
   }
+  const rollbackRun = async (run: ConversationRun, mode: 'code' | 'context' | 'both') => {
+    await performChatAction(`rollback:${run.id}`, '回滚', async () => {
+      const result = await api<RollbackResult>(`/runs/${run.id}/rollback`, { method: 'POST', body: JSON.stringify({ mode }) })
+      await loadMessages(run.conversation_id)
+      setContextRefreshVersion((value) => value + 1)
+      setCommandFeedback(`已回滚${mode === 'code' ? '代码' : mode === 'context' ? '会话与上下文' : '代码、会话与上下文'}。${result.context_workspace_consistent ? '' : ' 当前代码与该检查点不一致。'}`)
+    })
+  }
+  const forkRun = async (run: ConversationRun) => {
+    await performChatAction(`fork:${run.id}`, 'Fork 会话', async () => {
+      const result = await api<{ conversation: Conversation; workspace_consistent: boolean }>(`/runs/${run.id}/fork`, { method: 'POST' })
+      upsertConversation(result.conversation)
+      await refreshConversations()
+      navigate(`/projects/${project.id}/chat/${result.conversation.id}`)
+      if (!result.workspace_consistent) setCommandFeedback('Fork 已创建；当前代码与来源检查点不同，历史代码验证已标记过期。')
+    })
+  }
   const changeThinking = async (value: ThinkingEffort) => {
     if (isActionBusy()) return
     const previous = thinking
@@ -465,7 +483,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
           {!historyLoading && !historyFailed && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>开始处理这个项目</h2><p>助手始终可以检查和修改项目；挂载知识库后会按需增加资料检索。</p><div className="prompt-suggestions">{['检查项目结构并说明如何运行', '查找当前项目中最需要关注的代码', '运行测试并分析失败原因'].map((text) => <button key={text} onClick={() => updateInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
           {messages.map((message, index) => {
             const run = message.id ? runByMessage[message.id] : undefined
-            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} actionBusy={Boolean(actionBusy)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onRevert={() => run && void revertRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} />
+            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} actionBusy={Boolean(actionBusy)} onCancel={() => run && void cancelRun(run)} onRestart={() => run && void restartRun(run)} onRevert={() => run && void revertRun(run)} onRollback={(mode) => run && void rollbackRun(run, mode)} onFork={() => run && void forkRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} />
           })}
           <div ref={bottom} />
         </div>

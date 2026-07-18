@@ -22,6 +22,8 @@ const preview: ContextBudget = {
   tool_hard_tokens: 48000,
   output_tokens: 16000,
   safety_tokens: 4000,
+  recent_input_tokens: 10000,
+  recent_cached_input_tokens: 7500,
 }
 
 function Harness({ references, projectId = 'project-1', profileId = 'profile-1' }: { references: RunReference[]; projectId?: string; profileId?: string }) {
@@ -42,9 +44,11 @@ describe('ContextPanel', () => {
     view.rerender(<Harness references={[reference]} />)
     expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('button', { name: /上下文已使用/ }))
-    expect(await screen.findByText('语义状态')).toBeInTheDocument()
-    expect(screen.getByText(/项目目录中不会生成记忆文件/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '查看上下文' }))
+    expect(await screen.findByRole('dialog', { name: '上下文预算' })).toHaveTextContent('100K 剩余')
+    fireEvent.click(screen.getByRole('button', { name: '详情' }))
+    expect(screen.getByText('长期语义状态')).toBeInTheDocument()
+    expect(screen.getByText('75%')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '刷新上下文预算' }))
 
     await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(2))
@@ -69,7 +73,7 @@ describe('ContextPanel', () => {
     vi.mocked(previewProjectContext).mockReturnValueOnce(new Promise((resolve) => { resolvePreview = resolve }))
     const view = render(<Harness references={[]} />)
     await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByRole('button', { name: /上下文已使用/ }))
+    fireEvent.click(screen.getByRole('button', { name: '查看上下文' }))
     view.rerender(<Harness references={[]} profileId="" />)
     await act(async () => { resolvePreview(preview); await Promise.resolve() })
 
@@ -80,7 +84,7 @@ describe('ContextPanel', () => {
   it('keeps a preview refresh failure visible', async () => {
     render(<Harness references={[]} />)
     await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByRole('button', { name: /上下文已使用/ }))
+    fireEvent.click(screen.getByRole('button', { name: '查看上下文' }))
     vi.mocked(previewProjectContext).mockRejectedValueOnce(new Error('预算服务不可用'))
     fireEvent.click(screen.getByRole('button', { name: '刷新上下文预算' }))
 

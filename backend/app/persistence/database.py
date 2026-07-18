@@ -9,7 +9,7 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from ..core.config import get_settings
 from .context_generation_migration import migrate_context_generations
-from .deep_research_removal import remove_deep_research
+from .deep_research_removal import rebuild_research_step_tables, remove_deep_research
 
 
 class Base(DeclarativeBase):
@@ -318,6 +318,7 @@ def migrate_database() -> None:
             "decision": "VARCHAR(24) NOT NULL DEFAULT ''",
         },
     }
+    rebuild_research_step_tables(engine, _sqlite_database_path(), Base.metadata)
     with engine.begin() as connection:
         connection.exec_driver_sql(
             "CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(120) PRIMARY KEY)"
