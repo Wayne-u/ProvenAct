@@ -39,7 +39,7 @@ def _tool_paths(workspace: Workspace, prepared: PreparedToolCall) -> list[ShellP
         return []
     arguments = prepared.arguments
     if name == "edit_file":
-        values = [str(item.get("path") or "") for item in arguments["operations"]]
+        values = [str(arguments.get("path") or "")]
     else:
         values = [str(arguments.get("path") or "")]
     write = name == "edit_file"

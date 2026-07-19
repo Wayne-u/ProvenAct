@@ -55,14 +55,15 @@ describe('RunDisclosure', () => {
 })
 
 describe('MessageCard', () => {
-  it('shows aggregate cache usage for an assistant answer', () => {
+  it('shows only run input and output beside the model label', () => {
     const message: Message = {
       id: 'assistant-1', role: 'assistant', content: '完成。', citations: [], references: [], model_label: 'MiMo 2.5',
     }
     render(<MessageCard message={message} run={{ ...run, workspace_change_count: 0, can_revert: false }} events={[]} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
     expect(screen.getByText('完成。')).toBeInTheDocument()
-    expect(screen.getByText(/缓存命中 60·60%/)).toBeInTheDocument()
+    expect(screen.getByText('输入 100 · 输出 20 · MiMo 2.5')).toBeInTheDocument()
+    expect(screen.queryByText(/缓存命中/)).not.toBeInTheDocument()
   })
 
   it('offers the three rollback modes and fork', () => {

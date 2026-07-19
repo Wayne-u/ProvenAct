@@ -125,9 +125,11 @@ export function ChatComposer({
         <div className="model-controls">
           <ComposerSelect label="模型" className="model-select" value={profileId} options={profiles.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` }))} onChange={onProfile} disabled={disabled} />
           <ComposerSelect label="Thinking" className="thinking-select" value={thinking} options={[{ value: 'off', label: 'Thinking 关' }, { value: 'low', label: 'Thinking 低' }, { value: 'medium', label: 'Thinking 中' }, { value: 'high', label: 'Thinking 高' }, { value: 'xhigh', label: 'Thinking 极高' }]} onChange={(value) => onThinking(value as ThinkingEffort)} disabled={disabled} active={thinking !== 'off'} />
-          {contextControl}
         </div>
-        <button className="send-button" type="submit" aria-label="发送" disabled={disabled || !profileId || !input.trim()}><Send size={16} />发送</button>
+        <div className="composer-actions">
+          {contextControl}
+          <button className="send-button" type="submit" aria-label="发送" disabled={disabled || !profileId || !input.trim()}><Send size={16} />发送</button>
+        </div>
       </div>
     </form>
   )

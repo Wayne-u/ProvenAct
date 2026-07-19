@@ -3,7 +3,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.features.chat.models import ConversationRun
-from app.features.chat.context_models import ContextGeneration
+from app.features.chat.context_models import ContextGeneration, ModelCallUsage
 from app.features.chat.context_state import ContextState, SourceText
 from app.main import app
 from app.persistence.database import SessionLocal
@@ -42,7 +42,46 @@ def test_conversation_management(tmp_path: Path):
         assert budget["available_tokens"] <= budget["input_limit"]
         assert budget["tool_current_tokens"] == 0
         assert budget["semantic_tokens"] == 0
+        assert budget["total_input_tokens"] == 0
+        assert budget["total_cached_input_tokens"] == 0
         assert "goals" not in budget
+        with SessionLocal() as session:
+            current = session.get(Conversation, conversation["id"])
+            session.add_all(
+                [
+                    ModelCallUsage(
+                        conversation_id=current.id,
+                        run_id="preview-total-1",
+                        generation_id=current.current_generation_id,
+                        call_index=1,
+                        provider="test",
+                        model="test",
+                        input_tokens=100,
+                        cached_input_tokens=50,
+                    ),
+                    ModelCallUsage(
+                        conversation_id=current.id,
+                        run_id="preview-total-2",
+                        generation_id=current.current_generation_id,
+                        call_index=1,
+                        provider="test",
+                        model="test",
+                        input_tokens=200,
+                        cached_input_tokens=150,
+                    ),
+                ]
+            )
+            session.commit()
+        total_budget = client.post(
+            f"/api/projects/{project['id']}/context-preview",
+            json={
+                "profile_id": conversation["chat_profile_id"],
+                "conversation_id": conversation["id"],
+                "thinking_effort": "off",
+            },
+        ).json()
+        assert total_budget["total_input_tokens"] == 300
+        assert total_budget["total_cached_input_tokens"] == 200
         invalid_scope = client.post(
             f"/api/projects/{project['id']}/context-preview",
             json={

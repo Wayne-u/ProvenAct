@@ -61,7 +61,7 @@ class ContextGeneration(Base):
     model_profile_id: Mapped[str | None] = mapped_column(String(36), index=True)
     before_tokens: Mapped[int] = mapped_column(Integer, default=0)
     after_tokens: Mapped[int] = mapped_column(Integer, default=0)
-    target_ratio: Mapped[int] = mapped_column(Integer, default=40)
+    target_ratio: Mapped[int] = mapped_column(Integer, default=30)
     actual_ratio: Mapped[int] = mapped_column(Integer, default=0)
     protected_floor: Mapped[int] = mapped_column(Integer, default=4)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

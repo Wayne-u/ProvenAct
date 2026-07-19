@@ -8,6 +8,8 @@ from sqlalchemy import func, select
 from app.features.chat.context_budget import ContextPressure
 from app.features.chat.context_compaction import (
     ContextCompactionError,
+    _active_turns,
+    _protected_turns,
     maintain_context,
 )
 from app.features.chat.context_models import (
@@ -17,7 +19,7 @@ from app.features.chat.context_models import (
     ModelCallUsage,
 )
 from app.features.chat.context_store import initialize_conversation_context
-from app.features.chat.models import ConversationRun
+from app.features.chat.models import ConversationRun, ToolExecution
 from app.features.chat.service import _store_call_usages
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
@@ -86,13 +88,34 @@ def _conversation_with_turns(tmp_path: Path, count: int = 6) -> tuple[str, list[
 
 def _pressure(ratio: float) -> ContextPressure:
     return ContextPressure(
-        input_budget=10_000,
-        input_tokens=round(10_000 * ratio),
+        input_budget=100_000,
+        input_tokens=round(100_000 * ratio),
         fixed_tokens=1_000,
         semantic_tokens=0,
-        history_tokens=round(10_000 * ratio) - 1_000,
+        history_tokens=round(100_000 * ratio) - 1_000,
         ratio=ratio,
     )
+
+
+def test_protected_tail_adapts_to_the_target_budget(tmp_path: Path):
+    conversation_id, _message_ids = _conversation_with_turns(tmp_path)
+    with SessionLocal() as session:
+        conversation = session.get(Conversation, conversation_id)
+        generation = session.get(ContextGeneration, conversation.current_generation_id)
+        turns = _active_turns(session, conversation, generation)
+
+        assert _protected_turns(
+            turns,
+            ContextPressure(
+                input_budget=100_000,
+                input_tokens=85_000,
+                fixed_tokens=27_000,
+                semantic_tokens=0,
+                history_tokens=58_000,
+                ratio=0.85,
+            ),
+        ) == 0
+        assert _protected_turns(turns, _pressure(0.85)) == 4
 
 
 @pytest.mark.asyncio
@@ -132,6 +155,31 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
     monkeypatch, tmp_path: Path
 ):
     conversation_id, message_ids = _conversation_with_turns(tmp_path)
+    with SessionLocal() as session:
+        run = session.scalar(
+            select(ConversationRun)
+            .where(ConversationRun.conversation_id == conversation_id)
+            .order_by(ConversationRun.created_at)
+        )
+        session.add(
+            ToolExecution(
+                run_id=run.id,
+                call_id="verified",
+                tool_name="shell",
+                status="completed",
+                result_json=json.dumps(
+                    {
+                        "data": {
+                            "command": "pytest -q",
+                            "exit_code": 0,
+                            "stdout_tail": "2 passed",
+                            "stderr_tail": "",
+                        }
+                    }
+                ),
+            )
+        )
+        session.commit()
     monkeypatch.setattr(
         "app.features.chat.context_compaction._request_context",
         lambda *_args, **_kwargs: _pressure(0.85),
@@ -140,6 +188,7 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
 
     async def compact(_self, _messages, tools, **_kwargs):
         assert "只能调用一次 commit_context" in _messages[0]["content"]
+        assert "历史工具 Receipt" in _messages[1]["content"]
         assert tools[0]["function"]["name"] == "commit_context"
         assert tools[0]["function"]["parameters"]["required"] == ["payload_json"]
         assert "source_message_ids" in json.dumps(tools, ensure_ascii=False)

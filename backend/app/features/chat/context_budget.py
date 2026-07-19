@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ...core.config import get_settings
@@ -18,7 +18,7 @@ from ...runtime.context import ContextLimits, context_limits, pack_history, seri
 from ...runtime.tool_contracts import ToolRegistry, ToolSpec
 from ..tools.knowledge import KnowledgeScope, knowledge_tools
 from .capabilities import ChatCapability, ToolPolicy
-from .context_models import ContextGeneration
+from .context_models import ContextGeneration, ModelCallUsage
 from .context_state import ContextState
 from .prompts import build_chat_system_messages
 from .run_history import run_history_turns
@@ -48,8 +48,8 @@ class ContextBudgetPreview:
     available_tokens: int
     tool_current_tokens: int
     tool_hard_tokens: int
-    recent_input_tokens: int
-    recent_cached_input_tokens: int
+    total_input_tokens: int
+    total_cached_input_tokens: int
 
 
 @dataclass(frozen=True)
@@ -231,9 +231,8 @@ def _context_parts(
                     + available_tools
                     + "；不得臆造工具名，也不得在正文中书写 XML、DSML 或工具协议。"
                     + (
-                        "所有文件修改统一使用 edit_file，顶层只传 operations 数组，并显式选择 create、"
-                        "overwrite 或 replace；单次可原子修改多个文件，同一文件的多个 replace "
-                        "按顺序放在同一 operations 数组。修改现有文件时使用 read_file 返回的 sha256 "
+                        "所有文件修改统一使用 edit_file，每次只修改一个文件，顶层直接传 operation、"
+                        "path、old_text、new_text 和 expected_sha256。修改现有文件时使用 read_file 返回的 sha256 "
                         "作为 expected_sha256；文件修改后，旧 read_file 哈希立即失效，后续覆盖"
                         "必须使用修改结果 files[].sha256 或重新读取，不要再用 Shell 计算哈希。"
                         "实现保持聚焦、模块边界清楚，"
@@ -342,8 +341,8 @@ def preview_chat_context(
         else 0
     )
     tool_current_tokens = 0
-    recent_input_tokens = 0
-    recent_cached_input_tokens = 0
+    total_input_tokens = 0
+    total_cached_input_tokens = 0
     if conversation:
         from .models import ConversationRun
 
@@ -353,8 +352,12 @@ def preview_chat_context(
             .order_by(ConversationRun.created_at.desc())
         )
         tool_current_tokens = latest_run.tool_current_tokens if latest_run else 0
-        recent_input_tokens = latest_run.input_tokens if latest_run else 0
-        recent_cached_input_tokens = latest_run.cached_input_tokens if latest_run else 0
+        total_input_tokens, total_cached_input_tokens = session.execute(
+            select(
+                func.coalesce(func.sum(ModelCallUsage.input_tokens), 0),
+                func.coalesce(func.sum(ModelCallUsage.cached_input_tokens), 0),
+            ).where(ModelCallUsage.conversation_id == conversation.id)
+        ).one()
     return ContextBudgetPreview(
         limits=limits,
         system_tokens=parts.system_tokens,
@@ -364,8 +367,8 @@ def preview_chat_context(
         available_tokens=max(0, actual_remaining - limits.tool_min_tokens),
         tool_current_tokens=tool_current_tokens,
         tool_hard_tokens=tool_hard_tokens,
-        recent_input_tokens=recent_input_tokens,
-        recent_cached_input_tokens=recent_cached_input_tokens,
+        total_input_tokens=int(total_input_tokens),
+        total_cached_input_tokens=int(total_cached_input_tokens),
     )
 
 

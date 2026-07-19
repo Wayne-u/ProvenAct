@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import partial
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from ...runtime.tool_contracts import (
     DisplayField,
@@ -29,19 +29,12 @@ class ReadFileInput(BaseModel):
         description="项目内相对文件路径，或经用户审批的外部绝对文件路径；不能传目录",
     )
     start_line: int = Field(default=1, ge=1, description="起始行，包含该行")
-    end_line: int | None = Field(
-        default=None,
+    line_count: int = Field(
+        default=400,
         ge=1,
-        description="结束行，包含该行；最多为 start_line + 399",
+        le=400,
+        description="从起始行读取的最大行数",
     )
-
-    @model_validator(mode="after")
-    def validate_range(self) -> "ReadFileInput":
-        if self.end_line is not None and self.end_line < self.start_line:
-            raise ValueError("end_line 不能小于 start_line")
-        if self.end_line is not None and self.end_line - self.start_line > 399:
-            raise ValueError("单次最多读取 400 行")
-        return self
 
 
 class SearchCodeInput(BaseModel):
@@ -84,7 +77,9 @@ async def read_file(
     try:
         binding = bind_file_path(workspace, context, params.path, write=False)
         data = WorkspaceReader(binding.workspace).read(
-            binding.relative, params.start_line, params.end_line
+            binding.relative,
+            params.start_line,
+            params.start_line + params.line_count - 1,
         )
     except WorkspacePathError as exc:
         raise ToolInputError(str(exc)) from exc

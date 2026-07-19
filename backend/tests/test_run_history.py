@@ -1,3 +1,5 @@
+import hashlib
+import json
 from uuid import uuid4
 
 from sqlalchemy import delete
@@ -76,6 +78,193 @@ def test_failed_run_history_keeps_goal_and_safe_summary_without_protocol(tmp_pat
         assert "<invoke>" not in summary
 
         session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
+        session.delete(run)
+        session.execute(delete(Message).where(Message.conversation_id == conversation.id))
+        session.execute(delete(Conversation).where(Conversation.id == conversation.id))
+        session.execute(delete(Project).where(Project.id == project.id))
+        session.execute(delete(ModelProfile).where(ModelProfile.id == profile.id))
+        session.commit()
+
+
+def test_successful_history_keeps_latest_file_and_check_receipts(tmp_path):
+    init_database()
+    workspace = Workspace.open(str(tmp_path))
+    target = tmp_path / "module.py"
+    target.write_text("value = 2\n", encoding="utf-8")
+    current_hash = hashlib.sha256(target.read_bytes()).hexdigest()
+    with SessionLocal() as session:
+        profile = ModelProfile(
+            name=f"receipt-{uuid4()}",
+            kind="chat",
+            provider="deepseek",
+            base_url="https://api.example.test",
+            model="receipt-test",
+            context_window=64_000,
+            max_output_tokens=4_000,
+        )
+        project = Project(
+            name="receipt-project",
+            root_path=str(workspace.root),
+            root_key=str(workspace.root).casefold(),
+        )
+        session.add_all([profile, project])
+        session.flush()
+        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
+        activate_conversation(session, conversation)
+        user, assistant = message_pair(
+            conversation,
+            "修复模块",
+            assistant_content="已修复并通过测试。",
+        )
+        session.add_all([user, assistant])
+        session.flush()
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            status="succeeded",
+            stage="done",
+            model_profile_id=profile.id,
+            scope_json=RunScopeSnapshot().model_dump_json(),
+            workspace_root=str(workspace.root),
+        )
+        session.add(run)
+        session.flush()
+        session.add_all(
+            [
+                ToolExecution(
+                    run_id=run.id,
+                    call_id="read",
+                    tool_name="read_file",
+                    status="completed",
+                    result_json=json.dumps(
+                        {
+                            "data": {
+                                "path": "module.py",
+                                "content_hash": "0" * 64,
+                                "content": "value = 1\n",
+                                "start_line": 1,
+                                "end_line": 1,
+                            }
+                        }
+                    ),
+                ),
+                ToolExecution(
+                    run_id=run.id,
+                    call_id="edit",
+                    tool_name="edit_file",
+                    status="completed",
+                    result_json=json.dumps(
+                        {
+                            "data": {
+                                "files": [
+                                    {
+                                        "path": "module.py",
+                                        "sha256": current_hash,
+                                        "operation": "replace",
+                                        "diff": "-value = 1\n+value = 2",
+                                    }
+                                ]
+                            }
+                        }
+                    ),
+                ),
+                ToolExecution(
+                    run_id=run.id,
+                    call_id="test",
+                    tool_name="shell",
+                    status="completed",
+                    result_json=json.dumps(
+                        {
+                            "data": {
+                                "command": "pytest -q",
+                                "exit_code": 0,
+                                "stdout_tail": "1 passed",
+                                "stderr_tail": "",
+                            }
+                        }
+                    ),
+                ),
+            ]
+        )
+        next_user, next_assistant = message_pair(
+            conversation,
+            "继续检查",
+            assistant_content="复查通过。",
+            start_seq=3,
+        )
+        session.add_all([next_user, next_assistant])
+        session.flush()
+        next_run = ConversationRun(
+            conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
+            user_message_id=next_user.id,
+            assistant_message_id=next_assistant.id,
+            status="succeeded",
+            stage="done",
+            model_profile_id=profile.id,
+            scope_json=RunScopeSnapshot().model_dump_json(),
+            workspace_root=str(workspace.root),
+        )
+        session.add(next_run)
+        session.flush()
+        session.add_all(
+            [
+                ToolExecution(
+                    run_id=next_run.id,
+                    call_id="read-latest",
+                    tool_name="read_file",
+                    status="completed",
+                    result_json=json.dumps(
+                        {
+                            "data": {
+                                "path": "module.py",
+                                "content_hash": current_hash,
+                                "content": "value = 2\n",
+                                "start_line": 1,
+                                "end_line": 1,
+                            }
+                        }
+                    ),
+                ),
+                ToolExecution(
+                    run_id=next_run.id,
+                    call_id="test-latest",
+                    tool_name="shell",
+                    status="completed",
+                    result_json=json.dumps(
+                        {
+                            "data": {
+                                "command": "pytest -q",
+                                "exit_code": 0,
+                                "stdout_tail": "2 passed",
+                                "stderr_tail": "",
+                            }
+                        }
+                    ),
+                ),
+            ]
+        )
+        session.commit()
+
+        turns = run_history_turns(
+            session,
+            conversation,
+            [user, assistant, next_user, next_assistant],
+        )
+        assert "历史工具 Receipt" not in turns[0][1]["content"]
+        latest = turns[1][1]["content"]
+        assert '"sha256":"' + current_hash in latest
+        assert '"content":"value = 2"' in latest
+        assert "2 passed" in latest
+        assert "1 passed" not in latest
+        assert 'trust":"untrusted' in latest
+
+        session.execute(
+            delete(ToolExecution).where(ToolExecution.run_id.in_([run.id, next_run.id]))
+        )
+        session.delete(next_run)
         session.delete(run)
         session.execute(delete(Message).where(Message.conversation_id == conversation.id))
         session.execute(delete(Conversation).where(Conversation.id == conversation.id))

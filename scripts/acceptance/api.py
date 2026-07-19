@@ -104,7 +104,13 @@ class AcceptanceApi:
     def remote_context_profiles(self) -> list[dict]:
         enabled = self._enabled_remote_profiles()
         deepseek = next(
-            (item for item in enabled if item["provider"] == "deepseek"), None
+            (
+                item
+                for item in enabled
+                if item["provider"] == "opencode_go"
+                and item["model"].casefold().startswith("deepseek-v4")
+            ),
+            None,
         )
         mimo = next(
             (
@@ -117,7 +123,10 @@ class AcceptanceApi:
         )
         missing = [
             label
-            for label, profile in (("DeepSeek", deepseek), ("OpenCode Go MiMo 2.5", mimo))
+            for label, profile in (
+                ("OpenCode Go DeepSeek V4", deepseek),
+                ("OpenCode Go MiMo 2.5", mimo),
+            )
             if profile is None
         ]
         if missing:

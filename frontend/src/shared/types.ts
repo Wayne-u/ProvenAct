@@ -194,8 +194,8 @@ export interface ContextBudget {
   tool_hard_tokens: number
   output_tokens: number
   safety_tokens: number
-  recent_input_tokens?: number
-  recent_cached_input_tokens?: number
+  total_input_tokens: number
+  total_cached_input_tokens: number
 }
 
 interface RetrievalHit {

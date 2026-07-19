@@ -22,8 +22,8 @@ const preview: ContextBudget = {
   tool_hard_tokens: 48000,
   output_tokens: 16000,
   safety_tokens: 4000,
-  recent_input_tokens: 10000,
-  recent_cached_input_tokens: 7500,
+  total_input_tokens: 10000,
+  total_cached_input_tokens: 7500,
 }
 
 function Harness({ references, projectId = 'project-1', profileId = 'profile-1' }: { references: RunReference[]; projectId?: string; profileId?: string }) {
@@ -46,8 +46,10 @@ describe('ContextPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '查看上下文' }))
     expect(await screen.findByRole('dialog', { name: '上下文预算' })).toHaveTextContent('100K 剩余')
-    fireEvent.click(screen.getByRole('button', { name: '详情' }))
+    expect(screen.getByRole('button', { name: '查看上下文' }).querySelector('.context-ring-value')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: '详情' })).not.toBeInTheDocument()
     expect(screen.getByText('长期语义状态')).toBeInTheDocument()
+    expect(screen.getByText('总缓存命中率')).toBeInTheDocument()
     expect(screen.getByText('75%')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '刷新上下文预算' }))
 

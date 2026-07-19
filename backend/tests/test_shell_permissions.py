@@ -288,13 +288,11 @@ async def test_code_tool_external_write_uses_write_permission(tmp_path: Path):
     prepared = runtime.prepare(
         "edit_file",
         {
-            "operations": [{
-                "operation": "create",
-                "path": str(outside),
-                "old_text": "",
-                "new_text": "value = 1\n",
-                "expected_sha256": "",
-            }],
+            "operation": "create",
+            "path": str(outside),
+            "old_text": "",
+            "new_text": "value = 1\n",
+            "expected_sha256": "",
         },
     )
 

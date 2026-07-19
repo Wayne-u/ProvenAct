@@ -26,6 +26,7 @@ from .context_models import (
 )
 from .context_state import CompactionDraft, CompactionOutput
 from .models import ConversationRun
+from .run_history import ReceiptState, assistant_history_content
 from .schemas import RunReference
 from .scope import knowledge_tool_scopes, resolve_run_scope
 
@@ -54,6 +55,7 @@ class _Turn:
     run_id: str
     user: Message
     assistant: Message
+    assistant_content: str
 
 
 def _request_context(
@@ -125,26 +127,53 @@ def _active_turns(
             )
         )
     )
-    turns = [
-        _Turn(run.id, by_id[run.user_message_id], by_id[run.assistant_message_id])
+    active_runs = [
+        run
         for run in runs
         if run.user_message_id in by_id and run.assistant_message_id in by_id
     ]
-    return sorted(turns, key=lambda turn: turn.user.seq)
+    active_runs.sort(key=lambda run: by_id[run.user_message_id].seq)
+    receipt_state = ReceiptState()
+    assistant_contents = {
+        run.id: assistant_history_content(
+            session,
+            run,
+            by_id[run.assistant_message_id],
+            receipt_state,
+        )
+        for run in reversed(active_runs)
+    }
+    return [
+        _Turn(
+            run.id,
+            by_id[run.user_message_id],
+            by_id[run.assistant_message_id],
+            assistant_contents[run.id],
+        )
+        for run in active_runs
+    ]
 
 
 def _protected_turns(turns: list[_Turn], pressure: ContextPressure) -> int:
-    protected = min(4, len(turns))
-    if protected <= 2:
-        return protected
-    tail = [
-        {"role": message.role, "content": message.content}
-        for turn in turns[-protected:]
-        for message in (turn.user, turn.assistant)
-    ]
-    if token_count(json.dumps(tail, ensure_ascii=False)) > pressure.input_budget * 0.4:
-        return 2
-    return protected
+    settings = get_settings()
+    tail_budget = max(
+        0,
+        round(pressure.input_budget * settings.context_target_ratio)
+        - (pressure.fixed_tokens - pressure.semantic_tokens)
+        - MIN_COMPACTION_OUTPUT_TOKENS,
+    )
+    for protected in range(min(4, len(turns)), 0, -1):
+        tail = [
+            item
+            for turn in turns[-protected:]
+            for item in (
+                {"role": "user", "content": turn.user.content},
+                {"role": "assistant", "content": turn.assistant_content},
+            )
+        ]
+        if token_count(json.dumps(tail, ensure_ascii=False)) <= tail_budget:
+            return protected
+    return 0
 
 
 def _compaction_messages(
@@ -153,14 +182,22 @@ def _compaction_messages(
     facts: list[ContextFact],
 ) -> list[dict[str, str]]:
     dialogue = [
-        {
-            "message_id": message.id,
-            "run_id": turn.run_id,
-            "role": message.role,
-            "content": message.content,
-        }
+        item
         for turn in eligible
-        for message in (turn.user, turn.assistant)
+        for item in (
+            {
+                "message_id": turn.user.id,
+                "run_id": turn.run_id,
+                "role": "user",
+                "content": turn.user.content,
+            },
+            {
+                "message_id": turn.assistant.id,
+                "run_id": turn.run_id,
+                "role": "assistant",
+                "content": turn.assistant_content,
+            },
+        )
     ]
     payload = {
         "existing_state": json.loads(generation.current_state_json),
@@ -253,9 +290,12 @@ def _after_tokens(
     fixed_tokens: int,
 ) -> int:
     raw_tail = [
-        {"role": message.role, "content": message.content}
+        item
         for turn in tail
-        for message in (turn.user, turn.assistant)
+        for item in (
+            {"role": "user", "content": turn.user.content},
+            {"role": "assistant", "content": turn.assistant_content},
+        )
     ]
     return fixed_tokens + token_count(
         json.dumps(
@@ -488,9 +528,7 @@ async def maintain_context(
         if not generation:
             raise ContextCompactionError("会话上下文 generation 无效")
         if pressure.ratio <= threshold:
-            return CompactionResult(
-                "not_needed", pressure.ratio, pressure.ratio, generation.generation
-            )
+            return CompactionResult("not_needed", pressure.ratio, pressure.ratio, generation.generation)
         turns = _active_turns(session, conversation, generation)
         if not force and pressure.ratio < settings.context_compact_ratio:
             return CompactionResult(
@@ -502,7 +540,9 @@ async def maintain_context(
         if not eligible:
             if pressure.ratio >= settings.context_hard_ratio:
                 raise ContextCompactionError("上下文已达硬水位且没有可压缩的旧轮次")
-            return CompactionResult("not_needed", pressure.ratio, pressure.ratio, generation.generation)
+            return CompactionResult(
+                "not_needed", pressure.ratio, pressure.ratio, generation.generation
+            )
         revision = conversation.context_revision
         generation_id = generation.id
         detached_profile = ModelProfile(
@@ -527,9 +567,12 @@ async def maintain_context(
         tail_tokens = token_count(
             json.dumps(
                 [
-                    {"role": message.role, "content": message.content}
+                    item
                     for turn in tail
-                    for message in (turn.user, turn.assistant)
+                    for item in (
+                        {"role": "user", "content": turn.user.content},
+                        {"role": "assistant", "content": turn.assistant_content},
+                    )
                 ],
                 ensure_ascii=False,
             )

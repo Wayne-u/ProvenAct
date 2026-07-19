@@ -84,7 +84,7 @@ export function MessageCard({
               {rollbackOpen && <div className="rollback-menu">{(['code', 'context', 'both'] as const).map((mode) => <button type="button" key={mode} onClick={() => { setRollbackOpen(false); onRollback?.(mode) }}>{mode === 'code' ? '仅代码' : mode === 'context' ? '仅会话' : '代码与会话'}</button>)}</div>}
               <button type="button" title="从此处 Fork" aria-label="从此处 Fork" disabled={actionBusy} onClick={onFork}><GitFork size={13} /></button>
             </div>}
-            <small className="message-model">{run ? `总输入 ${tokenLabel(run.input_tokens)} · 缓存命中 ${tokenLabel(run.cached_input_tokens)}·${run.input_tokens ? Math.round(run.cached_input_tokens / run.input_tokens * 100) : 0}% · 单次输入峰值 ${tokenLabel(run.peak_input_tokens)} · 模型调用 ${run.model_calls}` : ''}{run && message.model_label ? ' · ' : ''}{message.model_label || ''}</small>
+            <small className="message-model">{run ? `输入 ${tokenLabel(run.input_tokens)} · 输出 ${tokenLabel(run.output_tokens)}` : ''}{run && message.model_label ? ' · ' : ''}{message.model_label || ''}</small>
           </div>
         )}
       </div>

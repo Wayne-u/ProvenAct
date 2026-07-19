@@ -99,8 +99,8 @@ class ContextBudgetRead(BaseModel):
     tool_hard_tokens: int
     output_tokens: int
     safety_tokens: int
-    recent_input_tokens: int
-    recent_cached_input_tokens: int
+    total_input_tokens: int
+    total_cached_input_tokens: int
     scope: dict[str, Any] = Field(default_factory=dict)
 
 

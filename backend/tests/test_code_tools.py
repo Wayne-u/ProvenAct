@@ -119,7 +119,7 @@ def test_invalid_shell_policy_can_omit_only_shell_tool(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_edit_file_batches_create_overwrite_and_replace_atomically(
+async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
     tmp_path: Path,
 ):
     overwrite = tmp_path / "overwrite.py"
@@ -132,56 +132,43 @@ async def test_edit_file_batches_create_overwrite_and_replace_atomically(
         )
     )
 
-    invoked = await runtime.invoke(
-        ToolContext("run"),
-        runtime.prepare(
-            "edit_file",
-            {
-                "operations": [
-                    {
-                        "operation": "create",
-                        "path": "created.py",
-                        "old_text": "",
-                        "new_text": "created = True\n",
-                        "expected_sha256": "",
-                    },
-                    {
-                        "operation": "overwrite",
-                        "path": "overwrite.py",
-                        "old_text": "",
-                        "new_text": "new = 2\n",
-                        "expected_sha256": hashlib.sha256(
-                            overwrite.read_bytes()
-                        ).hexdigest(),
-                    },
-                    {
-                        "operation": "replace",
-                        "path": "replace.py",
-                        "old_text": "left = 1",
-                        "new_text": "left = 10",
-                        "expected_sha256": hashlib.sha256(
-                            replace.read_bytes()
-                        ).hexdigest(),
-                    },
-                    {
-                        "operation": "replace",
-                        "path": "replace.py",
-                        "old_text": "right = 2",
-                        "new_text": "right = 20",
-                        "expected_sha256": hashlib.sha256(
-                            replace.read_bytes()
-                        ).hexdigest(),
-                    },
-                ]
-            },
-        ),
-        artifact_call_id="batch",
-    )
+    calls = [
+        {
+            "operation": "create",
+            "path": "created.py",
+            "old_text": "",
+            "new_text": "created = True\n",
+            "expected_sha256": "",
+        },
+        {
+            "operation": "overwrite",
+            "path": "overwrite.py",
+            "old_text": "",
+            "new_text": "new = 2\n",
+            "expected_sha256": hashlib.sha256(overwrite.read_bytes()).hexdigest(),
+        },
+        {
+            "operation": "replace",
+            "path": "replace.py",
+            "old_text": "left = 1",
+            "new_text": "left = 10",
+            "expected_sha256": hashlib.sha256(replace.read_bytes()).hexdigest(),
+        },
+    ]
+    results = []
+    for index, call in enumerate(calls):
+        results.append(
+            await runtime.invoke(
+                ToolContext("run"),
+                runtime.prepare("edit_file", call),
+                artifact_call_id=f"edit-{index}",
+            )
+        )
 
     assert (tmp_path / "created.py").read_text(encoding="utf-8") == "created = True\n"
     assert overwrite.read_text(encoding="utf-8") == "new = 2\n"
-    assert replace.read_text(encoding="utf-8") == "left = 10\nright = 20\n"
-    assert [item["operation"] for item in invoked.result.data["files"]] == [
+    assert replace.read_text(encoding="utf-8") == "left = 10\nright = 2\n"
+    assert [item.result.data["files"][0]["operation"] for item in results] == [
         "create",
         "overwrite",
         "replace",
@@ -206,13 +193,11 @@ async def test_edit_file_requires_current_hash_to_overwrite(tmp_path: Path):
             runtime.prepare(
                 "edit_file",
                 {
-                    "operations": [{
-                        "operation": "create",
-                        "path": "module.py",
-                        "old_text": "",
-                        "new_text": "value = 2\n",
-                        "expected_sha256": "",
-                    }],
+                    "operation": "create",
+                    "path": "module.py",
+                    "old_text": "",
+                    "new_text": "value = 2\n",
+                    "expected_sha256": "",
                 },
             ),
             artifact_call_id="rewrite",
@@ -223,13 +208,11 @@ async def test_edit_file_requires_current_hash_to_overwrite(tmp_path: Path):
             runtime.prepare(
                 "edit_file",
                 {
-                    "operations": [{
-                        "operation": "overwrite",
-                        "path": "module.py",
-                        "old_text": "",
-                        "new_text": "value = 2\n",
-                        "expected_sha256": "0" * 64,
-                    }],
+                    "operation": "overwrite",
+                    "path": "module.py",
+                    "old_text": "",
+                    "new_text": "value = 2\n",
+                    "expected_sha256": "0" * 64,
                 },
             ),
             artifact_call_id="stale-rewrite",
@@ -249,31 +232,29 @@ async def test_edit_file_cannot_modify_shell_policy_file(tmp_path: Path):
     prepared = runtime.prepare(
         "edit_file",
         {
-            "operations": [{
-                "operation": "create",
-                "path": ".my-rag/permissions.json",
-                "old_text": "",
-                "new_text": "{}",
-                "expected_sha256": "",
-            }]
+            "operation": "create",
+            "path": ".my-rag/permissions.json",
+            "old_text": "",
+            "new_text": "{}",
+            "expected_sha256": "",
         },
     )
 
     with pytest.raises(ToolInputError, match="项目设置"):
         await runtime.invoke(ToolContext("run"), prepared, artifact_call_id="call")
 
+
 def test_edit_file_schema_is_flat_and_explicit():
     schema = EditFileInput.model_json_schema()
-    operation_schema = schema["properties"]["operations"]["items"]
     assert "$defs" not in schema
-    assert set(operation_schema["required"]) == {
+    assert set(schema["required"]) == {
         "operation",
         "path",
         "old_text",
         "new_text",
         "expected_sha256",
     }
-    assert set(operation_schema["properties"]["operation"]["enum"]) == {
+    assert set(schema["properties"]["operation"]["enum"]) == {
         "create",
         "overwrite",
         "replace",
@@ -281,7 +262,7 @@ def test_edit_file_schema_is_flat_and_explicit():
 
 
 @pytest.mark.asyncio
-async def test_multi_replace_failure_keeps_original_file(tmp_path: Path):
+async def test_replace_failure_keeps_original_file(tmp_path: Path):
     source = "left = 1\nright = 2\n"
     target = tmp_path / "module.py"
     target.write_text(source, encoding="utf-8")
@@ -294,28 +275,17 @@ async def test_multi_replace_failure_keeps_original_file(tmp_path: Path):
     prepared = runtime.prepare(
         "edit_file",
         {
-            "operations": [
-                {
-                    "operation": "replace",
-                    "path": "module.py",
-                    "old_text": "left = 1",
-                    "new_text": "left = 10",
-                    "expected_sha256": current_hash,
-                },
-                {
-                    "operation": "replace",
-                    "path": "module.py",
-                    "old_text": "missing = 2",
-                    "new_text": "right = 20",
-                    "expected_sha256": current_hash,
-                },
-            ]
+            "operation": "replace",
+            "path": "module.py",
+            "old_text": "missing = 2",
+            "new_text": "right = 20",
+            "expected_sha256": current_hash,
         },
     )
 
     with pytest.raises(ToolInputError, match="实际 0 次"):
         await runtime.invoke(
-            ToolContext("run"), prepared, artifact_call_id="failed-multi-replace"
+            ToolContext("run"), prepared, artifact_call_id="failed-replace"
         )
     assert target.read_text(encoding="utf-8") == source
 
@@ -355,13 +325,11 @@ async def test_approved_external_code_read_and_write_execute(tmp_path: Path):
     edit = runtime.prepare(
         "edit_file",
         {
-            "operations": [{
-                "operation": "overwrite",
-                "path": str(target),
-                "old_text": "",
-                "new_text": "value = 2\n",
-                "expected_sha256": current_hash,
-            }],
+            "operation": "overwrite",
+            "path": str(target),
+            "old_text": "",
+            "new_text": "value = 2\n",
+            "expected_sha256": current_hash,
         },
     )
     edit_decision = (await runtime.preflight(

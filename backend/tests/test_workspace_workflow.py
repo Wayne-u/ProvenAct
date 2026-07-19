@@ -50,15 +50,11 @@ class WorkflowClient:
                 "patch",
                 "edit_file",
                 {
-                    "operations": [
-                        {
-                            "operation": "replace",
-                            "path": "calculator.py",
-                            "old_text": "return left - right",
-                            "new_text": "return left + right",
-                            "expected_sha256": expected_hash,
-                        }
-                    ]
+                    "operation": "replace",
+                    "path": "calculator.py",
+                    "old_text": "return left - right",
+                    "new_text": "return left + right",
+                    "expected_sha256": expected_hash,
                 },
             ),
             _tool_call("diff", "git_diff", {"scope": "working"}),
@@ -91,15 +87,11 @@ class RunCodeClient:
                 "patch",
                 "edit_file",
                 {
-                    "operations": [
-                        {
-                            "operation": "create",
-                            "path": "quicksort.py",
-                            "old_text": "",
-                            "new_text": source,
-                            "expected_sha256": "",
-                        }
-                    ]
+                    "operation": "create",
+                    "path": "quicksort.py",
+                    "old_text": "",
+                    "new_text": source,
+                    "expected_sha256": "",
                 },
             ),
             _tool_call(
