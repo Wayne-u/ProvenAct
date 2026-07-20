@@ -139,3 +139,48 @@ Runs 中 `creation/recovery/cleanup/locking/finalizer` 等模块暂时保留在�
 ### 下一阶段门禁
 
 完成文件/目录 Search Code、可靠 Artifact 写入和模型侧分页读取；大结果不得静默丢失。
+
+## 阶段 3：Search Code 与 L0 Artifact
+
+### 目标
+
+统一代码搜索的文件/目录语义，并确保超过模型可见预算的工具结果先完整持久化，再以有界预览进入模型；模型可以按权限分页取回原文。
+
+### 实际修改
+
+- `search_code.path` 现在接受文件或目录：文件只搜索自身，目录递归应用 glob；不存在路径和非文件/目录类型返回明确输入错误。
+- Search context key 纳入规范化路径、query、regex、glob、max_results 和实际读取文件集合的内容摘要，避免参数变化或文件更新后复用过期结果。
+- L0 写入改为临时文件、flush/fsync、原子替换和长度校验；写入异常直接使工具调用失败。
+- 大于 2,500 tokens 的完整 JSON 结果只在 Artifact 保存，`ToolExecution` 保存摘要、校验信息和 Artifact 关联，避免数据库重复存储整份大结果。
+- 新增模型工具 `read_tool_output(execution_id, offset, max_chars)`，按字符分页返回内容、总长度、下一偏移、结束标志和 SHA-256。
+- 读取权限严格绑定当前 Run 所属 Conversation 与 Branch；缺失记录、越权、校验失败和非 UTF-8 内容均明确失败。
+- 工具输出 HTTP 读取接口改为依据 `ContextArtifact` 元数据授权和返回 media type，不再假设所有 Artifact 都是 Shell 日志。
+
+### 理由
+
+Search 的缓存身份必须描述真实依赖，而不是仅描述显示路径；否则同一路径下参数或内容变化会返回错误结果。L0 的核心约束是“完整数据先可靠落盘”，因此预览截断不能发生在 Artifact 成功之前，也不能把辅助 Shell 日志误当成完整 JSON 结果。
+
+### 结果
+
+- 文件搜索、目录搜索、内容变更后的缓存失效、分页读取、跨会话拒绝、损坏拒绝和写入失败传播均有自动化覆盖。
+- `read_tool_output` 是一次真实模型工具调用，进入正常 ToolExecution 计数；Artifact、预览和分页不会制造虚拟调用。
+- 后端全量：`328 passed`。
+- 阶段定向测试：`38 passed`。
+- Ruff：`All checks passed`。
+
+### 发现并修复的问题
+
+- 修复 Search schema 声称支持文件、路径绑定却强制目录的契约冲突。
+- 修复工作区外授权目录中的搜索结果错误地按项目根计算相对路径的问题。
+- 修复 Search cache key 缺少 regex、glob、max_results 和内容依赖的问题。
+- 修复 Artifact 原写入流程在进程/磁盘错误时可能留下不可验证文件的问题。
+- 修复工具输出下载接口仅允许 Shell Execution、无法读取其他大型工具结果的问题。
+- 修复 Shell 的辅助 `.log` Artifact 被错误当作完整 JSON Tool Result、导致审计 data 丢失的问题。
+
+### 计划偏差
+
+无。
+
+### 下一阶段门禁
+
+实现以完整工具组为边界的 L1 Micro-compaction；Tail 每批持久化，达到触发条件后压至目标且不得静默越过 48K 硬上限。

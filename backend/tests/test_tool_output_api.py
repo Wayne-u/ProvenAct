@@ -4,9 +4,11 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
+from app.features.chat.context.models import ContextArtifact
 from app.features.chat.runs.models import ToolExecution
 from app.main import app
 from app.persistence.database import SessionLocal
+from app.runtime.tools.artifacts import artifact_metadata
 from tests.api_client import authenticate, create_project
 
 
@@ -38,6 +40,21 @@ def test_shell_output_endpoint_returns_the_complete_log(tmp_path: Path):
         path = get_settings().context_artifact_dir / storage_key
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('first line\nlast line', encoding='utf-8')
+        sha256, byte_count, artifact_tokens = artifact_metadata(storage_key)
+        with SessionLocal() as session:
+            session.add(
+                ContextArtifact(
+                    conversation_id=conversation['id'],
+                    run_id=run['id'],
+                    kind='tool_result',
+                    storage_key=storage_key,
+                    sha256=sha256,
+                    byte_count=byte_count,
+                    token_count=artifact_tokens,
+                    media_type='text/plain; charset=utf-8',
+                )
+            )
+            session.commit()
 
         response = client.get(f'/api/tool-executions/{execution_id}/output')
         assert response.status_code == 200

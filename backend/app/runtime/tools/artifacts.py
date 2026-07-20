@@ -97,8 +97,18 @@ def persist_large_tool_output(
     path = _artifact_path(run_id, call_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(content, encoding="utf-8")
-    temporary.replace(path)
+    encoded = content.encode("utf-8")
+    try:
+        with temporary.open("wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    if path.stat().st_size != len(encoded):
+        raise RuntimeError("工具输出 Artifact 写入不完整")
     return path.relative_to(get_settings().context_artifact_dir).as_posix()
 
 

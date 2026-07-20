@@ -243,6 +243,7 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(
         "git_diff",
         "edit_file",
         "shell",
+        "read_tool_output",
     }
     assert "本轮未提供知识工具" in prompt
     assert "本轮已提供代码工作区工具" in prompt
@@ -396,6 +397,7 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
             "git_diff",
             "edit_file",
             "shell",
+            "read_tool_output",
         }
         assert session.scalar(
             select(RunEvent).where(RunEvent.run_id == run.id, RunEvent.event_type == "done")

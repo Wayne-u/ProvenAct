@@ -142,3 +142,23 @@ async def test_runtime_persists_full_data_instead_of_model_projection():
 
     assert persisted == [{"full": "complete result"}]
     assert invoked.result.visible_payload() == {"visible": "projection"}
+
+
+@pytest.mark.asyncio
+async def test_artifact_write_failure_fails_the_tool_invocation():
+    async def handler(_context, _value):
+        return ToolResult({"full": "large result"}, "done")
+
+    def fail_write(_run_id, _call_id, _payload):
+        raise OSError("artifact storage failed")
+
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("sample", "Sample", "", EmptyInput, handler, _fields)]),
+        artifact_writer=fail_write,
+    )
+    with pytest.raises(OSError, match="artifact storage failed"):
+        await runtime.invoke(
+            ToolContext("run"),
+            runtime.prepare("sample", {}),
+            artifact_call_id="call",
+        )

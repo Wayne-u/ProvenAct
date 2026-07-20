@@ -18,7 +18,7 @@ from app.features.chat.context.compaction import (
     ContextCompactionError,
     maintain_context,
 )
-from app.features.chat.context.models import RunCheckpoint
+from app.features.chat.context.models import ContextArtifact, RunCheckpoint
 from app.features.chat.runs.checkpoints import create_terminal_checkpoint
 from app.features.chat.runs.models import (
     ACTIVE_RUN_STATUSES,
@@ -139,15 +139,20 @@ def get_tool_output(execution_id: str, session: Session = Depends(get_session)):
         .join(Project, Project.id == Conversation.project_id)
         .where(ToolExecution.id == execution_id, Project.archived_at.is_(None))
     )
-    if not execution or execution.tool_name != "shell":
-        raise HTTPException(404, "Shell 输出不存在")
+    if not execution:
+        raise HTTPException(404, "工具输出不存在")
     artifact_path = json_value(execution.result_json, {}).get("artifact_path")
     if not artifact_path:
-        raise HTTPException(404, "Shell 输出不存在")
+        raise HTTPException(404, "工具输出不存在")
+    artifact = session.scalar(
+        select(ContextArtifact).where(ContextArtifact.storage_key == artifact_path)
+    )
+    if not artifact:
+        raise HTTPException(404, "工具输出不存在")
     path = resolve_artifact(artifact_path)
     if not path.is_file():
-        raise HTTPException(404, "Shell 输出不存在")
-    return FileResponse(path, media_type="text/plain; charset=utf-8")
+        raise HTTPException(404, "工具输出不存在")
+    return FileResponse(path, media_type=artifact.media_type)
 
 
 def _sse(event: str, payload: object) -> str:

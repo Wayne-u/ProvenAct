@@ -124,6 +124,7 @@ def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
         "search_code",
         "read_file",
         "git_diff",
+        "read_tool_output",
         "edit_file",
         "shell",
     }
@@ -146,8 +147,44 @@ def test_invalid_shell_policy_can_omit_only_shell_tool(tmp_path: Path):
         "search_code",
         "read_file",
         "git_diff",
+        "read_tool_output",
         "edit_file",
     }
+
+
+@pytest.mark.asyncio
+async def test_search_code_accepts_file_and_directory_with_complete_context_key(
+    tmp_path: Path,
+):
+    (tmp_path / "first.py").write_text("needle = 1\n", encoding="utf-8")
+    (tmp_path / "second.txt").write_text("needle = 2\n", encoding="utf-8")
+    runtime = ToolRuntime(ToolRegistry(code_read_tools(Workspace.open(str(tmp_path)))))
+
+    file_result = await runtime.invoke(
+        ToolContext("run"),
+        runtime.prepare(
+            "search_code",
+            {"query": "needle", "path": "first.py", "glob": "*.cpp"},
+        ),
+        artifact_call_id="file-search",
+    )
+    directory_result = await runtime.invoke(
+        ToolContext("run"),
+        runtime.prepare(
+            "search_code",
+            {"query": "needle", "path": ".", "glob": "*.py", "max_results": 5},
+        ),
+        artifact_call_id="directory-search",
+    )
+
+    assert [item["path"] for item in file_result.result.data["matches"]] == [
+        "first.py"
+    ]
+    assert [item["path"] for item in directory_result.result.data["matches"]] == [
+        "first.py"
+    ]
+    assert file_result.result.context_key != directory_result.result.context_key
+    assert len(file_result.result.data["dependency_hash"]) == 64
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import hashlib
+import json
+
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from ...persistence.database import SessionLocal
+from ...runtime.tools.artifacts import resolve_artifact
+from ...runtime.tools.contracts import (
+    DisplayField,
+    ToolContext,
+    ToolInputError,
+    ToolResult,
+    ToolSpec,
+)
+from ..chat.context.models import ContextArtifact
+from ..chat.runs.models import ConversationRun, ToolExecution
+
+
+class ReadToolOutputInput(BaseModel):
+    execution_id: str = Field(min_length=1, max_length=36)
+    offset: int = Field(default=0, ge=0)
+    max_chars: int = Field(default=8_000, ge=1, le=8_000)
+
+
+async def read_tool_output(context: ToolContext, value: BaseModel) -> ToolResult:
+    params = ReadToolOutputInput.model_validate(value)
+    with SessionLocal() as session:
+        current = session.get(ConversationRun, context.run_id)
+        execution = session.get(ToolExecution, params.execution_id)
+        source = session.get(ConversationRun, execution.run_id) if execution else None
+        if (
+            not current
+            or not execution
+            or not source
+            or source.conversation_id != current.conversation_id
+            or source.branch_id != current.branch_id
+        ):
+            raise ToolInputError("工具输出不存在或不属于当前会话分支")
+        result = json.loads(execution.result_json or "{}")
+        storage_key = str(result.get("artifact_path") or "")
+        artifact = session.scalar(
+            select(ContextArtifact).where(
+                ContextArtifact.conversation_id == current.conversation_id,
+                ContextArtifact.storage_key == storage_key,
+            )
+        ) if storage_key else None
+        if not artifact:
+            raise ToolInputError("该工具调用没有可读取的完整 Artifact")
+        expected_sha = artifact.sha256
+
+    path = resolve_artifact(storage_key)
+    if not path.is_file():
+        raise ToolInputError("工具输出 Artifact 不存在")
+    raw = path.read_bytes()
+    actual_sha = hashlib.sha256(raw).hexdigest()
+    if actual_sha != expected_sha:
+        raise ToolInputError("工具输出 Artifact 校验失败")
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ToolInputError("工具输出 Artifact 不是 UTF-8 文本") from exc
+    total = len(content)
+    if params.offset > total:
+        raise ToolInputError("offset 超出工具输出范围")
+    end = min(total, params.offset + params.max_chars)
+    data = {
+        "execution_id": params.execution_id,
+        "content": content[params.offset:end],
+        "offset": params.offset,
+        "next_offset": end,
+        "total_chars": total,
+        "sha256": actual_sha,
+        "complete": end == total,
+    }
+    return ToolResult(
+        data,
+        f"读取工具输出字符 {params.offset}-{end} / {total}",
+        [
+            DisplayField("工具执行", params.execution_id),
+            DisplayField("字符范围", f"{params.offset}-{end} / {total}"),
+        ],
+        model_payload=data,
+        context_key=(
+            f"tool-output:{params.execution_id}:{actual_sha}:"
+            f"{params.offset}:{params.max_chars}"
+        ),
+    )
+
+
+def _fields(value: BaseModel) -> list[DisplayField]:
+    params = ReadToolOutputInput.model_validate(value)
+    return [
+        DisplayField("工具执行", params.execution_id),
+        DisplayField("起始字符", str(params.offset)),
+        DisplayField("最大字符", str(params.max_chars)),
+    ]
+
+
+def tool_output_tool() -> ToolSpec:
+    return ToolSpec(
+        "read_tool_output",
+        "读取完整工具输出",
+        "按 Execution ID 分页读取当前会话分支中已保存的完整工具 Artifact。",
+        ReadToolOutputInput,
+        read_tool_output,
+        _fields,
+        result_kind="evidence",
+        cache_scope="run",
+    )

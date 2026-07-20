@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import fnmatch
+import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -144,32 +146,33 @@ class WorkspaceReader:
         if Workspace.is_traversal_excluded(relative):
             raise WorkspacePathError("搜索路径已被项目遍历策略排除")
         base = self.workspace.resolve(relative)
-        if not base.is_dir():
-            raise WorkspacePathError("搜索路径不是目录")
+        if not base.is_dir() and not base.is_file():
+            raise WorkspacePathError("搜索路径必须是文件或目录")
         pattern = re.compile(query if regex else re.escape(query), re.IGNORECASE)
         matches: list[dict[str, Any]] = []
         citations: list[dict[str, Any]] = []
-        for root, directories, files in os.walk(base, followlinks=False):
-            directories[:] = _safe_directories(root, directories)
-            for filename in files:
-                path = Path(root) / filename
-                relative_path = self.workspace.relative(path)
-                if Workspace.is_sensitive(relative_path) or not fnmatch.fnmatch(filename, glob):
+        dependencies: list[tuple[str, str]] = []
+
+        def search_file(path: Path) -> bool:
+            relative_path = self.workspace.relative(path)
+            if Workspace.is_sensitive(relative_path):
+                return False
+            try:
+                text, content_hash = read_text_file(
+                    self.workspace.resolve(relative_path, require_file=True)
+                )
+            except WorkspacePathError:
+                return False
+            dependencies.append((relative_path, content_hash))
+            lines = text.splitlines()
+            for line_number, line in enumerate(lines, 1):
+                if not pattern.search(line):
                     continue
-                try:
-                    text, content_hash = read_text_file(
-                        self.workspace.resolve(relative_path, require_file=True)
-                    )
-                except WorkspacePathError:
-                    continue
-                lines = text.splitlines()
-                for line_number, line in enumerate(lines, 1):
-                    if not pattern.search(line):
-                        continue
-                    start = max(1, line_number - 2)
-                    end = min(len(lines), line_number + 2)
-                    excerpt = "\n".join(lines[start - 1 : end])
-                    citation = _code_citation(
+                start = max(1, line_number - 2)
+                end = min(len(lines), line_number + 2)
+                excerpt = "\n".join(lines[start - 1 : end])
+                citations.append(
+                    _code_citation(
                         self.workspace,
                         relative_path,
                         start,
@@ -177,10 +180,39 @@ class WorkspaceReader:
                         excerpt,
                         content_hash,
                     )
-                    matches.append(
-                        {"path": relative_path, "line": line_number, "excerpt": excerpt}
-                    )
-                    citations.append(citation)
-                    if len(matches) >= max_results:
-                        return {"query": query, "matches": matches, "citations": citations}
-        return {"query": query, "matches": matches, "citations": citations}
+                )
+                matches.append(
+                    {"path": relative_path, "line": line_number, "excerpt": excerpt}
+                )
+                if len(matches) >= max_results:
+                    return True
+            return False
+
+        if base.is_file():
+            search_file(base)
+        else:
+            stopped = False
+            for root, directories, files in os.walk(base, followlinks=False):
+                directories[:] = _safe_directories(root, directories)
+                for filename in files:
+                    if not fnmatch.fnmatch(filename, glob):
+                        continue
+                    if search_file(Path(root) / filename):
+                        stopped = True
+                        break
+                if stopped:
+                    break
+        dependency_payload = json.dumps(
+            sorted(dependencies, key=lambda item: item[0].casefold()),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        return {
+            "query": query,
+            "path": relative,
+            "matches": matches,
+            "citations": citations,
+            "dependency_hash": hashlib.sha256(
+                dependency_payload.encode("utf-8")
+            ).hexdigest(),
+        }

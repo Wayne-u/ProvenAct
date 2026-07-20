@@ -231,14 +231,28 @@ def tool_observer(
                 result_failed = activity.invoked.result.is_error
                 execution.status = "error" if result_failed else "completed"
                 execution.error = activity.invoked.result.summary if result_failed else None
+                artifact_key = activity.invoked.result.artifact_path
+                artifact_details: dict[str, Any] = {}
+                if artifact_key:
+                    sha256, byte_count, artifact_tokens = artifact_metadata(artifact_key)
+                    artifact_details = {
+                        "artifact_path": artifact_key,
+                        "sha256": sha256,
+                        "byte_count": byte_count,
+                        "token_count": artifact_tokens,
+                    }
                 persisted = {
                     "display_name": activity.invoked.display_name,
                     "summary": activity.invoked.result.summary,
                     "fields": fields,
                     "cache_hit": activity.cached,
                     "is_error": result_failed,
-                    "artifact_path": activity.invoked.result.artifact_path,
-                    "data": activity.invoked.result.data,
+                    "artifact_path": artifact_key,
+                    "data": (
+                        artifact_details
+                        if artifact_key.endswith(".json")
+                        else activity.invoked.result.data
+                    ),
                 }
                 execution.result_json = json.dumps(persisted, ensure_ascii=False)
                 execution.citations_json = json.dumps(
@@ -247,13 +261,11 @@ def tool_observer(
                 )
                 execution.elapsed_ms = elapsed
                 execution.finished_at = utcnow()
-                artifact_key = activity.invoked.result.artifact_path
                 if artifact_key and not session.scalar(
                     select(ContextArtifact).where(
                         ContextArtifact.storage_key == artifact_key
                     )
                 ):
-                    sha256, byte_count, artifact_tokens = artifact_metadata(artifact_key)
                     session.add(
                         ContextArtifact(
                             conversation_id=run.conversation_id,

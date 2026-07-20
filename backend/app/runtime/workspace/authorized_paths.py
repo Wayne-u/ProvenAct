@@ -66,7 +66,7 @@ def bind_file_path(
     return ToolPathBinding(scope, relative, target.as_posix(), target, True)
 
 
-def bind_directory_path(
+def bind_search_path(
     workspace: Workspace,
     context: ToolContext,
     raw: str,
@@ -77,10 +77,11 @@ def bind_directory_path(
         target = workspace.resolve(relative)
         return ToolPathBinding(workspace, relative, relative, target, False)
     target = _authorized_external_target(context, raw, write=False)
-    if not target.is_dir():
-        raise WorkspacePathError("外部搜索路径不是目录")
-    scope = Workspace.open(str(target))
-    return ToolPathBinding(scope, ".", target.as_posix(), target, True)
+    if not target.exists():
+        raise WorkspacePathError("外部搜索路径不存在")
+    scope = Workspace.open(str(target if target.is_dir() else target.parent))
+    relative = "." if target.is_dir() else target.name
+    return ToolPathBinding(scope, relative, target.as_posix(), target, True)
 
 
 def bind_edit_paths(

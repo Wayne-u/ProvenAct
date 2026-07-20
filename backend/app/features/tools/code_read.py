@@ -12,7 +12,7 @@ from ...runtime.tools.contracts import (
     ToolResult,
     ToolSpec,
 )
-from ...runtime.workspace.authorized_paths import bind_directory_path, bind_file_path
+from ...runtime.workspace.authorized_paths import bind_file_path, bind_search_path
 from ...runtime.workspace.git_reader import GitReader
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from ...runtime.workspace.reader import WorkspaceReader
@@ -108,7 +108,7 @@ async def search_code(
 ) -> ToolResult:
     params = SearchCodeInput.model_validate(value)
     try:
-        binding = bind_directory_path(workspace, context, params.path)
+        binding = bind_search_path(workspace, context, params.path)
         data = WorkspaceReader(binding.workspace).search(
             params.query,
             binding.relative,
@@ -120,7 +120,7 @@ async def search_code(
         raise ToolInputError(str(exc)) from exc
     if binding.external:
         for item in [*data["matches"], *data["citations"]]:
-            item["path"] = (binding.target / item["path"]).as_posix()
+            item["path"] = (binding.workspace.root / item["path"]).as_posix()
     citations = data.pop("citations")
     return ToolResult(
         data,
@@ -128,7 +128,11 @@ async def search_code(
         [DisplayField("匹配数量", str(len(data["matches"])))],
         citations,
         model_payload=data,
-        context_key=f"workspace:search:{binding.display}:{params.query}",
+        context_key=(
+            "workspace:search:"
+            f"{binding.display}:{params.query}:{params.regex}:{params.glob}:"
+            f"{params.max_results}:{data['dependency_hash']}"
+        ),
         cache_paths=(binding.display,),
     )
 
@@ -239,7 +243,7 @@ def code_read_tools(workspace: Workspace) -> list[ToolSpec]:
         ToolSpec(
             "search_code",
             "搜索代码",
-            "按文本或正则搜索项目内或经路径审批的外部目录中的 UTF-8 代码，返回带文件和行号的代码证据。",
+            "按文本或正则搜索项目内或经路径审批的 UTF-8 文件或目录，返回带文件和行号的代码证据。",
             SearchCodeInput,
             partial(search_code, workspace),
             _fields,
