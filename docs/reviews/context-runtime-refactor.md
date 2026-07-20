@@ -184,3 +184,51 @@ Search 的缓存身份必须描述真实依赖，而不是仅描述显示路径�
 ### 下一阶段门禁
 
 实现以完整工具组为边界的 L1 Micro-compaction；Tail 每批持久化，达到触发条件后压至目标且不得静默越过 48K 硬上限。
+
+## 阶段 4：L1 运行内 Micro-compaction
+
+### 目标
+
+让工具上下文在运行内有确定边界：完整工具组先持久化，再按可审计规则转成稳定 Receipt；任何无法满足硬上限的情况明确失败，不删除历史或拆散工具调用。
+
+### 实际修改
+
+- ToolContext 的 Token 统计改为完整序列化 Assistant tool calls 与 Tool Results，不再只统计 `result.content`。
+- 删除通用 ToolLoop 的历史轮次回收、重复结果删除和 68% Receipt 入口；通用循环不再自行决定 Chat 上下文淘汰。
+- 每个工具批次结束后，Chat 状态回调先将严格 `ContextTail` 原始字节提交数据库，然后计算 L1；压缩成功后将同一 Receipt 字节反写 Loop State 和数据库。
+- 新增 L1 固定参数：32K/12 个可压缩调用触发、20K 目标、最近 5 个完整组保护、12K 最小收益、48K 配置硬上限；模型实际可用空间更小时采用更小的有效硬上限。
+- 候选按“已被同 Context Key 的新结果覆盖”优先，再按时间从旧到新压缩。
+- 保护最近 5 组、未解决错误、尚无后续成功 Execution 的文件修改；审批中的 Assistant/Preflight 保持在 Checkpoint 中，不进入可压缩组。
+- Receipt 保留 Assistant 工具输入、结果摘要和 Artifact 身份；有 Artifact 时写入真实 Execution ID，使模型可以直接调用 `read_tool_output`。
+- 压缩收益小于 12K 且尚未超过硬上限时保持原 Tail 完全不变；受保护组导致超过硬上限时抛出 `tool_context_exhausted`，原始 Tail 已在失败前持久化。
+- 审批 Checkpoint 升级到版本 3，只接受带新 Tail 组状态的当前格式。
+- L1 事件记录压缩前后 Token、压缩组数和保护组数。
+
+### 理由
+
+压缩必须由拥有持久化语义的 Chat Context 层执行，否则通用 ToolLoop 既不知道 Fork/Revert 边界，也无法保证重启后使用同一 Receipt。先提交 Raw、再提交 Receipt，使磁盘或算法失败最多留下可恢复的完整输入，而不会留下无法证明的半压缩状态。
+
+### 结果
+
+- 工具调用与结果始终按完整组保存和恢复；Tail 的组 Token 会与其序列化内容进行严格校验。
+- 32K 与 12-call 两种触发路径、20K 目标、最近 5 组、未验证修改、未解决错误、更新结果优先、12K 最小收益和 48K 失败均有自动化覆盖。
+- 审批恢复使用版本 3 Checkpoint，恢复后先校验并重新持久化 Tail，再继续模型调用。
+- 后端全量：`338 passed`。
+- 最终 L1/ToolContext 定向：`22 passed`。
+- Ruff：`All checks passed`。
+
+### 发现并修复的问题
+
+- 修复旧 `ToolContextBuffer` 在达到预算时无审计地删除早期对话或完整工具组的问题。
+- 修复 Tool Token 漏算 Assistant 参数，导致大型 edit 参数不受硬上限约束的问题。
+- 修复单次结果预算未扣除 Assistant 参数，可能让批次在写入后意外越过工具硬上限的问题。
+- 修复 Tail `token_count` 只校验非负、不验证与实际序列化内容一致的问题。
+- 修复旧 Receipt 只暴露 Artifact 文件名、模型却必须用 Execution ID 调用分页读取工具的问题。
+
+### 计划偏差
+
+“当前依赖的文件/符号”由最近 5 个完整组保护；在没有可靠依赖图的情况下不把所有历史唯一 Context Key 永久标记为受保护，避免长任务必然撞上 48K。已消费且被新结果覆盖的相同 Context Key 仍优先压缩。
+
+### 下一阶段门禁
+
+实现同步、隔离、严格 schema 的 L2 Session Memory；Handoff 提交成功后才移除其覆盖的旧组，并验证连续多轮运行结束后上下文不会退化为薄历史。

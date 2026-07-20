@@ -1,9 +1,6 @@
-import json
-
 import pytest
 from sqlalchemy import inspect
 
-from app.ingestion.chunking import token_count
 from app.persistence.database import engine, init_database
 from app.persistence.migrations.runner import migrate_database
 from app.persistence.models import ModelProfile
@@ -12,9 +9,7 @@ from app.runtime.context import (
     pack_history,
     serialized_tokens,
 )
-from app.runtime.tools.context import ToolContextBuffer
-from app.runtime.tools.loop import _keep_buffered_groups
-from app.runtime.tools.state import ToolLoopState
+from app.runtime.tools.context import ToolContextBuffer, ToolContextExhausted
 
 
 def profile(context_window: int, max_output_tokens: int) -> ModelProfile:
@@ -195,7 +190,7 @@ def test_tool_context_rejects_incomplete_multi_call_group():
         )
 
 
-def test_tool_context_reclaims_old_history_but_protects_two_recent_turns():
+def test_tool_context_never_silently_reclaims_history():
     messages = [{"role": "system", "content": "system"}]
     for index in range(4):
         messages.extend(
@@ -211,23 +206,22 @@ def test_tool_context_reclaims_old_history_but_protects_two_recent_turns():
         max_tool_tokens=10_000,
     )
     assistant, results = _tool_group("call-1", "result" * 200)
-    protected = [*messages[:1], *messages[5:]]
-    buffer.max_context_tokens = serialized_tokens([*protected, assistant, *results])
+    buffer.max_context_tokens = serialized_tokens([*messages, assistant, *results]) - 1
 
     buffer.add_group(assistant, results, context_keys=set(), kind="text")
 
-    assert len(buffer.history) == 2
-    assert [message["tool_call_id"] for message in buffer.messages if message["role"] == "tool"] == [
-        "call-1"
-    ]
+    with pytest.raises(ToolContextExhausted, match="tool_context_exhausted"):
+        buffer.ensure_within_limits()
+    assert len(buffer.history) == 4
+    assert len(buffer.groups) == 1
 
 
-def test_tool_context_drops_superseded_results_as_atomic_groups():
+def test_tool_context_never_silently_drops_complete_groups():
     content = "same-size-result" * 20
     buffer = ToolContextBuffer(
         [{"role": "user", "content": "current"}],
         max_context_tokens=100_000,
-        max_tool_tokens=token_count(content),
+        max_tool_tokens=1,
     )
     first = _tool_group("call-1", content)
     second = _tool_group("call-2", content)
@@ -235,107 +229,21 @@ def test_tool_context_drops_superseded_results_as_atomic_groups():
     buffer.add_group(*first, context_keys={"document:one"}, kind="text")
     buffer.add_group(*second, context_keys={"document:one"}, kind="text")
 
-    assert len(buffer.groups) == 1
-    assert buffer.groups[0].messages[0]["tool_calls"][0]["id"] == "call-2"
+    with pytest.raises(ToolContextExhausted, match="tool_context_exhausted"):
+        buffer.ensure_within_limits()
+    assert [
+        group.messages[0]["tool_calls"][0]["id"] for group in buffer.groups
+    ] == ["call-1", "call-2"]
 
 
-def test_tool_loop_checkpoint_discards_groups_evicted_from_model_context():
-    content = "same-size-result" * 20
+def test_tool_context_tokens_include_assistant_arguments_and_results():
     buffer = ToolContextBuffer(
         [{"role": "user", "content": "current"}],
         max_context_tokens=100_000,
-        max_tool_tokens=token_count(content),
+        max_tool_tokens=100_000,
     )
-    first = _tool_group("call-1", content)
-    second = _tool_group("call-2", content)
-    state = ToolLoopState([{"role": "user", "content": "current"}])
-    for assistant, results in (first, second):
-        buffer.add_group(
-            assistant,
-            results,
-            context_keys={"document:one"},
-            kind="text",
-        )
-        state.groups.append(
-            {
-                "assistant": assistant,
-                "results": results,
-                "context_keys": ["document:one"],
-                "kind": "text",
-            }
-        )
+    assistant, results = _tool_group("call-1", "result")
+    assistant["tool_calls"][0]["function"]["arguments"] = "x" * 2_000
+    buffer.add_group(assistant, results, context_keys=set(), kind="text")
 
-    _keep_buffered_groups(state, buffer)
-
-    assert [group["assistant"]["tool_calls"][0]["id"] for group in state.groups] == [
-        "call-2"
-    ]
-
-
-def test_tool_context_evicts_non_evidence_before_old_evidence():
-    content = "bounded-result" * 20
-    per_group = token_count(content)
-    buffer = ToolContextBuffer(
-        [{"role": "user", "content": "current"}],
-        max_context_tokens=100_000,
-        max_tool_tokens=per_group * 2,
-    )
-    buffer.add_group(*_tool_group("call-1", content), context_keys=set(), kind="evidence")
-    buffer.add_group(*_tool_group("call-2", content), context_keys=set(), kind="text")
-    buffer.add_group(*_tool_group("call-3", content), context_keys=set(), kind="evidence")
-
-    call_ids = [group.messages[0]["tool_calls"][0]["id"] for group in buffer.groups]
-    assert call_ids == ["call-1", "call-3"]
-
-
-def test_consumed_tool_results_become_receipts_without_losing_artifact_identity():
-    buffer = ToolContextBuffer(
-        [{"role": "user", "content": "current"}],
-        max_context_tokens=10_000,
-        max_tool_tokens=10_000,
-    )
-    content = json.dumps(
-        {
-            "summary": "读取完整日志",
-            "artifact_path": "runs/run-1/tools/call-1.json",
-            "text": "large result" * 200,
-        }
-    )
-    buffer.add_group(
-        *_tool_group("call-1", content),
-        context_keys={"file:log"},
-        kind="text",
-    )
-
-    assert buffer.receipt_consumed_groups(0)
-    receipt = json.loads(buffer.groups[0].messages[1]["content"])
-    assert receipt == {
-        "receipt": True,
-        "trust": "untrusted",
-        "summary": "读取完整日志",
-        "artifact_id": "call-1.json",
-    }
-    assert buffer.receipt_consumed_groups(0)
-    assert json.loads(buffer.groups[0].messages[1]["content"]) == receipt
-
-
-def test_deterministic_cleanup_keeps_only_latest_duplicate_read():
-    buffer = ToolContextBuffer(
-        [{"role": "user", "content": "current"}],
-        max_context_tokens=10_000,
-        max_tool_tokens=10_000,
-    )
-    buffer.add_group(
-        *_tool_group("old", '{"summary":"old"}'),
-        context_keys={"workspace:file:app.py:1:100"},
-        kind="text",
-    )
-    buffer.add_group(
-        *_tool_group("new", '{"summary":"new"}'),
-        context_keys={"workspace:file:app.py:1:100"},
-        kind="text",
-    )
-
-    assert buffer.receipt_consumed_groups(0)
-    assert len(buffer.groups) == 1
-    assert buffer.groups[0].messages[0]["tool_calls"][0]["id"] == "new"
+    assert buffer.tool_tokens == serialized_tokens([assistant, *results])

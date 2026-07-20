@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.ingestion.chunking import token_count
+
 
 class TailGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -36,6 +38,15 @@ class TailGroup(BaseModel):
             raise ValueError("Tail 组的工具名称与 Assistant 调用不一致")
         if len(set(self.artifact_execution_ids)) != len(self.artifact_execution_ids):
             raise ValueError("Tail 组包含重复 Artifact Execution")
+        actual_tokens = token_count(
+            json.dumps(
+                [self.assistant, *self.results],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        )
+        if self.token_count != actual_tokens:
+            raise ValueError("Tail 组 token_count 与序列化内容不一致")
         return self
 
 

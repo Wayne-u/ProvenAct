@@ -19,9 +19,21 @@ from app.features.projects.shell_policy import ShellPolicyDocument
 from app.features.tools.shell_permission import ShellPermissionPolicy, group_conversation_grants
 from app.features.chat.citations import used_citations
 from app.features.chat.context.models import ModelCallUsage
+from app.features.chat.context.tail import (
+    ExecutionRef,
+    apply_tail_to_state,
+    microcompact_tail,
+    tail_from_state,
+    tail_token_count,
+)
 from app.features.chat.workspace.ledger import build_execution_ledger
 from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
-from app.features.chat.runs.models import ConversationPermissionGrant, ConversationRun, ToolApproval
+from app.features.chat.runs.models import (
+    ConversationPermissionGrant,
+    ConversationRun,
+    ToolApproval,
+    ToolExecution,
+)
 from app.features.chat.runs.events import add_event, narrative_observer, tool_observer
 from app.features.chat.runs.lifecycle import mark_run_canceled, mark_run_failed
 from app.features.chat.scope import RunScopeSnapshot, knowledge_tool_scopes, validate_persisted_scope
@@ -109,13 +121,66 @@ def _persist_loop_metrics(
         session.commit()
 
 
-def loop_state_observer(run_id: str):
-    async def observe(state: ToolLoopState, current_tokens: int) -> None:
-        _persist_loop_metrics(
-            run_id,
-            state,
-            context_tail_tokens=current_tokens,
+def _execution_refs(session, run_id: str) -> dict[str, ExecutionRef]:
+    refs = {}
+    for execution in session.scalars(
+        select(ToolExecution).where(ToolExecution.run_id == run_id)
+    ):
+        result = json.loads(execution.result_json or "{}")
+        refs[execution.call_id] = ExecutionRef(
+            execution.id,
+            bool(result.get("artifact_path")),
         )
+    return refs
+
+
+def loop_state_observer(run_id: str, hard_limit: int):
+    async def observe(state: ToolLoopState, _current_tokens: int) -> None:
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, run_id)
+            if not run or run.status in {"canceling", "canceled"}:
+                return
+            tail = tail_from_state(state.groups, _execution_refs(session, run_id))
+            apply_tail_to_state(tail, state.groups)
+            tokens = tail_token_count(tail)
+            _set_loop_usage(run, state)
+            _store_call_usages(session, run, state)
+            run.tool_calls_used = max(run.tool_calls_used, state.tool_calls_used)
+            run.context_tail_json = tail.model_dump_json()
+            run.context_tail_tokens = tokens
+            session.commit()
+
+        settings = get_settings()
+        compacted = microcompact_tail(
+            tail,
+            trigger_tokens=settings.chat_tool_soft_max_tokens,
+            trigger_calls=settings.chat_tool_compact_trigger_calls,
+            target_tokens=min(settings.chat_tool_compact_target_tokens, hard_limit),
+            recent_protected_groups=settings.chat_tool_compact_protected_groups,
+            minimum_savings=settings.chat_tool_compact_min_savings_tokens,
+            hard_limit=hard_limit,
+        )
+        if not compacted.changed:
+            return
+        apply_tail_to_state(compacted.tail, state.groups)
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, run_id)
+            if not run or run.status in {"canceling", "canceled"}:
+                return
+            run.context_tail_json = compacted.tail.model_dump_json()
+            run.context_tail_tokens = compacted.after_tokens
+            add_event(
+                session,
+                run.id,
+                "context_compaction",
+                "工具上下文已执行 L1 压缩",
+                detail=(
+                    f"{compacted.before_tokens} -> {compacted.after_tokens} tokens；"
+                    f"压缩 {compacted.compacted_groups} 组，"
+                    f"保护 {compacted.protected_groups} 组。"
+                ),
+            )
+            session.commit()
 
     return observe
 
@@ -288,7 +353,10 @@ async def process_chat_run(run_id: str) -> None:
             max_single_tool_result_tokens=get_settings().chat_tool_result_max_tokens,
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
-            state_observer=loop_state_observer(run_id),
+            state_observer=loop_state_observer(
+                run_id,
+                tool_session.max_tool_result_tokens,
+            ),
         )
     except Exception:
         _persist_loop_metrics(run_id, tool_session.state)

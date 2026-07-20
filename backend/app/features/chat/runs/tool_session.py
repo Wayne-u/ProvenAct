@@ -20,7 +20,7 @@ from app.features.chat.runs.models import ConversationRun
 
 
 class _Checkpoint(BaseModel):
-    version: Literal[2] = 2
+    version: Literal[3] = 3
     state: dict[str, Any]
     tool_names: tuple[str, ...]
     tool_policy: Literal["disabled", "auto", "required"]

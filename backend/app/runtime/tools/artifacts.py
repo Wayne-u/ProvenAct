@@ -207,7 +207,7 @@ def render_tool_payload(
     return _bounded_json(visible, max_tokens)
 
 
-def render_tool_receipt(content: str) -> str:
+def render_tool_receipt(content: str, *, execution_id: str = "") -> str:
     try:
         payload = json.loads(content or "{}")
     except json.JSONDecodeError:
@@ -220,4 +220,6 @@ def render_tool_receipt(content: str) -> str:
     artifact = str(payload.get("artifact_id") or payload.get("artifact_path") or "")
     if artifact:
         receipt["artifact_id"] = Path(artifact).name
+    if execution_id:
+        receipt["execution_id"] = execution_id
     return json.dumps(receipt, ensure_ascii=False, separators=(",", ":"))

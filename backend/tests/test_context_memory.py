@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
+from app.runtime.context import serialized_tokens
 from app.features.chat.context.memory import (
     ContextTail,
     RunHandoff,
@@ -26,7 +27,20 @@ def _group(seq: int = 1) -> TailGroup:
         results=[{"role": "tool", "tool_call_id": "call-1", "content": "ok"}],
         kind="text",
         tool_names=["read_file"],
-        token_count=12,
+        token_count=serialized_tokens([
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {"name": "read_file", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call-1", "content": "ok"},
+        ]),
     )
 
 

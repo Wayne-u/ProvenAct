@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 from app.ingestion.chunking import token_count
@@ -71,29 +72,6 @@ def _group_kind(current: ToolResultKind, candidate: ToolResultKind) -> ToolResul
     return candidate if priorities[candidate] > priorities[current] else current
 
 
-def _group_call_ids(assistant: dict[str, Any]) -> tuple[str, ...]:
-    return tuple(
-        sorted(str(call.get("id") or "") for call in assistant.get("tool_calls") or [])
-    )
-
-
-def _keep_buffered_groups(state: ToolLoopState, buffer: ToolContextBuffer) -> None:
-    stored = {
-        _group_call_ids(group["assistant"]): group
-        for group in state.groups
-    }
-    state.groups = [
-        {
-            **stored.get(_group_call_ids(group.messages[0]), {}),
-            "assistant": group.messages[0],
-            "results": group.messages[1:],
-            "context_keys": sorted(group.context_keys),
-            "kind": group.kind,
-        }
-        for group in buffer.groups
-    ]
-
-
 def _outcome(
     state: ToolLoopState,
     buffer: ToolContextBuffer,
@@ -113,7 +91,7 @@ def _outcome(
         terminated_by_tool,
         stop_reason,
         stop_detail,
-        buffer.current_tokens,
+        buffer.tool_tokens,
     )
 
 
@@ -174,6 +152,14 @@ async def run_tool_loop(
         max_context_tokens=max_context_tokens,
         max_tool_result_tokens=max_tool_result_tokens,
     )
+    if state_observer and state.groups:
+        await state_observer(state, buffer.tool_tokens)
+        buffer = _build_buffer(
+            state,
+            max_context_tokens=max_context_tokens,
+            max_tool_result_tokens=max_tool_result_tokens,
+        )
+    buffer.ensure_within_limits()
     memo = RunToolMemo()
     finish_reason = ""
 
@@ -530,13 +516,26 @@ async def run_tool_loop(
             pending_tokens = sum(
                 token_count(str(message.get("content") or "")) for message in tool_messages
             )
+            assistant_tokens = token_count(
+                json.dumps(assistant_message, ensure_ascii=False, separators=(",", ":"))
+            )
             if max_single_tool_result_tokens is None:
                 remaining_tokens = max(
-                    0, max_tool_result_tokens - buffer.tool_tokens - pending_tokens
+                    0,
+                    max_tool_result_tokens
+                    - buffer.tool_tokens
+                    - assistant_tokens
+                    - pending_tokens,
                 )
                 remaining_slots = max(1, max_tool_calls - state.tool_calls_used + 1)
             else:
-                remaining_tokens = max(0, max_tool_result_tokens - pending_tokens)
+                remaining_tokens = max(
+                    0,
+                    max_tool_result_tokens
+                    - buffer.tool_tokens
+                    - assistant_tokens
+                    - pending_tokens,
+                )
                 remaining_slots = max(1, len(allowed) - plan_index)
             result_tokens = remaining_tokens // remaining_slots
             if max_single_tool_result_tokens is not None:
@@ -571,9 +570,14 @@ async def run_tool_loop(
                 "kind": kind,
             }
         )
-        _keep_buffered_groups(state, buffer)
         if state_observer:
-            await state_observer(state, buffer.current_tokens)
+            await state_observer(state, buffer.tool_tokens)
+            buffer = _build_buffer(
+                state,
+                max_context_tokens=max_context_tokens,
+                max_tool_result_tokens=max_tool_result_tokens,
+            )
+        buffer.ensure_within_limits()
         state.round_index += 1
         if terminal_content:
             return _outcome(

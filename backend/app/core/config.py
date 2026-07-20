@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     chat_tool_min_tokens: TokenBudget = 2_000
     chat_tool_soft_max_tokens: TokenBudget = 32_000
     chat_tool_hard_max_tokens: TokenBudget = 48_000
+    chat_tool_compact_trigger_calls: int = Field(default=12, ge=1, le=64)
+    chat_tool_compact_target_tokens: TokenBudget = 20_000
+    chat_tool_compact_protected_groups: int = Field(default=5, ge=1, le=16)
+    chat_tool_compact_min_savings_tokens: TokenBudget = 12_000
     context_safety_ratio: float = Field(default=0.03, ge=0.01, le=0.15)
     context_safety_min_tokens: TokenBudget = 2_048
     context_prune_ratio: float = Field(default=0.68, ge=0.5, le=0.8)

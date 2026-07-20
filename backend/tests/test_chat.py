@@ -9,11 +9,13 @@ from sqlalchemy import delete, inspect, select
 from app.features.chat.capabilities import ChatCapability
 from app.features.chat.context import budget as context_budget
 from app.features.chat.context.budget import prepare_chat_context
+from app.features.chat.context.memory import ContextTail
 from app.features.chat.context.store import initialize_conversation_context
+from app.features.chat.context.tail import tail_token_count
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolApproval, ToolExecution
 from app.features.chat.prompts import build_chat_system_messages
 from app.features.chat.citations import mark_deleted_sources, used_citations
-from app.features.chat.runs.service import process_chat_run
+from app.features.chat.runs.service import loop_state_observer, process_chat_run
 from app.features.chat.runs.dispatcher import process_conversation_run
 from app.features.chat.runs.events import _cap_display, _field_dicts
 from app.features.chat.scope import resolve_run_scope
@@ -37,7 +39,8 @@ from app.persistence.models import (
 from app.runtime.execution.shell_executor import ShellExecutionResult
 from app.runtime.context import ContextLimits, serialized_tokens
 from app.runtime.rag_runtime import rag_runtime
-from app.runtime.tools.state import ToolLoopOutcome
+from app.runtime.tools.context import ToolContextExhausted
+from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 
 
@@ -462,6 +465,11 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
         assistant = session.get(Message, ids[1])
         assert run.status == "succeeded"
         assert assistant.content == "项目结构已确认，回答完毕。"
+        tail = ContextTail.model_validate_json(run.context_tail_json)
+        assert len(tail.groups) == 1
+        assert tail.groups[0].state == "raw"
+        assert tail.groups[0].tool_names == ["inspect_repository"]
+        assert run.context_tail_tokens == tail_token_count(tail)
         notes = session.scalars(
             select(RunEvent).where(
                 RunEvent.run_id == ids[0],
@@ -476,6 +484,64 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
         session.execute(delete(Message).where(Message.conversation_id == ids[2]))
         session.execute(delete(Conversation).where(Conversation.id == ids[2]))
         session.execute(delete(Project).where(Project.id == ids[3]))
+        session.commit()
+
+
+@pytest.mark.asyncio
+async def test_l1_hard_failure_keeps_raw_tail_for_audit(tmp_path):
+    init_database()
+    with SessionLocal() as session:
+        profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        project = _project(session, tmp_path, "l1-hard-limit")
+        conversation = _conversation(session, project, profile)
+        user, assistant = _messages(session, conversation, "读取大型结果")
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            model_profile_id=profile.id,
+            scope_json=resolve_run_scope(session, project.id, []).snapshot.model_dump_json(),
+            workspace_root=project.root_path,
+            status="running",
+        )
+        session.add(run)
+        session.commit()
+        ids = run.id, conversation.id, project.id
+
+    state = ToolLoopState(
+        [{"role": "user", "content": "读取大型结果"}],
+        groups=[{
+            "assistant": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{
+                    "id": "large-read",
+                    "function": {"name": "read_file", "arguments": "{}"},
+                }],
+            },
+            "results": [{
+                "role": "tool",
+                "tool_call_id": "large-read",
+                "content": json.dumps({"summary": "large", "text": "x" * 4_000}),
+            }],
+            "context_keys": ["file:large"],
+            "kind": "evidence",
+        }],
+    )
+
+    with pytest.raises(ToolContextExhausted, match="tool_context_exhausted"):
+        await loop_state_observer(ids[0], hard_limit=1)(state, 0)
+
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, ids[0])
+        tail = ContextTail.model_validate_json(run.context_tail_json)
+        assert tail.groups[0].state == "raw"
+        assert run.context_tail_tokens == tail_token_count(tail)
+        session.delete(run)
+        session.execute(delete(Message).where(Message.conversation_id == ids[1]))
+        session.execute(delete(Conversation).where(Conversation.id == ids[1]))
+        session.execute(delete(Project).where(Project.id == ids[2]))
         session.commit()
 
 

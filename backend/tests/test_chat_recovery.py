@@ -124,7 +124,7 @@ def _approval_checkpoint(completed_call_ids: list[str], pending_call_id: str) ->
     state.pending_calls = state.pending_assistant["tool_calls"]
     return json.dumps(
         {
-            "version": 2,
+            "version": 3,
             "state": state.to_dict(),
             "tool_names": ["edit_file", "shell"],
             "tool_policy": "auto",
