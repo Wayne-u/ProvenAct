@@ -18,171 +18,25 @@ from app.features.models.client import ModelClient
 from app.features.projects.shell_policy import ShellPolicyDocument
 from app.features.tools.shell_permission import ShellPermissionPolicy, group_conversation_grants
 from app.features.chat.citations import used_citations
-from app.features.chat.context.models import ModelCallUsage
-from app.features.chat.context.tail import (
-    ExecutionRef,
-    apply_tail_to_state,
-    microcompact_tail,
-    tail_from_state,
-    tail_token_count,
-)
 from app.features.chat.workspace.ledger import build_execution_ledger
 from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
 from app.features.chat.runs.models import (
     ConversationPermissionGrant,
     ConversationRun,
     ToolApproval,
-    ToolExecution,
 )
 from app.features.chat.runs.events import add_event, narrative_observer, tool_observer
 from app.features.chat.runs.lifecycle import mark_run_canceled, mark_run_failed
+from app.features.chat.runs.memory import synchronize_run_memory
 from app.features.chat.scope import RunScopeSnapshot, knowledge_tool_scopes, validate_persisted_scope
 from app.features.chat.runs.finalizer import write_incomplete_answer
-from app.features.chat.runs.tool_session import prepare_chat_tool_session
-
-def _set_loop_usage(run: ConversationRun, state: ToolLoopState) -> None:
-    run.input_tokens = state.input_tokens
-    run.output_tokens = state.output_tokens
-    run.reasoning_tokens = state.reasoning_tokens
-    run.cached_input_tokens = state.cached_input_tokens
-    run.model_calls = state.model_calls
-    run.peak_input_tokens = state.peak_input_tokens
-
-
-def _store_call_usages(session, run: ConversationRun, state: ToolLoopState) -> None:
-    if not run.generation_id:
-        return
-    existing = set(
-        session.scalars(
-            select(ModelCallUsage.call_index).where(ModelCallUsage.run_id == run.id)
-        )
-    )
-    profile = session.get(ModelProfile, run.model_profile_id)
-    if not profile:
-        return
-    previous = session.scalar(
-        select(ModelCallUsage)
-        .where(
-            ModelCallUsage.conversation_id == run.conversation_id,
-            ModelCallUsage.provider == profile.provider,
-            ModelCallUsage.model == profile.model,
-        )
-        .order_by(ModelCallUsage.created_at.desc(), ModelCallUsage.call_index.desc())
-    )
-    additions = []
-    for index, usage in enumerate(state.call_usages, 1):
-        if index in existing:
-            continue
-        prefix_hash = str(usage.get("prefix_hash") or state.prefix_hash)
-        cold_start_reason = (
-            "first_observed_call"
-            if previous is None
-            else "stable_prefix_changed"
-            if previous.prefix_hash != prefix_hash
-            else ""
-        )
-        item = ModelCallUsage(
-            conversation_id=run.conversation_id,
-            run_id=run.id,
-            generation_id=run.generation_id,
-            call_index=index,
-            provider=profile.provider,
-            model=profile.model,
-            purpose=str(usage.get("purpose") or "tool_decision"),
-            input_tokens=max(0, int(usage.get("input_tokens", 0) or 0)),
-            cached_input_tokens=max(
-                0, int(usage.get("cached_input_tokens", 0) or 0)
-            ),
-            output_tokens=max(0, int(usage.get("output_tokens", 0) or 0)),
-            latency_ms=max(0, int(usage.get("latency_ms", 0) or 0)),
-            prefix_hash=prefix_hash,
-            cold_start_reason=cold_start_reason,
-        )
-        additions.append(item)
-        previous = item
-    session.add_all(additions)
-
-
-def _persist_loop_metrics(
-    run_id: str,
-    state: ToolLoopState,
-    *,
-    context_tail_tokens: int | None = None,
-) -> None:
-    with SessionLocal() as session:
-        run = session.get(ConversationRun, run_id)
-        if not run or run.status in {"canceling", "canceled"}:
-            return
-        _set_loop_usage(run, state)
-        _store_call_usages(session, run, state)
-        run.tool_calls_used = max(run.tool_calls_used, state.tool_calls_used)
-        if context_tail_tokens is not None:
-            run.context_tail_tokens = context_tail_tokens
-        session.commit()
-
-
-def _execution_refs(session, run_id: str) -> dict[str, ExecutionRef]:
-    refs = {}
-    for execution in session.scalars(
-        select(ToolExecution).where(ToolExecution.run_id == run_id)
-    ):
-        result = json.loads(execution.result_json or "{}")
-        refs[execution.call_id] = ExecutionRef(
-            execution.id,
-            bool(result.get("artifact_path")),
-        )
-    return refs
-
-
-def loop_state_observer(run_id: str, hard_limit: int):
-    async def observe(state: ToolLoopState, _current_tokens: int) -> None:
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            if not run or run.status in {"canceling", "canceled"}:
-                return
-            tail = tail_from_state(state.groups, _execution_refs(session, run_id))
-            apply_tail_to_state(tail, state.groups)
-            tokens = tail_token_count(tail)
-            _set_loop_usage(run, state)
-            _store_call_usages(session, run, state)
-            run.tool_calls_used = max(run.tool_calls_used, state.tool_calls_used)
-            run.context_tail_json = tail.model_dump_json()
-            run.context_tail_tokens = tokens
-            session.commit()
-
-        settings = get_settings()
-        compacted = microcompact_tail(
-            tail,
-            trigger_tokens=settings.chat_tool_soft_max_tokens,
-            trigger_calls=settings.chat_tool_compact_trigger_calls,
-            target_tokens=min(settings.chat_tool_compact_target_tokens, hard_limit),
-            recent_protected_groups=settings.chat_tool_compact_protected_groups,
-            minimum_savings=settings.chat_tool_compact_min_savings_tokens,
-            hard_limit=hard_limit,
-        )
-        if not compacted.changed:
-            return
-        apply_tail_to_state(compacted.tail, state.groups)
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            if not run or run.status in {"canceling", "canceled"}:
-                return
-            run.context_tail_json = compacted.tail.model_dump_json()
-            run.context_tail_tokens = compacted.after_tokens
-            add_event(
-                session,
-                run.id,
-                "context_compaction",
-                "工具上下文已执行 L1 压缩",
-                detail=(
-                    f"{compacted.before_tokens} -> {compacted.after_tokens} tokens；"
-                    f"压缩 {compacted.compacted_groups} 组，"
-                    f"保护 {compacted.protected_groups} 组。"
-                ),
-            )
-            session.commit()
-
-    return observe
+from app.features.chat.runs.tool_session import (
+    loop_state_observer,
+    persist_loop_metrics,
+    prepare_chat_tool_session,
+    set_loop_usage,
+    store_call_usages,
+)
 
 
 def _persist_incomplete_answer(
@@ -210,8 +64,8 @@ def _persist_incomplete_answer(
         detail = f"工具运行因 {stop_reason} 停止，任务未完成"
         if stop_detail:
             detail += f"：{stop_detail}"
-        _set_loop_usage(run, loop)
-        _store_call_usages(session, run, loop)
+        set_loop_usage(run, loop)
+        store_call_usages(session, run, loop)
         run.tool_calls_used = max(run.tool_calls_used, tool_calls_used)
         run.context_tail_tokens = context_tail_tokens
         assistant.content = answer
@@ -356,17 +210,27 @@ async def process_chat_run(run_id: str) -> None:
             state_observer=loop_state_observer(
                 run_id,
                 tool_session.max_tool_result_tokens,
+                client,
+                user_goal,
             ),
         )
     except Exception:
-        _persist_loop_metrics(run_id, tool_session.state)
+        persist_loop_metrics(run_id, tool_session.state)
         raise
-    _persist_loop_metrics(
+    persist_loop_metrics(
         run_id,
         loop.state,
         context_tail_tokens=loop.tool_current_tokens,
     )
     if loop.stop_reason == "approval_required":
+        memory_tokens = await synchronize_run_memory(
+            run_id,
+            client,
+            loop.state,
+            user_goal=user_goal,
+        )
+        if memory_tokens is not None:
+            persist_loop_metrics(run_id, loop.state)
         with SessionLocal() as session:
             run = session.get(ConversationRun, run_id)
             assistant = session.get(Message, run.assistant_message_id) if run else None
@@ -441,8 +305,22 @@ async def process_chat_run(run_id: str) -> None:
         answer, citations = used_citations(loop.content, loop.citations)
         if not answer.strip():
             raise RuntimeError("聊天回答在引用校验后为空")
+        if loop.state.groups:
+            memory_tokens = await synchronize_run_memory(
+                run_id,
+                client,
+                loop.state,
+                user_goal=user_goal,
+                final_answer=answer,
+                force=True,
+                clear_covered_groups=True,
+            )
+            if memory_tokens is None:
+                raise RuntimeError("工具型运行结束时 Session Memory 未提交")
+            loop.tool_current_tokens = memory_tokens
+            persist_loop_metrics(run_id, loop.state)
     except Exception:
-        _persist_loop_metrics(
+        persist_loop_metrics(
             run_id,
             loop.state,
             context_tail_tokens=loop.tool_current_tokens,
@@ -474,8 +352,8 @@ async def process_chat_run(run_id: str) -> None:
         run.status = "succeeded"
         run.stage = "done"
         run.current_activity = "回答完成"
-        _set_loop_usage(run, loop.state)
-        _store_call_usages(session, run, loop.state)
+        set_loop_usage(run, loop.state)
+        store_call_usages(session, run, loop.state)
         run.tool_calls_used = max(run.tool_calls_used, loop.tool_calls_used)
         run.context_tail_tokens = loop.tool_current_tokens
         run.tool_checkpoint_json = "{}"

@@ -14,7 +14,7 @@ from app.persistence.models import (
     Message,
     ModelProfile,
 )
-from app.runtime.context import ContextLimits, context_limits, pack_history, serialized_tokens
+from app.runtime.context import ContextLimits, context_limits, serialized_tokens
 from app.runtime.tools.contracts import ToolRegistry, ToolSpec
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
 from app.features.chat.capabilities import ChatCapability, ToolPolicy
@@ -26,7 +26,7 @@ from app.features.chat.context.history import run_history_turns
 
 @dataclass(frozen=True)
 class PreparedChatContext:
-    messages: list[dict[str, str]]
+    messages: list[dict[str, object]]
     limits: ContextLimits
     registry: ToolRegistry
     tool_policy: ToolPolicy
@@ -294,9 +294,16 @@ def _recent_history(
         conversation,
         previous,
     )
-    recent = [message for turn in recent_turns for message in turn]
-    history = pack_history(recent, limits.shared_tokens)
-    return history.messages, history.token_count
+    selected = []
+    used = 0
+    for turn in reversed(recent_turns):
+        size = serialized_tokens(turn)
+        if used + size > limits.shared_tokens:
+            break
+        selected.append(turn)
+        used += size
+    selected.reverse()
+    return [message for turn in selected for message in turn], used
 
 
 def preview_chat_context(

@@ -20,7 +20,7 @@ from app.features.chat.context.models import (
 )
 from app.features.chat.context.store import initialize_conversation_context
 from app.features.chat.runs.models import ConversationRun, ToolExecution
-from app.features.chat.runs.service import _store_call_usages
+from app.features.chat.runs.tool_session import store_call_usages
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
@@ -188,7 +188,7 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
 
     async def compact(_self, _messages, tools, **_kwargs):
         assert "只能调用一次 commit_context" in _messages[0]["content"]
-        assert "历史工具 Receipt" in _messages[1]["content"]
+        assert "历史工具 Receipt" not in _messages[1]["content"]
         assert tools[0]["function"]["name"] == "commit_context"
         assert tools[0]["function"]["parameters"]["required"] == ["payload_json"]
         assert "source_message_ids" in json.dumps(tools, ensure_ascii=False)
@@ -338,7 +338,7 @@ def test_model_call_usage_persists_provider_cache_metrics_once(tmp_path: Path):
             ],
             prefix_hash="a" * 64,
         )
-        _store_call_usages(session, run, state)
+        store_call_usages(session, run, state)
         session.commit()
 
     with SessionLocal() as session:
@@ -347,7 +347,7 @@ def test_model_call_usage_persists_provider_cache_metrics_once(tmp_path: Path):
                 ConversationRun.conversation_id == conversation_id
             )
         )
-        _store_call_usages(session, run, state)
+        store_call_usages(session, run, state)
         session.commit()
         usages = list(
             session.scalars(

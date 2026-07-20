@@ -35,21 +35,61 @@ class ToolContextBuffer:
         ):
             system_end += 1
         history = messages[system_end:-1]
-        if len(history) % 2 or any(
-            message.get("role") != ("user" if index % 2 == 0 else "assistant")
-            for index, message in enumerate(history)
-        ):
-            raise ValueError("工具上下文中的历史消息不是完整轮次")
         self.fixed = [dict(message) for message in messages[:system_end]]
-        self.history = [
-            [dict(history[index]), dict(history[index + 1])]
-            for index in range(0, len(history), 2)
-        ]
+        self.history = self._history_turns(history)
         self.current = dict(messages[-1])
         self.groups: list[ToolMessageGroup] = []
         self.max_context_tokens = max_context_tokens
         self.max_tool_tokens = max_tool_tokens
         self.ensure_within_limits()
+
+    @staticmethod
+    def _history_turns(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+        turns: list[list[dict[str, Any]]] = []
+        current: list[dict[str, Any]] = []
+        for message in messages:
+            if message.get("role") == "user":
+                if current:
+                    ToolContextBuffer._validate_history_turn(current)
+                    turns.append(current)
+                current = [dict(message)]
+            elif not current:
+                raise ValueError("工具上下文历史必须从用户消息开始")
+            else:
+                current.append(dict(message))
+        if current:
+            ToolContextBuffer._validate_history_turn(current)
+            turns.append(current)
+        return turns
+
+    @staticmethod
+    def _validate_history_turn(turn: list[dict[str, Any]]) -> None:
+        if (
+            turn[0].get("role") != "user"
+            or turn[-1].get("role") != "assistant"
+            or turn[-1].get("tool_calls")
+        ):
+            raise ValueError("工具上下文中的历史消息不是完整轮次")
+        pending: set[str] = set()
+        for message in turn[1:]:
+            role = message.get("role")
+            if pending:
+                if role != "tool":
+                    raise ValueError("历史 Assistant 工具调用缺少完整结果")
+                call_id = str(message.get("tool_call_id") or "")
+                if call_id not in pending:
+                    raise ValueError("历史 Tool Result 与 Assistant 调用不匹配")
+                pending.remove(call_id)
+                continue
+            if role == "tool":
+                raise ValueError("历史 Tool Result 缺少 Assistant 调用")
+            calls = message.get("tool_calls") or []
+            if calls:
+                pending = {str(call.get("id") or "") for call in calls}
+                if "" in pending or len(pending) != len(calls):
+                    raise ValueError("历史 Assistant 工具调用 ID 无效")
+        if pending:
+            raise ValueError("历史 Assistant 工具调用缺少完整结果")
 
     @property
     def messages(self) -> list[dict[str, Any]]:

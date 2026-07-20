@@ -190,6 +190,27 @@ def test_tool_context_rejects_incomplete_multi_call_group():
         )
 
 
+def test_tool_context_accepts_complete_historical_tool_groups_and_handoff():
+    assistant, results = _tool_group("history-call", "history-result")
+    messages = [
+        {"role": "system", "content": "rules"},
+        {"role": "user", "content": "previous"},
+        assistant,
+        *results,
+        {"role": "system", "content": "session-memory"},
+        {"role": "assistant", "content": "previous answer"},
+        {"role": "user", "content": "current"},
+    ]
+
+    buffer = ToolContextBuffer(
+        messages,
+        max_context_tokens=100_000,
+        max_tool_tokens=10_000,
+    )
+
+    assert buffer.messages == messages
+
+
 def test_tool_context_never_silently_reclaims_history():
     messages = [{"role": "system", "content": "system"}]
     for index in range(4):

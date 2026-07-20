@@ -232,3 +232,52 @@ Search 的缓存身份必须描述真实依赖，而不是仅描述显示路径�
 ### 下一阶段门禁
 
 实现同步、隔离、严格 schema 的 L2 Session Memory；Handoff 提交成功后才移除其覆盖的旧组，并验证连续多轮运行结束后上下文不会退化为薄历史。
+
+## 阶段 5：L2 Session Memory 与跨运行延续
+
+### 目标
+
+把运行内已经消费的工具事实沉淀为可验证的结构化 Handoff，使下一轮获得真实目标、决策、文件、验证和错误修正；Memory 调用不得污染主 Agent 对话，也不得改变工具调用计数。
+
+### 实际修改
+
+- 使用当前 Run 的同一 Chat Model Client 发起独立 `commit_session_memory` 强制工具调用；输入严格只有上一版 Handoff、尚未覆盖的 Tail 组、当前用户目标和最终回答。
+- Memory 返回必须通过 `RunHandoff` schema，并严格匹配预期 `source_group_seq`；Artifact Execution ID 只能来自上一版 Handoff 或本次输入组。
+- Memory Usage 写入 Loop State，记录 `purpose=session_memory`、Prefix Hash 和真实 Token；增加 Model Call，不增加 ToolExecution 或工具调用计数。
+- 新增 12K 且 8-call 增量触发；L1 将执行前强制同步；审批边界复查增量条件；任何正常结束的工具型运行强制同步最终回答。
+- Handoff 通过 `context_handoff_group_seq + context_handoff_json` CAS 提交。CAS 冲突、Schema 错误、错误边界或越权 Artifact 均直接失败，不重试。
+- 正常结束且 Handoff 成功后，才清除其覆盖的旧 Tail，并保留最近 5 个完整组；增量同步与 L1 前同步暂不清组，使 L1 仍可在运行内发挥确定性压缩作用。
+- 取消或已失败 Run 不发起 Memory；Memory 失败时原始 Tail 和上一版 Handoff 保持不变，外层运行按错误失败。
+- 新 Run 从当前分支 Head Run 继承 Handoff 与全局组序号边界；后续工具组从该序号继续递增，避免跨运行 `source_group_seq` 冲突。
+- 历史重建删除旧 Workspace/ToolExecution Receipt 扫描器，直接使用持久化 User、完整/Receipt Tail、最新结构化 Handoff 和最终回答。
+- 历史预算改为按完整运行轮次打包，ToolLoop 支持轮次中的 Assistant tool calls、Tool Results、Handoff System Message 和最终 Assistant 边界，不拆工具组。
+- 将运行状态持久化和 L1 回调集中到 `tool_session.py`，把 `service.py` 从 547 行降至 367 行；两者均低于编排文件目标。
+
+### 理由
+
+旧历史每轮重新扫描 ToolExecution 和当前工作区生成薄 Receipt，既无法复现模型当时看到的内容，也会在文件变化后改写历史。同步 Memory 以持久 Tail 为唯一输入，CAS 保证不会覆盖并发状态；运行结束只在 Handoff 已成功覆盖原始组后清理 Tail，因此失败路径始终保留可恢复证据。
+
+### 结果
+
+- 连续 Run 可以继承 Handoff 和单调工具组序号；历史请求保留真实 Tool Call/Result 配对、最新 Handoff 与最终回答。
+- 12K/8-call、强制结束同步、最近 5 组、CAS 冲突、Schema 失败、错误边界、越权 Artifact、取消不调用和跨运行继承均有自动化覆盖。
+- Memory Schema 失败的真实 Run 测试确认：运行失败、只调用一次 Memory、Raw Tail 保留、旧 Handoff 不变，Memory Usage 仍按实际模型调用记录。
+- 后端全量：`349 passed`。
+- L2/历史/ToolContext 定向：`39 passed`。
+- Ruff：`All checks passed`。
+
+### 发现并修复的问题
+
+- 修复跨 Run 工具组重新从 1 编号，导致继承 Handoff 后新增组被误判为“已总结”的问题。
+- 修复旧 `pack_history` 只识别 User/Assistant 二元轮次、会丢弃历史 Tool Call/Result 和 Handoff 的问题。
+- 修复旧历史在每次请求时读取当前工作区并重建 Receipt，造成历史内容随文件变化的问题。
+- 修复 Memory 只凭序号 CAS 时，同一序号的并发 Handoff 更新仍可能被覆盖的问题；CAS 现在同时比较规范化 JSON。
+- 修复新增 Memory 后 `service.py` 接近 600 行的问题；状态持久化职责已并入 Tool Session 边界。
+
+### 计划偏差
+
+Handoff 只在所选历史中注入最新一版，不为每个旧 Run 重复注入累积 Handoff；旧 Run 仍保留各自 User、Tail 和最终回答。这样避免同一累积 Memory 在 2–6 轮窗口中重复占用 Token。
+
+### 下一阶段门禁
+
+重做 Generation 压力测量和动态 2–6 轮选择，严格执行 82% 触发与压缩后不高于 30%；API/UI 改用 conversation/active 两类实际上下文 Token。

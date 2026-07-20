@@ -26,7 +26,7 @@ from app.features.chat.context.models import (
 )
 from app.features.chat.context.state import CompactionDraft, CompactionOutput
 from app.features.chat.runs.models import ConversationRun
-from app.features.chat.context.history import ReceiptState, assistant_history_content
+from app.features.chat.context.history import assistant_history_content
 from app.features.chat.api.schemas import RunReference
 from app.features.chat.scope import knowledge_tool_scopes, resolve_run_scope
 
@@ -133,15 +133,13 @@ def _active_turns(
         if run.user_message_id in by_id and run.assistant_message_id in by_id
     ]
     active_runs.sort(key=lambda run: by_id[run.user_message_id].seq)
-    receipt_state = ReceiptState()
     assistant_contents = {
         run.id: assistant_history_content(
             session,
             run,
             by_id[run.assistant_message_id],
-            receipt_state,
         )
-        for run in reversed(active_runs)
+        for run in active_runs
     }
     return [
         _Turn(

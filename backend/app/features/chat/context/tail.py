@@ -143,6 +143,36 @@ def _superseded_indices(groups: list[TailGroup]) -> set[int]:
     return superseded
 
 
+def microcompaction_triggered(
+    tail: ContextTail,
+    *,
+    trigger_tokens: int,
+    trigger_calls: int,
+    recent_protected_groups: int,
+    hard_limit: int,
+) -> bool:
+    groups = tail.groups
+    protected = _protected_indices(groups, recent_protected_groups)
+    compactable_calls = sum(
+        len(group.tool_names)
+        for index, group in enumerate(groups)
+        if group.state == "raw" and index not in protected
+    )
+    raw_tokens = serialized_tokens(
+        [
+            message
+            for group in groups
+            if group.state == "raw"
+            for message in (group.assistant, *group.results)
+        ]
+    )
+    return (
+        raw_tokens >= trigger_tokens
+        or compactable_calls >= trigger_calls
+        or tail_token_count(tail) > hard_limit
+    )
+
+
 def _receipt(group: TailGroup) -> TailGroup:
     artifact_execution_ids = iter(group.artifact_execution_ids)
     results = []
@@ -189,19 +219,13 @@ def microcompact_tail(
         for index, group in enumerate(groups)
         if group.state == "raw" and index not in protected
     ]
-    compactable_calls = sum(len(groups[index].tool_names) for index in candidates)
-    raw_tokens = serialized_tokens(
-        [
-            message
-            for group in groups
-            if group.state == "raw"
-            for message in (group.assistant, *group.results)
-        ]
-    )
-    triggered = (
-        raw_tokens >= trigger_tokens or compactable_calls >= trigger_calls or before > hard_limit
-    )
-    if not triggered:
+    if not microcompaction_triggered(
+        original,
+        trigger_tokens=trigger_tokens,
+        trigger_calls=trigger_calls,
+        recent_protected_groups=recent_protected_groups,
+        hard_limit=hard_limit,
+    ):
         return MicroCompactionResult(original, before, before, 0, len(protected))
 
     superseded = _superseded_indices(groups)

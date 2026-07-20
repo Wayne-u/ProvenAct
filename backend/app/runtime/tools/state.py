@@ -54,6 +54,7 @@ class ToolLoopState:
     prefix_hash: str = ""
     tool_calls_used: int = 0
     round_index: int = 0
+    group_seq: int = 0
     recent_call_fingerprint: str = ""
     recent_call_count: int = 0
     pending_assistant: dict[str, Any] | None = None

@@ -562,14 +562,14 @@ async def run_tool_loop(
             context_keys=context_keys,
             kind=kind,
         )
-        state.groups.append(
-            {
-                "assistant": assistant_message,
-                "results": tool_messages,
-                "context_keys": sorted(context_keys),
-                "kind": kind,
-            }
-        )
+        state.group_seq += 1
+        state.groups.append({
+            "seq": state.group_seq,
+            "assistant": assistant_message,
+            "results": tool_messages,
+            "context_keys": sorted(context_keys),
+            "kind": kind,
+        })
         if state_observer:
             await state_observer(state, buffer.tool_tokens)
             buffer = _build_buffer(

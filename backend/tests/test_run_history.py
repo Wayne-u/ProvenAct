@@ -6,6 +6,7 @@ from sqlalchemy import delete
 
 from app.features.chat.runs.models import ConversationRun, ToolExecution
 from app.features.chat.context.history import run_history_turns
+from app.features.chat.context.memory import RunHandoff
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
@@ -86,7 +87,7 @@ def test_failed_run_history_keeps_goal_and_safe_summary_without_protocol(tmp_pat
         session.commit()
 
 
-def test_successful_history_keeps_latest_file_and_check_receipts(tmp_path):
+def test_successful_history_uses_latest_structured_handoff(tmp_path):
     init_database()
     workspace = Workspace.open(str(tmp_path))
     target = tmp_path / "module.py"
@@ -206,6 +207,11 @@ def test_successful_history_keeps_latest_file_and_check_receipts(tmp_path):
             model_profile_id=profile.id,
             scope_json=RunScopeSnapshot().model_dump_json(),
             workspace_root=str(workspace.root),
+            context_handoff_json=RunHandoff(
+                current_objective="复查已修复模块",
+                changed_files=[f"module.py sha256={current_hash}"],
+                verification=["pytest -q: 2 passed"],
+            ).model_dump_json(),
         )
         session.add(next_run)
         session.flush()
@@ -253,14 +259,15 @@ def test_successful_history_keeps_latest_file_and_check_receipts(tmp_path):
             conversation,
             [user, assistant, next_user, next_assistant],
         )
-        assert "历史工具 Receipt" not in turns[0][1]["content"]
+        assert len(turns[0]) == 2
+        assert len(turns[1]) == 3
         latest = turns[1][1]["content"]
-        assert '"sha256":"' + current_hash in latest
-        assert '"observed":"L1-L1"' in latest
-        assert '"content":"value = 2"' not in latest
+        assert turns[1][1]["role"] == "system"
+        assert "结构化 Session Memory" in latest
+        assert "sha256=" + current_hash in latest
         assert "2 passed" in latest
         assert "1 passed" not in latest
-        assert 'trust":"untrusted' in latest
+        assert turns[1][-1]["content"] == "复查通过。"
         session.execute(
             delete(ToolExecution).where(ToolExecution.run_id.in_([run.id, next_run.id]))
         )
