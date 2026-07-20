@@ -99,15 +99,18 @@ def context_digest(
     *,
     generation_id: str,
     message_seq: int,
+    generation_context_json: str,
     tail_json: str,
     handoff_json: str,
 ) -> str:
+    generation_context = json.loads(generation_context_json)
     tail = ContextTail.model_validate_json(tail_json).model_dump(mode="json")
     handoff = RunHandoff.model_validate_json(handoff_json).model_dump(mode="json")
     payload = json.dumps(
         {
             "generation_id": generation_id,
             "message_seq": message_seq,
+            "generation_context": generation_context,
             "tail": tail,
             "handoff": handoff,
         },
@@ -225,11 +228,7 @@ async def generate_session_memory(
     )
     allowed_artifact_ids = {
         *previous.artifact_execution_ids,
-        *(
-            execution_id
-            for group in groups
-            for execution_id in group.artifact_execution_ids
-        ),
+        *(execution_id for group in groups for execution_id in group.artifact_execution_ids),
     }
     messages = _memory_messages(
         previous,
@@ -246,11 +245,13 @@ async def generate_session_memory(
         tool_choice="required",
     )
     add_model_usage(state, usage)
-    state.call_usages.append({
-        **usage,
-        "purpose": "session_memory",
-        "prefix_hash": stable_prefix_hash(messages, [tool]),
-    })
+    state.call_usages.append(
+        {
+            **usage,
+            "purpose": "session_memory",
+            "prefix_hash": stable_prefix_hash(messages, [tool]),
+        }
+    )
     return _parse_memory_decision(
         decision,
         expected_source_seq=expected_source_seq,

@@ -27,20 +27,22 @@ def _group(seq: int = 1) -> TailGroup:
         results=[{"role": "tool", "tool_call_id": "call-1", "content": "ok"}],
         kind="text",
         tool_names=["read_file"],
-        token_count=serialized_tokens([
-            {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [
-                    {
-                        "id": "call-1",
-                        "type": "function",
-                        "function": {"name": "read_file", "arguments": "{}"},
-                    }
-                ],
-            },
-            {"role": "tool", "tool_call_id": "call-1", "content": "ok"},
-        ]),
+        token_count=serialized_tokens(
+            [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "type": "function",
+                            "function": {"name": "read_file", "arguments": "{}"},
+                        }
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "call-1", "content": "ok"},
+            ]
+        ),
     )
 
 
@@ -69,12 +71,14 @@ def test_context_digest_is_canonical_and_sensitive_to_boundary():
     first = context_digest(
         generation_id="generation",
         message_seq=2,
+        generation_context_json='{"raw_tail":["message"]}',
         tail_json=tail,
         handoff_json=handoff,
     )
     second = context_digest(
         generation_id="generation",
         message_seq=2,
+        generation_context_json='{"raw_tail":["message"]}',
         tail_json=tail,
         handoff_json=handoff,
     )
@@ -82,6 +86,14 @@ def test_context_digest_is_canonical_and_sensitive_to_boundary():
     assert first != context_digest(
         generation_id="generation",
         message_seq=4,
+        generation_context_json='{"raw_tail":["message"]}',
+        tail_json=tail,
+        handoff_json=handoff,
+    )
+    assert first != context_digest(
+        generation_id="generation",
+        message_seq=2,
+        generation_context_json='{"raw_tail":["different"]}',
         tail_json=tail,
         handoff_json=handoff,
     )

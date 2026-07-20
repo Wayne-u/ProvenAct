@@ -16,8 +16,14 @@ from app.runtime.workspace.snapshots import WorkspaceSnapshotStore
 from app.features.projects.models import Project
 from app.features.chat.runs.models import ConversationRun, ToolExecution, WorkspacePatch
 from app.features.chat.context.models import ContextGeneration, RunCheckpoint
-from app.features.chat.runs.checkpoints import create_terminal_checkpoint
-from app.features.chat.context.rollback import apply_context_rollback
+from app.features.chat.runs.checkpoints import (
+    create_terminal_checkpoint,
+    verify_checkpoint_context,
+)
+from app.features.chat.context.rollback import (
+    apply_context_rollback,
+    record_revert_correction,
+)
 from app.features.chat.context.forking import fork_from_checkpoint
 from app.features.chat.api.presenters import (
     TERMINAL_STATUSES,
@@ -47,16 +53,12 @@ logger = logging.getLogger(__name__)
 
 
 async def _run_checkpoint(session: Session, run: ConversationRun) -> RunCheckpoint | None:
-    checkpoint = session.scalar(
-        select(RunCheckpoint).where(RunCheckpoint.run_id == run.id)
-    )
+    checkpoint = session.scalar(select(RunCheckpoint).where(RunCheckpoint.run_id == run.id))
     if checkpoint or run.status not in TERMINAL_STATUSES:
         return checkpoint
     await create_terminal_checkpoint(run.id)
     session.expire_all()
-    return session.scalar(
-        select(RunCheckpoint).where(RunCheckpoint.run_id == run.id)
-    )
+    return session.scalar(select(RunCheckpoint).where(RunCheckpoint.run_id == run.id))
 
 
 def _run_workspace(session: Session, run: ConversationRun) -> Workspace:
@@ -97,8 +99,10 @@ def get_workspace_changes(run_id: str, session: Session = Depends(get_session)):
             tool_name=tool_names[change.last.tool_execution_id],
             path=change.path,
             change_type=(
-                "created" if change.first.before_size is None
-                else "deleted" if change.last.after_size is None
+                "created"
+                if change.first.before_size is None
+                else "deleted"
+                if change.last.after_size is None
                 else "modified"
             ),
             content_kind="text" if change.is_text else "metadata",
@@ -161,6 +165,22 @@ async def revert_workspace_changes(
             raise HTTPException(409, str(exc)) from exc
         try:
             run.reverted_at = utcnow()
+            run.code_validation_stale = True
+            conversation = session.get(Conversation, run.conversation_id)
+            generation = (
+                session.get(ContextGeneration, conversation.current_generation_id)
+                if conversation
+                else None
+            )
+            if not conversation or not generation:
+                raise RuntimeError("源码回退缺少当前上下文 Generation")
+            record_revert_correction(
+                session,
+                conversation,
+                generation,
+                mode="code",
+                paths=list(dict.fromkeys(patch.path for patch in patches)),
+            )
             add_event(
                 session,
                 run.id,
@@ -198,6 +218,7 @@ async def rollback_to_run(
         conversation = session.get(Conversation, run.conversation_id)
         if run.status not in TERMINAL_STATUSES or not checkpoint:
             raise HTTPException(409, "该终态运行没有可用检查点")
+        verify_checkpoint_context(session, checkpoint)
         if run.branch_id != conversation.current_branch_id:
             raise HTTPException(409, "只能回滚当前活动分支")
         active = session.scalar(
@@ -221,15 +242,20 @@ async def rollback_to_run(
             )
         )
         later_ids = [item.id for item in later_runs]
-        patches = list(
-            session.scalars(
-                select(WorkspacePatch)
-                .where(WorkspacePatch.run_id.in_(later_ids))
-                .order_by(WorkspacePatch.created_at, WorkspacePatch.id)
+        patches = (
+            list(
+                session.scalars(
+                    select(WorkspacePatch)
+                    .where(WorkspacePatch.run_id.in_(later_ids))
+                    .order_by(WorkspacePatch.created_at, WorkspacePatch.id)
+                )
             )
-        ) if later_ids else []
+            if later_ids
+            else []
+        )
         reversion = None
         workspace_reverted = False
+        affected_paths = list(dict.fromkeys(patch.path for patch in patches))
         if body.mode in {"code", "both"} and revertable_change_count(patches):
             try:
                 reversion = prepare_workspace_reversion(workspace, patches)
@@ -253,6 +279,22 @@ async def rollback_to_run(
                 generation = apply_context_rollback(session, conversation, checkpoint)
             else:
                 generation = session.get(ContextGeneration, conversation.current_generation_id)
+            if body.mode == "code" and workspace_reverted:
+                generation = record_revert_correction(
+                    session,
+                    conversation,
+                    generation,
+                    mode="code",
+                    paths=affected_paths,
+                )
+            elif body.mode == "context":
+                generation = record_revert_correction(
+                    session,
+                    conversation,
+                    generation,
+                    mode="context",
+                    paths=affected_paths,
+                )
             store = WorkspaceSnapshotStore(
                 workspace,
                 get_settings().workspace_snapshot_dir,
@@ -273,9 +315,7 @@ async def rollback_to_run(
             branch_id=conversation.current_branch_id,
             generation=generation.generation,
             workspace_reverted=workspace_reverted,
-            code_validation_invalidated=(
-                len(later_runs) if body.mode in {"code", "both"} else 0
-            ),
+            code_validation_invalidated=(len(later_runs) if body.mode in {"code", "both"} else 0),
             context_workspace_consistent=consistent,
         )
 
@@ -295,18 +335,25 @@ async def fork_run(
         conversation = session.get(Conversation, run.conversation_id)
         if run.status not in TERMINAL_STATUSES or not checkpoint or not conversation:
             raise HTTPException(409, "该终态运行没有可用检查点")
+        verify_checkpoint_context(session, checkpoint)
         store = WorkspaceSnapshotStore(
             workspace,
             get_settings().workspace_snapshot_dir,
         )
         snapshot = await asyncio.to_thread(store.capture)
         consistent = snapshot.tree_id == checkpoint.workspace_tree_id
-        fork = fork_from_checkpoint(
+        materialized = fork_from_checkpoint(
             session,
             conversation,
             checkpoint,
             workspace_consistent=consistent,
         )
-        session.commit()
+        try:
+            session.commit()
+        except Exception:
+            session.rollback()
+            materialized.discard_artifacts()
+            raise
+        fork = materialized.conversation
         session.refresh(fork)
         return RunForkRead(conversation=fork, workspace_consistent=consistent)

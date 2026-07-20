@@ -130,6 +130,39 @@ def artifact_metadata(storage_key: str) -> tuple[str, int, int]:
     )
 
 
+def cloned_artifact_storage_key(storage_key: str, target_run_id: str) -> str:
+    source = resolve_artifact(storage_key)
+    target = (
+        get_settings().run_artifact_dir
+        / _safe_segment(target_run_id)
+        / "tools"
+        / _safe_segment(source.name)
+    )
+    return target.relative_to(get_settings().context_artifact_dir).as_posix()
+
+
+def clone_artifact(storage_key: str, target_run_id: str) -> str:
+    source = resolve_artifact(storage_key)
+    if not source.is_file():
+        raise FileNotFoundError("源 Artifact 不存在")
+    target_key = cloned_artifact_storage_key(storage_key, target_run_id)
+    target = resolve_artifact(target_key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    if target.exists() or temporary.exists():
+        raise FileExistsError("Fork Artifact 目标已存在")
+    try:
+        with source.open("rb") as reader, temporary.open("xb") as writer:
+            shutil.copyfileobj(reader, writer, length=1024 * 1024)
+            writer.flush()
+            os.fsync(writer.fileno())
+        os.replace(temporary, target)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    return target_key
+
+
 def artifact_writer(threshold_tokens: int) -> Callable[[str, str, dict[str, Any]], str]:
     def write(run_id: str, call_id: str, payload: dict[str, Any]) -> str:
         return persist_large_tool_output(
@@ -161,9 +194,7 @@ def _bounded_json(payload: dict[str, Any], max_tokens: int) -> str:
     content = serialize()
     while token_count(content) > max_tokens:
         lists = [
-            (key, value)
-            for key, value in candidate.items()
-            if isinstance(value, list) and value
+            (key, value) for key, value in candidate.items() if isinstance(value, list) and value
         ]
         if lists:
             max(lists, key=lambda item: len(item[1]))[1].pop()

@@ -168,6 +168,7 @@ def _context_parts(
     )
     state = ""
     rollup = ""
+    parsed_state = ContextState()
     if conversation:
         generation = session.get(ContextGeneration, conversation.current_generation_id)
         if not generation or generation.branch_id != conversation.current_branch_id:
@@ -271,6 +272,22 @@ def _context_parts(
                     "用户本轮优先关注这些项目内目录："
                     + "、".join(workspace_paths)
                     + "。它们不是权限边界；完成任务所需时仍可访问整个项目。"
+                ),
+            }
+        )
+    if parsed_state.workspace_reread_required:
+        if "read_file" not in registry.names:
+            raise RuntimeError("工作区状态待重读，但当前运行未提供 read_file")
+        tool_policy = "required"
+        required_first_tool_names = frozenset({"read_file"})
+        system_messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "上下文与工作区在回退后尚未重新对齐。首批工具调用只能使用 read_file，"
+                    "并且必须重新读取以下全部受影响文件："
+                    + "、".join(parsed_state.workspace_reread_paths)
+                    + "。完成这些读取前不得修改文件、运行测试或声称历史验证仍然有效。"
                 ),
             }
         )

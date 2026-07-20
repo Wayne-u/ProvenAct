@@ -10,6 +10,7 @@ from ...ingestion.chunking import token_count
 
 
 MIGRATION_ID = "20260721_context_runtime_v1"
+CHECKPOINT_DIGEST_MIGRATION_ID = "20260721_checkpoint_digest_v2"
 ACTIVE_STATUSES = ("queued", "running", "canceling", "awaiting_approval")
 TERMINAL_STATUSES = ("succeeded", "failed", "canceled")
 
@@ -113,8 +114,7 @@ def _materialize_completed_runs(connection) -> None:
     placeholders = ",".join("?" for _ in TERMINAL_STATUSES)
     runs = list(
         connection.exec_driver_sql(
-            f"SELECT id, user_message_id FROM conversation_runs "
-            f"WHERE status IN ({placeholders})",
+            f"SELECT id, user_message_id FROM conversation_runs WHERE status IN ({placeholders})",
             TERMINAL_STATUSES,
         ).mappings()
     )
@@ -138,9 +138,16 @@ def _materialize_checkpoint_digests(connection) -> None:
     rows = list(
         connection.exec_driver_sql(
             "SELECT checkpoints.id, checkpoints.generation_id, checkpoints.message_seq, "
-            "runs.context_tail_json, runs.context_handoff_json "
+            "runs.context_tail_json, runs.context_handoff_json, "
+            "generations.generation, generations.compacted_through_seq, "
+            "generations.current_state_json, generations.rollup_json, "
+            "generations.active_fact_ids_json, generations.segment_ids_json, "
+            "generations.anchor_message_ids_json, "
+            "generations.raw_tail_message_ids_json, generations.history_projection_json "
             "FROM run_checkpoints AS checkpoints "
-            "JOIN conversation_runs AS runs ON runs.id = checkpoints.run_id"
+            "JOIN conversation_runs AS runs ON runs.id = checkpoints.run_id "
+            "JOIN context_generations AS generations "
+            "ON generations.id = checkpoints.generation_id"
         ).mappings()
     )
     for row in rows:
@@ -148,6 +155,17 @@ def _materialize_checkpoint_digests(connection) -> None:
             {
                 "generation_id": row["generation_id"],
                 "message_seq": row["message_seq"],
+                "generation_context": {
+                    "generation": row["generation"],
+                    "compacted_through_seq": row["compacted_through_seq"],
+                    "current_state": json.loads(row["current_state_json"]),
+                    "rollup": json.loads(row["rollup_json"]),
+                    "active_fact_ids": json.loads(row["active_fact_ids_json"]),
+                    "segment_ids": json.loads(row["segment_ids_json"]),
+                    "anchor_message_ids": json.loads(row["anchor_message_ids_json"]),
+                    "raw_tail_message_ids": json.loads(row["raw_tail_message_ids_json"]),
+                    "history_projection": json.loads(row["history_projection_json"]),
+                },
                 "tail": json.loads(row["context_tail_json"]),
                 "handoff": json.loads(row["context_handoff_json"]),
             }
@@ -168,14 +186,24 @@ def migrate_context_runtime(connection) -> None:
     _cancel_active_runs(connection)
     _materialize_completed_runs(connection)
     _materialize_checkpoint_digests(connection)
-    columns = {
-        column["name"]
-        for column in inspect(connection).get_columns("conversation_runs")
-    }
+    columns = {column["name"] for column in inspect(connection).get_columns("conversation_runs")}
     if "tool_current_tokens" in columns:
-        connection.exec_driver_sql(
-            "ALTER TABLE conversation_runs DROP COLUMN tool_current_tokens"
-        )
+        connection.exec_driver_sql("ALTER TABLE conversation_runs DROP COLUMN tool_current_tokens")
     connection.exec_driver_sql(
         "INSERT INTO schema_migrations (version) VALUES (?)", (MIGRATION_ID,)
+    )
+
+
+def migrate_checkpoint_digests(connection) -> None:
+    migrated = connection.exec_driver_sql(
+        "SELECT 1 FROM schema_migrations WHERE version = ?",
+        (CHECKPOINT_DIGEST_MIGRATION_ID,),
+    ).first()
+    tables = inspect(connection).get_table_names()
+    if migrated or "run_checkpoints" not in tables:
+        return
+    _materialize_checkpoint_digests(connection)
+    connection.exec_driver_sql(
+        "INSERT INTO schema_migrations (version) VALUES (?)",
+        (CHECKPOINT_DIGEST_MIGRATION_ID,),
     )

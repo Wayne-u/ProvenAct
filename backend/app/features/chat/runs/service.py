@@ -28,7 +28,12 @@ from app.features.chat.runs.models import (
 from app.features.chat.runs.events import add_event, narrative_observer, tool_observer
 from app.features.chat.runs.lifecycle import mark_run_canceled, mark_run_failed
 from app.features.chat.runs.memory import synchronize_run_memory
-from app.features.chat.scope import RunScopeSnapshot, knowledge_tool_scopes, validate_persisted_scope
+from app.features.chat.context.reconciliation import complete_workspace_reread
+from app.features.chat.scope import (
+    RunScopeSnapshot,
+    knowledge_tool_scopes,
+    validate_persisted_scope,
+)
 from app.features.chat.runs.finalizer import write_incomplete_answer
 from app.features.chat.runs.tool_session import (
     loop_state_observer,
@@ -122,9 +127,7 @@ async def process_chat_run(run_id: str) -> None:
             workspace_paths=tuple(scope.workspace_paths),
         )
         registry = tool_session.registry
-        approvals = list(
-            session.scalars(select(ToolApproval).where(ToolApproval.run_id == run.id))
-        )
+        approvals = list(session.scalars(select(ToolApproval).where(ToolApproval.run_id == run.id)))
         approved_call_ids = frozenset(
             item.call_id for item in approvals if item.status == "approved"
         )
@@ -136,21 +139,23 @@ async def process_chat_run(run_id: str) -> None:
             if run.shell_policy_json
             else None
         )
-        grants = list(
-            session.scalars(
-                select(ConversationPermissionGrant).where(
-                    ConversationPermissionGrant.conversation_id == conversation.id,
-                    ConversationPermissionGrant.policy_hash == run.shell_policy_hash,
+        grants = (
+            list(
+                session.scalars(
+                    select(ConversationPermissionGrant).where(
+                        ConversationPermissionGrant.conversation_id == conversation.id,
+                        ConversationPermissionGrant.policy_hash == run.shell_policy_hash,
+                    )
                 )
             )
-        ) if policy_document else []
+            if policy_document
+            else []
+        )
         context = ToolContext(run.id)
         run.status = "running"
         run.stage = "chatting"
         run.started_at = run.started_at or utcnow()
-        run.current_activity = (
-            "模型正在判断是否需要工具" if registry.names else "模型正在回答"
-        )
+        run.current_activity = "模型正在判断是否需要工具" if registry.names else "模型正在回答"
         assistant.status = "running"
         add_event(
             session,
@@ -243,9 +248,7 @@ async def process_chat_run(run_id: str) -> None:
             if run.status == "canceled":
                 return
             existing = set(
-                session.scalars(
-                    select(ToolApproval.call_id).where(ToolApproval.run_id == run.id)
-                )
+                session.scalars(select(ToolApproval.call_id).where(ToolApproval.run_id == run.id))
             )
             for item in loop.state.pending_approvals:
                 if item["call_id"] in existing:
@@ -362,6 +365,7 @@ async def process_chat_run(run_id: str) -> None:
         assistant.citations_json = json.dumps(citations, ensure_ascii=False)
         assistant.status = "succeeded"
         assistant.error = None
+        complete_workspace_reread(session, run)
         add_event(session, run.id, "answer", "回答已生成")
         add_event(session, run.id, "done", "智能聊天完成")
         session.commit()

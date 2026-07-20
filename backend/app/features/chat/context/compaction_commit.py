@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Callable
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -172,11 +172,20 @@ def apply_compaction(
                 for turn, messages in zip(tail, tail_messages, strict=True)
             ]
         )
+        next_generation = (
+            session.scalar(
+                select(func.max(ContextGeneration.generation)).where(
+                    ContextGeneration.conversation_id == conversation.id,
+                    ContextGeneration.branch_id == conversation.current_branch_id,
+                )
+            )
+            or 0
+        ) + 1
         generation = ContextGeneration(
             id=new_generation_id,
             conversation_id=conversation.id,
             branch_id=conversation.current_branch_id,
-            generation=parent.generation + 1,
+            generation=next_generation,
             parent_generation_id=parent.id,
             reason=reason,
             created_seq=eligible[-1].assistant.seq,

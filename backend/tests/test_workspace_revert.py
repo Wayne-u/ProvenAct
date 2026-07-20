@@ -1,3 +1,4 @@
+import json
 import shutil
 from pathlib import Path
 from uuid import uuid4
@@ -5,7 +6,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.core.config import get_settings
 from app.features.chat.runs.models import (
@@ -21,14 +22,29 @@ from app.features.chat.api.workspace_changes import (
     rollback_to_run,
     revert_workspace_changes,
 )
-from app.features.chat.runs.checkpoints import create_terminal_checkpoint
-from app.features.chat.context.models import RunCheckpoint
+from app.features.chat.runs.checkpoints import (
+    create_terminal_checkpoint,
+    verify_checkpoint_context,
+)
+from app.features.chat.context.models import ContextGeneration, RunCheckpoint
+from app.features.chat.context.models import ContextArtifact
+from app.features.chat.context.history import (
+    GenerationHistoryProjection,
+    ProjectedHistoryTurn,
+)
+from app.features.chat.context.memory import ContextTail, RunHandoff, TailGroup
+from app.features.chat.context.tail import tail_token_count
 from app.features.chat.context.store import delete_conversation_context
+from app.features.chat.context.rollback import apply_context_rollback
+from app.features.chat.context.reconciliation import complete_workspace_reread
+from app.features.chat.context.budget import prepare_chat_context
 from app.features.chat.api.conversations import list_messages
 from app.features.chat.runs.cleanup import delete_conversation_runs
 from app.features.chat.api.schemas import RunRollbackCreate
 from tests.context_test_utils import activate_conversation, message_pair
 from app.features.chat.scope import RunScopeSnapshot
+from app.features.tools.tool_output import ReadToolOutputInput, read_tool_output
+from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.chat.workspace.revert import (
     WorkspaceRevertConflict,
     prepare_workspace_reversion,
@@ -36,6 +52,13 @@ from app.features.chat.workspace.revert import (
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
+from app.ingestion.chunking import token_count
+from app.runtime.context import serialized_tokens
+from app.runtime.tools.artifacts import (
+    artifact_metadata,
+    persist_large_tool_output,
+    resolve_artifact,
+)
 from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
@@ -133,9 +156,7 @@ async def _captured_run(tmp_path: Path):
     )
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids["run"])
-        execution = session.scalar(
-            select(ToolExecution).where(ToolExecution.run_id == run.id)
-        )
+        execution = session.scalar(select(ToolExecution).where(ToolExecution.run_id == run.id))
         run.status = "failed"
         run.stage = "failed"
         execution.status = "completed"
@@ -213,9 +234,7 @@ async def _append_second_mutation(
     )
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
-        execution = session.scalar(
-            select(ToolExecution).where(ToolExecution.run_id == run_id)
-        )
+        execution = session.scalar(select(ToolExecution).where(ToolExecution.run_id == run_id))
         run.status = "succeeded"
         run.stage = "done"
         execution.status = "completed"
@@ -243,8 +262,14 @@ async def test_checkpoint_fork_and_atomic_both_rollback(tmp_path: Path):
             )
             session.commit()
         first_checkpoint = await create_terminal_checkpoint(ids["run"])
+        with SessionLocal() as session:
+            source_run = session.get(ConversationRun, ids["run"])
+            assert first_checkpoint.generation_id != source_run.generation_id
+            verify_checkpoint_context(session, first_checkpoint)
         second_run_id = await _append_second_mutation(workspace, root, ids)
         await create_terminal_checkpoint(second_run_id)
+        with SessionLocal() as session:
+            verify_checkpoint_context(session, first_checkpoint)
         assert (root / "modify.py").read_text(encoding="utf-8") == "later\n"
 
         with SessionLocal() as session:
@@ -255,22 +280,16 @@ async def test_checkpoint_fork_and_atomic_both_rollback(tmp_path: Path):
             visible = list_messages(fork_id, session)
             assert [item.content for item in visible] == ["修改项目", ""]
             copied_messages = list(
-                session.scalars(
-                    select(Message).where(Message.conversation_id == fork_id)
-                )
+                session.scalars(select(Message).where(Message.conversation_id == fork_id))
             )
             assert len(copied_messages) == 2
             assert all(not item.is_context_only for item in copied_messages)
             copied_run = session.scalar(
-                select(ConversationRun).where(
-                    ConversationRun.conversation_id == fork_id
-                )
+                select(ConversationRun).where(ConversationRun.conversation_id == fork_id)
             )
             assert copied_run is not None
             assert session.query(ToolExecution).filter_by(run_id=copied_run.id).count() == 1
-            copied_event = session.scalar(
-                select(RunEvent).where(RunEvent.run_id == copied_run.id)
-            )
+            copied_event = session.scalar(select(RunEvent).where(RunEvent.run_id == copied_run.id))
             assert copied_event is not None
             assert copied_event.tool_execution_id != source_execution_id
 
@@ -296,9 +315,154 @@ async def test_checkpoint_fork_and_atomic_both_rollback(tmp_path: Path):
             second = session.get(ConversationRun, second_run_id)
             assert second.branch_id != conversation.current_branch_id
             assert second.code_validation_stale is True
-            assert session.query(Message).filter_by(
-                conversation_id=conversation.id
-            ).count() == 4
+            assert session.query(Message).filter_by(conversation_id=conversation.id).count() == 4
+    finally:
+        _cleanup(workspace, ids)
+
+
+@pytest.mark.asyncio
+async def test_fork_remaps_and_owns_artifact_context_after_source_deletion(
+    tmp_path: Path,
+):
+    workspace, _root, ids = await _captured_run(tmp_path)
+    try:
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, ids["run"])
+            execution = session.scalar(select(ToolExecution).where(ToolExecution.run_id == run.id))
+            storage_key = persist_large_tool_output(
+                run.id,
+                execution.call_id,
+                {"content": "fork artifact " * 2_000},
+                threshold_tokens=1,
+            )
+            sha256, byte_count, artifact_tokens = artifact_metadata(storage_key)
+            execution.result_json = json.dumps({"artifact_path": storage_key})
+            session.add(
+                ContextArtifact(
+                    conversation_id=run.conversation_id,
+                    run_id=run.id,
+                    kind="tool_result",
+                    storage_key=storage_key,
+                    sha256=sha256,
+                    byte_count=byte_count,
+                    token_count=artifact_tokens,
+                )
+            )
+            call_id = "history-output"
+            assistant_tool = {
+                "role": "assistant",
+                "content": "读取完整输出",
+                "tool_calls": [
+                    {
+                        "id": call_id,
+                        "type": "function",
+                        "function": {
+                            "name": "read_tool_output",
+                            "arguments": json.dumps(
+                                {"execution_id": execution.id},
+                                separators=(",", ":"),
+                            ),
+                        },
+                    }
+                ],
+            }
+            tool_result = {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "content": json.dumps(
+                    {
+                        "summary": "完整输出已保存",
+                        "execution_id": execution.id,
+                        "artifact_path": storage_key,
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ),
+            }
+            group = TailGroup(
+                seq=1,
+                assistant=assistant_tool,
+                results=[tool_result],
+                kind="evidence",
+                tool_names=["read_tool_output"],
+                token_count=serialized_tokens([assistant_tool, tool_result]),
+                artifact_execution_ids=[execution.id],
+            )
+            tail = ContextTail(groups=[group])
+            handoff = RunHandoff(
+                current_objective="继续读取大型输出",
+                artifact_execution_ids=[execution.id],
+                source_group_seq=1,
+            )
+            run.context_tail_json = tail.model_dump_json()
+            run.context_tail_tokens = tail_token_count(tail)
+            run.context_handoff_json = handoff.model_dump_json()
+            run.context_handoff_tokens = token_count(run.context_handoff_json)
+            run.context_handoff_group_seq = 1
+            generation = session.get(ContextGeneration, run.generation_id)
+            generation.history_projection_json = GenerationHistoryProjection(
+                turns=[
+                    ProjectedHistoryTurn(
+                        run_id=run.id,
+                        messages=[
+                            {"role": "user", "content": "读取输出"},
+                            assistant_tool,
+                            tool_result,
+                            {"role": "assistant", "content": "读取完成"},
+                        ],
+                    )
+                ]
+            ).model_dump_json()
+            source_execution_id = execution.id
+            source_artifact_path = resolve_artifact(storage_key)
+            session.commit()
+
+        checkpoint = await create_terminal_checkpoint(ids["run"])
+        with SessionLocal() as session:
+            forked = await fork_run(ids["run"], session)
+            fork_id = forked.conversation.id
+
+        with SessionLocal() as session:
+            copied_run = session.scalar(
+                select(ConversationRun).where(ConversationRun.conversation_id == fork_id)
+            )
+            copied_execution = session.scalar(
+                select(ToolExecution).where(ToolExecution.run_id == copied_run.id)
+            )
+            assert copied_execution.id != source_execution_id
+            copied_result = json.loads(copied_execution.result_json)
+            assert copied_result["artifact_path"] != storage_key
+            copied_artifact_path = resolve_artifact(copied_result["artifact_path"])
+            copied_tail = ContextTail.model_validate_json(copied_run.context_tail_json)
+            copied_handoff = RunHandoff.model_validate_json(copied_run.context_handoff_json)
+            assert copied_tail.groups[0].artifact_execution_ids == [copied_execution.id]
+            assert copied_handoff.artifact_execution_ids == [copied_execution.id]
+            copied_checkpoint = session.scalar(
+                select(RunCheckpoint).where(RunCheckpoint.run_id == copied_run.id)
+            )
+            verify_checkpoint_context(session, copied_checkpoint)
+            copied_generation = session.get(ContextGeneration, copied_run.generation_id)
+            projection_json = copied_generation.history_projection_json
+            assert source_execution_id not in projection_json
+            assert storage_key not in projection_json
+            assert copied_execution.id in projection_json
+            assert copied_result["artifact_path"] in projection_json
+
+        with SessionLocal() as session:
+            delete_conversation_runs(session, [ids["conversation"]])
+            session.execute(delete(Message).where(Message.conversation_id == ids["conversation"]))
+            delete_conversation_context(session, ids["conversation"])
+            session.delete(session.get(Conversation, ids["conversation"]))
+            session.commit()
+        assert not source_artifact_path.exists()
+        assert copied_artifact_path.is_file()
+
+        result = await read_tool_output(
+            ToolContext(copied_run.id),
+            ReadToolOutputInput(execution_id=copied_execution.id, max_chars=200),
+        )
+        assert "fork artifact" in result.data["content"]
+        assert checkpoint.id
     finally:
         _cleanup(workspace, ids)
 
@@ -314,9 +478,7 @@ async def test_both_rollback_restores_workspace_when_database_commit_fails(
         second_run_id = await _append_second_mutation(workspace, root, ids)
         await create_terminal_checkpoint(second_run_id)
         with SessionLocal() as session:
-            original_branch = session.get(
-                Conversation, ids["conversation"]
-            ).current_branch_id
+            original_branch = session.get(Conversation, ids["conversation"]).current_branch_id
 
             def fail_commit() -> None:
                 raise RuntimeError("injected rollback commit failure")
@@ -334,6 +496,220 @@ async def test_both_rollback_restores_workspace_when_database_commit_fails(
             conversation = session.get(Conversation, ids["conversation"])
             assert conversation.current_branch_id == original_branch
             assert session.get(ConversationRun, second_run_id).branch_id == original_branch
+    finally:
+        _cleanup(workspace, ids)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["code", "context"])
+async def test_single_axis_rollback_records_workspace_context_divergence(
+    tmp_path: Path,
+    mode: str,
+):
+    workspace, root, ids = await _captured_run(tmp_path)
+    try:
+        await create_terminal_checkpoint(ids["run"])
+        second_run_id = await _append_second_mutation(workspace, root, ids)
+        await create_terminal_checkpoint(second_run_id)
+
+        with SessionLocal() as session:
+            result = await rollback_to_run(
+                ids["run"],
+                RunRollbackCreate(mode=mode),
+                session,
+            )
+
+        with SessionLocal() as session:
+            conversation = session.get(Conversation, ids["conversation"])
+            generation = session.get(ContextGeneration, conversation.current_generation_id)
+            state = json.loads(generation.current_state_json)
+            correction = "\n".join(item["text"] for item in state["open_issues"])
+            assert state["workspace_reread_required"] is True
+            assert state["workspace_reread_paths"] == ["modify.py"]
+            profile = session.get(ModelProfile, ids["profile"])
+            prepared = prepare_chat_context(
+                session,
+                knowledge_scopes=(),
+                conversation=conversation,
+                profile=profile,
+                current_content="继续",
+                thinking_effort="off",
+                folder_ids=[],
+                extra_tools=tuple(chat_workspace_tools(workspace, shell_enabled=False)),
+            )
+            prompt = "\n".join(message["content"] for message in prepared.messages)
+            assert prepared.tool_policy == "required"
+            assert prepared.required_first_tool_names == {"read_file"}
+            assert "首批工具调用只能使用 read_file" in prompt
+            assert "modify.py" in prompt
+            if mode == "code":
+                assert result.workspace_reverted is True
+                assert len(list_messages(conversation.id, session)) == 4
+                assert "验证结果已失效" in correction
+                assert (root / "modify.py").read_text(encoding="utf-8") == "changed\n"
+            else:
+                assert result.workspace_reverted is False
+                assert result.context_workspace_consistent is False
+                assert len(list_messages(conversation.id, session)) == 2
+                assert "必须重新读取" in correction
+                assert (root / "modify.py").read_text(encoding="utf-8") == "later\n"
+    finally:
+        _cleanup(workspace, ids)
+
+
+@pytest.mark.asyncio
+async def test_completed_workspace_reread_clears_reconciliation_gate(tmp_path: Path):
+    workspace, root, ids = await _captured_run(tmp_path)
+    try:
+        await create_terminal_checkpoint(ids["run"])
+        second_run_id = await _append_second_mutation(workspace, root, ids)
+        await create_terminal_checkpoint(second_run_id)
+        with SessionLocal() as session:
+            await rollback_to_run(
+                ids["run"],
+                RunRollbackCreate(mode="context"),
+                session,
+            )
+
+        with SessionLocal() as session:
+            conversation = session.get(Conversation, ids["conversation"])
+            user, assistant = message_pair(
+                conversation,
+                "重新读取后继续",
+                start_seq=conversation.next_message_seq,
+            )
+            session.add_all([user, assistant])
+            session.flush()
+            run = ConversationRun(
+                conversation_id=conversation.id,
+                branch_id=conversation.current_branch_id,
+                generation_id=conversation.current_generation_id,
+                user_message_id=user.id,
+                assistant_message_id=assistant.id,
+                status="running",
+                model_profile_id=ids["profile"],
+                scope_json=RunScopeSnapshot().model_dump_json(),
+                workspace_root=str(workspace.root),
+            )
+            session.add(run)
+            session.flush()
+            session.add(
+                ToolExecution(
+                    run_id=run.id,
+                    call_id="reread-modify",
+                    tool_name="read_file",
+                    effect="read_only",
+                    arguments_json=json.dumps({"path": "modify.py"}),
+                    result_json=json.dumps({"data": {"path": "modify.py"}}),
+                    status="completed",
+                )
+            )
+            revision = conversation.context_revision
+            assert complete_workspace_reread(session, run) is True
+            generation = session.get(ContextGeneration, run.generation_id)
+            state = json.loads(generation.current_state_json)
+            assert state["workspace_reread_required"] is False
+            assert state["workspace_reread_paths"] == []
+            assert not state["open_issues"]
+            assert not state["verification"]["pending"]
+            assert conversation.context_revision == revision + 1
+    finally:
+        _cleanup(workspace, ids)
+
+
+@pytest.mark.asyncio
+async def test_context_rollback_cas_rejects_concurrent_revision(tmp_path: Path):
+    workspace, _root, ids = await _captured_run(tmp_path)
+    try:
+        checkpoint = await create_terminal_checkpoint(ids["run"])
+        second_run_id = await _append_second_mutation(workspace, workspace.root, ids)
+        with SessionLocal() as stale_session:
+            conversation = stale_session.get(Conversation, ids["conversation"])
+            original_branch = conversation.current_branch_id
+            with SessionLocal() as winner:
+                winner.execute(
+                    update(Conversation)
+                    .where(Conversation.id == conversation.id)
+                    .values(context_revision=conversation.context_revision + 1)
+                )
+                winner.commit()
+
+            with pytest.raises(RuntimeError, match="上下文已变化"):
+                apply_context_rollback(stale_session, conversation, checkpoint)
+            stale_session.rollback()
+
+        with SessionLocal() as session:
+            conversation = session.get(Conversation, ids["conversation"])
+            assert conversation.current_branch_id == original_branch
+            assert session.get(ConversationRun, second_run_id).branch_id == original_branch
+    finally:
+        _cleanup(workspace, ids)
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_digest_rejects_mutated_snapshot(tmp_path: Path):
+    workspace, _root, ids = await _captured_run(tmp_path)
+    try:
+        checkpoint = await create_terminal_checkpoint(ids["run"])
+        with SessionLocal() as session:
+            generation = session.get(ContextGeneration, checkpoint.generation_id)
+            state = json.loads(generation.current_state_json)
+            state["workspace_reread_required"] = True
+            generation.current_state_json = json.dumps(state)
+            session.commit()
+
+        with SessionLocal() as session:
+            with pytest.raises(RuntimeError, match="检查点上下文摘要不匹配"):
+                await fork_run(ids["run"], session)
+    finally:
+        _cleanup(workspace, ids)
+
+
+@pytest.mark.asyncio
+async def test_fork_commit_failure_removes_cloned_artifacts(
+    tmp_path: Path,
+    monkeypatch,
+):
+    workspace, _root, ids = await _captured_run(tmp_path)
+    try:
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, ids["run"])
+            execution = session.scalar(select(ToolExecution).where(ToolExecution.run_id == run.id))
+            storage_key = persist_large_tool_output(
+                run.id,
+                execution.call_id,
+                {"content": "commit failure artifact " * 1_000},
+                threshold_tokens=1,
+            )
+            sha256, byte_count, artifact_tokens = artifact_metadata(storage_key)
+            execution.result_json = json.dumps({"artifact_path": storage_key})
+            session.add(
+                ContextArtifact(
+                    conversation_id=run.conversation_id,
+                    run_id=run.id,
+                    kind="tool_result",
+                    storage_key=storage_key,
+                    sha256=sha256,
+                    byte_count=byte_count,
+                    token_count=artifact_tokens,
+                )
+            )
+            session.commit()
+        await create_terminal_checkpoint(ids["run"])
+        artifact_root = get_settings().run_artifact_dir
+        before = {path.name for path in artifact_root.iterdir() if path.is_dir()}
+
+        with SessionLocal() as session:
+
+            def fail_commit() -> None:
+                raise RuntimeError("injected fork commit failure")
+
+            monkeypatch.setattr(session, "commit", fail_commit)
+            with pytest.raises(RuntimeError, match="injected fork commit failure"):
+                await fork_run(ids["run"], session)
+
+        after = {path.name for path in artifact_root.iterdir() if path.is_dir()}
+        assert after == before
     finally:
         _cleanup(workspace, ids)
 
@@ -412,11 +788,7 @@ async def test_revert_conflict_and_filesystem_failure_leave_all_files_unchanged(
 
         def fail_one_restore(source, target):
             nonlocal failed
-            if (
-                not failed
-                and Path(source).name == "modify.py"
-                and "backup" in Path(target).name
-            ):
+            if not failed and Path(source).name == "modify.py" and "backup" in Path(target).name:
                 failed = True
                 raise OSError("injected revert failure")
             return original_replace(source, target)
@@ -440,6 +812,7 @@ async def test_database_commit_failure_rolls_back_applied_workspace_revert(
     workspace, root, ids = await _captured_run(tmp_path)
     try:
         with SessionLocal() as session:
+
             def fail_commit():
                 raise RuntimeError("injected database failure")
 

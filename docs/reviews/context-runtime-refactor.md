@@ -330,3 +330,58 @@ Handoff 只在所选历史中注入最新一版，不为每个旧 Run 重复注�
 ### 下一阶段门禁
 
 Fork、Context Revert 和 Workspace Revert 必须复制或重建 Generation 投影，重映射其中的 Run/Message/Execution/Artifact 引用，并在所有三种 Revert 模式下验证 Context Digest、CAS 和 Artifact 可见性。
+
+## 阶段 7：Fork、Context Revert 与 Workspace Revert 适配
+
+### 目标
+
+让检查点成为可验证、不可变的上下文边界，使 Fork 和三种 Revert 模式严格使用该边界；Fork 必须拥有自己的工具审计与 Artifact，源会话删除后仍能继续读取完整输出。
+
+### 实际修改
+
+- 终态运行先完成 Tail/Handoff 提交，再创建独立的 `reason=checkpoint` Generation 快照；快照按 Assistant 消息序号过滤 Raw Tail 和 Generation History Projection，后续运行不再修改检查点引用的 Generation。
+- `context_digest` 纳入 Generation State、Rollup、Fact/Segment/Anchor/Raw ID 集合、History Projection、Run Tail 和 Handoff；Fork/Revert 执行前均重新计算并校验，摘要不一致立即失败。
+- Fork 只复制检查点消息边界内的 Message、Run、ToolExecution、RunEvent、WorkspacePatch、Segment、Fact、Tail、Handoff 和 Projection；所有 Message/Run/Execution/Artifact 引用使用新 ID，缺失映射直接失败。
+- Fork 为每个 ContextArtifact 创建新元数据和独立存储路径，使用临时文件、fsync 和原子替换复制内容；源 Artifact 校验失败、复制失败或数据库提交失败都会删除本次 Fork 已生成的文件。
+- Fork 重新计算每个 Tail Group 的序列化 Token、Run Tail/Handoff Token、Generation 上下文 Token、Stable Prefix Hash 和新检查点 Context Digest，不复制源分支旧 Hash。
+- Context Revert 将检查点后的 Message 和 Run 迁移到非活动分支，新 Generation 只继承检查点快照的 State/Rollup/Projection，并使用 revision、branch、previous-generation 三条件 CAS 切换当前指针。
+- Code-only Revert 创建不可变纠正 Generation，记录“源码已回退、验证失效”；Context-only Revert 在回退 Generation 中记录“上下文与工作区可能不一致”。Both Revert 仍由同一工作区锁内的文件事务和数据库事务共同完成。
+- Code-only 与 Context-only 的受影响路径写入结构化 `workspace_reread_required/workspace_reread_paths`。下一轮强制把首批工具限制为 `read_file`；全部路径的成功读取由 ToolExecution 结果或经 SHA-256 校验的 Artifact 证明，未完成时运行明确失败，完成后清除门禁并增加 context revision。
+- `read_tool_output` 继续按 Conversation + Branch 授权；Fork 使用复制后的 Execution/Artifact，不能访问源分支或不可见分支的数据。
+- Checkpoint Digest v2 迁移改为包含 Generation 投影；不增加旧摘要双读路径。
+
+### 理由
+
+旧检查点只引用仍会被后续轮次追加的活动 Generation，即使 Tail/Handoff 摘要未变，Fork 也可能读到检查点之后的 Projection 或 State。独立快照把时间边界固化；Fork 对审计对象和文件同时换 ID/存储所有权，才能在删除源会话后仍保持可用。单轴 Revert 会使上下文与文件系统有一侧发生变化，仅写说明文本无法约束下一轮，因此增加可执行、可清除的结构化重读门禁。
+
+### 结果
+
+- 第一轮和后续运行可以共享活动 Generation，但第一轮检查点快照在后续运行结束后仍通过摘要校验。
+- Fork 的 Tail、Handoff、Projection、ToolExecution 和 Artifact 不含源 Execution ID 或存储路径；删除源会话和源 Artifact 后，Fork 的 `read_tool_output` 仍可分页读取。
+- Code-only、Context-only、Both 三种模式分别验证工作区内容、可见消息、验证失效标记和一致性结果；Context CAS 冲突不会移动消息或 Run。
+- 数据库提交失败会回滚已应用的 Both 工作区恢复；文件恢复失败不会提交上下文；Fork 提交失败不会遗留复制的 Artifact 目录。
+- Checkpoint Generation 被修改后，Fork 在复制任何数据前因 Digest 不匹配而拒绝执行。
+- 阶段定向：`18 passed`。
+- 后端全量：`360 passed`；Ruff：`All checks passed`。
+- 受影响生产文件均不超过 600 行；最大的 `forking.py` 为 577 行。
+
+### 发现并修复的问题
+
+- 修复检查点 Generation 仍被下一轮追加 Raw Tail、导致历史检查点实际内容漂移的问题。
+- 修复 Fork 只复制 Message/Run、没有复制 WorkspacePatch、ContextArtifact 文件和 Artifact Fact 引用的问题。
+- 修复 Fork 保留源 Execution ID、Artifact 路径、Projection Run ID 和旧 Stable Prefix Hash 的问题。
+- 修复 Fork 数据库提交失败后磁盘文件已复制但数据库记录不存在的问题。
+- 修复 Context Revert 只按 revision CAS、没有约束 Branch 和 previous Generation 的并发污染窗口。
+- 修复 Code-only/Context-only 仅返回布尔一致性、下一轮仍可直接复用旧文件事实和验证结论的问题。
+- 全量回归曾发现无重读状态的审批恢复测试也被 Generation 校验拦截；完成钩子现先检查结构化门禁，只在门禁开启时执行严格 Generation 校验，不为无关运行增加约束。
+- 修复 Fork Tail Token 使用整个 JSON 文本估算、没有按实际 Assistant/Tool 消息序列重算的问题。
+
+### 计划偏差
+
+新增独立 Checkpoint Generation，而不是仅在原 Generation 上保存 Digest。原因是原 Generation 是当前分支的活动容器，会在下一次创建 Run 时追加 Raw Tail；仅增强摘要会让合法后续运行把旧检查点变成“已损坏”。该快照是已有 Generation 模型的一个明确 `reason`，没有引入第二套上下文格式。
+
+结构化重读门禁同时应用于 Code-only 和 Context-only。原计划只明确要求 Context-only 下一轮重读，但 Code-only 同样改变了工作区而保留旧上下文；若不重读，历史文件内容和验证也会与磁盘不一致。
+
+### 下一阶段门禁
+
+删除剩余旧路径和死代码，执行全部后端/前端静态检查、单元测试、构建与 E2E；随后使用隔离数据库、Artifact 目录和项目副本完成真实模型长程业务、L1/L2/L3 与 Fork/Revert 验收，并把逐轮证据写入本文档。

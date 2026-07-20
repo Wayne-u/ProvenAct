@@ -42,6 +42,8 @@ class ContextState(BaseModel):
     open_issues: list[SourceText] = Field(default_factory=list)
     verification: VerificationState = Field(default_factory=VerificationState)
     active_files: list[SourceText] = Field(default_factory=list, max_length=5)
+    workspace_reread_required: bool = False
+    workspace_reread_paths: list[str] = Field(default_factory=list, max_length=5)
     next_action: SourceText | None = None
     uncertainties: list[SourceText] = Field(default_factory=list)
 
@@ -119,6 +121,8 @@ class ContextStateDraft(BaseModel):
     open_issues: list[str] = Field(default_factory=list)
     verification: VerificationDraft = Field(default_factory=VerificationDraft)
     active_files: list[str] = Field(default_factory=list, max_length=5)
+    workspace_reread_required: bool = False
+    workspace_reread_paths: list[str] = Field(default_factory=list, max_length=5)
     next_action: str | None = None
     uncertainties: list[str] = Field(default_factory=list)
 
@@ -145,6 +149,8 @@ class ContextStateDraft(BaseModel):
                 failed=[item(text) for text in self.verification.failed],
             ),
             active_files=[item(text) for text in self.active_files],
+            workspace_reread_required=self.workspace_reread_required,
+            workspace_reread_paths=self.workspace_reread_paths,
             next_action=item(self.next_action) if self.next_action else None,
             uncertainties=[item(text) for text in self.uncertainties],
         )
