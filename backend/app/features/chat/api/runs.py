@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+import asyncio
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.persistence.database import SessionLocal, get_session
+from app.persistence.models import Conversation, Message
+from app.runtime.tools.artifacts import resolve_artifact
+from app.features.projects.models import Project
+from app.features.chat.context.compaction import (
+    ContextCompactionConflict,
+    ContextCompactionError,
+    maintain_context,
+)
+from app.features.chat.context.models import RunCheckpoint
+from app.features.chat.runs.checkpoints import create_terminal_checkpoint
+from app.features.chat.runs.models import (
+    ACTIVE_RUN_STATUSES,
+    ConversationRun,
+    RunEvent,
+    ToolExecution,
+)
+from app.features.chat.api.schemas import (
+    ConversationRunRead,
+    RunAccepted,
+    RunCreate,
+    RunEventRead,
+)
+from app.features.chat.api.presenters import (
+    TERMINAL_STATUSES,
+    active_project_run,
+    event_read,
+    json_value,
+    run_read,
+)
+from app.features.chat.runs.creation import create_conversation_run
+from app.features.chat.runs.lifecycle import mark_run_canceled
+from app.features.chat.scope import (
+    RunScopeSnapshot,
+    ScopeError,
+    snapshot_references,
+    validate_persisted_scope,
+)
+from app.features.chat.runs.events import add_event
+from app.features.chat.runs.locking import claim_run_project_write
+
+router = APIRouter(tags=["conversation-runs"])
+@router.post("/conversations/{conversation_id}/runs", response_model=RunAccepted, status_code=202)
+async def create_run(
+    conversation_id: str,
+    body: RunCreate,
+    session: Session = Depends(get_session),
+):
+    conversation = session.get(Conversation, conversation_id)
+    if not conversation:
+        raise HTTPException(404, "对话不存在")
+    if conversation.active_head_run_id:
+        head = session.get(ConversationRun, conversation.active_head_run_id)
+        if (
+            head
+            and head.status in TERMINAL_STATUSES
+            and not session.scalar(
+                select(RunCheckpoint).where(RunCheckpoint.run_id == head.id)
+            )
+        ):
+            await create_terminal_checkpoint(head.id)
+            session.expire_all()
+            conversation = session.get(Conversation, conversation_id)
+    try:
+        await maintain_context(
+            conversation_id,
+            current_content=body.content,
+            thinking_effort=body.thinking_effort,
+            references=body.references,
+            profile_id=body.chat_profile_id,
+        )
+        session.expire_all()
+        conversation = session.get(Conversation, conversation_id)
+        run = create_conversation_run(session, conversation, body)
+    except ContextCompactionConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ContextCompactionError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except ScopeError as exc:
+        raise HTTPException(
+            exc.status_code,
+            {"code": exc.code, "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(409, "当前会话已有运行中的任务") from exc
+    session.refresh(run)
+    return RunAccepted(
+        run=run_read(session, run),
+        user_message_id=run.user_message_id,
+        assistant_message_id=run.assistant_message_id,
+    )
+
+
+@router.get("/runs/{run_id}", response_model=ConversationRunRead)
+def get_run(run_id: str, session: Session = Depends(get_session)):
+    run = active_project_run(session, run_id)
+    return run_read(session, run)
+
+
+@router.get("/runs/{run_id}/events", response_model=list[RunEventRead])
+def get_events(
+    run_id: str,
+    after_id: int = Query(default=0, ge=0),
+    session: Session = Depends(get_session),
+):
+    active_project_run(session, run_id)
+    events = list(
+        session.scalars(
+            select(RunEvent)
+            .where(RunEvent.run_id == run_id, RunEvent.id > after_id)
+            .order_by(RunEvent.id)
+        )
+    )
+    return [event_read(session, event) for event in events]
+
+
+@router.get("/tool-executions/{execution_id}/output", response_class=FileResponse)
+def get_tool_output(execution_id: str, session: Session = Depends(get_session)):
+    execution = session.scalar(
+        select(ToolExecution)
+        .join(ConversationRun, ConversationRun.id == ToolExecution.run_id)
+        .join(Conversation, Conversation.id == ConversationRun.conversation_id)
+        .join(Project, Project.id == Conversation.project_id)
+        .where(ToolExecution.id == execution_id, Project.archived_at.is_(None))
+    )
+    if not execution or execution.tool_name != "shell":
+        raise HTTPException(404, "Shell 输出不存在")
+    artifact_path = json_value(execution.result_json, {}).get("artifact_path")
+    if not artifact_path:
+        raise HTTPException(404, "Shell 输出不存在")
+    path = resolve_artifact(artifact_path)
+    if not path.is_file():
+        raise HTTPException(404, "Shell 输出不存在")
+    return FileResponse(path, media_type="text/plain; charset=utf-8")
+
+
+def _sse(event: str, payload: object) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
+
+
+async def _stream(run_id: str, after_id: int):
+    last_id = after_id
+    while True:
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, run_id)
+            if not run:
+                yield _sse("error", {"message": "运行不存在"})
+                return
+            events = list(
+                session.scalars(
+                    select(RunEvent)
+                    .where(RunEvent.run_id == run_id, RunEvent.id > last_id)
+                    .order_by(RunEvent.id)
+                )
+            )
+            for item in events:
+                event = event_read(session, item)
+                last_id = item.id
+                yield _sse(item.event_type, event.model_dump(mode="json"))
+            if run.status in TERMINAL_STATUSES and not events:
+                return
+        await asyncio.sleep(0.35)
+
+
+@router.get("/runs/{run_id}/stream")
+def stream_run(run_id: str, after_id: int = Query(default=0, ge=0)):
+    with SessionLocal() as session:
+        active_project_run(session, run_id)
+    return StreamingResponse(_stream(run_id, after_id), media_type="text/event-stream")
+
+
+@router.post("/runs/{run_id}/cancel", response_model=ConversationRunRead)
+def cancel_run(run_id: str, session: Session = Depends(get_session)):
+    claim_run_project_write(session, run_id)
+    run = active_project_run(session, run_id)
+    if run.status in TERMINAL_STATUSES:
+        return run_read(session, run)
+    if run.status != "running":
+        mark_run_canceled(session, run, session.get(Message, run.assistant_message_id))
+    else:
+        run.status = "canceling"
+        run.current_activity = "正在取消"
+    session.commit()
+    if run.status == "canceling":
+        from app.runtime.worker import worker
+
+        if not worker.cancel_conversation_run(run.id):
+            mark_run_canceled(session, run, session.get(Message, run.assistant_message_id))
+            session.commit()
+    return run_read(session, run)
+
+
+@router.post("/runs/{run_id}/restart", response_model=ConversationRunRead)
+async def restart_run(run_id: str, session: Session = Depends(get_session)):
+    run = active_project_run(session, run_id)
+    conversation = session.get(Conversation, run.conversation_id)
+    if not conversation:
+        raise HTTPException(409, "运行所属项目或消息不存在")
+    session.refresh(run)
+    if run.status not in TERMINAL_STATUSES:
+        raise HTTPException(409, "运行中的任务不能重新开始")
+    other_active_run = session.scalar(
+        select(ConversationRun.id)
+        .where(
+            ConversationRun.conversation_id == run.conversation_id,
+            ConversationRun.id != run.id,
+            ConversationRun.status.in_(ACTIVE_RUN_STATUSES),
+        )
+        .limit(1)
+    )
+    if other_active_run:
+        raise HTTPException(409, "该对话已有活动运行，不能重新开始旧运行")
+    await create_terminal_checkpoint(run.id)
+    session.expire_all()
+    run = active_project_run(session, run_id)
+    conversation = session.get(Conversation, run.conversation_id)
+    if not claim_run_project_write(session, run_id):
+        raise HTTPException(409, "运行所属项目不可用")
+    session.refresh(run)
+    user_message = session.get(Message, run.user_message_id)
+    if not user_message:
+        raise HTTPException(409, "运行所属项目或消息不存在")
+    try:
+        snapshot = RunScopeSnapshot.model_validate_json(run.scope_json)
+        validate_persisted_scope(
+            session,
+            conversation.project_id,
+            snapshot,
+            run.workspace_root,
+        )
+    except ScopeError as exc:
+        raise HTTPException(
+            exc.status_code,
+            {"code": exc.code, "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(409, "运行作用域快照无效") from exc
+    try:
+        new_run = create_conversation_run(
+            session,
+            conversation,
+            RunCreate(
+                content=user_message.content,
+                chat_profile_id=run.model_profile_id,
+                thinking_effort=run.thinking_effort,
+                references=snapshot_references(snapshot),
+            ),
+        )
+    except ScopeError as exc:
+        raise HTTPException(
+            exc.status_code,
+            {"code": exc.code, "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    new_run.retry_of_run_id = run.id
+    new_run.scope_json = snapshot.model_dump_json()
+    add_event(session, new_run.id, "retry", "已从历史运行创建新尝试")
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(409, "当前会话已有运行中的任务") from exc
+    except Exception:
+        session.rollback()
+        raise
+    session.refresh(new_run)
+    return run_read(session, new_run)

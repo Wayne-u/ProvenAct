@@ -1,0 +1,330 @@
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from app.persistence.database import SessionLocal
+from app.persistence.models import utcnow
+from app.runtime.internal_protocol import contains_internal_tool_protocol
+from app.runtime.tools.artifacts import artifact_metadata
+from app.runtime.tools.contracts import DisplayField, ToolRegistry
+from app.runtime.tools.state import ToolActivity
+from app.features.chat.context.models import ContextArtifact
+from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
+from app.features.chat.runs.locking import claim_run_project_write
+
+
+_DISPLAY_VALUE_MAX = 2_000
+_ERROR_MAX = 1_000
+
+
+def _cap_display(value: str | list[str], limit: int = _DISPLAY_VALUE_MAX) -> str | list[str]:
+    if isinstance(value, list):
+        return [_cap_display(item, limit) for item in value]
+    return value if len(value) <= limit else f"{value[:limit]} …"
+
+
+def _field_dicts(fields: list[DisplayField]) -> list[dict[str, Any]]:
+    return [{"label": item.label, "value": _cap_display(item.value)} for item in fields]
+
+
+_SENSITIVE_LABEL = re.compile(r"(?i)(?:api.?key|token|password|passwd|secret|credential)")
+_SENSITIVE_VALUE = re.compile(
+    r"(?i)((?:--?(?:api[-_]?key|access[-_]?token|auth[-_]?token|password|passwd|secret|credential)"
+    r"|\$env:[A-Z0-9_]*(?:KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)[A-Z0-9_]*)\s*(?:=|\s)\s*)"
+    r"(?:\"[^\"]*\"|'[^']*'|\S+)"
+)
+
+
+def _redact_value(value: str | list[str]) -> str | list[str]:
+    if isinstance(value, list):
+        return [_SENSITIVE_VALUE.sub(r"\1***", item) for item in value]
+    return _SENSITIVE_VALUE.sub(r"\1***", value)
+
+
+def _audit_fields(
+    registry: ToolRegistry,
+    tool_name: str,
+    arguments: dict[str, Any],
+) -> tuple[str, str, list[dict[str, Any]]]:
+    display_name = tool_name
+    effect = "mutating"
+    try:
+        spec = registry.get(tool_name)
+        display_name = spec.display_name
+        effect = spec.effect
+        params = spec.validate(arguments)
+        fields = spec.format_parameters(params)
+    except ValueError:
+        fields = [
+            DisplayField(str(key), str(value)[:2_000])
+            for key, value in arguments.items()
+        ]
+    return display_name, effect, [
+        {
+            "label": item.label,
+            "value": "***" if _SENSITIVE_LABEL.search(item.label) else _redact_value(item.value),
+        }
+        for item in fields
+    ]
+
+
+def add_event(
+    session: Session,
+    run_id: str,
+    event_type: str,
+    title: str,
+    *,
+    status: str = "succeeded",
+    detail: str = "",
+    tool_execution_id: str | None = None,
+    fields: list[dict[str, Any]] | None = None,
+    citations: list[dict[str, Any]] | None = None,
+) -> RunEvent:
+    event = RunEvent(
+        run_id=run_id,
+        event_type=event_type,
+        status=status,
+        title=title,
+        detail=detail,
+        tool_execution_id=tool_execution_id,
+        fields_json=json.dumps(fields or [], ensure_ascii=False),
+        citations_json=json.dumps(citations or [], ensure_ascii=False),
+    )
+    session.add(event)
+    return event
+
+
+_NARRATIVE_MAX_CHARS = 4_000
+
+
+def narrative_observer(run_id: str):
+    async def emit(text: str) -> None:
+        narrative = text.strip()
+        if not narrative or contains_internal_tool_protocol(narrative):
+            return
+        with SessionLocal() as session:
+            if not claim_run_project_write(session, run_id):
+                return
+            run = session.get(ConversationRun, run_id)
+            if not run or run.status in {"canceling", "canceled", "failed"}:
+                return
+            add_event(
+                session,
+                run_id,
+                "assistant_note",
+                "过程说明",
+                detail=narrative[:_NARRATIVE_MAX_CHARS],
+            )
+            session.commit()
+
+    return emit
+
+
+def tool_observer(
+    run_id: str,
+    registry: ToolRegistry,
+):
+    executions: dict[str, tuple[str, float]] = {}
+
+    def counts_toward_budget(tool_name: str) -> bool:
+        try:
+            return registry.get(tool_name).budget_cost > 0
+        except ValueError:
+            return True
+
+    async def observe(activity: ToolActivity) -> None:
+        with SessionLocal() as session:
+            if not claim_run_project_write(session, run_id):
+                return
+            run = session.get(ConversationRun, run_id)
+            if not run:
+                return
+            if activity.phase == "started" and run.status in {
+                "canceling",
+                "canceled",
+                "failed",
+            }:
+                return
+            stored_call_id = activity.call_id
+            execution_id, started = executions.get(
+                activity.call_id,
+                ("", 0.0),
+            )
+            execution = session.get(ToolExecution, execution_id) if execution_id else session.scalar(
+                select(ToolExecution).where(
+                    ToolExecution.run_id == run_id,
+                    ToolExecution.call_id == stored_call_id,
+                )
+            )
+            display_name, effect, fields = _audit_fields(
+                registry,
+                activity.tool_name,
+                activity.arguments,
+            )
+            if activity.phase == "planned":
+                if execution:
+                    raise RuntimeError(f"工具调用标识重复：{activity.call_id}")
+                execution = ToolExecution(
+                    run_id=run_id,
+                    call_id=stored_call_id,
+                    tool_name=activity.tool_name,
+                    effect=effect,
+                    side_effect_started=False,
+                    arguments_json=json.dumps(fields, ensure_ascii=False),
+                    status="planned",
+                )
+                session.add(execution)
+                session.flush()
+                executions[activity.call_id] = (execution.id, 0.0)
+            elif activity.phase == "started":
+                if not execution:
+                    raise RuntimeError(f"工具调用缺少计划审计：{activity.call_id}")
+                started = time.perf_counter()
+                executions[activity.call_id] = (execution.id, started)
+                execution.status = "running"
+                execution.side_effect_started = effect == "mutating"
+                run.current_activity = f"正在{display_name}"
+                add_event(
+                    session,
+                    run_id,
+                    "tool_started",
+                    display_name,
+                    status="running",
+                    tool_execution_id=execution.id,
+                    fields=fields,
+                )
+            elif activity.phase == "progress":
+                if not execution or not activity.progress_text:
+                    return
+                try:
+                    display_name = registry.get(activity.tool_name).display_name
+                except ValueError:
+                    display_name = activity.tool_name
+                add_event(
+                    session,
+                    run_id,
+                    "tool_progress",
+                    display_name,
+                    status="running",
+                    detail=activity.progress_text[-8_000:],
+                    tool_execution_id=execution.id,
+                    fields=[
+                        {
+                            "label": "输出通道",
+                            "value": activity.progress_channel,
+                        }
+                    ],
+                )
+            elif activity.phase == "finished" and activity.invoked:
+                if not execution:
+                    return
+                elapsed = int((time.perf_counter() - started) * 1000) if started else 0
+                fields = _field_dicts(activity.invoked.result.fields)
+                if activity.cached:
+                    fields.insert(0, {"label": "缓存", "value": "运行内命中"})
+                result_failed = activity.invoked.result.is_error
+                execution.status = "error" if result_failed else "completed"
+                execution.error = activity.invoked.result.summary if result_failed else None
+                persisted = {
+                    "display_name": activity.invoked.display_name,
+                    "summary": activity.invoked.result.summary,
+                    "fields": fields,
+                    "cache_hit": activity.cached,
+                    "is_error": result_failed,
+                    "artifact_path": activity.invoked.result.artifact_path,
+                    "data": activity.invoked.result.data,
+                }
+                execution.result_json = json.dumps(persisted, ensure_ascii=False)
+                execution.citations_json = json.dumps(
+                    activity.invoked.result.citations,
+                    ensure_ascii=False,
+                )
+                execution.elapsed_ms = elapsed
+                execution.finished_at = utcnow()
+                artifact_key = activity.invoked.result.artifact_path
+                if artifact_key and not session.scalar(
+                    select(ContextArtifact).where(
+                        ContextArtifact.storage_key == artifact_key
+                    )
+                ):
+                    sha256, byte_count, artifact_tokens = artifact_metadata(artifact_key)
+                    session.add(
+                        ContextArtifact(
+                            conversation_id=run.conversation_id,
+                            run_id=run.id,
+                            kind="tool_result",
+                            storage_key=artifact_key,
+                            sha256=sha256,
+                            byte_count=byte_count,
+                            token_count=artifact_tokens,
+                            media_type=(
+                                "text/plain"
+                                if artifact_key.endswith(".log")
+                                else "application/json"
+                            ),
+                        )
+                    )
+                session.execute(
+                    update(ConversationRun)
+                    .where(
+                        ConversationRun.id == run_id,
+                        ConversationRun.status.not_in(
+                            {"canceling", "canceled", "failed"}
+                        ),
+                    )
+                    .values(current_activity=activity.invoked.result.summary)
+                )
+                if counts_toward_budget(activity.tool_name) and not activity.cached:
+                    session.execute(
+                        update(ConversationRun)
+                        .where(ConversationRun.id == run_id)
+                        .values(tool_calls_used=ConversationRun.tool_calls_used + 1)
+                    )
+                add_event(
+                    session,
+                    run_id,
+                    "tool_finished",
+                    activity.invoked.display_name,
+                    status="failed" if result_failed else "succeeded",
+                    detail=(
+                        f"{activity.invoked.result.summary}（缓存命中）"
+                        if activity.cached
+                        else activity.invoked.result.summary
+                    ),
+                    tool_execution_id=execution.id,
+                    fields=fields,
+                    citations=activity.invoked.result.citations,
+                )
+            elif activity.phase == "failed":
+                if not execution:
+                    raise RuntimeError(f"失败工具调用缺少计划审计：{activity.call_id}")
+                execution.status = "error"
+                execution.error = _cap_display(activity.error or "", _ERROR_MAX) or None
+                execution.elapsed_ms = (
+                    int((time.perf_counter() - started) * 1000) if started else 0
+                )
+                execution.finished_at = utcnow()
+                if activity.counts_toward_budget and counts_toward_budget(activity.tool_name):
+                    session.execute(
+                        update(ConversationRun)
+                        .where(ConversationRun.id == run_id)
+                        .values(tool_calls_used=ConversationRun.tool_calls_used + 1)
+                    )
+                add_event(
+                    session,
+                    run_id,
+                    "tool_finished",
+                    display_name,
+                    status="failed",
+                    detail=_cap_display(activity.error or "", _ERROR_MAX),
+                    tool_execution_id=execution.id,
+                )
+            session.commit()
+
+    return observe

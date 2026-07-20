@@ -15,7 +15,7 @@ from ...persistence.database import SessionLocal
 from ...persistence.models import Document, KnowledgeBase
 from ...persistence.vector_store import VectorStore
 from ...runtime.rag_runtime import RagUnavailable, rag_runtime
-from ...runtime.tool_contracts import (
+from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
     ToolInputError,

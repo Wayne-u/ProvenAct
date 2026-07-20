@@ -5,7 +5,7 @@ import uuid
 
 from sqlalchemy import inspect
 
-from ..features.chat.context_state import EMPTY_CONTEXT_STATE
+from ..features.chat.context.state import EMPTY_CONTEXT_STATE
 
 MIGRATION = "20260718_context_generations_v1"
 

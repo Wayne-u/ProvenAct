@@ -7,20 +7,20 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from app.features.chat.models import ConversationRun, ToolExecution
-from app.features.chat.recovery import (
+from app.features.chat.runs.models import ConversationRun, ToolExecution
+from app.features.chat.runs.recovery import (
     INTERRUPTED_MUTATION_ERROR,
     recover_canceling_runs,
     recover_interrupted_chat_runs,
 )
-from app.features.chat.router import cancel_run
-from app.features.chat.run_dispatcher import process_conversation_run
+from app.features.chat.api.runs import cancel_run
+from app.features.chat.runs.dispatcher import process_conversation_run
 from tests.context_test_utils import activate_conversation, message_pair
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.execution.command_executor import CommandExecutor, CommandRequest
-from app.runtime.tool_state import ToolLoopState
+from app.runtime.tools.state import ToolLoopState
 from app.runtime.worker import JobWorker
 from app.runtime.workspace.paths import Workspace
 
@@ -327,7 +327,7 @@ def test_cancel_without_a_registered_task_still_closes_database_state(
 ):
     run_id = _running_chat(tmp_path, effect="mutating")
     monkeypatch.setattr(
-        "app.features.chat.router.run_read",
+        "app.features.chat.api.runs.run_read",
         lambda _session, run: run.status,
     )
 
@@ -356,7 +356,7 @@ async def test_dispatcher_cancellation_atomically_closes_run_and_tool(
         started.set()
         await asyncio.Event().wait()
 
-    monkeypatch.setattr("app.features.chat.run_dispatcher.process_chat_run", blocked_chat)
+    monkeypatch.setattr("app.features.chat.runs.dispatcher.process_chat_run", blocked_chat)
     task = asyncio.create_task(process_conversation_run(run_id))
     await started.wait()
     task.cancel()

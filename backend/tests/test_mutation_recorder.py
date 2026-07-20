@@ -8,14 +8,14 @@ import pytest
 from pydantic import BaseModel
 from sqlalchemy import delete, select
 
-from app.features.chat.models import ConversationRun, ToolExecution, WorkspacePatch
-from app.features.chat.mutation_recorder import WorkspaceMutationRecorder
+from app.features.chat.runs.models import ConversationRun, ToolExecution, WorkspacePatch
+from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
-from app.runtime.tool_contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
-from app.runtime.tool_runtime import ToolRuntime
+from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tools.runtime import ToolRuntime
 from tests.context_test_utils import activate_conversation, message_pair
 from app.runtime.workspace.patcher import PatchOperation, apply_workspace_patch
 from app.runtime.workspace.paths import Workspace

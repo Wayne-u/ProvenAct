@@ -3,20 +3,25 @@ import json
 import pytest
 from pydantic import BaseModel
 
-from app.runtime.tool_contracts import (
+from app.runtime.tools.contracts import (
     ToolContext,
     ToolRegistry,
     ToolResult,
     ToolSpec,
 )
-from app.runtime.tool_call_planning import ToolCallPlan, assistant_tool_message
-from app.runtime.tool_loop import run_tool_loop
-from app.runtime.tool_runtime import ToolRuntime
-from app.runtime.tool_state import ToolLoopState
+from app.runtime.tools.planning import ToolCallPlan, assistant_tool_message
+from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.runtime import ToolRuntime
+from app.runtime.tools.state import ToolLoopState
 
 
 class EmptyInput(BaseModel):
     pass
+
+
+class PairInput(BaseModel):
+    first: str
+    second: str
 
 
 async def _unused(_context, _value):
@@ -94,6 +99,52 @@ async def test_repeated_malformed_tool_request_stops_without_approval():
         if message["role"] == "tool"
     ]
     assert all("当前工具 schema" in failure["reason"] for failure in failures)
+
+
+@pytest.mark.asyncio
+async def test_different_invalid_shapes_do_not_trigger_repeat_stop():
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            self.calls += 1
+            if self.calls == 3:
+                return {"content": "已停止错误调用", "tool_calls": []}, {}
+            arguments = {"first": "x"} if self.calls == 1 else {"second": "x"}
+            return {
+                "content": "",
+                "tool_calls": [{
+                    "id": f"bad-{self.calls}",
+                    "function": {
+                        "name": "pair",
+                        "arguments": json.dumps(arguments),
+                    },
+                }],
+            }, {}
+
+    registry = ToolRegistry([
+        ToolSpec("pair", "Pair", "test", PairInput, _unused, lambda _value: [])
+    ])
+
+    async def observe(_activity):
+        return None
+
+    result = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "测试错误签名"}]),
+        ToolRuntime(registry),
+        ToolContext("invalid-shape-test"),
+        max_rounds=4,
+        max_tool_calls=4,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=2_000,
+        max_context_tokens=10_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert result.stop_reason == "completed"
+    assert result.tool_calls_used == 2
 
 
 def test_unknown_tool_error_lists_the_actual_registry():

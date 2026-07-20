@@ -5,7 +5,7 @@ import codecs
 import time
 from collections.abc import Awaitable, Callable
 
-from ..tool_artifacts import RunToolLog
+from ..tools.artifacts import RunToolLog
 
 
 ShellProgressSink = Callable[[str, str], Awaitable[None]]

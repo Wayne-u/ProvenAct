@@ -4,16 +4,17 @@ import pytest
 from sqlalchemy import inspect
 
 from app.ingestion.chunking import token_count
-from app.persistence.database import engine, init_database, migrate_database
+from app.persistence.database import engine, init_database
+from app.persistence.migrations.runner import migrate_database
 from app.persistence.models import ModelProfile
 from app.runtime.context import (
     context_limits,
     pack_history,
     serialized_tokens,
 )
-from app.runtime.tool_context import ToolContextBuffer
-from app.runtime.tool_loop import _keep_buffered_groups
-from app.runtime.tool_state import ToolLoopState
+from app.runtime.tools.context import ToolContextBuffer
+from app.runtime.tools.loop import _keep_buffered_groups
+from app.runtime.tools.state import ToolLoopState
 
 
 def profile(context_window: int, max_output_tokens: int) -> ModelProfile:

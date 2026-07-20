@@ -5,28 +5,28 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-from app.features.chat.context_budget import ContextPressure
-from app.features.chat.context_compaction import (
+from app.features.chat.context.budget import ContextPressure
+from app.features.chat.context.compaction import (
     ContextCompactionError,
     _active_turns,
     _protected_turns,
     maintain_context,
 )
-from app.features.chat.context_models import (
+from app.features.chat.context.models import (
     ContextFact,
     ContextGeneration,
     ContextSegment,
     ModelCallUsage,
 )
-from app.features.chat.context_store import initialize_conversation_context
-from app.features.chat.models import ConversationRun, ToolExecution
-from app.features.chat.service import _store_call_usages
+from app.features.chat.context.store import initialize_conversation_context
+from app.features.chat.runs.models import ConversationRun, ToolExecution
+from app.features.chat.runs.service import _store_call_usages
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.workspace.paths import Workspace
-from app.runtime.tool_state import ToolLoopState
+from app.runtime.tools.state import ToolLoopState
 from app.runtime.context import stable_prefix_hash
 
 
@@ -124,7 +124,7 @@ async def test_auto_cleanup_does_not_summarize_below_compaction_watermark(
 ):
     conversation_id, message_ids = _conversation_with_turns(tmp_path)
     monkeypatch.setattr(
-        "app.features.chat.context_compaction._request_context",
+        "app.features.chat.context.compaction._request_context",
         lambda *_args, **_kwargs: _pressure(0.75),
     )
 
@@ -132,7 +132,7 @@ async def test_auto_cleanup_does_not_summarize_below_compaction_watermark(
         raise AssertionError("68%-82% must not invoke semantic compaction")
 
     monkeypatch.setattr(
-        "app.features.chat.context_compaction.ModelClient.tool_decision_with_usage",
+        "app.features.chat.context.compaction.ModelClient.tool_decision_with_usage",
         unexpected_call,
     )
     result = await maintain_context(
@@ -181,7 +181,7 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
         )
         session.commit()
     monkeypatch.setattr(
-        "app.features.chat.context_compaction._request_context",
+        "app.features.chat.context.compaction._request_context",
         lambda *_args, **_kwargs: _pressure(0.85),
     )
     eligible_source = message_ids[0]
@@ -229,7 +229,7 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
         )
 
     monkeypatch.setattr(
-        "app.features.chat.context_compaction.ModelClient.tool_decision_with_usage",
+        "app.features.chat.context.compaction.ModelClient.tool_decision_with_usage",
         compact,
     )
     result = await maintain_context(
@@ -276,7 +276,7 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
 async def test_invalid_compaction_output_does_not_change_generation(monkeypatch, tmp_path: Path):
     conversation_id, _message_ids = _conversation_with_turns(tmp_path)
     monkeypatch.setattr(
-        "app.features.chat.context_compaction._request_context",
+        "app.features.chat.context.compaction._request_context",
         lambda *_args, **_kwargs: _pressure(0.85),
     )
 
@@ -284,7 +284,7 @@ async def test_invalid_compaction_output_does_not_change_generation(monkeypatch,
         return {"content": "not-a-tool-call"}, {}
 
     monkeypatch.setattr(
-        "app.features.chat.context_compaction.ModelClient.tool_decision_with_usage",
+        "app.features.chat.context.compaction.ModelClient.tool_decision_with_usage",
         invalid,
     )
     with pytest.raises(ContextCompactionError, match="上下文压缩"):

@@ -8,7 +8,7 @@ from ...runtime.execution.powershell_analyzer import normalized_shell_command
 from ...runtime.execution.shell_executor import PowerShellExecutor
 from ...runtime.execution.shell_models import ShellPlan
 from ...runtime.execution.shell_output import ShellOutputCapture
-from ...runtime.tool_contracts import (
+from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
     ToolInputError,

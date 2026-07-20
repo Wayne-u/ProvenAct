@@ -1,4 +1,4 @@
-from ...runtime.tool_contracts import ToolSpec
+from ...runtime.tools.contracts import ToolSpec
 from ...runtime.workspace.paths import Workspace
 from .code_change import edit_file_tool
 from .code_read import code_read_tools

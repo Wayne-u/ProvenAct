@@ -4,10 +4,10 @@ from uuid import uuid4
 
 from sqlalchemy import create_engine, inspect, select
 
-from app.features.chat.context_budget import prepare_chat_context
-from app.features.chat.context_models import ContextGeneration, ConversationBranch
-from app.features.chat.context_store import initialize_conversation_context
-from app.features.chat.models import ConversationRun
+from app.features.chat.context.budget import prepare_chat_context
+from app.features.chat.context.models import ContextGeneration, ConversationBranch
+from app.features.chat.context.store import initialize_conversation_context
+from app.features.chat.runs.models import ConversationRun
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database

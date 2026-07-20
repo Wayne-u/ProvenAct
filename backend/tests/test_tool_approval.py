@@ -3,11 +3,11 @@ import json
 import pytest
 from pydantic import BaseModel, field_validator
 
-from app.runtime.tool_contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
-from app.runtime.tool_loop import run_tool_loop
-from app.runtime.tool_policy import PermissionRequest, PolicyEvaluation
-from app.runtime.tool_runtime import ToolRuntime
-from app.runtime.tool_state import ToolLoopState
+from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.policy import PermissionRequest, PolicyEvaluation
+from app.runtime.tools.runtime import ToolRuntime
+from app.runtime.tools.state import ToolLoopState
 
 
 class EmptyInput(BaseModel):

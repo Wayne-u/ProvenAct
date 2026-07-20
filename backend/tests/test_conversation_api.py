@@ -2,9 +2,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.features.chat.models import ConversationRun
-from app.features.chat.context_models import ContextGeneration, ModelCallUsage
-from app.features.chat.context_state import ContextState, SourceText
+from app.features.chat.runs.models import ConversationRun
+from app.features.chat.context.models import ContextGeneration, ModelCallUsage
+from app.features.chat.context.state import ContextState, SourceText
 from app.main import app
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation
@@ -40,6 +40,13 @@ def test_conversation_management(tmp_path: Path):
         budget = preview.json()
         assert budget["context_window"] > budget["input_limit"]
         assert budget["available_tokens"] <= budget["input_limit"]
+        assert budget["used_tokens"] == (
+            budget["system_tokens"]
+            + budget["semantic_tokens"]
+            + budget["history_tokens"]
+            + budget["tool_schema_tokens"]
+            + budget["tool_current_tokens"]
+        )
         assert budget["tool_current_tokens"] == 0
         assert budget["semantic_tokens"] == 0
         assert budget["total_input_tokens"] == 0

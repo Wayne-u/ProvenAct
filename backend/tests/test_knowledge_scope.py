@@ -5,7 +5,7 @@ import pytest
 from app.features.tools.knowledge import KnowledgeScope, _document, knowledge_tools
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Document, DocumentFolder, KnowledgeBase
-from app.runtime.tool_contracts import ToolInputError
+from app.runtime.tools.contracts import ToolInputError
 
 
 def _document_row(knowledge_base_id: str, folder_id: str, name: str) -> Document:

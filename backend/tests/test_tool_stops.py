@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from app.runtime.tool_contracts import InvokedTool, ToolResult
-from app.runtime.tool_loop import run_tool_loop
-from app.runtime.tool_state import ToolLoopState
+from app.runtime.tools.contracts import InvokedTool, ToolResult
+from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.state import ToolLoopState
 from tests.tool_runtime_support import FakeRuntime, fake_spec, tool_context
 
 
@@ -266,6 +266,7 @@ async def test_disallowed_new_call_after_cached_reads_reports_budget_exhausted()
         result_kind = "text"
         effect = "read_only"
         cache_scope = "run"
+        cache_resolver = None
 
         @staticmethod
         def validate(arguments):

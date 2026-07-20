@@ -37,6 +37,7 @@ def isolated_migration_database(tmp_path, monkeypatch):
 
     from app.persistence import database
     from app.persistence.database import Base
+    from app.persistence.migrations import runner as migrations
 
     database_path = tmp_path / "metadata.db"
     isolated_engine = create_engine(
@@ -65,7 +66,8 @@ def isolated_migration_database(tmp_path, monkeypatch):
         local_embedding_enabled=True,
     )
     monkeypatch.setattr(database, "engine", isolated_engine)
-    monkeypatch.setattr(database, "settings", settings)
+    monkeypatch.setattr(migrations, "engine", isolated_engine)
+    monkeypatch.setattr(migrations, "settings", settings)
     yield SimpleNamespace(
         engine=isolated_engine,
         session_factory=sessionmaker(bind=isolated_engine, expire_on_commit=False),

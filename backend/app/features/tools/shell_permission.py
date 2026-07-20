@@ -12,9 +12,9 @@ from ...runtime.execution.powershell_analyzer import (
     path_access,
 )
 from ...runtime.execution.shell_models import ShellPathAccess
-from ...runtime.tool_contracts import ToolContext
-from ...runtime.tool_policy import PermissionRequest, PolicyEvaluation
-from ...runtime.tool_runtime import PreparedToolCall
+from ...runtime.tools.contracts import ToolContext
+from ...runtime.tools.policy import PermissionRequest, PolicyEvaluation
+from ...runtime.tools.runtime import PreparedToolCall
 from ...runtime.workspace.paths import Workspace
 from ..projects.shell_policy import ShellPolicyDocument, matching_action
 

@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import inspect
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel
+
+from app.runtime.tools.contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
+from app.runtime.tools.state import ToolActivity, ToolObserver
+
+if TYPE_CHECKING:
+    from app.runtime.tools.mutations import MutationRecorder
+    from app.runtime.tools.policy import PolicyEvaluation, ToolCallGuard, ToolPolicy
+
+
+ArtifactWriter = Callable[[str, str, dict[str, Any]], str]
+
+
+@dataclass(frozen=True)
+class PreparedToolCall:
+    spec: ToolSpec
+    parameters: BaseModel
+
+    @property
+    def arguments(self) -> dict[str, Any]:
+        return self.parameters.model_dump(mode="json")
+
+
+class ToolRuntime:
+    """Validates and invokes registered tools without owning feature persistence."""
+
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        *,
+        artifact_writer: ArtifactWriter | None = None,
+        policy: ToolPolicy | None = None,
+        call_guard: ToolCallGuard | None = None,
+        mutation_recorder: MutationRecorder | None = None,
+    ) -> None:
+        self.registry = registry
+        self.artifact_writer = artifact_writer
+        if policy is None:
+            from app.runtime.tools.policy import AllowAllPolicy
+
+            policy = AllowAllPolicy()
+        self.policy = policy
+        if call_guard is None:
+            from app.runtime.tools.policy import AllowAllCallGuard
+
+            call_guard = AllowAllCallGuard()
+        self.call_guard = call_guard
+        self.mutation_recorder = mutation_recorder
+
+    def definitions(self, remaining_budget: int | None = None) -> list[dict[str, Any]]:
+        return self.registry.definitions(remaining_budget)
+
+    def prepare(self, name: str, arguments: dict[str, Any]) -> PreparedToolCall:
+        spec = self.registry.get(name)
+        return PreparedToolCall(spec, spec.validate(arguments))
+
+    async def preflight(
+        self,
+        context: ToolContext,
+        calls: list[tuple[str, PreparedToolCall]],
+        *,
+        approved_call_ids: frozenset[str] = frozenset(),
+        rejected_call_ids: frozenset[str] = frozenset(),
+        expected_contexts: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, PolicyEvaluation]:
+        from app.runtime.tools.policy import PolicyEvaluation
+
+        decisions: dict[str, PolicyEvaluation] = {}
+        for call_id, prepared in calls:
+            if call_id in rejected_call_ids:
+                decisions[call_id] = PolicyEvaluation(
+                    "deny", "用户拒绝了本次工具调用"
+                )
+                continue
+            evaluated = self.policy.evaluate(context, prepared)
+            decision = await evaluated if inspect.isawaitable(evaluated) else evaluated
+            expected = (expected_contexts or {}).get(call_id)
+            if expected is not None and decision.execution_context != expected:
+                decision = PolicyEvaluation(
+                    "deny",
+                    "工具调用在批准后的 preflight 计划已变化",
+                    execution_context=decision.execution_context,
+                )
+            elif decision.action == "approval" and call_id in approved_call_ids:
+                decision = PolicyEvaluation(
+                    "allow",
+                    requests=decision.requests,
+                    execution_context=decision.execution_context,
+                )
+            decisions[call_id] = decision
+        return decisions
+
+    async def guard_calls(
+        self,
+        context: ToolContext,
+        calls: list[tuple[str, str, dict[str, Any], str, int]],
+        *,
+        approved_call_ids: frozenset[str] = frozenset(),
+        rejected_call_ids: frozenset[str] = frozenset(),
+        expected_contexts: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, PolicyEvaluation]:
+        from app.runtime.tools.policy import PolicyEvaluation
+
+        decisions: dict[str, PolicyEvaluation] = {}
+        for call_id, tool_name, arguments, fingerprint, occurrence in calls:
+            if call_id in rejected_call_ids:
+                decisions[call_id] = PolicyEvaluation("deny", "用户拒绝了本次工具调用")
+                continue
+            evaluated = self.call_guard.evaluate(
+                context,
+                tool_name,
+                arguments,
+                fingerprint,
+                occurrence,
+            )
+            decision = await evaluated if inspect.isawaitable(evaluated) else evaluated
+            expected = (expected_contexts or {}).get(call_id)
+            if expected is not None and decision.execution_context != expected:
+                decision = PolicyEvaluation(
+                    "deny",
+                    "工具循环守卫在批准后的上下文已变化",
+                    execution_context=decision.execution_context,
+                )
+            elif decision.action == "approval" and call_id in approved_call_ids:
+                decision = PolicyEvaluation(
+                    "allow",
+                    requests=decision.requests,
+                    execution_context=decision.execution_context,
+                )
+            decisions[call_id] = decision
+        return decisions
+
+    async def invoke(
+        self,
+        context: ToolContext,
+        prepared: PreparedToolCall,
+        *,
+        artifact_call_id: str,
+        progress_observer: ToolObserver | None = None,
+        progress_call_id: str | None = None,
+        preflight_context: dict[str, Any] | None = None,
+    ) -> InvokedTool:
+        async def report(channel: str, content: str) -> None:
+            if progress_observer:
+                await progress_observer(
+                    ToolActivity(
+                        "progress",
+                        progress_call_id or artifact_call_id,
+                        prepared.spec.name,
+                        prepared.arguments,
+                        progress_channel=channel,
+                        progress_text=content,
+                    )
+                )
+
+        invocation_context = replace(
+            context,
+            call_id=artifact_call_id,
+            progress_sink=report if progress_observer else None,
+            preflight=dict(preflight_context or {}),
+        )
+
+        if prepared.spec.effect == "mutating" and self.mutation_recorder:
+            async with self.mutation_recorder.record(
+                context.run_id,
+                artifact_call_id,
+                prepared.spec.name,
+            ) as changed_paths:
+                result = await prepared.spec.handler(
+                    invocation_context,
+                    prepared.parameters,
+                )
+            result.workspace_changes = tuple(
+                sorted(
+                    {*changed_paths, *(result.workspace_changes or ())},
+                    key=str.casefold,
+                )
+            )
+        else:
+            result = await prepared.spec.handler(
+                invocation_context,
+                prepared.parameters,
+            )
+        if result.terminal and not result.terminal_content.strip():
+            raise RuntimeError(f"终止工具 {prepared.spec.name} 未提供最终内容")
+        if self.artifact_writer and not result.artifact_path:
+            result.artifact_path = self.artifact_writer(
+                context.run_id,
+                artifact_call_id,
+                result.data,
+            )
+        return InvokedTool(
+            prepared.spec.name,
+            prepared.spec.display_name,
+            prepared.spec.format_parameters(prepared.parameters),
+            result,
+        )

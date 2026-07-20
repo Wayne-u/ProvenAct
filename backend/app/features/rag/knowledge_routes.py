@@ -28,7 +28,7 @@ from ...persistence.models import (
     ModelProfile,
     StorageOperation,
 )
-from ..chat.models import ACTIVE_RUN_STATUSES, ConversationRun
+from ..chat.runs.models import ACTIVE_RUN_STATUSES, ConversationRun
 from ..files.active_operations import active_knowledge_base_operation
 from ..projects.models import ProjectKnowledgeBase
 from ..files.schemas import KnowledgeBaseCreate, KnowledgeBaseRead, KnowledgeBaseUpdate

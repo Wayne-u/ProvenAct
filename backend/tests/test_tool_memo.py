@@ -5,20 +5,25 @@ import pytest
 from pydantic import BaseModel
 
 from app.core.config import get_settings
-from app.runtime.tool_contracts import (
+from app.runtime.tools.contracts import (
     ToolContext,
     ToolRegistry,
     ToolResult,
     ToolSpec,
 )
-from app.runtime.tool_artifacts import artifact_writer, delete_run_artifacts
-from app.runtime.tool_loop import run_tool_loop
-from app.runtime.tool_runtime import ToolRuntime
-from app.runtime.tool_state import ToolLoopState
+from app.runtime.tools.artifacts import artifact_writer, delete_run_artifacts
+from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.runtime import ToolRuntime
+from app.runtime.tools.state import ToolLoopState
 
 
 class MemoInput(BaseModel):
     value: str
+
+
+class RangeInput(BaseModel):
+    start: int
+    end: int
 
 
 def tool_call(call_id: str, name: str, value: str) -> dict:
@@ -107,6 +112,91 @@ async def test_run_read_cache_hit_does_not_consume_tool_budget():
     assert result.input_tokens == 30
     assert result.cached_input_tokens == 10
     assert result.peak_input_tokens == 30
+
+
+@pytest.mark.asyncio
+async def test_run_cache_can_project_a_covered_request():
+    invocations = 0
+
+    async def read(_context, value):
+        nonlocal invocations
+        invocations += 1
+        return ToolResult(
+            {"start": value.start, "end": value.end},
+            "读取完成",
+        )
+
+    def project(cached, invoked, requested):
+        if cached.start > requested.start or cached.end < requested.end:
+            return None
+        invoked.result.data = {"start": requested.start, "end": requested.end}
+        return invoked
+
+    registry = ToolRegistry([
+        ToolSpec(
+            "range",
+            "范围读取",
+            "读取范围",
+            RangeInput,
+            read,
+            lambda _value: [],
+            cache_scope="run",
+            cache_resolver=project,
+        )
+    ])
+
+    class Client:
+        decisions = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            self.decisions += 1
+            if self.decisions == 1:
+                arguments = {"start": 1, "end": 100}
+            elif self.decisions == 2:
+                arguments = {"start": 20, "end": 30}
+            else:
+                return {"content": "完成", "tool_calls": []}, {}
+            return {
+                "content": "",
+                "tool_calls": [{
+                    "id": f"call-{self.decisions}",
+                    "function": {
+                        "name": "range",
+                        "arguments": json.dumps(arguments),
+                    },
+                }],
+            }, {}
+
+    cached = []
+    snapshots = []
+
+    async def observe(activity):
+        if activity.phase == "finished":
+            cached.append(activity.cached)
+
+    async def observe_state(state, current_tokens):
+        snapshots.append((state.tool_calls_used, current_tokens))
+
+    result = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "读取子范围"}]),
+        ToolRuntime(registry),
+        tool_context("range-cache-run"),
+        max_rounds=3,
+        max_tool_calls=2,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=2_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+        state_observer=observe_state,
+    )
+
+    assert result.stop_reason == "completed"
+    assert invocations == 1
+    assert cached == [False, True]
+    assert len(snapshots) == 2
+    assert all(current_tokens > 0 for _used, current_tokens in snapshots)
 
 
 @pytest.mark.asyncio

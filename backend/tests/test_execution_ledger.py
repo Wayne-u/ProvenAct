@@ -3,12 +3,12 @@ from uuid import uuid4
 
 from sqlalchemy import delete
 
-from app.features.chat.execution_ledger import build_execution_ledger
-from app.features.chat.models import ConversationRun, ToolExecution
+from app.features.chat.workspace.ledger import build_execution_ledger
+from app.features.chat.runs.models import ConversationRun, ToolExecution
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
-from app.runtime.tool_state import ToolLoopOutcome, ToolLoopState
+from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from tests.context_test_utils import activate_conversation, message_pair
 

@@ -3,8 +3,8 @@ import json
 import pytest
 from pydantic import BaseModel, Field
 
-from app.runtime.tool_artifacts import render_tool_payload
-from app.runtime.tool_contracts import (
+from app.runtime.tools.artifacts import render_tool_payload
+from app.runtime.tools.contracts import (
     DisplayField,
     InvokedTool,
     ToolContext,
@@ -12,9 +12,9 @@ from app.runtime.tool_contracts import (
     ToolResult,
     ToolSpec,
 )
-from app.runtime.tool_loop import run_tool_loop
-from app.runtime.tool_runtime import ToolRuntime
-from app.runtime.tool_state import ToolLoopState
+from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.runtime import ToolRuntime
+from app.runtime.tools.state import ToolLoopState
 from tests.tool_runtime_support import FakeRuntime, fake_spec, tool_context
 
 

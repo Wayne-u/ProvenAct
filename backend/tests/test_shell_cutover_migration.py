@@ -1,13 +1,13 @@
 from sqlalchemy import select
 
-from app.features.chat.models import (
+from app.features.chat.runs.models import (
     ConversationPermissionGrant,
     ConversationRun,
     ToolApproval,
     ToolExecution,
 )
 from app.features.projects.models import Project
-from app.persistence import database
+from app.persistence.migrations import runner as migrations
 from app.persistence.models import Conversation, Message, ModelProfile
 from tests.context_test_utils import activate_conversation, message_pair
 
@@ -41,7 +41,7 @@ def test_shell_cutover_cancels_only_active_legacy_execution_checkpoints(
     isolated_migration_database,
 ):
     test_db = isolated_migration_database
-    database.migrate_database()
+    migrations.migrate_database()
     session, profile, conversation, project_root = _conversation(
         test_db, "shell-cutover-project"
     )
@@ -89,9 +89,9 @@ def test_shell_cutover_cancels_only_active_legacy_execution_checkpoints(
     with test_db.engine.begin() as connection:
         connection.exec_driver_sql(
             "DELETE FROM schema_migrations WHERE version = ?",
-            (database.SHELL_TOOL_CUTOVER,),
+            (migrations.SHELL_TOOL_CUTOVER,),
         )
-    database.migrate_database()
+    migrations.migrate_database()
 
     with test_db.session_factory() as session:
         canceled = session.get(ConversationRun, runs[0][0])
@@ -111,7 +111,7 @@ def test_preflight_v2_cutover_cancels_old_checkpoint_and_clears_grants(
     isolated_migration_database,
 ):
     test_db = isolated_migration_database
-    database.migrate_database()
+    migrations.migrate_database()
     session, profile, conversation, project_root = _conversation(
         test_db, "preflight-cutover-project"
     )
@@ -166,9 +166,9 @@ def test_preflight_v2_cutover_cancels_old_checkpoint_and_clears_grants(
     with test_db.engine.begin() as connection:
         connection.exec_driver_sql(
             "DELETE FROM schema_migrations WHERE version = ?",
-            (database.SHELL_PREFLIGHT_CUTOVER,),
+            (migrations.SHELL_PREFLIGHT_CUTOVER,),
         )
-    database.migrate_database()
+    migrations.migrate_database()
 
     with test_db.session_factory() as session:
         run = session.get(ConversationRun, run_id)

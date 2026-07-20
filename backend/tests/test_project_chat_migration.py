@@ -2,14 +2,14 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, inspect, select
 
-from app.features.chat.models import (
+from app.features.chat.runs.models import (
     ConversationRun,
     RunEvent,
     ToolApproval,
     ToolExecution,
 )
 from app.features.projects.models import Project, ProjectKnowledgeBase
-from app.persistence import database
+from app.persistence.migrations import runner as migrations
 from app.persistence.models import (
     Conversation,
     Document,
@@ -213,7 +213,7 @@ def test_sqlite_migration_uses_bound_engine_path(isolated_migration_database):
     test_db = isolated_migration_database
     test_db.settings.data_dir = test_db.root / "unrelated-data-dir"
 
-    assert database._sqlite_database_path() == (test_db.root / "metadata.db").resolve()
+    assert migrations._sqlite_database_path() == (test_db.root / "metadata.db").resolve()
 
 
 def test_project_chat_migration_clears_chat_and_preserves_global_data(
@@ -222,7 +222,7 @@ def test_project_chat_migration_clears_chat_and_preserves_global_data(
     test_db = isolated_migration_database
     ids = _seed_legacy_records(test_db)
 
-    database.migrate_database()
+    migrations.migrate_database()
 
     with test_db.session_factory() as session:
         profile = session.get(ModelProfile, ids["profile"])
@@ -266,7 +266,7 @@ def test_project_chat_migration_clears_chat_and_preserves_global_data(
     current_artifact = test_db.settings.artifact_dir / "runs" / "current" / "tools"
     current_artifact.mkdir(parents=True)
     (current_artifact / "keep.json").write_text("{}", encoding="utf-8")
-    database.migrate_database()
+    migrations.migrate_database()
 
     with test_db.session_factory() as session:
         assert session.get(Conversation, current_id) is not None
@@ -280,7 +280,7 @@ def test_project_chat_migration_retries_artifact_cleanup_failure(
 ):
     test_db = isolated_migration_database
     ids = _seed_legacy_records(test_db)
-    real_rmtree = database.shutil.rmtree
+    real_rmtree = migrations.shutil.rmtree
     attempts = 0
 
     def fail_once(path: Path) -> None:
@@ -290,9 +290,9 @@ def test_project_chat_migration_retries_artifact_cleanup_failure(
             raise PermissionError("artifact is locked")
         real_rmtree(path)
 
-    monkeypatch.setattr(database.shutil, "rmtree", fail_once)
+    monkeypatch.setattr(migrations.shutil, "rmtree", fail_once)
     with pytest.raises(PermissionError, match="artifact is locked"):
-        database.migrate_database()
+        migrations.migrate_database()
 
     assert not _project_migration_marker(test_db.engine)
     assert (test_db.settings.artifact_dir / "runs").is_dir()
@@ -300,7 +300,7 @@ def test_project_chat_migration_retries_artifact_cleanup_failure(
         assert session.get(Conversation, ids["conversation"]) is not None
         assert session.get(ConversationRun, ids["run"]) is not None
 
-    database.migrate_database()
+    migrations.migrate_database()
 
     assert attempts == 2
     assert _project_migration_marker(test_db.engine)
@@ -313,7 +313,7 @@ def test_existing_project_migration_has_no_research_schema(
     isolated_migration_database,
 ):
     test_db = isolated_migration_database
-    database.migrate_database()
+    migrations.migrate_database()
     assert _project_migration_marker(test_db.engine)
     assert "research_steps" not in inspect(test_db.engine).get_table_names()
     assert "mode" not in {
@@ -325,7 +325,7 @@ def test_deep_research_cutover_removes_legacy_run_and_messages(
     isolated_migration_database,
 ):
     test_db = isolated_migration_database
-    database.migrate_database()
+    migrations.migrate_database()
     project_root = test_db.root / "legacy-research-project"
     project_root.mkdir()
     with test_db.session_factory() as session:
@@ -395,7 +395,7 @@ def test_deep_research_cutover_removes_legacy_run_and_messages(
     artifact = test_db.settings.artifact_dir / "runs" / ids[3] / "tools" / "legacy.json"
     artifact.parent.mkdir(parents=True)
     artifact.write_text("{}", encoding="utf-8")
-    database.migrate_database()
+    migrations.migrate_database()
 
     with test_db.session_factory() as session:
         assert session.get(Conversation, ids[0]) is not None
@@ -416,7 +416,7 @@ def test_fresh_database_resets_chat_schema_once(
     test_db = isolated_migration_database
     with test_db.engine.begin() as connection:
         connection.exec_driver_sql("DELETE FROM schema_migrations")
-    original_reset = database._reset_chat_tables
+    original_reset = migrations._reset_chat_tables
     reset_count = 0
 
     def counted_reset(connection) -> None:
@@ -424,9 +424,9 @@ def test_fresh_database_resets_chat_schema_once(
         reset_count += 1
         original_reset(connection)
 
-    monkeypatch.setattr(database, "_reset_chat_tables", counted_reset)
-    database.migrate_database()
-    database.migrate_database()
+    monkeypatch.setattr(migrations, "_reset_chat_tables", counted_reset)
+    migrations.migrate_database()
+    migrations.migrate_database()
 
     assert reset_count == 1
     assert _project_migration_marker(test_db.engine)

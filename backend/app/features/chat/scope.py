@@ -14,7 +14,7 @@ from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from ..projects.models import Project, ProjectKnowledgeBase
 from ..rag.capabilities import retrieval_capability
 from ..tools.knowledge import KnowledgeScope
-from .schemas import (
+from .api.schemas import (
     KnowledgeBaseReference,
     KnowledgeFolderReference,
     RunReference,

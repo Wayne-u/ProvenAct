@@ -9,8 +9,8 @@ from app.features.tools.code_read import code_read_tools
 from app.features.tools.shell_permission import ShellPermissionPolicy
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.projects.shell_policy import default_shell_policy, policy_hash
-from app.runtime.tool_contracts import ToolContext, ToolInputError, ToolRegistry
-from app.runtime.tool_runtime import ToolRuntime
+from app.runtime.tools.contracts import ToolContext, ToolInputError, ToolRegistry
+from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
 
@@ -31,6 +31,38 @@ async def test_read_file_tool_returns_controlled_model_payload(tmp_path: Path):
     assert "content_hash" not in payload
     assert invoked.result.context_key.endswith(":main.py:1:1")
     assert str(tmp_path) not in str(payload)
+
+
+@pytest.mark.asyncio
+async def test_read_file_cache_projects_a_covered_subrange(tmp_path: Path):
+    target = tmp_path / "main.py"
+    target.write_text("".join(f"line {index}\n" for index in range(1, 31)), encoding="utf-8")
+    registry = ToolRegistry(code_read_tools(Workspace.open(str(tmp_path))))
+    runtime = ToolRuntime(registry)
+    cached = runtime.prepare(
+        "read_file",
+        {"path": "main.py", "start_line": 1, "line_count": 30},
+    )
+    requested = runtime.prepare(
+        "read_file",
+        {"path": "main.py", "start_line": 10, "line_count": 5},
+    )
+    invoked = await runtime.invoke(
+        ToolContext("run"), cached, artifact_call_id="covered-read"
+    )
+
+    projected = cached.spec.cache_resolver(
+        cached.parameters,
+        invoked,
+        requested.parameters,
+    )
+
+    assert projected.result.data["content"].splitlines() == [
+        f"line {index}" for index in range(10, 15)
+    ]
+    assert projected.result.data["start_line"] == 10
+    assert projected.result.data["end_line"] == 14
+    assert projected.result.citations[0]["locator"] == "L10-L14"
 
 
 @pytest.mark.asyncio
@@ -136,14 +168,11 @@ async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
         {
             "operation": "create",
             "path": "created.py",
-            "old_text": "",
             "new_text": "created = True\n",
-            "expected_sha256": "",
         },
         {
             "operation": "overwrite",
             "path": "overwrite.py",
-            "old_text": "",
             "new_text": "new = 2\n",
             "expected_sha256": hashlib.sha256(overwrite.read_bytes()).hexdigest(),
         },
@@ -250,9 +279,7 @@ def test_edit_file_schema_is_flat_and_explicit():
     assert set(schema["required"]) == {
         "operation",
         "path",
-        "old_text",
         "new_text",
-        "expected_sha256",
     }
     assert set(schema["properties"]["operation"]["enum"]) == {
         "create",

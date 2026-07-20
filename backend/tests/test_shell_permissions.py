@@ -12,8 +12,8 @@ from app.features.projects.shell_policy import (
 )
 from app.features.tools.shell_permission import ShellPermissionPolicy
 from app.features.tools.workspace_tools import chat_workspace_tools
-from app.runtime.tool_contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
-from app.runtime.tool_runtime import ToolRuntime
+from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
 

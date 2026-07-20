@@ -7,12 +7,12 @@ from ...core.config import get_settings
 from ...persistence.models import Conversation, KnowledgeBase, Message, utcnow
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from ...runtime.workspace.snapshots import delete_workspace_snapshot_store
-from ..chat.models import (
+from ..chat.runs.models import (
     ACTIVE_RUN_STATUSES,
     ConversationPermissionGrant,
     ConversationRun,
 )
-from ..chat.run_cleanup import delete_conversation_runs
+from ..chat.runs.cleanup import delete_conversation_runs
 from .locking import claim_project_write
 from .models import Project, ProjectKnowledgeBase
 

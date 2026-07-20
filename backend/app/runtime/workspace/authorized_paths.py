@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..tool_contracts import ToolContext
+from ..tools.contracts import ToolContext
 from .paths import Workspace, WorkspacePathError
 
 

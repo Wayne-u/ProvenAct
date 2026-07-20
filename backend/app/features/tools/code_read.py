@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ...runtime.tool_contracts import (
+from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
     ToolInputError,
@@ -160,11 +160,67 @@ async def git_diff(
 
 def _fields(value: BaseModel) -> list[DisplayField]:
     fields = []
-    for name, label in (("path", "路径"), ("query", "搜索词"), ("scope", "范围")):
+    for name, label in (
+        ("path", "路径"),
+        ("start_line", "起始行"),
+        ("line_count", "行数"),
+        ("query", "搜索词"),
+        ("scope", "范围"),
+    ):
         current = getattr(value, name, None)
         if current:
             fields.append(DisplayField(label, str(current)))
     return fields
+
+
+def _project_cached_read(
+    _cached: BaseModel,
+    invoked,
+    requested: BaseModel,
+):
+    params = ReadFileInput.model_validate(requested)
+    data = invoked.result.data
+    start = int(data.get("start_line") or 0)
+    end = int(data.get("end_line") or 0)
+    requested_end = params.start_line + params.line_count - 1
+    if (
+        str(data.get("path") or "").casefold() != params.path.casefold()
+        or params.start_line < start
+        or requested_end > end
+    ):
+        return None
+    lines = str(data.get("content") or "").splitlines(keepends=True)
+    selected = "".join(lines[params.start_line - start : requested_end - start + 1])
+    selected = selected.removesuffix("\r\n").removesuffix("\n").removesuffix("\r")
+    invoked.result.data = {
+        **data,
+        "start_line": params.start_line,
+        "end_line": requested_end,
+        "content": selected,
+    }
+    if invoked.result.model_payload is not None:
+        invoked.result.model_payload = {
+            **invoked.result.model_payload,
+            "start_line": params.start_line,
+            "end_line": requested_end,
+            "content": selected,
+        }
+    for citation in invoked.result.citations:
+        citation.update(
+            start_line=params.start_line,
+            end_line=requested_end,
+            locator=f"L{params.start_line}-L{requested_end}",
+            excerpt=selected[:900],
+        )
+    invoked.result.summary = f"读取 {data['path']} 第 {params.start_line}-{requested_end} 行"
+    invoked.result.fields = [
+        DisplayField("文件", str(data["path"])),
+        DisplayField("行号", f"{params.start_line}-{requested_end}"),
+    ]
+    invoked.result.context_key = (
+        f"workspace:file:{data['path']}:{params.start_line}:{requested_end}"
+    )
+    return invoked
 
 
 def code_read_tools(workspace: Workspace) -> list[ToolSpec]:
@@ -205,6 +261,7 @@ def code_read_tools(workspace: Workspace) -> list[ToolSpec]:
             result_kind="evidence",
             capabilities=capability,
             cache_scope="run",
+            cache_resolver=_project_cached_read,
         ),
         ToolSpec(
             "git_diff",

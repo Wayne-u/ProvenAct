@@ -5,14 +5,14 @@ import pytest
 from pydantic import BaseModel
 
 from app.core.config import get_settings
-from app.runtime.tool_artifacts import (
+from app.runtime.tools.artifacts import (
     delete_run_artifacts,
     persist_large_tool_output,
     render_tool_payload,
     resolve_artifact,
 )
-from app.runtime.tool_contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
-from app.runtime.tool_runtime import ToolRuntime
+from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tools.runtime import ToolRuntime
 
 
 class EmptyInput(BaseModel):

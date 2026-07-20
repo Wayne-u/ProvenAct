@@ -1,0 +1,48 @@
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.core.config import get_settings
+from app.features.chat.runs.models import ToolExecution
+from app.main import app
+from app.persistence.database import SessionLocal
+from tests.api_client import authenticate, create_project
+
+
+def test_shell_output_endpoint_returns_the_complete_log(tmp_path: Path):
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, tmp_path / 'shell-output-project')
+        conversation = client.post(f"/api/projects/{project['id']}/conversations", json={}).json()
+        run = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "运行命令"},
+        ).json()['run']
+        client.post(f"/api/runs/{run['id']}/cancel")
+
+        execution = ToolExecution(
+            run_id=run['id'],
+            call_id='shell-output-test',
+            tool_name='shell',
+            status='completed',
+        )
+        with SessionLocal() as session:
+            session.add(execution)
+            session.flush()
+            storage_key = f"runs/{run['id']}/tools/{execution.call_id}.log"
+            execution.result_json = json.dumps({'artifact_path': storage_key})
+            execution_id = execution.id
+            session.commit()
+
+        path = get_settings().context_artifact_dir / storage_key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('first line\nlast line', encoding='utf-8')
+
+        response = client.get(f'/api/tool-executions/{execution_id}/output')
+        assert response.status_code == 200
+        assert response.text.splitlines() == ['first line', 'last line']
+        assert response.headers['content-type'].startswith('text/plain')
+
+        assert client.post(f"/api/projects/{project['id']}/archive").status_code == 200
+        assert client.delete(f"/api/projects/{project['id']}").status_code == 204

@@ -6,14 +6,14 @@ from fastapi import HTTPException
 from sqlalchemy import delete
 
 from app.core.config import get_settings
-from app.features.chat.models import ConversationRun
-from app.features.chat.router import restart_run
-from app.features.chat.run_cleanup import delete_conversation_runs
+from app.features.chat.runs.models import ConversationRun
+from app.features.chat.api.runs import restart_run
+from app.features.chat.runs.cleanup import delete_conversation_runs
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
-from app.runtime.tool_artifacts import persist_large_tool_output
+from app.runtime.tools.artifacts import persist_large_tool_output
 from app.runtime.workspace.paths import Workspace
 from tests.context_test_utils import activate_conversation, message_pair
 

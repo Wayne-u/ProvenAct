@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-from app.runtime.tool_contracts import ToolContext
-from app.runtime.tool_runtime import PreparedToolCall
-from app.runtime.tool_policy import PolicyEvaluation
+from app.runtime.tools.contracts import ToolContext
+from app.runtime.tools.runtime import PreparedToolCall
+from app.runtime.tools.policy import PolicyEvaluation
 
 
 def fake_spec(
@@ -22,6 +22,7 @@ def fake_spec(
             "result_kind": result_kind,
             "effect": effect,
             "cache_scope": cache_scope,
+            "cache_resolver": None,
         },
     )()
 

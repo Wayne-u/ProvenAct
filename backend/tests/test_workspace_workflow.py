@@ -10,11 +10,11 @@ import pytest
 from app.features.projects.shell_policy import default_shell_policy, policy_hash
 from app.features.tools.shell_permission import ShellPermissionPolicy
 from app.features.tools.workspace_tools import chat_workspace_tools
-from app.runtime.tool_artifacts import delete_run_artifacts
-from app.runtime.tool_contracts import ToolContext, ToolRegistry
-from app.runtime.tool_loop import run_tool_loop
-from app.runtime.tool_runtime import ToolRuntime
-from app.runtime.tool_state import ToolActivity, ToolLoopState
+from app.runtime.tools.artifacts import delete_run_artifacts
+from app.runtime.tools.contracts import ToolContext, ToolRegistry
+from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.runtime import ToolRuntime
+from app.runtime.tools.state import ToolActivity, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 
 

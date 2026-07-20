@@ -10,25 +10,25 @@ import pytest
 from pydantic import BaseModel
 from sqlalchemy import delete, select
 
-from app.features.chat.models import ConversationRun, RunEvent, ToolExecution
-from app.features.chat.router import cancel_run
-from app.features.chat.run_cleanup import delete_conversation_runs
-from app.features.chat.run_events import tool_observer
+from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
+from app.features.chat.api.runs import cancel_run
+from app.features.chat.runs.cleanup import delete_conversation_runs
+from app.features.chat.runs.events import tool_observer
 from app.features.chat.scope import RunScopeSnapshot
 from tests.context_test_utils import activate_conversation, message_pair
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
-from app.runtime.tool_contracts import (
+from app.runtime.tools.contracts import (
     InvokedTool,
     ToolContext,
     ToolRegistry,
     ToolResult,
     ToolSpec,
 )
-from app.runtime.tool_loop import run_tool_loop
-from app.runtime.tool_runtime import ToolRuntime
-from app.runtime.tool_state import ToolActivity, ToolLoopState
+from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.runtime import ToolRuntime
+from app.runtime.tools.state import ToolActivity, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 
 
@@ -185,8 +185,8 @@ async def test_finished_side_effect_and_cancel_are_serialized(
     finished_has_lock = Event()
     release_finished = Event()
     cancel_claiming = Event()
-    from app.features.chat import router as chat_router
-    from app.features.chat import run_events
+    from app.features.chat.api import runs as chat_router
+    from app.features.chat.runs import events as run_events
 
     original_fields = run_events._field_dicts
     original_claim = chat_router.claim_run_project_write

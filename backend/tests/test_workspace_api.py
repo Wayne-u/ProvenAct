@@ -3,7 +3,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.features.chat.models import ConversationRun, ToolApproval
+from app.features.chat.runs.models import ConversationRun, ToolApproval
 from app.main import app
 from app.persistence.database import SessionLocal
 from tests.api_client import authenticate

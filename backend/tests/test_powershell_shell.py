@@ -15,9 +15,9 @@ from app.runtime.execution.powershell_analyzer import (
 )
 from app.runtime.execution.shell_executor import PowerShellExecutor
 from app.runtime.execution.shell_output import ShellOutputCapture
-from app.runtime.tool_artifacts import delete_run_artifacts
-from app.runtime.tool_contracts import ToolContext, ToolRegistry
-from app.runtime.tool_runtime import ToolRuntime
+from app.runtime.tools.artifacts import delete_run_artifacts
+from app.runtime.tools.contracts import ToolContext, ToolRegistry
+from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
 

@@ -8,35 +8,36 @@ from pydantic import BaseModel
 from sqlalchemy import delete, select
 
 from app.core.config import get_settings
-from app.features.chat.models import (
+from app.features.chat.runs.models import (
     ConversationRun,
+    RunEvent,
     ToolExecution,
     WorkspacePatch,
 )
-from app.features.chat.mutation_recorder import WorkspaceMutationRecorder
-from app.features.chat.workspace_change_routes import (
+from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
+from app.features.chat.api.workspace_changes import (
     fork_run,
     get_workspace_changes,
     rollback_to_run,
     revert_workspace_changes,
 )
-from app.features.chat.checkpoints import create_terminal_checkpoint
-from app.features.chat.context_models import RunCheckpoint
-from app.features.chat.context_store import delete_conversation_context
-from app.features.chat.conversation_routes import list_messages
-from app.features.chat.run_cleanup import delete_conversation_runs
-from app.features.chat.schemas import RunRollbackCreate
+from app.features.chat.runs.checkpoints import create_terminal_checkpoint
+from app.features.chat.context.models import RunCheckpoint
+from app.features.chat.context.store import delete_conversation_context
+from app.features.chat.api.conversations import list_messages
+from app.features.chat.runs.cleanup import delete_conversation_runs
+from app.features.chat.api.schemas import RunRollbackCreate
 from tests.context_test_utils import activate_conversation, message_pair
 from app.features.chat.scope import RunScopeSnapshot
-from app.features.chat.workspace_revert import (
+from app.features.chat.workspace.revert import (
     WorkspaceRevertConflict,
     prepare_workspace_reversion,
 )
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
-from app.runtime.tool_contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
-from app.runtime.tool_runtime import ToolRuntime
+from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
 
@@ -226,6 +227,21 @@ async def _append_second_mutation(
 async def test_checkpoint_fork_and_atomic_both_rollback(tmp_path: Path):
     workspace, root, ids = await _captured_run(tmp_path)
     try:
+        with SessionLocal() as session:
+            execution = session.scalar(
+                select(ToolExecution).where(ToolExecution.run_id == ids["run"])
+            )
+            source_execution_id = execution.id
+            session.add(
+                RunEvent(
+                    run_id=ids["run"],
+                    event_type="tool_completed",
+                    status="succeeded",
+                    title="修改完成",
+                    tool_execution_id=execution.id,
+                )
+            )
+            session.commit()
         first_checkpoint = await create_terminal_checkpoint(ids["run"])
         second_run_id = await _append_second_mutation(workspace, root, ids)
         await create_terminal_checkpoint(second_run_id)
@@ -236,14 +252,27 @@ async def test_checkpoint_fork_and_atomic_both_rollback(tmp_path: Path):
             assert forked.workspace_consistent is False
             fork_id = forked.conversation.id
         with SessionLocal() as session:
-            assert list_messages(fork_id, session) == []
-            hidden = list(
+            visible = list_messages(fork_id, session)
+            assert [item.content for item in visible] == ["修改项目", ""]
+            copied_messages = list(
                 session.scalars(
                     select(Message).where(Message.conversation_id == fork_id)
                 )
             )
-            assert len(hidden) == 2
-            assert all(item.is_context_only for item in hidden)
+            assert len(copied_messages) == 2
+            assert all(not item.is_context_only for item in copied_messages)
+            copied_run = session.scalar(
+                select(ConversationRun).where(
+                    ConversationRun.conversation_id == fork_id
+                )
+            )
+            assert copied_run is not None
+            assert session.query(ToolExecution).filter_by(run_id=copied_run.id).count() == 1
+            copied_event = session.scalar(
+                select(RunEvent).where(RunEvent.run_id == copied_run.id)
+            )
+            assert copied_event is not None
+            assert copied_event.tool_execution_id != source_execution_id
 
         with SessionLocal() as session:
             result = await rollback_to_run(
@@ -392,7 +421,7 @@ async def test_revert_conflict_and_filesystem_failure_leave_all_files_unchanged(
                 raise OSError("injected revert failure")
             return original_replace(source, target)
 
-        monkeypatch.setattr("app.features.chat.workspace_revert.os.replace", fail_one_restore)
+        monkeypatch.setattr("app.features.chat.workspace.revert.os.replace", fail_one_restore)
         with pytest.raises(OSError, match="injected revert failure"):
             reversion.apply()
         assert (root / "modify.py").read_text(encoding="utf-8") == "changed\n"

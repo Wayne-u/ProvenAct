@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import delete, select
 
-from app.features.chat.schemas import (
+from app.features.chat.api.schemas import (
     KnowledgeBaseReference,
     KnowledgeFolderReference,
     WorkspacePathReference,

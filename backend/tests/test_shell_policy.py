@@ -4,9 +4,9 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.features.chat.models import ConversationRun
-from app.features.chat.run_creation import create_conversation_run
-from app.features.chat.schemas import RunCreate
+from app.features.chat.runs.models import ConversationRun
+from app.features.chat.runs.creation import create_conversation_run
+from app.features.chat.api.schemas import RunCreate
 from app.features.projects.models import Project
 from app.features.projects.shell_policy import (
     ShellPermissionRule,

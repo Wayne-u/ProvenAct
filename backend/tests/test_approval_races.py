@@ -8,16 +8,16 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 
-from app.features.chat.approval_routes import decide_tool_approval, reset_tool_grants
-from app.features.chat.models import (
+from app.features.chat.api.approvals import decide_tool_approval, reset_tool_grants
+from app.features.chat.runs.models import (
     ConversationPermissionGrant,
     ConversationRun,
     ToolApproval,
 )
-from app.features.chat.router import cancel_run
-from app.features.chat.run_cleanup import delete_conversation_runs
+from app.features.chat.api.runs import cancel_run
+from app.features.chat.runs.cleanup import delete_conversation_runs
 from tests.context_test_utils import activate_conversation, message_pair
-from app.features.chat.schemas import ToolApprovalDecision
+from app.features.chat.api.schemas import ToolApprovalDecision
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database

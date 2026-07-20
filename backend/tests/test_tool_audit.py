@@ -4,17 +4,17 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from app.features.chat.models import ConversationRun, RunEvent, ToolExecution
-from app.features.chat.context_models import ContextArtifact
-from app.features.chat.run_events import _audit_fields
-from app.features.chat.run_events import tool_observer
+from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
+from app.features.chat.context.models import ContextArtifact
+from app.features.chat.runs.events import _audit_fields
+from app.features.chat.runs.events import tool_observer
 from app.features.projects.models import Project
 from app.features.tools.shell import shell_tool
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, ModelProfile
-from app.runtime.tool_contracts import InvokedTool, ToolRegistry, ToolResult
-from app.runtime.tool_artifacts import persist_large_tool_output
-from app.runtime.tool_state import ToolActivity
+from app.runtime.tools.contracts import InvokedTool, ToolRegistry, ToolResult
+from app.runtime.tools.artifacts import persist_large_tool_output
+from app.runtime.tools.state import ToolActivity
 from app.runtime.workspace.paths import Workspace
 from tests.context_test_utils import activate_conversation, message_pair
 
@@ -45,7 +45,7 @@ async def test_preflight_failure_keeps_redacted_arguments_and_error_status(
     init_database()
     moments = iter([10.0, 20.0])
     monkeypatch.setattr(
-        "app.features.chat.run_events.time.perf_counter",
+        "app.features.chat.runs.events.time.perf_counter",
         lambda: next(moments),
     )
     workspace = Workspace.open(str(tmp_path))

@@ -4,8 +4,8 @@ from uuid import uuid4
 
 from sqlalchemy import delete
 
-from app.features.chat.models import ConversationRun, ToolExecution
-from app.features.chat.run_history import run_history_turns
+from app.features.chat.runs.models import ConversationRun, ToolExecution
+from app.features.chat.context.history import run_history_turns
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
@@ -256,11 +256,11 @@ def test_successful_history_keeps_latest_file_and_check_receipts(tmp_path):
         assert "历史工具 Receipt" not in turns[0][1]["content"]
         latest = turns[1][1]["content"]
         assert '"sha256":"' + current_hash in latest
-        assert '"content":"value = 2"' in latest
+        assert '"observed":"L1-L1"' in latest
+        assert '"content":"value = 2"' not in latest
         assert "2 passed" in latest
         assert "1 passed" not in latest
         assert 'trust":"untrusted' in latest
-
         session.execute(
             delete(ToolExecution).where(ToolExecution.run_id.in_([run.id, next_run.id]))
         )

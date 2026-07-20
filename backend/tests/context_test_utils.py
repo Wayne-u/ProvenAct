@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
 
-from app.features.chat.context_store import initialize_conversation_context
+from app.features.chat.context.store import initialize_conversation_context
 from app.persistence.models import Conversation, Message
 
 

@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from ...runtime.tool_contracts import (
+from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
     ToolInputError,
@@ -28,16 +28,18 @@ class EditFileInput(BaseModel):
         description="项目内相对文件路径，或经用户审批的外部绝对文件路径",
     )
     old_text: str = Field(
+        default="",
         max_length=2_000_000,
-        description="replace 时为必须恰好匹配一次的原文；其他操作传空字符串",
+        description="replace 时为必须恰好匹配一次的原文；其他操作省略",
     )
     new_text: str = Field(
         max_length=2_000_000,
         description="replace 的替换文本，或 create/overwrite 的完整文件内容",
     )
     expected_sha256: str = Field(
+        default="",
         pattern=r"^(?:[0-9a-f]{64})?$",
-        description="overwrite/replace 传 read_file 返回的 sha256；create 传空字符串",
+        description="overwrite/replace 传 read_file 返回的 sha256；create 省略",
     )
 
     @model_validator(mode="after")
@@ -120,7 +122,12 @@ async def edit_file(
 
 def _fields(value: BaseModel) -> list[DisplayField]:
     params = EditFileInput.model_validate(value)
-    return [DisplayField("目标文件", params.path)]
+    return [
+        DisplayField("操作", params.operation),
+        DisplayField("目标文件", params.path),
+        DisplayField("原文字符", str(len(params.old_text))),
+        DisplayField("新文本字符", str(len(params.new_text))),
+    ]
 
 
 def edit_file_tool(workspace: Workspace) -> ToolSpec:
@@ -128,11 +135,10 @@ def edit_file_tool(workspace: Workspace) -> ToolSpec:
         "edit_file",
         "编辑文件",
         (
-            "创建、完整覆盖或精确替换一个 UTF-8 文本文件。顶层必须直接包含 operation、"
-            "path、old_text、new_text、expected_sha256 五个字段，不使用 operations 数组。"
+            "创建、完整覆盖或精确替换一个 UTF-8 文本文件。顶层直接传字段，不使用 operations 数组。"
             "replace 使用最近一次 read_file 或成功 edit_file 返回的当前 sha256，old_text "
-            "必须恰好匹配一次；overwrite 使用当前 sha256、old_text 传空字符串；create 的"
-            "old_text 和 expected_sha256 均传空字符串。create 会自动创建缺失的父目录。"
+            "必须恰好匹配一次；overwrite 使用当前 sha256；create 不传 old_text 和"
+            "expected_sha256。create 会自动创建缺失的父目录。"
             "项目外绝对路径会"
             "暂停等待用户按路径批准，同一次调用不能混合项目内与外部路径。"
         ),

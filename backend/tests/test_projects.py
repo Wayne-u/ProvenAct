@@ -7,11 +7,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
-from app.features.chat.models import ConversationPermissionGrant, ConversationRun
+from app.features.chat.runs.models import ConversationPermissionGrant, ConversationRun
 from app.main import app
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Document, IngestionJob, Message
-from app.runtime.tool_artifacts import persist_large_tool_output
+from app.runtime.tools.artifacts import persist_large_tool_output
 from app.runtime.workspace.paths import Workspace, WorkspacePathError
 from tests.api_client import authenticate
 

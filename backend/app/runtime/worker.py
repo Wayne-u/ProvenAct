@@ -7,13 +7,13 @@ import threading
 
 from sqlalchemy import case, func, select, update
 
-from ..features.chat.models import ConversationRun
-from ..features.chat.recovery import (
+from ..features.chat.runs.models import ConversationRun
+from ..features.chat.runs.recovery import (
     recover_canceling_runs,
     recover_interrupted_chat_runs,
 )
-from ..features.chat.run_lifecycle import request_run_cancellation
-from ..features.chat.run_dispatcher import process_conversation_run
+from ..features.chat.runs.lifecycle import request_run_cancellation
+from ..features.chat.runs.dispatcher import process_conversation_run
 from ..features.files.service import cancel_document_ingestion
 from ..features.files.storage_operations import (
     cleanup_expired_import_sessions,
