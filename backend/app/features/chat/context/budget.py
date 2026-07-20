@@ -348,7 +348,7 @@ def preview_chat_context(
                 ConversationRun.status.in_(ACTIVE_RUN_STATUSES),
             )
         )
-        tool_current_tokens = active_run.tool_current_tokens if active_run else 0
+        tool_current_tokens = active_run.context_tail_tokens if active_run else 0
         used_tokens += tool_current_tokens
         total_input_tokens, total_cached_input_tokens = session.execute(
             select(

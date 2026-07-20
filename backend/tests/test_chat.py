@@ -174,8 +174,13 @@ def test_rebuilt_chat_schema_contains_generation_context_and_current_run_scope()
         "cached_input_tokens",
         "model_calls",
         "peak_input_tokens",
-        "tool_current_tokens",
+        "context_tail_json",
+        "context_tail_tokens",
+        "context_handoff_json",
+        "context_handoff_tokens",
+        "context_handoff_group_seq",
     } <= run_columns
+    assert "tool_current_tokens" not in run_columns
     assert {"scope_json", "workspace_root"} <= run_columns
     assert not {"code_tools_enabled", "retrieval_folder_ids_json"} & run_columns
 

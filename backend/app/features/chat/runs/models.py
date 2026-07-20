@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.persistence.database import Base
 from app.persistence.models import TimestampMixin, uid, utcnow
+from app.features.chat.context.memory import EMPTY_CONTEXT_TAIL, EMPTY_RUN_HANDOFF
 
 ACTIVE_RUN_STATUSES = (
     "queued",
@@ -45,7 +46,11 @@ class ConversationRun(Base, TimestampMixin):
     cached_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     model_calls: Mapped[int] = mapped_column(Integer, default=0)
     peak_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
-    tool_current_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    context_tail_json: Mapped[str] = mapped_column(Text, default=EMPTY_CONTEXT_TAIL)
+    context_tail_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    context_handoff_json: Mapped[str] = mapped_column(Text, default=EMPTY_RUN_HANDOFF)
+    context_handoff_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    context_handoff_group_seq: Mapped[int] = mapped_column(Integer, default=0)
     tool_checkpoint_json: Mapped[str] = mapped_column(Text, default="{}")
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

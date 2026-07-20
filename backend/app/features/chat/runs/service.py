@@ -95,7 +95,7 @@ def _persist_loop_metrics(
     run_id: str,
     state: ToolLoopState,
     *,
-    tool_current_tokens: int | None = None,
+    context_tail_tokens: int | None = None,
 ) -> None:
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
@@ -104,8 +104,8 @@ def _persist_loop_metrics(
         _set_loop_usage(run, state)
         _store_call_usages(session, run, state)
         run.tool_calls_used = max(run.tool_calls_used, state.tool_calls_used)
-        if tool_current_tokens is not None:
-            run.tool_current_tokens = tool_current_tokens
+        if context_tail_tokens is not None:
+            run.context_tail_tokens = context_tail_tokens
         session.commit()
 
 
@@ -114,7 +114,7 @@ def loop_state_observer(run_id: str):
         _persist_loop_metrics(
             run_id,
             state,
-            tool_current_tokens=current_tokens,
+            context_tail_tokens=current_tokens,
         )
 
     return observe
@@ -127,7 +127,7 @@ def _persist_incomplete_answer(
     citations: list[dict[str, object]],
     loop: ToolLoopState,
     tool_calls_used: int,
-    tool_current_tokens: int,
+    context_tail_tokens: int,
     stop_reason: str,
     stop_detail: str,
 ) -> None:
@@ -148,7 +148,7 @@ def _persist_incomplete_answer(
         _set_loop_usage(run, loop)
         _store_call_usages(session, run, loop)
         run.tool_calls_used = max(run.tool_calls_used, tool_calls_used)
-        run.tool_current_tokens = tool_current_tokens
+        run.context_tail_tokens = context_tail_tokens
         assistant.content = answer
         assistant.citations_json = json.dumps(citations, ensure_ascii=False)
         add_event(
@@ -296,7 +296,7 @@ async def process_chat_run(run_id: str) -> None:
     _persist_loop_metrics(
         run_id,
         loop.state,
-        tool_current_tokens=loop.tool_current_tokens,
+        context_tail_tokens=loop.tool_current_tokens,
     )
     if loop.stop_reason == "approval_required":
         with SessionLocal() as session:
@@ -377,7 +377,7 @@ async def process_chat_run(run_id: str) -> None:
         _persist_loop_metrics(
             run_id,
             loop.state,
-            tool_current_tokens=loop.tool_current_tokens,
+            context_tail_tokens=loop.tool_current_tokens,
         )
         raise
     if incomplete_stop:
@@ -387,7 +387,7 @@ async def process_chat_run(run_id: str) -> None:
             citations=citations,
             loop=loop.state,
             tool_calls_used=loop.tool_calls_used,
-            tool_current_tokens=loop.tool_current_tokens,
+            context_tail_tokens=loop.tool_current_tokens,
             stop_reason=loop.stop_reason,
             stop_detail=loop.stop_detail,
         )
@@ -409,7 +409,7 @@ async def process_chat_run(run_id: str) -> None:
         _set_loop_usage(run, loop.state)
         _store_call_usages(session, run, loop.state)
         run.tool_calls_used = max(run.tool_calls_used, loop.tool_calls_used)
-        run.tool_current_tokens = loop.tool_current_tokens
+        run.context_tail_tokens = loop.tool_current_tokens
         run.tool_checkpoint_json = "{}"
         run.finished_at = utcnow()
         assistant.content = answer

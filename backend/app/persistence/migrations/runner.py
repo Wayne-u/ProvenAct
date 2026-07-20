@@ -9,6 +9,7 @@ from ...core.config import get_settings
 from ..context_generation_migration import migrate_context_generations
 from ..database import Base, engine
 from ..deep_research_removal import rebuild_research_step_tables, remove_deep_research
+from .context_runtime import migrate_context_runtime
 
 SHELL_TOOL_CUTOVER = "20260716_shell_tool_cutover_v1"
 SHELL_PREFLIGHT_CUTOVER = "20260717_shell_preflight_v2"
@@ -251,7 +252,20 @@ def migrate_database() -> None:
             "cached_input_tokens": "INTEGER NOT NULL DEFAULT 0",
             "model_calls": "INTEGER NOT NULL DEFAULT 0",
             "peak_input_tokens": "INTEGER NOT NULL DEFAULT 0",
-            "tool_current_tokens": "INTEGER NOT NULL DEFAULT 0",
+            "context_tail_json": (
+                "TEXT NOT NULL DEFAULT '{\"version\":1,\"groups\":[]}'"
+            ),
+            "context_tail_tokens": "INTEGER NOT NULL DEFAULT 0",
+            "context_handoff_json": (
+                "TEXT NOT NULL DEFAULT '{\"version\":1,\"current_objective\":\"\","
+                "\"constraints\":[],\"decisions\":[],\"completed\":[],"
+                "\"changed_files\":[],\"verification\":[],"
+                "\"errors_and_corrections\":[],\"open_issues\":[],"
+                "\"next_actions\":[],\"artifact_execution_ids\":[],"
+                "\"source_group_seq\":0}'"
+            ),
+            "context_handoff_tokens": "INTEGER NOT NULL DEFAULT 0",
+            "context_handoff_group_seq": "INTEGER NOT NULL DEFAULT 0",
             "workspace_root": "TEXT",
             "tool_checkpoint_json": "TEXT NOT NULL DEFAULT '{}'",
             "retry_of_run_id": (
@@ -276,6 +290,9 @@ def migrate_database() -> None:
         },
         "tool_approvals": {
             "decision": "VARCHAR(24) NOT NULL DEFAULT ''",
+        },
+        "run_checkpoints": {
+            "context_digest": "VARCHAR(64) NOT NULL DEFAULT ''",
         },
     }
     rebuild_research_step_tables(engine, _sqlite_database_path(), Base.metadata)
@@ -357,6 +374,7 @@ def migrate_database() -> None:
                         f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
                     )
         migrate_context_generations(connection)
+        migrate_context_runtime(connection)
         connection.exec_driver_sql(
             "UPDATE conversation_runs SET generation_id = ("
             "SELECT current_generation_id FROM conversations "

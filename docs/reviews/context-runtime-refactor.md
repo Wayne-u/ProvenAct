@@ -99,3 +99,43 @@ Runs 中 `creation/recovery/cleanup/locking/finalizer` 等模块暂时保留在�
 ### 下一阶段门禁
 
 新增严格 Tail/Handoff 模型、单向迁移和 Checkpoint Digest；迁移前后 ToolExecution/ContextArtifact 审计保持一致。
+
+## 阶段 2：新上下文数据模型与单向迁移
+
+### 目标
+
+建立新运行时唯一认可的 Tail、Handoff 和 Checkpoint 边界格式，并将已有终态数据一次性物化，移除 `tool_current_tokens` 数据库设计。
+
+### 实际修改
+
+- 新增严格的 `ContextTail`、`TailGroup`、`RunHandoff` 模型：禁止额外字段，校验版本、递增序号、工具调用/结果配对、工具名称和 Artifact Execution 唯一性。
+- `ConversationRun` 新增 `context_tail_json/tokens`、`context_handoff_json/tokens`、`context_handoff_group_seq`，删除 ORM 的 `tool_current_tokens`。
+- `RunCheckpoint` 新增 `context_digest`；新检查点基于 Generation、消息边界、规范化 Tail/Handoff 计算 SHA-256。
+- 新增 `context_runtime_v1` 单向迁移：终态旧运行从 Message、ToolExecution、WorkspacePatch 物化确定性 Handoff；活动旧运行明确取消；最后删除旧列。
+- 迁移保留全部 ToolExecution 和 ContextArtifact，不伪造无法恢复的原始 Tail。
+- 更新运行指标持久化、预算读取和 Fork 字段复制到新列。
+
+### 理由
+
+旧字段只保存一个 Token 数，无法证明模型看到过什么，也无法在重启、Fork 或 Revert 后恢复完整边界。版本化 JSON 加严格校验可以让压缩与恢复以同一份持久化字节为准；旧数据只做一次转换，运行期不承担双格式复杂度。
+
+### 结果
+
+- 新格式的非法版本、残缺工具对、乱序组和重复 Artifact 会在进入运行时前失败。
+- 旧终态运行获得可验证 Handoff；旧活动运行不会从不可证明的检查点继续。
+- 迁移专项验证 ToolExecution/ContextArtifact 行保持、活动运行取消和旧列删除。
+- 后端全量：`324 passed`。
+- Ruff：`All checks passed`。
+
+### 发现并修复的问题
+
+- 旧 Checkpoint 只保存 Generation ID 和消息序号，无法发现 Tail/Handoff 被错误改写；新增内容摘要并在创建时固化。
+- 原 Fork 仅复制 `tool_current_tokens`，没有可复制的实际工具上下文；现已切换为 Tail/Handoff 字段，为阶段 7 的引用重映射建立基础。
+
+### 计划偏差
+
+无。
+
+### 下一阶段门禁
+
+完成文件/目录 Search Code、可靠 Artifact 写入和模型侧分页读取；大结果不得静默丢失。

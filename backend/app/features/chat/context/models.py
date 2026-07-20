@@ -147,6 +147,7 @@ class RunCheckpoint(Base):
     workspace_digest: Mapped[str] = mapped_column(String(64), default="")
     git_head: Mapped[str] = mapped_column(String(64), default="")
     changed_paths_json: Mapped[str] = mapped_column(Text, default="[]")
+    context_digest: Mapped[str] = mapped_column(String(64), default="")
     context_revision: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

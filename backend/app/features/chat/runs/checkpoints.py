@@ -14,6 +14,7 @@ from app.runtime.workspace.paths import Workspace
 from app.runtime.workspace.snapshots import WorkspaceSnapshot, WorkspaceSnapshotStore
 from app.features.projects.models import Project
 from app.features.chat.context.models import RunCheckpoint
+from app.features.chat.context.memory import context_digest
 from app.features.chat.runs.models import ConversationRun, WorkspacePatch
 
 
@@ -60,6 +61,12 @@ async def create_terminal_checkpoint(run_id: str) -> RunCheckpoint | None:
             "thinking_effort": run.thinking_effort,
             "scope_json": run.scope_json,
             "workspace_root": run.workspace_root,
+            "context_digest": context_digest(
+                generation_id=run.generation_id,
+                message_seq=assistant.seq,
+                tail_json=run.context_tail_json,
+                handoff_json=run.context_handoff_json,
+            ),
             "context_revision": conversation.context_revision,
         }
 
