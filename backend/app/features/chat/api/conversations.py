@@ -14,7 +14,11 @@ from app.persistence.models import (
 from app.features.projects.models import Project
 from app.features.projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from app.features.projects.locking import claim_project_write
-from app.features.chat.runs.models import ACTIVE_RUN_STATUSES, ConversationPermissionGrant, ConversationRun
+from app.features.chat.runs.models import (
+    ACTIVE_RUN_STATUSES,
+    ConversationPermissionGrant,
+    ConversationRun,
+)
 from app.features.chat.context.store import (
     current_generation,
     delete_conversation_context,
@@ -22,10 +26,10 @@ from app.features.chat.context.store import (
     reset_conversation_context,
 )
 from app.features.chat.context.state import ContextState
-from app.features.chat.context.compaction import (
+from app.features.chat.context.compaction import maintain_context
+from app.features.chat.context.compaction_commit import (
     ContextCompactionConflict,
     ContextCompactionError,
-    maintain_context,
 )
 from app.features.chat.context.budget import preview_chat_context
 from app.features.chat.citations import mark_deleted_references, mark_deleted_sources
@@ -123,9 +127,7 @@ def create_conversation(
 
 
 @router.get("/conversations", response_model=list[ConversationRead])
-def list_conversations(
-    project_id: str | None = None, session: Session = Depends(get_session)
-):
+def list_conversations(project_id: str | None = None, session: Session = Depends(get_session)):
     query = select(Conversation).join(Project).where(Project.archived_at.is_(None))
     if project_id:
         query = query.where(Conversation.project_id == project_id)
@@ -144,12 +146,8 @@ def get_context_preview(
     profile = session.get(ModelProfile, body.profile_id)
     if not profile or profile.kind != "chat" or not profile.is_enabled:
         raise HTTPException(422, "对话模型配置无效")
-    conversation = (
-        session.get(Conversation, body.conversation_id) if body.conversation_id else None
-    )
-    if body.conversation_id and (
-        not conversation or conversation.project_id != project_id
-    ):
+    conversation = session.get(Conversation, body.conversation_id) if body.conversation_id else None
+    if body.conversation_id and (not conversation or conversation.project_id != project_id):
         raise HTTPException(404, "对话不存在")
     try:
         resolved = resolve_run_scope(session, project_id, body.references)
@@ -195,9 +193,9 @@ def get_context_preview(
         available_tokens=preview.available_tokens,
         system_tokens=preview.system_tokens,
         semantic_tokens=preview.semantic_tokens,
-        history_tokens=preview.history_tokens,
+        conversation_context_tokens=preview.conversation_context_tokens,
         tool_schema_tokens=preview.tool_schema_tokens,
-        tool_current_tokens=preview.tool_current_tokens,
+        active_tool_context_tokens=preview.active_tool_context_tokens,
         tool_min_tokens=limits.tool_min_tokens,
         tool_soft_tokens=limits.tool_tokens,
         tool_hard_tokens=preview.tool_hard_tokens,
@@ -322,33 +320,29 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
         )
     )
     assistant_ids = [item.id for item in messages if item.role == "assistant"]
-    runs_by_message = {
-        run.assistant_message_id: run
-        for run in session.scalars(
-            select(ConversationRun).where(
-                ConversationRun.assistant_message_id.in_(assistant_ids)
+    runs_by_message = (
+        {
+            run.assistant_message_id: run
+            for run in session.scalars(
+                select(ConversationRun).where(
+                    ConversationRun.assistant_message_id.in_(assistant_ids)
+                )
             )
-        )
-    } if assistant_ids else {}
-    raw_references = {
-        item.id: json.loads(item.references_json or "[]") for item in messages
-    }
+        }
+        if assistant_ids
+        else {}
+    )
+    raw_references = {item.id: json.loads(item.references_json or "[]") for item in messages}
     marked_references = iter(
         mark_deleted_references(
             session,
-            [
-                reference
-                for item in messages
-                for reference in raw_references[item.id]
-            ],
+            [reference for item in messages for reference in raw_references[item.id]],
         )
     )
     response = []
     for item in messages:
         run = runs_by_message.get(item.id)
-        citations = mark_deleted_sources(
-            session, json.loads(item.citations_json or "[]")
-        )
+        citations = mark_deleted_sources(session, json.loads(item.citations_json or "[]"))
         response.append(
             MessageRead(
                 id=item.id,

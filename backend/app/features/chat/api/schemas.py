@@ -92,9 +92,9 @@ class ContextBudgetRead(BaseModel):
     available_tokens: int
     system_tokens: int
     semantic_tokens: int
-    history_tokens: int
+    conversation_context_tokens: int
     tool_schema_tokens: int
-    tool_current_tokens: int
+    active_tool_context_tokens: int
     tool_min_tokens: int
     tool_soft_tokens: int
     tool_hard_tokens: int

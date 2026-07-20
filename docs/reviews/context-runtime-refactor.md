@@ -281,3 +281,52 @@ Handoff 只在所选历史中注入最新一版，不为每个旧 Run 重复注�
 ### 下一阶段门禁
 
 重做 Generation 压力测量和动态 2–6 轮选择，严格执行 82% 触发与压缩后不高于 30%；API/UI 改用 conversation/active 两类实际上下文 Token。
+
+## 阶段 6：L3 Generation Compaction 与 UI 统计
+
+### 目标
+
+让 L3 的触发与提交都依据模型真正收到的请求，并将压缩后的 Generation 严格控制在输入预算 30% 以内；UI 展示当前 Generation 的全部对话上下文和活动运行工具上下文，不再把统计误解为“最近一次运行”。
+
+### 实际修改
+
+- 删除 `context_prune_ratio`，将目标配置明确命名为 `context_compact_target_ratio`；自动和手动入口都只在实际请求达到 82% 后执行 L3，硬水位维持 92%。
+- 压力测量、运行创建和预算预览统一使用 Generation 内全部尚未摘要的完整运行轮次，覆盖 System、工具 Schema、Generation State/Rollup、User、Tail、Handoff、Final Answer 和当前输入；不再按旧软预算静默丢弃轮次。
+- L3 最近尾部从 2 个完整轮次开始，低于 16K 时向前扩展，最多 6 轮；Assistant Tool Calls 与 Tool Results 始终成组。
+- 最近两轮的工具内部过程超过 16K 时生成确定性 Receipt 投影；投影字节固化在新 Generation 的版本化 `history_projection_json` 中，恢复时不重新生成，也不改写旧 Run Tail、旧 Generation 或 ToolExecution 审计。
+- 压缩模型输入加入待压缩轮次的持久 Tail 和最新累计 Handoff，保留目标、决策、文件、验证和错误修正；不重复注入每个旧 Run 的累计 Handoff。
+- 新 Generation、Segment 和 Facts 先在未公开事务中构建，再以新 Generation 指针重算完整实际请求；超过 30% 时整笔回滚，Conversation 指针和 revision 不变化。
+- 活跃文件在 State 与 Rollup 的并集最多 5 个，总序列化预算不超过 4K；超限模型输出明确失败。
+- Context Budget API 删除 `history_tokens/tool_current_tokens`，新增 `conversation_context_tokens/active_tool_context_tokens`；活动 Run 的当前 User 计入对话区，Tail 计入活动工具区，完成后完整轮次进入对话区。
+- UI 标签改为“当前上下文对话”，使用服务端 `used_tokens`；运行工具数量使用真实 `ToolExecution` 行数，Memory、Receipt、Handoff 和压缩不会增加工具计数。
+- 将 Generation 提交事务拆到 `compaction_commit.py`，`compaction.py` 降至 385 行，提交模块 255 行。
+
+### 理由
+
+若普通请求直接应用 2–6 轮裁剪，第 7 轮会在没有任何压缩事件时静默消失。正确边界是：当前 Generation 的未摘要轮次持续完整累积，达到 82% 后由 L3 把旧前缀变成 Summary，并只为新 Generation 固化 2–6 轮尾部。Generation 级 Receipt 投影同时解决了超大最近工具过程和历史不可变性冲突；修改 Run Tail 会使既有 Checkpoint Digest 失真，因此不能采用。
+
+### 结果
+
+- 82% 边界会进入 L3；82% 以下不调用压缩模型；新请求重算为 31% 时确认事务回滚，只有不高于 30% 才可提交。
+- 2→6 轮扩展、16K 超大最近轮次、工具对边界、版本化投影、最多 5 个活跃文件和 4K 文件预算均有自动化覆盖。
+- API 测试确认运行中 `active_tool_context_tokens > 0`；运行完成后该值归零，相同 Tail 进入 `conversation_context_tokens`，不会无故消失。
+- 后端全量：`353 passed`；Ruff：`All checks passed`。
+- 前端全量：`76 passed`；ESLint、Knip、TypeScript 与 Vite production build 全部通过。
+- Vite 仍报告 Mermaid 相关大 Chunk 警告；构建成功，该警告属于当前前端基线，阶段 8 再结合真实 E2E 评估是否需要拆包。
+
+### 发现并修复的问题
+
+- 修复压力测量读取全部历史、实际请求却读取受软预算裁剪历史的双实现问题。
+- 修复 UI `used` 通过剩余额度反推、会混入工具最小预留并产生偏差的问题。
+- 修复活动运行的当前 User Message 未计入任何 Token 分类的问题。
+- 修复旧 L3 只检查压缩后低于 82%、没有验证 30% 目标的问题。
+- 修复旧 L3 摘要输入只含 User/Final Answer、遗漏真实 Tail 与 Handoff 的问题。
+- 修复最近轮次 Receipt 若在请求时临时生成会破坏“恢复使用同一字节”的问题，改为 Generation 级持久投影。
+
+### 计划偏差
+
+新增 `ContextGeneration.history_projection_json`。原计划要求最近两轮过大时使用 L1 Receipt/Handoff，但仅复用 Run Tail 会在 16K–32K 区间无法达到目标，直接改写 Run Tail又会破坏旧 Generation 和 Checkpoint 的可复现性；因此以小型、严格版本化的 Generation 投影固化 L3 实际字节。该字段已加入单向 schema 增量与迁移测试，不提供旧格式双读。
+
+### 下一阶段门禁
+
+Fork、Context Revert 和 Workspace Revert 必须复制或重建 Generation 投影，重映射其中的 Run/Message/Execution/Artifact 引用，并在所有三种 Revert 模式下验证 Context Digest、CAS 和 Artifact 可见性。

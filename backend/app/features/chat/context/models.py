@@ -55,6 +55,11 @@ class ContextGeneration(Base):
     segment_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     anchor_message_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     raw_tail_message_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    history_projection_json: Mapped[str] = mapped_column(
+        Text,
+        default='{"version":1,"turns":[]}',
+        server_default='{"version":1,"turns":[]}',
+    )
     stable_prefix_hash: Mapped[str] = mapped_column(String(64), default="")
     rules_hash: Mapped[str] = mapped_column(String(64), default="")
     tool_schema_hash: Mapped[str] = mapped_column(String(64), default="")

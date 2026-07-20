@@ -92,9 +92,8 @@ class Settings(BaseSettings):
     chat_memory_max_output_tokens: TokenBudget = 4_000
     context_safety_ratio: float = Field(default=0.03, ge=0.01, le=0.15)
     context_safety_min_tokens: TokenBudget = 2_048
-    context_prune_ratio: float = Field(default=0.68, ge=0.5, le=0.8)
     context_compact_ratio: float = Field(default=0.82, ge=0.7, le=0.9)
-    context_target_ratio: float = Field(default=0.3, ge=0.25, le=0.6)
+    context_compact_target_ratio: float = Field(default=0.3, ge=0.25, le=0.6)
     context_hard_ratio: float = Field(default=0.92, ge=0.85, le=0.98)
     ollama_base_url: str = "http://localhost:11434/v1"
     max_upload_mb: int = 200

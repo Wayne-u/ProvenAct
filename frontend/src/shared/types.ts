@@ -183,12 +183,13 @@ export interface ContextBudget {
   scope: RunScope
   context_window: number
   input_limit: number
+  used_tokens: number
   available_tokens: number
   system_tokens: number
   semantic_tokens: number
-  history_tokens: number
+  conversation_context_tokens: number
   tool_schema_tokens: number
-  tool_current_tokens: number
+  active_tool_context_tokens: number
   tool_min_tokens: number
   tool_soft_tokens: number
   tool_hard_tokens: number
@@ -347,6 +348,7 @@ export interface ConversationRun {
   workspace_root: string
   max_tool_calls: number
   tool_calls_used: number
+  tool_execution_count: number
   current_activity: string
   input_tokens: number
   output_tokens: number

@@ -62,7 +62,7 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
     return () => document.removeEventListener('mousedown', close)
   }, [onOpen, open])
 
-  const used = preview ? preview.input_limit - preview.available_tokens - preview.tool_min_tokens : 0
+  const used = preview?.used_tokens ?? 0
   const usedPercent = preview ? Math.max(0, Math.min(100, Math.round(used / preview.input_limit * 100))) : 0
   const cached = preview?.total_cached_input_tokens ?? 0
   const total = preview?.total_input_tokens ?? 0
@@ -83,8 +83,8 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
         {preview && <div className="context-budget-list">
           <BudgetRow label="固定指令与工具" value={preview.system_tokens + preview.tool_schema_tokens} />
           <BudgetRow label="长期语义状态" value={preview.semantic_tokens} />
-          <BudgetRow label="最近对话" value={preview.history_tokens} />
-          <BudgetRow label="当前工具过程" value={preview.tool_current_tokens} />
+          <BudgetRow label="当前上下文对话" value={preview.conversation_context_tokens} />
+          <BudgetRow label="当前工具过程" value={preview.active_tool_context_tokens} />
           <BudgetRow label="输出与安全预留" value={preview.output_tokens + preview.safety_tokens} />
           <BudgetRow label="总缓存命中率" value={total ? Math.round(cached / total * 100) : 0} percent />
         </div>}

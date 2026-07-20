@@ -10,8 +10,8 @@ vi.mock('../shared/api', () => ({
   previewProjectContext: vi.fn(() => Promise.resolve({
     context_window: 128000, input_limit: 108000, available_tokens: 100000,
     scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
-    system_tokens: 1000, semantic_tokens: 0, history_tokens: 0, tool_schema_tokens: 0,
-    tool_current_tokens: 0, tool_min_tokens: 0, tool_soft_tokens: 0, tool_hard_tokens: 0,
+    used_tokens: 1000, system_tokens: 1000, semantic_tokens: 0, conversation_context_tokens: 0, tool_schema_tokens: 0,
+    active_tool_context_tokens: 0, tool_min_tokens: 0, tool_soft_tokens: 0, tool_hard_tokens: 0,
     output_tokens: 16000, safety_tokens: 4000,
     total_input_tokens: 0, total_cached_input_tokens: 0,
   })),
@@ -49,7 +49,7 @@ const activeRun: ConversationRun = {
   workspace_change_count: 0, can_revert: false, reverted_at: null,
   status: 'running', stage: 'answer', model_profile_id: profile.id, thinking_effort: 'off',
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
-  workspace_root: project.root_path, max_tool_calls: 24, tool_calls_used: 0,
+  workspace_root: project.root_path, max_tool_calls: 24, tool_calls_used: 0, tool_execution_count: 0,
   current_activity: '正在回答',
   input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, cached_input_tokens: 0, model_calls: 1, peak_input_tokens: 0,
   error: null, pending_approvals: [],
@@ -143,9 +143,9 @@ describe('ChatPanel model selection', () => {
 
     render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
 
-    expect(await screen.findByText(/工具 0\/24/)).toBeInTheDocument()
-    await act(async () => { resolveSnapshot({ ...activeRun, tool_calls_used: 1 }); await snapshot })
-    expect(await screen.findByText(/工具 1\/24/)).toBeInTheDocument()
+    expect(await screen.findByText(/工具 0/)).toBeInTheDocument()
+    await act(async () => { resolveSnapshot({ ...activeRun, tool_execution_count: 1 }); await snapshot })
+    expect(await screen.findByText(/工具 1/)).toBeInTheDocument()
   })
 
   it('keeps the composer locked while a slash-command mutation is pending', async () => {

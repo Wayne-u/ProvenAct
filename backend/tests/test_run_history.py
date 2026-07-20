@@ -5,7 +5,7 @@ from uuid import uuid4
 from sqlalchemy import delete
 
 from app.features.chat.runs.models import ConversationRun, ToolExecution
-from app.features.chat.context.history import run_history_turns
+from app.features.chat.context.history import run_history_turns, select_recent_history
 from app.features.chat.context.memory import RunHandoff
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
@@ -13,6 +13,52 @@ from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.workspace.paths import Workspace
 from tests.context_test_utils import activate_conversation, message_pair
+
+
+def _tool_turn(index: int, result: str) -> list[dict]:
+    call_id = f"call-{index}"
+    return [
+        {"role": "user", "content": f"request {index}"},
+        {
+            "role": "assistant",
+            "content": "working",
+            "tool_calls": [
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": result},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": call_id, "content": result},
+        {"role": "assistant", "content": f"answer {index}"},
+    ]
+
+
+def test_recent_history_expands_from_two_to_six_complete_turns():
+    turns = [_tool_turn(index, '{"summary":"ok"}') for index in range(8)]
+
+    selected, used = select_recent_history(turns)
+
+    assert len(selected) == 6
+    assert selected[0][0]["content"] == "request 2"
+    assert selected[-1][-1]["content"] == "answer 7"
+    assert used > 0
+
+
+def test_oversized_recent_turns_keep_boundaries_and_use_receipts():
+    large = json.dumps({"summary": "large result", "content": "x " * 40_000})
+    turns = [_tool_turn(index, large) for index in range(3)]
+
+    selected, _used = select_recent_history(turns)
+
+    assert len(selected) == 2
+    assert all(turn[0]["role"] == "user" and turn[-1]["role"] == "assistant" for turn in selected)
+    assert all(
+        json.loads(turn[1]["tool_calls"][0]["function"]["arguments"])["compacted"]
+        for turn in selected
+    )
+    assert all(json.loads(turn[2]["content"])["receipt"] for turn in selected)
 
 
 def test_failed_run_history_keeps_goal_and_safe_summary_without_protocol(tmp_path):

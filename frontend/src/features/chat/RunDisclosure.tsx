@@ -20,10 +20,10 @@ function evidenceCount(events: RunEvent[]) {
 
 function compactStatus(run: ConversationRun, events: RunEvent[], citationCount: number) {
   if (run.status === 'awaiting_approval') return `等待批准 · ${run.pending_approvals.length} 个调用`
-  if (!terminal.has(run.status)) return `${run.current_activity || '正在回答'} · 工具 ${run.tool_calls_used}/${run.max_tool_calls}`
+  if (!terminal.has(run.status)) return `${run.current_activity || '正在回答'} · 工具 ${run.tool_execution_count}`
   if (run.status === 'failed') return `回答失败 · ${run.error || '运行异常'}`
   if (run.status === 'canceled') return '回答已取消'
-  return `调用 ${run.tool_calls_used} 个工具 · ${Math.max(citationCount, evidenceCount(events))} 条证据${elapsed(run) ? ` · ${elapsed(run)}` : ''}`
+  return `调用 ${run.tool_execution_count} 个工具 · ${Math.max(citationCount, evidenceCount(events))} 条证据${elapsed(run) ? ` · ${elapsed(run)}` : ''}`
 }
 
 function visibleEvents(events: RunEvent[]) {

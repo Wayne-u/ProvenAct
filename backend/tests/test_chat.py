@@ -38,7 +38,7 @@ from app.persistence.models import (
     utcnow,
 )
 from app.runtime.execution.shell_executor import ShellExecutionResult
-from app.runtime.context import ContextLimits, serialized_tokens
+from app.runtime.context import serialized_tokens
 from app.runtime.rag_runtime import rag_runtime
 from app.runtime.tools.context import ToolContextExhausted
 from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
@@ -66,13 +66,15 @@ def _memory_decision(source_group_seq: int, objective: str = "继续当前任务
     ).model_dump_json()
     return {
         "content": "",
-        "tool_calls": [{
-            "id": f"memory-{source_group_seq}",
-            "function": {
-                "name": "commit_session_memory",
-                "arguments": json.dumps({"payload_json": payload}),
-            },
-        }],
+        "tool_calls": [
+            {
+                "id": f"memory-{source_group_seq}",
+                "function": {
+                    "name": "commit_session_memory",
+                    "arguments": json.dumps({"payload_json": payload}),
+                },
+            }
+        ],
     }
 
 
@@ -185,12 +187,15 @@ def test_rebuilt_chat_schema_contains_generation_context_and_current_run_scope()
     assert "references_json" in message_columns
     assert {"branch_id", "seq"} <= message_columns
     assert "retrieval_folder_ids_json" not in message_columns
-    assert not {
-        "mode",
-        "global_review_json",
-        "max_parallel_agents",
-        "has_evidence_gaps",
-    } & run_columns
+    assert (
+        not {
+            "mode",
+            "global_review_json",
+            "max_parallel_agents",
+            "has_evidence_gaps",
+        }
+        & run_columns
+    )
     assert "retry_of_run_id" in run_columns
     assert "attempt_revision" not in run_columns
     assert {
@@ -229,9 +234,7 @@ def test_chat_prompt_separates_current_state_from_knowledge_evidence():
     assert "current_state" in messages[1]["content"]
 
 
-def test_workspace_tools_do_not_claim_knowledge_tools_are_available(
-    monkeypatch, tmp_path
-):
+def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch, tmp_path):
     init_database()
     monkeypatch.setattr(rag_runtime, "_state", "failed")
     with SessionLocal() as session:
@@ -302,24 +305,11 @@ def test_history_does_not_reserve_unused_soft_tool_budget(monkeypatch):
         ],
     ]
     flat = [message for turn in turns for message in turn]
-    total = sum(serialized_tokens(turn) for turn in turns)
-    limits = ContextLimits(
-        context_window=10_000,
-        safety_tokens=500,
-        output_tokens=1_000,
-        input_tokens=8_500,
-        fixed_tokens=1_000,
-        shared_tokens=total,
-        evidence_tokens=0,
-        history_tokens=total // 3,
-        tool_tokens=total // 3,
-        tool_min_tokens=100,
-        tool_hard_tokens=total,
-    )
+    total = serialized_tokens(flat)
     monkeypatch.setattr(context_budget, "_previous_messages", lambda *_args: [])
     monkeypatch.setattr(context_budget, "run_history_turns", lambda *_args: turns)
 
-    messages, used = context_budget._recent_history(None, None, None, limits)
+    messages, used = context_budget._recent_history(None, None, None)
 
     assert messages == flat
     assert used == total
@@ -412,9 +402,7 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
         assert run.model_calls == 1
         assert run.peak_input_tokens == 12
         assert assistant.content == "你好！"
-        assert {
-            item["function"]["name"] for item in tool_definitions[0]
-        } == {
+        assert {item["function"]["name"] for item in tool_definitions[0]} == {
             "inspect_repository",
             "search_code",
             "read_file",
@@ -443,13 +431,15 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
             self.responses = [
                 {
                     "content": "我先查看项目结构，再决定下一步。",
-                    "tool_calls": [{
-                        "id": "inspect",
-                        "function": {
-                            "name": "inspect_repository",
-                            "arguments": json.dumps({"include_git_status": False}),
-                        },
-                    }],
+                    "tool_calls": [
+                        {
+                            "id": "inspect",
+                            "function": {
+                                "name": "inspect_repository",
+                                "arguments": json.dumps({"include_git_status": False}),
+                            },
+                        }
+                    ],
                 },
                 {"content": "项目结构已确认，回答完毕。", "tool_calls": []},
             ]
@@ -548,23 +538,29 @@ async def test_l1_hard_failure_keeps_raw_tail_for_audit(tmp_path):
 
     state = ToolLoopState(
         [{"role": "user", "content": "读取大型结果"}],
-        groups=[{
-            "assistant": {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [{
-                    "id": "large-read",
-                    "function": {"name": "read_file", "arguments": "{}"},
-                }],
-            },
-            "results": [{
-                "role": "tool",
-                "tool_call_id": "large-read",
-                "content": json.dumps({"summary": "large", "text": "x" * 4_000}),
-            }],
-            "context_keys": ["file:large"],
-            "kind": "evidence",
-        }],
+        groups=[
+            {
+                "assistant": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "large-read",
+                            "function": {"name": "read_file", "arguments": "{}"},
+                        }
+                    ],
+                },
+                "results": [
+                    {
+                        "role": "tool",
+                        "tool_call_id": "large-read",
+                        "content": json.dumps({"summary": "large", "text": "x" * 4_000}),
+                    }
+                ],
+                "context_keys": ["file:large"],
+                "kind": "evidence",
+            }
+        ],
     )
 
     class MemoryClient:
@@ -662,9 +658,7 @@ async def test_chat_run_rejects_internal_tool_protocol_without_retry(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_session_memory_schema_failure_fails_run_and_keeps_raw_tail(
-    monkeypatch, tmp_path
-):
+async def test_session_memory_schema_failure_fails_run_and_keeps_raw_tail(monkeypatch, tmp_path):
     init_database()
 
     class InvalidMemoryClient:
@@ -674,13 +668,15 @@ async def test_session_memory_schema_failure_fails_run_and_keeps_raw_tail(
             self.responses = [
                 {
                     "content": "检查项目。",
-                    "tool_calls": [{
-                        "id": "inspect-memory-failure",
-                        "function": {
-                            "name": "inspect_repository",
-                            "arguments": json.dumps({"include_git_status": False}),
-                        },
-                    }],
+                    "tool_calls": [
+                        {
+                            "id": "inspect-memory-failure",
+                            "function": {
+                                "name": "inspect_repository",
+                                "arguments": json.dumps({"include_git_status": False}),
+                            },
+                        }
+                    ],
                 },
                 {"content": "检查完成。", "tool_calls": []},
             ]
@@ -750,7 +746,7 @@ async def test_session_memory_schema_failure_fails_run_and_keeps_raw_tail(
     ("writer_output", "saved"),
     [
         ("任务尚未完成；已检查项目，但还需要继续修复。", True),
-        ("<tool_calls><invoke name=\"shell\"></invoke></tool_calls>", False),
+        ('<tool_calls><invoke name="shell"></invoke></tool_calls>', False),
     ],
 )
 async def test_chat_stop_writes_once_from_projected_ledger(
@@ -875,9 +871,7 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
 
         async def tool_decision_with_usage(self, _messages, tools, **_kwargs):
             type(self).calls += 1
-            type(self).offered_tools.append(
-                {item["function"]["name"] for item in tools}
-            )
+            type(self).offered_tools.append({item["function"]["name"] for item in tools})
             if tools[0]["function"]["name"] == "commit_session_memory":
                 return _memory_decision(1, "执行命令"), {
                     "input_tokens": 3,
@@ -886,15 +880,17 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
             if type(self).calls == 1:
                 return {
                     "content": "",
-                    "tool_calls": [{
-                        "id": "approval-call",
-                        "function": {
-                            "name": "shell",
-                            "arguments": json.dumps({
-                                "command": "Set-Content ..\\approved-command done"
-                            }),
-                        },
-                    }],
+                    "tool_calls": [
+                        {
+                            "id": "approval-call",
+                            "function": {
+                                "name": "shell",
+                                "arguments": json.dumps(
+                                    {"command": "Set-Content ..\\approved-command done"}
+                                ),
+                            },
+                        }
+                    ],
                 }, {"input_tokens": 10, "output_tokens": 2}
             return {"content": "命令已完成", "tool_calls": []}, {
                 "input_tokens": 4,
@@ -933,17 +929,13 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
 
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids[0])
-        approval = session.scalar(
-            select(ToolApproval).where(ToolApproval.run_id == run.id)
-        )
+        approval = session.scalar(select(ToolApproval).where(ToolApproval.run_id == run.id))
         assert run.status == "awaiting_approval"
         assert approval.status == "pending"
         assert run.tool_checkpoint_json != "{}"
         assert not marker.exists()
         assert ApprovalClient.calls == 1
-        planned = session.scalar(
-            select(ToolExecution).where(ToolExecution.run_id == run.id)
-        )
+        planned = session.scalar(select(ToolExecution).where(ToolExecution.run_id == run.id))
         assert planned.status == "planned"
         assert json.loads(planned.arguments_json)[0]["label"] == "命令"
         approval.status = "approved"
@@ -965,9 +957,7 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
             assert "search_knowledge_base" in ApprovalClient.offered_tools[1]
         else:
             assert "search_knowledge_base" not in ApprovalClient.offered_tools[1]
-        execution = session.scalar(
-            select(ToolExecution).where(ToolExecution.run_id == run.id)
-        )
+        execution = session.scalar(select(ToolExecution).where(ToolExecution.run_id == run.id))
         assert execution.status == "completed"
         assert json.loads(execution.result_json)["data"]["exit_code"] == 0
         session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))

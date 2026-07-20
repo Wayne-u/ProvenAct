@@ -126,10 +126,7 @@ def _checkpoint_uses_obsolete_execution_tool(raw: str) -> bool:
         return False
     if not isinstance(checkpoint, dict):
         return False
-    names = {
-        name for name in checkpoint.get("tool_names") or []
-        if isinstance(name, str)
-    }
+    names = {name for name in checkpoint.get("tool_names") or [] if isinstance(name, str)}
     state = checkpoint.get("state") or {}
     if not isinstance(state, dict):
         return bool(names.intersection(OBSOLETE_EXECUTION_TOOLS))
@@ -147,8 +144,7 @@ def _cancel_obsolete_execution_checkpoints(connection) -> int:
         "('queued', 'running', 'canceling', 'awaiting_approval')"
     ).mappings()
     obsolete = [
-        row for row in rows
-        if _checkpoint_uses_obsolete_execution_tool(row["tool_checkpoint_json"])
+        row for row in rows if _checkpoint_uses_obsolete_execution_tool(row["tool_checkpoint_json"])
     ]
     _cancel_cutover_runs(
         connection,
@@ -199,7 +195,8 @@ def _cutover_shell_preflight_v2(connection) -> int:
         "('queued', 'running', 'canceling', 'awaiting_approval')"
     ).mappings()
     obsolete = [
-        row for row in rows
+        row
+        for row in rows
         if _checkpoint_schema_version(row["tool_checkpoint_json"]) not in {None, 2}
     ]
     _cancel_cutover_runs(
@@ -252,29 +249,28 @@ def migrate_database() -> None:
             "cached_input_tokens": "INTEGER NOT NULL DEFAULT 0",
             "model_calls": "INTEGER NOT NULL DEFAULT 0",
             "peak_input_tokens": "INTEGER NOT NULL DEFAULT 0",
-            "context_tail_json": (
-                "TEXT NOT NULL DEFAULT '{\"version\":1,\"groups\":[]}'"
-            ),
+            "context_tail_json": ('TEXT NOT NULL DEFAULT \'{"version":1,"groups":[]}\''),
             "context_tail_tokens": "INTEGER NOT NULL DEFAULT 0",
             "context_handoff_json": (
-                "TEXT NOT NULL DEFAULT '{\"version\":1,\"current_objective\":\"\","
-                "\"constraints\":[],\"decisions\":[],\"completed\":[],"
-                "\"changed_files\":[],\"verification\":[],"
-                "\"errors_and_corrections\":[],\"open_issues\":[],"
-                "\"next_actions\":[],\"artifact_execution_ids\":[],"
-                "\"source_group_seq\":0}'"
+                'TEXT NOT NULL DEFAULT \'{"version":1,"current_objective":"",'
+                '"constraints":[],"decisions":[],"completed":[],'
+                '"changed_files":[],"verification":[],'
+                '"errors_and_corrections":[],"open_issues":[],'
+                '"next_actions":[],"artifact_execution_ids":[],'
+                '"source_group_seq":0}\''
             ),
             "context_handoff_tokens": "INTEGER NOT NULL DEFAULT 0",
             "context_handoff_group_seq": "INTEGER NOT NULL DEFAULT 0",
             "workspace_root": "TEXT",
             "tool_checkpoint_json": "TEXT NOT NULL DEFAULT '{}'",
-            "retry_of_run_id": (
-                "VARCHAR(36) REFERENCES conversation_runs(id) ON DELETE SET NULL"
-            ),
+            "retry_of_run_id": ("VARCHAR(36) REFERENCES conversation_runs(id) ON DELETE SET NULL"),
             "shell_policy_json": "TEXT NOT NULL DEFAULT ''",
             "shell_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
             "reverted_at": "DATETIME",
             "code_validation_stale": "BOOLEAN NOT NULL DEFAULT 0",
+        },
+        "context_generations": {
+            "history_projection_json": ('TEXT NOT NULL DEFAULT \'{"version":1,"turns":[]}\''),
         },
         "messages": {
             "is_context_only": "BOOLEAN NOT NULL DEFAULT 0",
@@ -327,9 +323,7 @@ def migrate_database() -> None:
             )
             violations = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
             if violations:
-                raise RuntimeError(
-                    f"项目聊天表迁移后外键校验失败: {violations[:3]}"
-                )
+                raise RuntimeError(f"项目聊天表迁移后外键校验失败: {violations[:3]}")
             reset_run_artifacts = True
         remove_agents_migration = "20260714_remove_legacy_agents"
         migrated = connection.exec_driver_sql(

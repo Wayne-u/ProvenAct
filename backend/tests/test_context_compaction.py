@@ -6,12 +6,8 @@ import pytest
 from sqlalchemy import func, select
 
 from app.features.chat.context.budget import ContextPressure
-from app.features.chat.context.compaction import (
-    ContextCompactionError,
-    _active_turns,
-    _protected_turns,
-    maintain_context,
-)
+from app.features.chat.context.compaction import _active_turns, _protected_turns, maintain_context
+from app.features.chat.context.compaction_commit import ContextCompactionError
 from app.features.chat.context.models import (
     ContextFact,
     ContextGeneration,
@@ -30,7 +26,7 @@ from app.runtime.tools.state import ToolLoopState
 from app.runtime.context import stable_prefix_hash
 
 
-def _conversation_with_turns(tmp_path: Path, count: int = 6) -> tuple[str, list[str]]:
+def _conversation_with_turns(tmp_path: Path, count: int = 8) -> tuple[str, list[str]]:
     init_database()
     workspace = Workspace.open(str(tmp_path))
     with SessionLocal() as session:
@@ -92,9 +88,33 @@ def _pressure(ratio: float) -> ContextPressure:
         input_tokens=round(100_000 * ratio),
         fixed_tokens=1_000,
         semantic_tokens=0,
-        history_tokens=round(100_000 * ratio) - 1_000,
+        conversation_context_tokens=round(100_000 * ratio) - 1_000,
         ratio=ratio,
     )
+
+
+def _valid_compaction_decision(source_message_id: str) -> dict:
+    output = {
+        "current_state": {"version": 1, "goal": "完成上下文引擎"},
+        "rollup": {
+            "summary": "已完成早期需求分析",
+            "source_message_ids": [source_message_id],
+        },
+        "facts": [],
+    }
+    return {
+        "tool_calls": [
+            {
+                "function": {
+                    "name": "commit_context",
+                    "arguments": json.dumps(
+                        {"payload_json": json.dumps(output, ensure_ascii=False)},
+                        ensure_ascii=False,
+                    ),
+                }
+            }
+        ]
+    }
 
 
 def test_protected_tail_adapts_to_the_target_budget(tmp_path: Path):
@@ -104,18 +124,21 @@ def test_protected_tail_adapts_to_the_target_budget(tmp_path: Path):
         generation = session.get(ContextGeneration, conversation.current_generation_id)
         turns = _active_turns(session, conversation, generation)
 
-        assert _protected_turns(
-            turns,
-            ContextPressure(
-                input_budget=100_000,
-                input_tokens=85_000,
-                fixed_tokens=27_000,
-                semantic_tokens=0,
-                history_tokens=58_000,
-                ratio=0.85,
-            ),
-        ) == 0
-        assert _protected_turns(turns, _pressure(0.85)) == 4
+        assert (
+            _protected_turns(
+                turns,
+                ContextPressure(
+                    input_budget=100_000,
+                    input_tokens=85_000,
+                    fixed_tokens=27_000,
+                    semantic_tokens=0,
+                    conversation_context_tokens=58_000,
+                    ratio=0.85,
+                ),
+            )
+            == 2
+        )
+        assert _protected_turns(turns, _pressure(0.85)) == 6
 
 
 @pytest.mark.asyncio
@@ -180,9 +203,10 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
             )
         )
         session.commit()
+    pressures = iter((_pressure(0.85), _pressure(0.2)))
     monkeypatch.setattr(
         "app.features.chat.context.compaction._request_context",
-        lambda *_args, **_kwargs: _pressure(0.85),
+        lambda *_args, **_kwargs: next(pressures),
     )
     eligible_source = message_ids[0]
 
@@ -245,22 +269,31 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
         conversation = session.get(Conversation, conversation_id)
         generation = session.get(ContextGeneration, conversation.current_generation_id)
         assert generation.generation == 2
-        assert json.loads(generation.raw_tail_message_ids_json) == message_ids[-8:]
+        assert json.loads(generation.raw_tail_message_ids_json) == message_ids[-12:]
+        projection = json.loads(generation.history_projection_json)
+        assert projection["version"] == 1
+        assert len(projection["turns"]) == 6
         state = json.loads(generation.current_state_json)
         assert state["goal"]["source_message_ids"] == []
         assert session.scalar(
             select(func.count(Message.id)).where(Message.conversation_id == conversation_id)
         ) == len(message_ids)
-        assert session.scalar(
-            select(func.count(ContextSegment.id)).where(
-                ContextSegment.conversation_id == conversation_id
+        assert (
+            session.scalar(
+                select(func.count(ContextSegment.id)).where(
+                    ContextSegment.conversation_id == conversation_id
+                )
             )
-        ) == 1
-        assert session.scalar(
-            select(func.count(ContextFact.id)).where(
-                ContextFact.conversation_id == conversation_id
+            == 1
+        )
+        assert (
+            session.scalar(
+                select(func.count(ContextFact.id)).where(
+                    ContextFact.conversation_id == conversation_id
+                )
             )
-        ) == 1
+            == 1
+        )
         usage = session.scalar(
             select(ModelCallUsage).where(
                 ModelCallUsage.conversation_id == conversation_id,
@@ -301,6 +334,54 @@ async def test_invalid_compaction_output_does_not_change_generation(monkeypatch,
         assert generation.generation == 1
 
 
+@pytest.mark.asyncio
+async def test_compaction_above_thirty_percent_rolls_back_pending_generation(
+    monkeypatch, tmp_path: Path
+):
+    conversation_id, message_ids = _conversation_with_turns(tmp_path)
+    pressures = iter((_pressure(0.82), _pressure(0.31)))
+    monkeypatch.setattr(
+        "app.features.chat.context.compaction._request_context",
+        lambda *_args, **_kwargs: next(pressures),
+    )
+
+    async def compact(_self, _messages, _tools, **_kwargs):
+        return _valid_compaction_decision(message_ids[0]), {}
+
+    monkeypatch.setattr(
+        "app.features.chat.context.compaction.ModelClient.tool_decision_with_usage",
+        compact,
+    )
+    with pytest.raises(ContextCompactionError, match="超过 30%"):
+        await maintain_context(
+            conversation_id,
+            current_content="继续",
+            thinking_effort="off",
+            references=[],
+        )
+
+    with SessionLocal() as session:
+        conversation = session.get(Conversation, conversation_id)
+        generation = session.get(ContextGeneration, conversation.current_generation_id)
+        assert generation.generation == 1
+        assert (
+            session.scalar(
+                select(func.count(ContextGeneration.id)).where(
+                    ContextGeneration.conversation_id == conversation_id
+                )
+            )
+            == 1
+        )
+        assert (
+            session.scalar(
+                select(func.count(ContextSegment.id)).where(
+                    ContextSegment.conversation_id == conversation_id
+                )
+            )
+            == 0
+        )
+
+
 def test_stable_prefix_hash_ignores_appended_dialogue_but_tracks_tools():
     base = [{"role": "system", "content": "rules"}]
     first = stable_prefix_hash(
@@ -321,9 +402,7 @@ def test_model_call_usage_persists_provider_cache_metrics_once(tmp_path: Path):
     conversation_id, _message_ids = _conversation_with_turns(tmp_path, count=1)
     with SessionLocal() as session:
         run = session.scalar(
-            select(ConversationRun).where(
-                ConversationRun.conversation_id == conversation_id
-            )
+            select(ConversationRun).where(ConversationRun.conversation_id == conversation_id)
         )
         state = ToolLoopState(
             [{"role": "user", "content": "current"}],
@@ -343,16 +422,12 @@ def test_model_call_usage_persists_provider_cache_metrics_once(tmp_path: Path):
 
     with SessionLocal() as session:
         run = session.scalar(
-            select(ConversationRun).where(
-                ConversationRun.conversation_id == conversation_id
-            )
+            select(ConversationRun).where(ConversationRun.conversation_id == conversation_id)
         )
         store_call_usages(session, run, state)
         session.commit()
         usages = list(
-            session.scalars(
-                select(ModelCallUsage).where(ModelCallUsage.run_id == run.id)
-            )
+            session.scalars(select(ModelCallUsage).where(ModelCallUsage.run_id == run.id))
         )
         assert len(usages) == 1
         assert usages[0].cached_input_tokens == 750

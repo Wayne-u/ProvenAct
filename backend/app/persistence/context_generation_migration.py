@@ -38,9 +38,7 @@ def migrate_context_generations(connection) -> None:
     }
     for name, definition in additions.items():
         if name not in conversation_columns:
-            connection.exec_driver_sql(
-                f"ALTER TABLE conversations ADD COLUMN {name} {definition}"
-            )
+            connection.exec_driver_sql(f"ALTER TABLE conversations ADD COLUMN {name} {definition}")
 
     message_columns = {column["name"] for column in inspect(connection).get_columns("messages")}
     if "branch_id" not in message_columns:
@@ -50,8 +48,7 @@ def migrate_context_generations(connection) -> None:
 
     if "conversation_runs" in tables:
         run_columns = {
-            column["name"]
-            for column in inspect(connection).get_columns("conversation_runs")
+            column["name"] for column in inspect(connection).get_columns("conversation_runs")
         }
         if "branch_id" not in run_columns:
             connection.exec_driver_sql(
@@ -71,8 +68,7 @@ def migrate_context_generations(connection) -> None:
         generation_id = _id()
         messages = list(
             connection.exec_driver_sql(
-                "SELECT id FROM messages WHERE conversation_id = ? "
-                "ORDER BY created_at, id",
+                "SELECT id FROM messages WHERE conversation_id = ? ORDER BY created_at, id",
                 (conversation_id,),
             ).mappings()
         )
@@ -88,11 +84,13 @@ def migrate_context_generations(connection) -> None:
             "(id, conversation_id, branch_id, generation, parent_generation_id, reason, "
             "created_seq, compacted_through_seq, current_state_json, rollup_json, "
             "active_fact_ids_json, segment_ids_json, anchor_message_ids_json, "
-            "raw_tail_message_ids_json, stable_prefix_hash, rules_hash, tool_schema_hash, "
+            "raw_tail_message_ids_json, history_projection_json, stable_prefix_hash, "
+            "rules_hash, tool_schema_hash, "
             "model_profile_id, before_tokens, after_tokens, target_ratio, actual_ratio, "
             "protected_floor, created_at) "
             "VALUES (?, ?, ?, 1, NULL, 'initial', 0, NULL, ?, '[]', '[]', '[]', '[]', "
-            "?, '', '', '', NULL, 0, 0, 40, 0, 4, CURRENT_TIMESTAMP)",
+            "?, '{\"version\":1,\"turns\":[]}', '', '', '', NULL, 0, 0, 40, 0, 4, "
+            "CURRENT_TIMESTAMP)",
             (
                 generation_id,
                 conversation_id,
@@ -126,6 +124,4 @@ def migrate_context_generations(connection) -> None:
         columns = {column["name"] for column in inspect(connection).get_columns("conversations")}
         if name in columns:
             connection.exec_driver_sql(f"ALTER TABLE conversations DROP COLUMN {name}")
-    connection.exec_driver_sql(
-        "INSERT INTO schema_migrations (version) VALUES (?)", (MIGRATION,)
-    )
+    connection.exec_driver_sql("INSERT INTO schema_migrations (version) VALUES (?)", (MIGRATION,))

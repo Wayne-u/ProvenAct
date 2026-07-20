@@ -1,15 +1,91 @@
+import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app.features.chat.context.memory import ContextTail, TailGroup
+from app.features.chat.context.tail import tail_token_count
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.context.models import ContextGeneration, ModelCallUsage
 from app.features.chat.context.state import ContextState, SourceText
 from app.main import app
 from app.persistence.database import SessionLocal
-from app.persistence.models import Conversation
+from app.ingestion.chunking import token_count
+from app.persistence.models import Conversation, Message
 from app.runtime.rag_runtime import rag_runtime
 from tests.api_client import authenticate, create_project
+
+
+def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: Path):
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, tmp_path / "context-transfer-project")
+        conversation = client.post(f"/api/projects/{project['id']}/conversations", json={}).json()
+        accepted = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "读取项目"},
+        ).json()
+        run_id = accepted["run"]["id"]
+        call_id = "read-1"
+        assistant_tool = {
+            "role": "assistant",
+            "content": "读取文件",
+            "tool_calls": [
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": '{"path":"a.py"}'},
+                }
+            ],
+        }
+        tool_result = {
+            "role": "tool",
+            "tool_call_id": call_id,
+            "content": json.dumps({"summary": "读取完成", "content": "value = 1"}),
+        }
+        group = TailGroup(
+            seq=1,
+            assistant=assistant_tool,
+            results=[tool_result],
+            kind="evidence",
+            tool_names=["read_file"],
+            token_count=token_count(
+                json.dumps(
+                    [assistant_tool, tool_result],
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+            ),
+        )
+        tail = ContextTail(groups=[group])
+        active_tokens = tail_token_count(tail)
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, run_id)
+            run.context_tail_json = tail.model_dump_json()
+            run.context_tail_tokens = active_tokens
+            session.commit()
+
+        preview_url = f"/api/projects/{project['id']}/context-preview"
+        preview_body = {
+            "profile_id": conversation["chat_profile_id"],
+            "conversation_id": conversation["id"],
+            "thinking_effort": "off",
+        }
+        active = client.post(preview_url, json=preview_body).json()
+        assert active["active_tool_context_tokens"] == active_tokens
+
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, run_id)
+            assistant = session.get(Message, run.assistant_message_id)
+            run.status = "succeeded"
+            run.stage = "done"
+            assistant.status = "succeeded"
+            assistant.content = "读取完成。"
+            session.commit()
+
+        completed = client.post(preview_url, json=preview_body).json()
+        assert completed["active_tool_context_tokens"] == 0
+        assert completed["conversation_context_tokens"] >= active_tokens
 
 
 def test_conversation_management(tmp_path: Path):
@@ -43,11 +119,11 @@ def test_conversation_management(tmp_path: Path):
         assert budget["used_tokens"] == (
             budget["system_tokens"]
             + budget["semantic_tokens"]
-            + budget["history_tokens"]
+            + budget["conversation_context_tokens"]
             + budget["tool_schema_tokens"]
-            + budget["tool_current_tokens"]
+            + budget["active_tool_context_tokens"]
         )
-        assert budget["tool_current_tokens"] == 0
+        assert budget["active_tool_context_tokens"] == 0
         assert budget["semantic_tokens"] == 0
         assert budget["total_input_tokens"] == 0
         assert budget["total_cached_input_tokens"] == 0
@@ -103,15 +179,11 @@ def test_conversation_management(tmp_path: Path):
             },
         )
         assert invalid_scope.status_code == 422
-        initial_state = client.get(
-            f"/api/conversations/{conversation['id']}/context-state"
-        )
+        initial_state = client.get(f"/api/conversations/{conversation['id']}/context-state")
         assert initial_state.status_code == 200
         assert initial_state.json()["generation"] == 1
         assert initial_state.json()["state"]["goal"] is None
-        compact = client.post(
-            f"/api/conversations/{conversation['id']}/compact"
-        )
+        compact = client.post(f"/api/conversations/{conversation['id']}/compact")
         assert compact.status_code == 200
         assert compact.json()["status"] == "not_needed"
         assert compact.json()["generation"] == 1
@@ -147,9 +219,7 @@ def test_conversation_management(tmp_path: Path):
                 )
             ).model_dump_json(exclude_none=True)
             session.commit()
-        context_state = client.get(
-            f"/api/conversations/{conversation['id']}/context-state"
-        )
+        context_state = client.get(f"/api/conversations/{conversation['id']}/context-state")
         assert context_state.status_code == 200
         goal = context_state.json()["state"]["goal"]
         assert goal["text"] == "完成上下文改造"
@@ -166,7 +236,9 @@ def test_conversation_management(tmp_path: Path):
         assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 409
         assert client.post(f"/api/runs/{run_id}/cancel").json()["status"] == "canceled"
         assert (
-            client.post(f"/api/conversations/{conversation['id']}/retrieval-scope/reset").status_code
+            client.post(
+                f"/api/conversations/{conversation['id']}/retrieval-scope/reset"
+            ).status_code
             == 405
         )
         assert client.delete(f"/api/conversations/{conversation['id']}/messages").status_code == 204
@@ -183,9 +255,7 @@ def test_conversation_management(tmp_path: Path):
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
 
 
-def test_retrieval_folder_scope_applies_only_to_the_current_run(
-    monkeypatch, tmp_path: Path
-):
+def test_retrieval_folder_scope_applies_only_to_the_current_run(monkeypatch, tmp_path: Path):
     with TestClient(app) as client:
         authenticate(client)
         project = create_project(client, tmp_path / "folder-scope-project")

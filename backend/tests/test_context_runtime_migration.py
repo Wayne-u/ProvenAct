@@ -63,9 +63,7 @@ def test_context_runtime_cutover_preserves_audit_and_cancels_active_run(
             call_id="read",
             tool_name="read_file",
             status="completed",
-            result_json=json.dumps(
-                {"summary": "read source", "artifact_path": "runs/read.json"}
-            ),
+            result_json=json.dumps({"summary": "read source", "artifact_path": "runs/read.json"}),
         )
         session.add(execution)
         session.flush()
@@ -127,7 +125,9 @@ def test_context_runtime_cutover_preserves_audit_and_cancels_active_run(
         assert session.get(Message, ids[4]).status == "canceled"
         assert session.scalar(select(ToolExecution.id).where(ToolExecution.id == ids[1]))
 
-    columns = {
-        item["name"] for item in inspect(test_db.engine).get_columns("conversation_runs")
-    }
+    columns = {item["name"] for item in inspect(test_db.engine).get_columns("conversation_runs")}
     assert "tool_current_tokens" not in columns
+    generation_columns = {
+        item["name"] for item in inspect(test_db.engine).get_columns("context_generations")
+    }
+    assert "history_projection_json" in generation_columns

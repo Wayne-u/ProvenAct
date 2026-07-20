@@ -34,7 +34,7 @@ class PreparedChatContext:
     fixed_tokens: int
     semantic_tokens: int
     system_tokens: int
-    history_tokens: int
+    conversation_context_tokens: int
     tool_schema_tokens: int
 
 
@@ -44,10 +44,10 @@ class ContextBudgetPreview:
     used_tokens: int
     system_tokens: int
     semantic_tokens: int
-    history_tokens: int
+    conversation_context_tokens: int
     tool_schema_tokens: int
     available_tokens: int
-    tool_current_tokens: int
+    active_tool_context_tokens: int
     tool_hard_tokens: int
     total_input_tokens: int
     total_cached_input_tokens: int
@@ -59,7 +59,7 @@ class ContextPressure:
     input_tokens: int
     fixed_tokens: int
     semantic_tokens: int
-    history_tokens: int
+    conversation_context_tokens: int
     ratio: float
 
 
@@ -139,7 +139,9 @@ def _context_parts(
     extra_tools: tuple[ToolSpec, ...] = (),
 ) -> _ChatContextParts:
     knowledge_policy: ToolPolicy = (
-        "required" if knowledge_scopes and knowledge_required else "auto"
+        "required"
+        if knowledge_scopes and knowledge_required
+        else "auto"
         if knowledge_scopes
         else "disabled"
     )
@@ -147,8 +149,7 @@ def _context_parts(
         tool_policy=knowledge_policy,
         folder_ids=tuple(folder_ids),
         knowledge_bases=tuple(
-            (scope.knowledge_base_id, scope.knowledge_base_name)
-            for scope in knowledge_scopes
+            (scope.knowledge_base_id, scope.knowledge_base_name) for scope in knowledge_scopes
         ),
     )
     knowledge_specs = tuple(knowledge_tools(knowledge_scopes))
@@ -156,7 +157,9 @@ def _context_parts(
     tool_policy: ToolPolicy = (
         "required"
         if capability.tool_policy == "required"
-        else "auto" if registry.names else "disabled"
+        else "auto"
+        if registry.names
+        else "disabled"
     )
     required_first_tool_names = (
         frozenset(spec.name for spec in knowledge_specs)
@@ -286,7 +289,6 @@ def _recent_history(
     session: Session,
     conversation: Conversation,
     current_message_id: str | None,
-    limits: ContextLimits,
 ) -> tuple[list[dict[str, str]], int]:
     previous = _previous_messages(session, conversation, current_message_id)
     recent_turns = run_history_turns(
@@ -294,16 +296,8 @@ def _recent_history(
         conversation,
         previous,
     )
-    selected = []
-    used = 0
-    for turn in reversed(recent_turns):
-        size = serialized_tokens(turn)
-        if used + size > limits.shared_tokens:
-            break
-        selected.append(turn)
-        used += size
-    selected.reverse()
-    return [message for turn in selected for message in turn], used
+    history = [message for turn in recent_turns for message in turn]
+    return history, serialized_tokens(history)
 
 
 def preview_chat_context(
@@ -337,32 +331,37 @@ def preview_chat_context(
         tools_enabled=bool(parts.registry.names),
     )
 
-    history_tokens = 0
+    conversation_context_tokens = 0
     if conversation:
-        _, history_tokens = _recent_history(session, conversation, None, limits)
+        _, conversation_context_tokens = _recent_history(session, conversation, None)
 
-    used_tokens = fixed_tokens + history_tokens
-    tool_current_tokens = 0
+    active_tool_context_tokens = 0
     total_input_tokens = 0
     total_cached_input_tokens = 0
     if conversation:
         from app.features.chat.runs.models import ACTIVE_RUN_STATUSES, ConversationRun
 
         active_run = session.scalar(
-            select(ConversationRun)
-            .where(
+            select(ConversationRun).where(
                 ConversationRun.conversation_id == conversation.id,
                 ConversationRun.status.in_(ACTIVE_RUN_STATUSES),
             )
         )
-        tool_current_tokens = active_run.context_tail_tokens if active_run else 0
-        used_tokens += tool_current_tokens
+        if active_run:
+            active_tool_context_tokens = active_run.context_tail_tokens
+            active_user = session.get(Message, active_run.user_message_id)
+            if not active_user:
+                raise RuntimeError("活动运行缺少用户消息")
+            conversation_context_tokens += serialized_tokens(
+                [{"role": "user", "content": active_user.content}]
+            )
         total_input_tokens, total_cached_input_tokens = session.execute(
             select(
                 func.coalesce(func.sum(ModelCallUsage.input_tokens), 0),
                 func.coalesce(func.sum(ModelCallUsage.cached_input_tokens), 0),
             ).where(ModelCallUsage.conversation_id == conversation.id)
         ).one()
+    used_tokens = fixed_tokens + conversation_context_tokens + active_tool_context_tokens
     actual_remaining = max(0, limits.input_tokens - used_tokens)
     tool_hard_tokens = (
         min(get_settings().chat_tool_hard_max_tokens, actual_remaining)
@@ -374,10 +373,10 @@ def preview_chat_context(
         used_tokens=used_tokens,
         system_tokens=parts.system_tokens,
         semantic_tokens=parts.semantic_tokens,
-        history_tokens=history_tokens,
+        conversation_context_tokens=conversation_context_tokens,
         tool_schema_tokens=parts.tool_schema_tokens,
         available_tokens=max(0, actual_remaining - limits.tool_min_tokens),
-        tool_current_tokens=tool_current_tokens,
+        active_tool_context_tokens=active_tool_context_tokens,
         tool_hard_tokens=tool_hard_tokens,
         total_input_tokens=int(total_input_tokens),
         total_cached_input_tokens=int(total_cached_input_tokens),
@@ -416,9 +415,7 @@ def measure_chat_context_pressure(
     )
     if serialized_tokens([current]) > bare_limits.input_tokens:
         raise ValueError("当前消息超过模型输入上限")
-    fixed_tokens = (
-        serialized_tokens([*parts.system_messages, current]) + parts.tool_schema_tokens
-    )
+    fixed_tokens = serialized_tokens([*parts.system_messages, current]) + parts.tool_schema_tokens
     limits = context_limits(
         profile,
         _chat_budget_intent(parts.registry),
@@ -428,15 +425,14 @@ def measure_chat_context_pressure(
     )
     previous = _previous_messages(session, conversation, None)
     turns = run_history_turns(session, conversation, previous)
-    history = [message for turn in turns for message in turn]
-    history_tokens = serialized_tokens(history)
-    total = fixed_tokens + history_tokens
+    conversation_context_tokens = serialized_tokens([message for turn in turns for message in turn])
+    total = fixed_tokens + conversation_context_tokens
     return ContextPressure(
         input_budget=limits.input_tokens,
         input_tokens=total,
         fixed_tokens=fixed_tokens,
         semantic_tokens=parts.semantic_tokens,
-        history_tokens=history_tokens,
+        conversation_context_tokens=conversation_context_tokens,
         ratio=total / limits.input_tokens,
     )
 
@@ -475,8 +471,7 @@ def prepare_chat_context(
     if serialized_tokens([user_message]) > bare_limits.input_tokens:
         raise ValueError("当前消息超过模型输入上限")
     fixed_tokens = (
-        serialized_tokens([*parts.system_messages, user_message])
-        + parts.tool_schema_tokens
+        serialized_tokens([*parts.system_messages, user_message]) + parts.tool_schema_tokens
     )
     limits = context_limits(
         profile,
@@ -491,11 +486,10 @@ def prepare_chat_context(
     if parts.registry.names and limits.tool_min_tokens < settings.chat_tool_min_tokens:
         raise ValueError("当前消息未给工具结果留下最小上下文空间")
 
-    history, history_tokens = _recent_history(
+    history, conversation_context_tokens = _recent_history(
         session,
         conversation,
         current_message_id,
-        limits,
     )
     messages = [*parts.system_messages, *history, user_message]
     actual_input = serialized_tokens(messages) + parts.tool_schema_tokens
@@ -511,6 +505,6 @@ def prepare_chat_context(
         fixed_tokens=fixed_tokens,
         system_tokens=parts.system_tokens,
         semantic_tokens=parts.semantic_tokens,
-        history_tokens=history_tokens,
+        conversation_context_tokens=conversation_context_tokens,
         tool_schema_tokens=parts.tool_schema_tokens,
     )

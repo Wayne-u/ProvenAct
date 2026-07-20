@@ -13,10 +13,10 @@ from app.persistence.database import SessionLocal, get_session
 from app.persistence.models import Conversation, Message
 from app.runtime.tools.artifacts import resolve_artifact
 from app.features.projects.models import Project
-from app.features.chat.context.compaction import (
+from app.features.chat.context.compaction import maintain_context
+from app.features.chat.context.compaction_commit import (
     ContextCompactionConflict,
     ContextCompactionError,
-    maintain_context,
 )
 from app.features.chat.context.models import ContextArtifact, RunCheckpoint
 from app.features.chat.runs.checkpoints import create_terminal_checkpoint
@@ -51,6 +51,8 @@ from app.features.chat.runs.events import add_event
 from app.features.chat.runs.locking import claim_run_project_write
 
 router = APIRouter(tags=["conversation-runs"])
+
+
 @router.post("/conversations/{conversation_id}/runs", response_model=RunAccepted, status_code=202)
 async def create_run(
     conversation_id: str,
@@ -65,9 +67,7 @@ async def create_run(
         if (
             head
             and head.status in TERMINAL_STATUSES
-            and not session.scalar(
-                select(RunCheckpoint).where(RunCheckpoint.run_id == head.id)
-            )
+            and not session.scalar(select(RunCheckpoint).where(RunCheckpoint.run_id == head.id))
         ):
             await create_terminal_checkpoint(head.id)
             session.expire_all()

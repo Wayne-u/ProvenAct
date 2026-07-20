@@ -11,12 +11,13 @@ const preview: ContextBudget = {
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
   context_window: 128000,
   input_limit: 108000,
+  used_tokens: 6000,
   available_tokens: 100000,
   system_tokens: 1200,
   semantic_tokens: 800,
-  history_tokens: 4000,
+  conversation_context_tokens: 4000,
   tool_schema_tokens: 1000,
-  tool_current_tokens: 0,
+  active_tool_context_tokens: 0,
   tool_min_tokens: 2000,
   tool_soft_tokens: 32000,
   tool_hard_tokens: 48000,
@@ -49,6 +50,8 @@ describe('ContextPanel', () => {
     expect(screen.getByRole('button', { name: '查看上下文' }).querySelector('.context-ring-value')).not.toBeNull()
     expect(screen.queryByRole('button', { name: '详情' })).not.toBeInTheDocument()
     expect(screen.getByText('长期语义状态')).toBeInTheDocument()
+    expect(screen.getByText('当前上下文对话')).toBeInTheDocument()
+    expect(screen.getByText('当前工具过程')).toBeInTheDocument()
     expect(screen.getByText('总缓存命中率')).toBeInTheDocument()
     expect(screen.getByText('75%')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '刷新上下文预算' }))
