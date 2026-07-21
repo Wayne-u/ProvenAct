@@ -45,7 +45,7 @@ from app.features.chat.api.schemas import (
     MessageRead,
 )
 from app.features.chat.scope import ScopeError, knowledge_tool_scopes, resolve_run_scope
-from app.features.chat.runs.cleanup import delete_conversation_runs
+from app.features.chat.runs.lifecycle import delete_conversation_runs
 
 router = APIRouter(tags=["conversations"])
 

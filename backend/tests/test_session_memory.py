@@ -15,7 +15,7 @@ from app.features.chat.context.memory import (
 from app.features.chat.context.tail import tail_token_count
 from app.features.chat.context.models import ModelCallUsage
 from app.features.chat.api.schemas import RunCreate
-from app.features.chat.runs.creation import create_conversation_run
+from app.features.chat.runs.lifecycle import create_conversation_run
 from app.features.chat.runs.memory import SessionMemoryConflict, synchronize_run_memory
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
 from app.features.chat.runs.tool_session import prepare_chat_tool_session
@@ -35,16 +35,20 @@ def _group(seq: int, size: int = 500) -> TailGroup:
     assistant = {
         "role": "assistant",
         "content": "",
-        "tool_calls": [{
-            "id": f"call-{seq}",
-            "function": {"name": "read_file", "arguments": "{}"},
-        }],
+        "tool_calls": [
+            {
+                "id": f"call-{seq}",
+                "function": {"name": "read_file", "arguments": "{}"},
+            }
+        ],
     }
-    results = [{
-        "role": "tool",
-        "tool_call_id": f"call-{seq}",
-        "content": json.dumps({"summary": f"read-{seq}", "text": "x" * size}),
-    }]
+    results = [
+        {
+            "role": "tool",
+            "tool_call_id": f"call-{seq}",
+            "content": json.dumps({"summary": f"read-{seq}", "text": "x" * size}),
+        }
+    ]
     return TailGroup(
         seq=seq,
         assistant=assistant,
@@ -58,13 +62,15 @@ def _group(seq: int, size: int = 500) -> TailGroup:
 def _memory_decision(handoff: RunHandoff):
     return {
         "content": "",
-        "tool_calls": [{
-            "id": "memory",
-            "function": {
-                "name": "commit_session_memory",
-                "arguments": json.dumps({"payload_json": handoff.model_dump_json()}),
-            },
-        }],
+        "tool_calls": [
+            {
+                "id": "memory",
+                "function": {
+                    "name": "commit_session_memory",
+                    "arguments": handoff.model_dump_json(),
+                },
+            }
+        ],
     }
 
 
@@ -124,9 +130,7 @@ def _cleanup(ids):
     with SessionLocal() as session:
         run_ids = list(
             session.scalars(
-                select(ConversationRun.id).where(
-                    ConversationRun.conversation_id == conversation_id
-                )
+                select(ConversationRun.id).where(ConversationRun.conversation_id == conversation_id)
             )
         )
         session.execute(
@@ -158,9 +162,15 @@ async def test_session_memory_commits_with_cas_and_keeps_recent_five(tmp_path):
                 "unsummarized_tool_groups",
                 "current_user_goal",
                 "final_answer",
+                "required_source_group_seq",
+                "allowed_artifact_execution_ids",
             }
             assert tools[0]["function"]["name"] == "commit_session_memory"
+            schema = tools[0]["function"]["parameters"]
+            assert schema["properties"]["source_group_seq"]["const"] == 7
+            assert schema["properties"]["artifact_execution_ids"]["maxItems"] == 0
             assert kwargs["tool_choice"] == "required"
+            assert kwargs["max_tokens"] == 8_000
             return _memory_decision(
                 RunHandoff(
                     current_objective="实现框架",
@@ -208,9 +218,10 @@ async def test_session_memory_triggers_after_twelve_thousand_tokens_and_eight_ca
     class Client:
         @staticmethod
         async def tool_decision_with_usage(_messages, _tools, **_kwargs):
-            return _memory_decision(
-                RunHandoff(current_objective="实现框架", source_group_seq=8)
-            ), {"input_tokens": 100, "output_tokens": 20}
+            return _memory_decision(RunHandoff(current_objective="实现框架", source_group_seq=8)), {
+                "input_tokens": 100,
+                "output_tokens": 20,
+            }
 
     state = ToolLoopState(
         [{"role": "user", "content": "实现框架"}],
@@ -242,7 +253,7 @@ def test_new_run_inherits_head_handoff_boundary(monkeypatch, tmp_path):
         source_group_seq=1,
     )
     monkeypatch.setattr(
-        "app.features.chat.runs.creation.prepare_chat_context",
+            "app.features.chat.runs.lifecycle.prepare_chat_context",
         lambda *_args, **_kwargs: None,
     )
     with SessionLocal() as session:
@@ -395,13 +406,16 @@ async def test_canceled_run_does_not_invoke_session_memory(tmp_path):
         groups=[groups[0].model_dump(mode="json")],
         group_seq=1,
     )
-    assert await synchronize_run_memory(
-        ids[0],
-        ForbiddenClient(),
-        state,
-        user_goal="实现框架",
-        force=True,
-    ) is None
+    assert (
+        await synchronize_run_memory(
+            ids[0],
+            ForbiddenClient(),
+            state,
+            user_goal="实现框架",
+            force=True,
+        )
+        is None
+    )
     _cleanup(ids)
 
 
@@ -441,8 +455,7 @@ async def test_session_memory_cas_rejects_concurrent_handoff_change(tmp_path):
         run = session.get(ConversationRun, ids[0])
         assert run.context_handoff_json == concurrent.model_dump_json()
         assert [
-            group.seq
-            for group in ContextTail.model_validate_json(run.context_tail_json).groups
+            group.seq for group in ContextTail.model_validate_json(run.context_tail_json).groups
         ] == [1]
     _cleanup(ids)
 
@@ -463,9 +476,7 @@ async def test_history_keeps_tail_pairs_latest_handoff_and_final_answer(tmp_path
         conversation = session.get(Conversation, ids[1])
         messages = list(
             session.scalars(
-                select(Message)
-                .where(Message.conversation_id == ids[1])
-                .order_by(Message.seq)
+                select(Message).where(Message.conversation_id == ids[1]).order_by(Message.seq)
             )
         )
         turn = run_history_turns(session, conversation, messages)[0]

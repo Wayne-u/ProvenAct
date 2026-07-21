@@ -15,7 +15,7 @@ from app.features.chat.runs.models import (
     ToolApproval,
 )
 from app.features.chat.api.runs import cancel_run
-from app.features.chat.runs.cleanup import delete_conversation_runs
+from app.features.chat.runs.lifecycle import delete_conversation_runs
 from tests.context_test_utils import activate_conversation, message_pair
 from app.features.chat.api.schemas import ToolApprovalDecision
 from app.features.chat.scope import RunScopeSnapshot

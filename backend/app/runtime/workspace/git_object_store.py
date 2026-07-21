@@ -93,9 +93,9 @@ class GitObjectStore:
         content = b"".join(entry for _, entry in sorted(entries, key=lambda item: item[0]))
         return self._write_object("tree", content)
 
-    def read_blob(self, object_id: str) -> bytes:
+    def _read_object(self, object_id: str, expected_kind: bytes) -> bytes:
         if not _OBJECT_ID.fullmatch(object_id):
-            raise RuntimeError("Git blob 标识无效")
+            raise RuntimeError("Git 快照对象标识无效")
         path = self.root / "objects" / object_id[:2] / object_id[2:]
         try:
             raw = zlib.decompress(path.read_bytes())
@@ -103,8 +103,44 @@ class GitObjectStore:
             kind, raw_size = header.split(b" ", 1)
         except (OSError, ValueError, zlib.error) as exc:
             raise RuntimeError("Git 快照对象损坏或缺失") from exc
-        if kind != b"blob" or int(raw_size) != len(content):
-            raise RuntimeError("Git 快照 blob 内容无效")
+        if kind != expected_kind or int(raw_size) != len(content):
+            raise RuntimeError("Git 快照对象内容无效")
         if hashlib.sha1(raw, usedforsecurity=False).hexdigest() != object_id:
-            raise RuntimeError("Git 快照 blob 哈希校验失败")
+            raise RuntimeError("Git 快照对象哈希校验失败")
         return content
+
+    def read_blob(self, object_id: str) -> bytes:
+        return self._read_object(object_id, b"blob")
+
+    def read_tree(self, object_id: str) -> dict[str, str]:
+        blobs: dict[str, str] = {}
+
+        def visit(tree_id: str, prefix: tuple[str, ...]) -> None:
+            content = self._read_object(tree_id, b"tree")
+            offset = 0
+            while offset < len(content):
+                separator = content.find(b"\0", offset)
+                if separator < 0 or separator + 21 > len(content):
+                    raise RuntimeError("Git 快照 tree 条目无效")
+                try:
+                    mode, raw_name = content[offset:separator].split(b" ", 1)
+                    name = raw_name.decode("utf-8")
+                except (ValueError, UnicodeDecodeError) as exc:
+                    raise RuntimeError("Git 快照 tree 路径无效") from exc
+                if not name or name in {".", ".."} or "/" in name or "\\" in name:
+                    raise RuntimeError("Git 快照 tree 路径无效")
+                child_id = content[separator + 1 : separator + 21].hex()
+                path = (*prefix, name)
+                if mode == b"40000":
+                    visit(child_id, path)
+                elif mode == b"100644":
+                    relative = PurePosixPath(*path).as_posix()
+                    if relative in blobs:
+                        raise RuntimeError("Git 快照 tree 包含重复路径")
+                    blobs[relative] = child_id
+                else:
+                    raise RuntimeError("Git 快照 tree 包含不支持的模式")
+                offset = separator + 21
+
+        visit(object_id, ())
+        return blobs

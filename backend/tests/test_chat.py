@@ -16,7 +16,11 @@ from app.features.chat.context.tail import tail_token_count
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolApproval, ToolExecution
 from app.features.chat.prompts import build_chat_system_messages
 from app.features.chat.citations import mark_deleted_sources, used_citations
-from app.features.chat.runs.service import loop_state_observer, process_chat_run
+from app.features.chat.runs.service import (
+    loop_state_observer,
+    process_chat_run,
+    write_ledger_answer,
+)
 from app.features.chat.runs.dispatcher import process_conversation_run
 from app.features.chat.runs.events import _cap_display, _field_dicts
 from app.features.chat.scope import resolve_run_scope
@@ -45,6 +49,57 @@ from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 
 
+@pytest.mark.asyncio
+async def test_truncated_chat_answer_uses_audited_ledger_finalizer():
+    class Client:
+        async def complete_with_usage(self, messages, **kwargs):
+            assert "不超过 800 个汉字" in messages[0]["content"]
+            assert kwargs["thinking_enabled"] is False
+            return "已完成实现并通过测试。", {
+                "finish_reason": "stop",
+                "input_tokens": 120,
+                "output_tokens": 20,
+            }
+
+    outcome = ToolLoopOutcome(ToolLoopState([]), "被截断的内容", [])
+    result = await write_ledger_answer(
+        Client(),
+        outcome,
+        {"status": "completed"},
+        4_000,
+        completed=True,
+    )
+
+    assert result.content == "已完成实现并通过测试。"
+    assert result.model_calls == 1
+    assert result.state.call_usages[-1]["purpose"] == "final_answer"
+
+
+@pytest.mark.asyncio
+async def test_truncated_ledger_finalizer_fails_but_keeps_model_usage():
+    class Client:
+        @staticmethod
+        async def complete_with_usage(*_args, **_kwargs):
+            return "仍不完整", {
+                "finish_reason": "length",
+                "input_tokens": 100,
+                "output_tokens": 4_000,
+            }
+
+    outcome = ToolLoopOutcome(ToolLoopState([]), "", [])
+    with pytest.raises(RuntimeError, match="运行答复达到模型输出上限"):
+        await write_ledger_answer(
+            Client(),
+            outcome,
+            {},
+            4_000,
+            completed=True,
+        )
+
+    assert outcome.model_calls == 1
+    assert outcome.state.call_usages[-1]["purpose"] == "final_answer"
+
+
 def _project(session, root, name: str = "test-project") -> Project:
     workspace = Workspace.open(str(root))
     project = Project(
@@ -63,7 +118,7 @@ def _memory_decision(source_group_seq: int, objective: str = "继续当前任务
         completed=["已处理当前工具结果"],
         next_actions=["根据当前状态继续"],
         source_group_seq=source_group_seq,
-    ).model_dump_json()
+    )
     return {
         "content": "",
         "tool_calls": [
@@ -71,7 +126,7 @@ def _memory_decision(source_group_seq: int, objective: str = "继续当前任务
                 "id": f"memory-{source_group_seq}",
                 "function": {
                     "name": "commit_session_memory",
-                    "arguments": json.dumps({"payload_json": payload}),
+                    "arguments": payload.model_dump_json(),
                 },
             }
         ],
@@ -278,9 +333,15 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
     assert "终端操作统一使用 shell" in prompt
     assert "不得臆造工具名" in prompt
     assert "不要假设 /workspace 存在" in prompt
+    assert "不得使用 mkdir -p" in prompt
+    assert "cmake -S . -B build" in prompt
     assert "退出码 0 只证明进程结束成功" in prompt
     assert "read_file 返回的 sha256" in prompt
     assert "不要在一次edit_file调用中生成整个多模块项目" in prompt.replace(" ", "")
+    assert "每连续完成不超过 5 次 edit_file 后" in prompt
+    assert "至少执行 git diff --check" in prompt
+    assert "本轮只交付最小、可构建、可测试的垂直里程碑" in prompt
+    assert "用户继续后基于已有文件和 Handoff 扩展" in prompt
     assert "严格按返回顺序串行执行，每批最多 8 个" in prompt
     assert "content 必须同时给出 1 至 3 句用户可见的过程说明" in prompt
     assert "过程说明、状态概括和最终回答" in prompt
@@ -574,7 +635,8 @@ async def test_l1_hard_failure_keeps_raw_tail_for_audit(tmp_path):
     with pytest.raises(ToolContextExhausted, match="tool_context_exhausted"):
         await loop_state_observer(
             ids[0],
-            hard_limit=1,
+            tool_hard_limit=100_000,
+            max_context_tokens=1,
             client=MemoryClient(),
             user_goal="读取大型结果",
         )(state, 0)
@@ -937,7 +999,10 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
         assert ApprovalClient.calls == 1
         planned = session.scalar(select(ToolExecution).where(ToolExecution.run_id == run.id))
         assert planned.status == "planned"
-        assert json.loads(planned.arguments_json)[0]["label"] == "命令"
+        arguments = json.loads(planned.arguments_json)
+        assert arguments["version"] == 1
+        assert arguments["arguments"]["command"].startswith("Set-Content")
+        assert arguments["display"][0]["label"] == "命令"
         approval.status = "approved"
         run.status = "queued"
         session.commit()

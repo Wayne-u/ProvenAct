@@ -333,11 +333,78 @@ async def test_disallowed_new_call_after_cached_reads_reports_budget_exhausted()
         observer=observe,
     )
 
-    assert client.decisions == 2
+    assert client.decisions == 3
     assert result.stop_reason == "budget_exhausted"
     assert result.stop_detail == "final_answer_requested_tool"
     assert result.content == ""
     assert result.tool_calls_used == 1
+    assert len(result.state.groups) == 3
+
+
+@pytest.mark.asyncio
+async def test_budget_finalization_corrects_one_tool_protocol_violation():
+    class Registry:
+        has_budget_exempt_tools = False
+
+        @staticmethod
+        def definitions(**_kwargs):
+            return [{"type": "function", "function": {"name": "search"}}]
+
+        @staticmethod
+        def get(_name):
+            return fake_spec()
+
+    class Invoker:
+        registry = Registry()
+
+        @staticmethod
+        async def invoke_many(_session_factory, _context, _calls):
+            return [InvokedTool("search", "搜索", [], ToolResult({}, "完成"))]
+
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, messages, _tools, **_kwargs):
+            self.calls += 1
+            if self.calls < 3:
+                return {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": f"call-{self.calls}",
+                            "function": {"name": "search", "arguments": "{}"},
+                        }
+                    ],
+                }, {}
+            failure = next(message for message in reversed(messages) if message["role"] == "tool")
+            assert "工具阶段已结束" in json.loads(failure["content"])["reason"]
+            return {"content": "已完成阶段目标，下一轮继续。", "tool_calls": []}, {}
+
+    activities = []
+
+    async def observe(activity):
+        activities.append(activity)
+
+    result = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "实现项目"}]),
+        FakeRuntime(Invoker()),
+        tool_context(),
+        max_rounds=3,
+        max_tool_calls=1,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert result.stop_reason == "completed"
+    assert result.content == "已完成阶段目标，下一轮继续。"
+    assert result.tool_calls_used == 1
+    rejected = [item for item in activities if item.call_id == "call-2"]
+    assert [item.phase for item in rejected] == ["planned", "failed"]
+    assert rejected[-1].counts_toward_budget is False
 
 
 @pytest.mark.asyncio

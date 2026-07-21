@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.runtime.internal_protocol import contains_internal_tool_protocol
 from app.runtime.tools.state import ToolLoopOutcome
 from app.features.chat.runs.models import ToolExecution
+from app.features.chat.runs.audit import parse_tool_argument_audit
 
 
 def _json_object(value: str) -> dict[str, Any]:
@@ -18,14 +19,6 @@ def _json_object(value: str) -> dict[str, Any]:
     except json.JSONDecodeError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
-
-
-def _json_list(value: str) -> list[dict[str, Any]]:
-    try:
-        parsed = json.loads(value or "[]")
-    except json.JSONDecodeError:
-        return []
-    return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
 
 
 def _safe_text(value: object, limit: int = 2_000) -> str:
@@ -37,7 +30,8 @@ def _safe_text(value: object, limit: int = 2_000) -> str:
 
 def _parameters(execution: ToolExecution) -> list[dict[str, object]]:
     fields = []
-    for item in _json_list(execution.arguments_json)[:20]:
+    audit = parse_tool_argument_audit(execution.arguments_json)
+    for item in audit.model_dump(mode="json")["display"][:20]:
         label = _safe_text(item.get("label"), 100)
         value = item.get("value")
         if isinstance(value, list):
@@ -162,9 +156,7 @@ def build_execution_ledger(
                 {"tool": execution.tool_name, "artifact": PurePosixPath(artifact).name}
             )
     unfinished = [f"运行因 {outcome.stop_reason} 停止，用户目标尚未确认完成"]
-    unfinished.extend(
-        f"{item['tool']}：{item['reason']}" for item in failed_actions[:20]
-    )
+    unfinished.extend(f"{item['tool']}：{item['reason']}" for item in failed_actions[:20])
     return {
         "version": 1,
         "user_goal": _safe_text(user_goal, 12_000),

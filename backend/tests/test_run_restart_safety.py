@@ -8,7 +8,7 @@ from sqlalchemy import delete
 from app.core.config import get_settings
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.api.runs import restart_run
-from app.features.chat.runs.cleanup import delete_conversation_runs
+from app.features.chat.runs.lifecycle import delete_conversation_runs
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database

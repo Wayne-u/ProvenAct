@@ -149,6 +149,27 @@ async def test_intervening_mutation_resets_consecutive_call_count():
 
 
 @pytest.mark.asyncio
+async def test_three_step_read_cycle_requires_approval():
+    async def handler(_context, _value):
+        return ToolResult({}, "done")
+
+    runtime = ToolRuntime(
+        ToolRegistry(
+            [
+                ToolSpec(name, name, "", EmptyInput, handler, lambda _: [])
+                for name in ("first", "second", "third")
+            ]
+        ),
+        call_guard=DoomLoopGuard("ask"),
+    )
+    result = await _run(runtime, ["first", "second", "third"] * 3)
+
+    assert result.stop_reason == "approval_required"
+    assert result.tool_calls_used == 6
+    assert result.state.pending_calls[0]["function"]["name"] == "first"
+
+
+@pytest.mark.asyncio
 async def test_resume_verifies_guard_and_tool_preflight_contexts_separately():
     seen = {}
 

@@ -5,6 +5,7 @@ from typing import Any
 
 from app.runtime.context import serialized_tokens
 from app.runtime.tools.contracts import ToolResultKind
+from app.runtime.tools.state import ToolLoopState
 
 
 @dataclass(frozen=True)
@@ -29,10 +30,7 @@ class ToolContextBuffer:
         if not messages or messages[-1].get("role") != "user":
             raise ValueError("工具上下文必须以当前用户消息结束")
         system_end = 0
-        while (
-            system_end < len(messages)
-            and messages[system_end].get("role") == "system"
-        ):
+        while system_end < len(messages) and messages[system_end].get("role") == "system":
             system_end += 1
         history = messages[system_end:-1]
         self.fixed = [dict(message) for message in messages[:system_end]]
@@ -102,9 +100,7 @@ class ToolContextBuffer:
 
     @property
     def tool_tokens(self) -> int:
-        return serialized_tokens([
-            message for group in self.groups for message in group.messages
-        ])
+        return serialized_tokens([message for group in self.groups for message in group.messages])
 
     def add_group(
         self,
@@ -114,9 +110,7 @@ class ToolContextBuffer:
         context_keys: set[str],
         kind: ToolResultKind,
     ) -> None:
-        expected = {
-            str(call.get("id") or "") for call in assistant.get("tool_calls") or []
-        }
+        expected = {str(call.get("id") or "") for call in assistant.get("tool_calls") or []}
         actual = {str(result.get("tool_call_id") or "") for result in results}
         if not expected or expected != actual:
             raise ValueError("工具调用组缺少对应结果")
@@ -131,10 +125,27 @@ class ToolContextBuffer:
     def ensure_within_limits(self) -> None:
         total = serialized_tokens(self.messages)
         if self.tool_tokens > self.max_tool_tokens:
-            raise ToolContextExhausted(
-                "tool_context_exhausted: 工具组超过运行的工具上下文硬上限"
-            )
+            raise ToolContextExhausted("tool_context_exhausted: 工具组超过运行的工具上下文硬上限")
         if total > self.max_context_tokens:
-            raise ToolContextExhausted(
-                "tool_context_exhausted: 当前请求超过模型输入硬上限"
-            )
+            raise ToolContextExhausted("tool_context_exhausted: 当前请求超过模型输入硬上限")
+
+
+def build_context_buffer(
+    state: ToolLoopState,
+    *,
+    max_context_tokens: int,
+    max_tool_tokens: int,
+) -> ToolContextBuffer:
+    buffer = ToolContextBuffer(
+        state.initial_messages,
+        max_context_tokens=max_context_tokens,
+        max_tool_tokens=max_tool_tokens,
+    )
+    for group in state.groups:
+        buffer.add_group(
+            group["assistant"],
+            group["results"],
+            context_keys=set(group.get("context_keys") or []),
+            kind=group["kind"],
+        )
+    return buffer

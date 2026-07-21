@@ -31,7 +31,7 @@ from app.features.chat.api.presenters import (
     run_read,
 )
 from app.features.chat.runs.events import add_event
-from app.features.chat.runs.locking import claim_run_project_write
+from app.features.chat.runs.lifecycle import claim_run_project_write
 from app.features.chat.api.schemas import (
     ConversationRunRead,
     WorkspaceChangeRead,
@@ -43,6 +43,7 @@ from app.features.chat.api.schemas import (
 from app.features.chat.workspace.revert import (
     WorkspaceRevertConflict,
     aggregate_workspace_patches,
+    prepare_workspace_snapshot_reversion,
     prepare_workspace_reversion,
     revertable_change_count,
 )
@@ -50,6 +51,12 @@ from app.features.chat.workspace.revert import (
 
 router = APIRouter(tags=["conversation-runs"])
 logger = logging.getLogger(__name__)
+
+
+def _context_reconciliation_paths(patches: list[WorkspacePatch]) -> list[str]:
+    return list(
+        dict.fromkeys(patch.path for patch in patches if patch.content_kind == "text")
+    )
 
 
 async def _run_checkpoint(session: Session, run: ConversationRun) -> RunCheckpoint | None:
@@ -179,7 +186,7 @@ async def revert_workspace_changes(
                 conversation,
                 generation,
                 mode="code",
-                paths=list(dict.fromkeys(patch.path for patch in patches)),
+                paths=_context_reconciliation_paths(patches),
             )
             add_event(
                 session,
@@ -255,8 +262,25 @@ async def rollback_to_run(
         )
         reversion = None
         workspace_reverted = False
-        affected_paths = list(dict.fromkeys(patch.path for patch in patches))
-        if body.mode in {"code", "both"} and revertable_change_count(patches):
+        affected_paths = _context_reconciliation_paths(patches)
+        if body.mode == "both":
+            try:
+                reversion = prepare_workspace_snapshot_reversion(
+                    workspace, checkpoint.workspace_tree_id
+                )
+                reversion.apply()
+                workspace_reverted = bool(reversion.operations)
+            except WorkspaceRevertConflict as exc:
+                session.rollback()
+                raise HTTPException(
+                    409,
+                    {
+                        "code": "workspace_rollback_conflict",
+                        "message": str(exc),
+                        "paths": exc.paths,
+                    },
+                ) from exc
+        elif body.mode == "code" and revertable_change_count(patches):
             try:
                 reversion = prepare_workspace_reversion(workspace, patches)
                 reversion.apply()

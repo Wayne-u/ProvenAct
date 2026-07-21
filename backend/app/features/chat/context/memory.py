@@ -12,6 +12,8 @@ from app.runtime.context import stable_prefix_hash
 from app.runtime.tools.state import ToolLoopState
 from app.runtime.usage import add_model_usage
 
+HANDOFF_MAX_TOKENS = 6_000
+
 
 class TailGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -88,6 +90,9 @@ class RunHandoff(BaseModel):
     def validate_unique_references(self) -> "RunHandoff":
         if len(set(self.artifact_execution_ids)) != len(self.artifact_execution_ids):
             raise ValueError("Handoff 包含重复 Artifact Execution")
+        serialized = self.model_dump_json()
+        if token_count(serialized) > HANDOFF_MAX_TOKENS:
+            raise ValueError(f"Handoff 超过 {HANDOFF_MAX_TOKENS} tokens 硬上限")
         return self
 
 
@@ -131,12 +136,16 @@ def _memory_messages(
     *,
     user_goal: str,
     final_answer: str,
+    expected_source_seq: int,
+    allowed_artifact_ids: set[str],
 ) -> list[dict[str, str]]:
     payload = {
         "previous_handoff": previous.model_dump(mode="json"),
         "unsummarized_tool_groups": [group.model_dump(mode="json") for group in groups],
         "current_user_goal": user_goal,
         "final_answer": final_answer,
+        "required_source_group_seq": expected_source_seq,
+        "allowed_artifact_execution_ids": sorted(allowed_artifact_ids),
     }
     return [
         {
@@ -147,6 +156,11 @@ def _memory_messages(
                 "合并成唯一、可继续执行的 RunHandoff。保留仍有效的目标、约束、架构决策、"
                 "完成项、修改文件、真实验证、错误修正、开放问题、下一动作和仍需读取的"
                 "Artifact Execution ID；后续证据覆盖旧结论时只保留修正后的状态。"
+                "artifact_execution_ids 是严格外键，不是工具 call_id、Artifact 路径或文件名；"
+                "只能逐字复制 allowed_artifact_execution_ids 中的值，无继续读取需求时返回空数组。"
+                "source_group_seq 必须等于 required_source_group_seq。"
+                f"最终 RunHandoff 必须精炼且不超过 {HANDOFF_MAX_TOKENS} tokens；合并重复事实，"
+                "删除已被后续证据取代的过程描述，但不得删除仍有效的约束、修正或开放问题。"
                 "不得添加输入中没有证据的事实。必须且只能调用一次 commit_session_memory，"
                 "不得输出正文、Markdown 或其他工具调用。"
             ),
@@ -158,28 +172,26 @@ def _memory_messages(
     ]
 
 
-def _memory_tool() -> dict[str, Any]:
-    schema = json.dumps(
-        RunHandoff.model_json_schema(),
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
+def _memory_tool(expected_source_seq: int, allowed_artifact_ids: set[str]) -> dict[str, Any]:
+    schema = RunHandoff.model_json_schema()
+    schema["properties"]["source_group_seq"] = {
+        **schema["properties"]["source_group_seq"],
+        "const": expected_source_seq,
+    }
+    artifact_schema = schema["properties"]["artifact_execution_ids"]
+    if allowed_artifact_ids:
+        artifact_schema["items"] = {
+            "type": "string",
+            "enum": sorted(allowed_artifact_ids),
+        }
+    else:
+        artifact_schema["maxItems"] = 0
     return {
         "type": "function",
         "function": {
             "name": "commit_session_memory",
-            "description": "提交唯一的结构化 Coding Agent Session Memory",
-            "parameters": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {
-                    "payload_json": {
-                        "type": "string",
-                        "description": f"必须严格匹配此 JSON Schema：{schema}",
-                    }
-                },
-                "required": ["payload_json"],
-            },
+            "description": "直接提交唯一的结构化 Coding Agent Session Memory",
+            "parameters": schema,
         },
     }
 
@@ -198,11 +210,12 @@ def _parse_memory_decision(
         raise SessionMemoryError("Session Memory 模型返回了无效工具")
     try:
         arguments = json.loads(function.get("arguments") or "{}")
-        if set(arguments) != {"payload_json"}:
-            raise ValueError("提交参数无效")
-        handoff = RunHandoff.model_validate_json(arguments["payload_json"])
+        handoff = RunHandoff.model_validate(arguments)
     except (TypeError, ValueError) as exc:
-        raise SessionMemoryError("Session Memory 输出不符合 RunHandoff Schema") from exc
+        detail = " ".join(str(exc).split())[:500]
+        raise SessionMemoryError(
+            f"Session Memory 输出不符合 RunHandoff Schema：{detail}"
+        ) from exc
     if handoff.source_group_seq != expected_source_seq:
         raise SessionMemoryError("Session Memory source_group_seq 与输入边界不一致")
     if not handoff.current_objective.strip():
@@ -220,7 +233,7 @@ async def generate_session_memory(
     *,
     user_goal: str,
     final_answer: str = "",
-    max_tokens: int = 4_000,
+    max_tokens: int = 8_000,
 ) -> RunHandoff:
     expected_source_seq = max(
         previous.source_group_seq,
@@ -235,8 +248,10 @@ async def generate_session_memory(
         groups,
         user_goal=user_goal,
         final_answer=final_answer,
+        expected_source_seq=expected_source_seq,
+        allowed_artifact_ids=allowed_artifact_ids,
     )
-    tool = _memory_tool()
+    tool = _memory_tool(expected_source_seq, allowed_artifact_ids)
     decision, usage = await client.tool_decision_with_usage(
         messages,
         [tool],

@@ -47,9 +47,7 @@ async def test_read_file_cache_projects_a_covered_subrange(tmp_path: Path):
         "read_file",
         {"path": "main.py", "start_line": 10, "line_count": 5},
     )
-    invoked = await runtime.invoke(
-        ToolContext("run"), cached, artifact_call_id="covered-read"
-    )
+    invoked = await runtime.invoke(ToolContext("run"), cached, artifact_call_id="covered-read")
 
     projected = cached.spec.cache_resolver(
         cached.parameters,
@@ -76,9 +74,7 @@ async def test_workspace_tool_bindings_do_not_cross_roots(tmp_path: Path):
     context = ToolContext("run")
 
     async def read(root: Path):
-        runtime = ToolRuntime(
-            ToolRegistry(code_read_tools(Workspace.open(str(root))))
-        )
+        runtime = ToolRuntime(ToolRegistry(code_read_tools(Workspace.open(str(root)))))
         prepared = runtime.prepare("read_file", {"path": "same.txt"})
         return await runtime.invoke(context, prepared, artifact_call_id=root.name)
 
@@ -130,10 +126,7 @@ def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
     }
     assert specs["edit_file"].capabilities == frozenset({"workspace_write"})
     assert specs["shell"].capabilities == frozenset({"process_execute"})
-    assert {
-        specs[name].concurrency
-        for name in ("edit_file", "shell")
-    } == {"workspace"}
+    assert {specs[name].concurrency for name in ("edit_file", "shell")} == {"workspace"}
 
 
 def test_invalid_shell_policy_can_omit_only_shell_tool(tmp_path: Path):
@@ -177,12 +170,8 @@ async def test_search_code_accepts_file_and_directory_with_complete_context_key(
         artifact_call_id="directory-search",
     )
 
-    assert [item["path"] for item in file_result.result.data["matches"]] == [
-        "first.py"
-    ]
-    assert [item["path"] for item in directory_result.result.data["matches"]] == [
-        "first.py"
-    ]
+    assert [item["path"] for item in file_result.result.data["matches"]] == ["first.py"]
+    assert [item["path"] for item in directory_result.result.data["matches"]] == ["first.py"]
     assert file_result.result.context_key != directory_result.result.context_key
     assert len(file_result.result.data["dependency_hash"]) == 64
 
@@ -196,9 +185,7 @@ async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
     overwrite.write_text("old = 1\n", encoding="utf-8")
     replace.write_text("left = 1\nright = 2\n", encoding="utf-8")
     runtime = ToolRuntime(
-        ToolRegistry(
-            chat_workspace_tools(Workspace.open(str(tmp_path)), shell_enabled=False)
-        )
+        ToolRegistry(chat_workspace_tools(Workspace.open(str(tmp_path)), shell_enabled=False))
     )
 
     calls = [
@@ -211,14 +198,14 @@ async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
             "operation": "overwrite",
             "path": "overwrite.py",
             "new_text": "new = 2\n",
-            "expected_sha256": hashlib.sha256(overwrite.read_bytes()).hexdigest(),
+            "sha256": hashlib.sha256(overwrite.read_bytes()).hexdigest(),
         },
         {
             "operation": "replace",
             "path": "replace.py",
             "old_text": "left = 1",
             "new_text": "left = 10",
-            "expected_sha256": hashlib.sha256(replace.read_bytes()).hexdigest(),
+            "sha256": hashlib.sha256(replace.read_bytes()).hexdigest(),
         },
     ]
     results = []
@@ -263,7 +250,7 @@ async def test_edit_file_requires_current_hash_to_overwrite(tmp_path: Path):
                     "path": "module.py",
                     "old_text": "",
                     "new_text": "value = 2\n",
-                    "expected_sha256": "",
+                    "sha256": "",
                 },
             ),
             artifact_call_id="rewrite",
@@ -278,7 +265,7 @@ async def test_edit_file_requires_current_hash_to_overwrite(tmp_path: Path):
                     "path": "module.py",
                     "old_text": "",
                     "new_text": "value = 2\n",
-                    "expected_sha256": "0" * 64,
+                    "sha256": "0" * 64,
                 },
             ),
             artifact_call_id="stale-rewrite",
@@ -302,7 +289,7 @@ async def test_edit_file_cannot_modify_shell_policy_file(tmp_path: Path):
             "path": ".my-rag/permissions.json",
             "old_text": "",
             "new_text": "{}",
-            "expected_sha256": "",
+            "sha256": "",
         },
     )
 
@@ -323,6 +310,8 @@ def test_edit_file_schema_is_flat_and_explicit():
         "overwrite",
         "replace",
     }
+    assert "sha256" in schema["properties"]
+    assert "expected_sha256" not in schema["properties"]
 
 
 @pytest.mark.asyncio
@@ -332,9 +321,7 @@ async def test_replace_failure_keeps_original_file(tmp_path: Path):
     target.write_text(source, encoding="utf-8")
     current_hash = hashlib.sha256(target.read_bytes()).hexdigest()
     runtime = ToolRuntime(
-        ToolRegistry(
-            chat_workspace_tools(Workspace.open(str(tmp_path)), shell_enabled=False)
-        )
+        ToolRegistry(chat_workspace_tools(Workspace.open(str(tmp_path)), shell_enabled=False))
     )
     prepared = runtime.prepare(
         "edit_file",
@@ -343,14 +330,12 @@ async def test_replace_failure_keeps_original_file(tmp_path: Path):
             "path": "module.py",
             "old_text": "missing = 2",
             "new_text": "right = 20",
-            "expected_sha256": current_hash,
+            "sha256": current_hash,
         },
     )
 
     with pytest.raises(ToolInputError, match="实际 0 次"):
-        await runtime.invoke(
-            ToolContext("run"), prepared, artifact_call_id="failed-replace"
-        )
+        await runtime.invoke(ToolContext("run"), prepared, artifact_call_id="failed-replace")
     assert target.read_text(encoding="utf-8") == source
 
 
@@ -374,10 +359,12 @@ async def test_approved_external_code_read_and_write_execute(tmp_path: Path):
     runtime = _approved_workspace_runtime(workspace)
 
     read = runtime.prepare("read_file", {"path": str(target)})
-    read_decision = (await runtime.preflight(
-        ToolContext("external-code"),
-        [("read", read)],
-    ))["read"]
+    read_decision = (
+        await runtime.preflight(
+            ToolContext("external-code"),
+            [("read", read)],
+        )
+    )["read"]
     read_result = await runtime.invoke(
         ToolContext("external-code"),
         read,
@@ -393,13 +380,15 @@ async def test_approved_external_code_read_and_write_execute(tmp_path: Path):
             "path": str(target),
             "old_text": "",
             "new_text": "value = 2\n",
-            "expected_sha256": current_hash,
+            "sha256": current_hash,
         },
     )
-    edit_decision = (await runtime.preflight(
-        ToolContext("external-code"),
-        [("edit", edit)],
-    ))["edit"]
+    edit_decision = (
+        await runtime.preflight(
+            ToolContext("external-code"),
+            [("edit", edit)],
+        )
+    )["edit"]
     edit_result = await runtime.invoke(
         ToolContext("external-code"),
         edit,

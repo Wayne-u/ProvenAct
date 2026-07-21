@@ -34,6 +34,7 @@ from app.features.chat.scope import knowledge_tool_scopes, resolve_run_scope
 
 
 MIN_COMPACTION_OUTPUT_TOKENS = 4_000
+COMPACTION_SERIALIZATION_RESERVE_TOKENS = 512
 
 
 def _request_context(
@@ -129,7 +130,8 @@ def _protected_turns(turns: list[CompactionTurn], pressure: ContextPressure) -> 
         0,
         round(pressure.input_budget * settings.context_compact_target_ratio)
         - (pressure.fixed_tokens - pressure.semantic_tokens)
-        - MIN_COMPACTION_OUTPUT_TOKENS,
+        - MIN_COMPACTION_OUTPUT_TOKENS
+        - COMPACTION_SERIALIZATION_RESERVE_TOKENS,
     )
     selected, selected_tokens = select_recent_history(
         [

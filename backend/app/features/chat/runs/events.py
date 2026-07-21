@@ -12,11 +12,13 @@ from app.persistence.database import SessionLocal
 from app.persistence.models import utcnow
 from app.runtime.internal_protocol import contains_internal_tool_protocol
 from app.runtime.tools.artifacts import artifact_metadata
+from app.runtime.tools.audit import tool_execution_id
 from app.runtime.tools.contracts import DisplayField, ToolRegistry
 from app.runtime.tools.state import ToolActivity
 from app.features.chat.context.models import ContextArtifact
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
-from app.features.chat.runs.locking import claim_run_project_write
+from app.features.chat.runs.lifecycle import claim_run_project_write
+from app.features.chat.runs.audit import tool_argument_audit_json
 
 
 _DISPLAY_VALUE_MAX = 2_000
@@ -47,6 +49,21 @@ def _redact_value(value: str | list[str]) -> str | list[str]:
     return _SENSITIVE_VALUE.sub(r"\1***", value)
 
 
+def _redact_arguments(value: Any, key: str = "") -> Any:
+    if key and _SENSITIVE_LABEL.search(key):
+        return "***"
+    if isinstance(value, dict):
+        return {
+            str(item_key): _redact_arguments(item, str(item_key))
+            for item_key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_arguments(item) for item in value]
+    if isinstance(value, str):
+        return _redact_value(value)
+    return value
+
+
 def _audit_fields(
     registry: ToolRegistry,
     tool_name: str,
@@ -61,17 +78,20 @@ def _audit_fields(
         params = spec.validate(arguments)
         fields = spec.format_parameters(params)
     except ValueError:
-        fields = [
-            DisplayField(str(key), str(value)[:2_000])
-            for key, value in arguments.items()
-        ]
-    return display_name, effect, [
-        {
-            "label": item.label,
-            "value": "***" if _SENSITIVE_LABEL.search(item.label) else _redact_value(item.value),
-        }
-        for item in fields
-    ]
+        fields = [DisplayField(str(key), str(value)[:2_000]) for key, value in arguments.items()]
+    return (
+        display_name,
+        effect,
+        [
+            {
+                "label": item.label,
+                "value": "***"
+                if _SENSITIVE_LABEL.search(item.label)
+                else _redact_value(item.value),
+            }
+            for item in fields
+        ],
+    )
 
 
 def add_event(
@@ -156,10 +176,14 @@ def tool_observer(
                 activity.call_id,
                 ("", 0.0),
             )
-            execution = session.get(ToolExecution, execution_id) if execution_id else session.scalar(
-                select(ToolExecution).where(
-                    ToolExecution.run_id == run_id,
-                    ToolExecution.call_id == stored_call_id,
+            execution = (
+                session.get(ToolExecution, execution_id)
+                if execution_id
+                else session.scalar(
+                    select(ToolExecution).where(
+                        ToolExecution.run_id == run_id,
+                        ToolExecution.call_id == stored_call_id,
+                    )
                 )
             )
             display_name, effect, fields = _audit_fields(
@@ -171,12 +195,16 @@ def tool_observer(
                 if execution:
                     raise RuntimeError(f"工具调用标识重复：{activity.call_id}")
                 execution = ToolExecution(
+                    id=tool_execution_id(run_id, stored_call_id),
                     run_id=run_id,
                     call_id=stored_call_id,
                     tool_name=activity.tool_name,
                     effect=effect,
                     side_effect_started=False,
-                    arguments_json=json.dumps(fields, ensure_ascii=False),
+                    arguments_json=tool_argument_audit_json(
+                        _redact_arguments(activity.arguments),
+                        fields,
+                    ),
                     status="planned",
                 )
                 session.add(execution)
@@ -262,9 +290,7 @@ def tool_observer(
                 execution.elapsed_ms = elapsed
                 execution.finished_at = utcnow()
                 if artifact_key and not session.scalar(
-                    select(ContextArtifact).where(
-                        ContextArtifact.storage_key == artifact_key
-                    )
+                    select(ContextArtifact).where(ContextArtifact.storage_key == artifact_key)
                 ):
                     session.add(
                         ContextArtifact(
@@ -286,9 +312,7 @@ def tool_observer(
                     update(ConversationRun)
                     .where(
                         ConversationRun.id == run_id,
-                        ConversationRun.status.not_in(
-                            {"canceling", "canceled", "failed"}
-                        ),
+                        ConversationRun.status.not_in({"canceling", "canceled", "failed"}),
                     )
                     .values(current_activity=activity.invoked.result.summary)
                 )
@@ -318,9 +342,7 @@ def tool_observer(
                     raise RuntimeError(f"失败工具调用缺少计划审计：{activity.call_id}")
                 execution.status = "error"
                 execution.error = _cap_display(activity.error or "", _ERROR_MAX) or None
-                execution.elapsed_ms = (
-                    int((time.perf_counter() - started) * 1000) if started else 0
-                )
+                execution.elapsed_ms = int((time.perf_counter() - started) * 1000) if started else 0
                 execution.finished_at = utcnow()
                 if activity.counts_toward_budget and counts_toward_budget(activity.tool_name):
                     session.execute(

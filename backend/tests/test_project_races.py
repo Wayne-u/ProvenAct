@@ -6,7 +6,7 @@ from threading import Event, Thread
 from sqlalchemy import delete, select
 
 from app.features.chat.runs.models import ConversationRun, RunEvent
-from app.features.chat.runs.creation import create_conversation_run
+from app.features.chat.runs.lifecycle import create_conversation_run
 from app.features.chat.api.runs import restart_run
 from app.features.chat.api.schemas import RunCreate
 from app.features.projects.models import Project
@@ -39,9 +39,9 @@ def test_run_creation_and_project_archive_share_write_claim(monkeypatch, tmp_pat
         session.commit()
         project_id, conversation_id = project.id, conversation.id
 
-    from app.features.chat.runs import creation as run_creation
+    from app.features.chat.runs import lifecycle as run_lifecycle
 
-    original_resolve = run_creation.resolve_run_scope
+    original_resolve = run_lifecycle.resolve_run_scope
     claim_reached = Event()
     continue_creation = Event()
 
@@ -50,7 +50,7 @@ def test_run_creation_and_project_archive_share_write_claim(monkeypatch, tmp_pat
         assert continue_creation.wait(3)
         return original_resolve(*args, **kwargs)
 
-    monkeypatch.setattr(run_creation, "resolve_run_scope", paused_resolve)
+    monkeypatch.setattr(run_lifecycle, "resolve_run_scope", paused_resolve)
     outcomes: dict[str, str] = {}
 
     def create_run() -> None:

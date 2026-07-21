@@ -12,7 +12,7 @@ from ..chat.runs.models import (
     ConversationPermissionGrant,
     ConversationRun,
 )
-from ..chat.runs.cleanup import delete_conversation_runs
+from ..chat.runs.lifecycle import delete_conversation_runs
 from .locking import claim_project_write
 from .models import Project, ProjectKnowledgeBase
 

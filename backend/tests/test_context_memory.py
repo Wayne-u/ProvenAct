@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 from app.runtime.context import serialized_tokens
 from app.features.chat.context.memory import (
+    HANDOFF_MAX_TOKENS,
     ContextTail,
     RunHandoff,
     TailGroup,
@@ -63,6 +64,8 @@ def test_handoff_rejects_unknown_fields_and_duplicate_artifacts():
         RunHandoff.model_validate({"version": 1, "unknown": True})
     with pytest.raises(ValidationError, match="重复 Artifact"):
         RunHandoff(artifact_execution_ids=["execution", "execution"])
+    with pytest.raises(ValidationError, match=f"超过 {HANDOFF_MAX_TOKENS}"):
+        RunHandoff(current_objective="x" * 60_000)
 
 
 def test_context_digest_is_canonical_and_sensitive_to_boundary():

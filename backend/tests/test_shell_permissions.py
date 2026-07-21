@@ -219,9 +219,7 @@ async def test_conversation_grant_satisfies_ask_without_overriding_deny(tmp_path
     workspace = Workspace.open(str(tmp_path))
     pending = await _decision(_runtime(workspace, policy), "python demo.py")
     patterns = next(
-        request.always_patterns
-        for request in pending.requests
-        if request.permission == "shell"
+        request.always_patterns for request in pending.requests if request.permission == "shell"
     )
 
     allowed = await _decision(
@@ -256,15 +254,19 @@ async def test_code_tools_require_external_path_approval_and_accept_grant(
         )
 
     prepared = runtime().prepare("read_file", {"path": str(outside)})
-    pending = (await runtime().preflight(
-        ToolContext("external-read"),
-        [("call", prepared)],
-    ))["call"]
+    pending = (
+        await runtime().preflight(
+            ToolContext("external-read"),
+            [("call", prepared)],
+        )
+    )["call"]
     request = pending.requests[0]
-    allowed = (await runtime({request.permission: request.always_patterns}).preflight(
-        ToolContext("external-read"),
-        [("call", prepared)],
-    ))["call"]
+    allowed = (
+        await runtime({request.permission: request.always_patterns}).preflight(
+            ToolContext("external-read"),
+            [("call", prepared)],
+        )
+    )["call"]
 
     assert pending.action == "approval"
     assert request.permission == "external_directory_read"
@@ -292,14 +294,16 @@ async def test_code_tool_external_write_uses_write_permission(tmp_path: Path):
             "path": str(outside),
             "old_text": "",
             "new_text": "value = 1\n",
-            "expected_sha256": "",
+            "sha256": "",
         },
     )
 
-    decision = (await runtime.preflight(
-        ToolContext("external-write"),
-        [("call", prepared)],
-    ))["call"]
+    decision = (
+        await runtime.preflight(
+            ToolContext("external-write"),
+            [("call", prepared)],
+        )
+    )["call"]
 
     assert decision.action == "approval"
     assert decision.requests[0].permission == "external_directory_write"
@@ -319,10 +323,12 @@ async def test_external_shell_cwd_requires_path_approval(tmp_path: Path):
         {"command": "Get-Location", "cwd": str(outside)},
     )
 
-    decision = (await runtime.preflight(
-        ToolContext("external-cwd"),
-        [("call", prepared)],
-    ))["call"]
+    decision = (
+        await runtime.preflight(
+            ToolContext("external-cwd"),
+            [("call", prepared)],
+        )
+    )["call"]
     request = decision.requests[0]
 
     assert decision.action == "approval"

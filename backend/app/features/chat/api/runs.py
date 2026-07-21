@@ -39,7 +39,7 @@ from app.features.chat.api.presenters import (
     json_value,
     run_read,
 )
-from app.features.chat.runs.creation import create_conversation_run
+from app.features.chat.runs.lifecycle import create_conversation_run
 from app.features.chat.runs.lifecycle import mark_run_canceled
 from app.features.chat.scope import (
     RunScopeSnapshot,
@@ -48,7 +48,7 @@ from app.features.chat.scope import (
     validate_persisted_scope,
 )
 from app.features.chat.runs.events import add_event
-from app.features.chat.runs.locking import claim_run_project_write
+from app.features.chat.runs.lifecycle import claim_run_project_write
 
 router = APIRouter(tags=["conversation-runs"])
 

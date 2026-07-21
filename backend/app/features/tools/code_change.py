@@ -36,10 +36,10 @@ class EditFileInput(BaseModel):
         max_length=2_000_000,
         description="replace 的替换文本，或 create/overwrite 的完整文件内容",
     )
-    expected_sha256: str = Field(
+    sha256: str = Field(
         default="",
         pattern=r"^(?:[0-9a-f]{64})?$",
-        description="overwrite/replace 传 read_file 返回的 sha256；create 省略",
+        description="overwrite/replace 原样传 read_file 或成功 edit_file 返回的 sha256；create 省略",
     )
 
     @model_validator(mode="after")
@@ -47,21 +47,19 @@ class EditFileInput(BaseModel):
         if self.operation == "replace":
             if not self.old_text:
                 raise ValueError("replace.old_text 不能为空")
-            if len(self.expected_sha256) != 64:
-                raise ValueError("replace.expected_sha256 必须是最近工具结果返回的 sha256")
+            if len(self.sha256) != 64:
+                raise ValueError("replace.sha256 必须是最近工具结果返回的 sha256")
         elif self.operation == "overwrite":
             if self.old_text:
                 raise ValueError("overwrite.old_text 必须为空字符串")
-            if len(self.expected_sha256) != 64:
-                raise ValueError("overwrite.expected_sha256 必须是最近工具结果返回的 sha256")
-        elif self.old_text or self.expected_sha256:
-            raise ValueError("create 的 old_text 和 expected_sha256 必须为空字符串")
+            if len(self.sha256) != 64:
+                raise ValueError("overwrite.sha256 必须是最近工具结果返回的 sha256")
+        elif self.old_text or self.sha256:
+            raise ValueError("create 的 old_text 和 sha256 必须为空字符串")
         return self
 
 
-async def edit_file(
-    workspace: Workspace, context: ToolContext, value: BaseModel
-) -> ToolResult:
+async def edit_file(workspace: Workspace, context: ToolContext, value: BaseModel) -> ToolResult:
     params = EditFileInput.model_validate(value)
     try:
         edit_workspace, paths, display_paths = bind_edit_paths(
@@ -71,9 +69,7 @@ async def edit_file(
         )
         path = paths[0]
         if path.casefold() == POLICY_RELATIVE_PATH.casefold():
-            raise ToolInputError(
-                ".my-rag/permissions.json 只能通过项目设置修改"
-            )
+            raise ToolInputError(".my-rag/permissions.json 只能通过项目设置修改")
         result = (
             await apply_workspace_patch(
                 edit_workspace,
@@ -85,7 +81,7 @@ async def edit_file(
                         path=path,
                         new_text=params.new_text,
                         old_text=params.old_text,
-                        expected_sha256=params.expected_sha256,
+                        expected_sha256=params.sha256,
                     )
                 ],
             )
@@ -138,7 +134,7 @@ def edit_file_tool(workspace: Workspace) -> ToolSpec:
             "创建、完整覆盖或精确替换一个 UTF-8 文本文件。顶层直接传字段，不使用 operations 数组。"
             "replace 使用最近一次 read_file 或成功 edit_file 返回的当前 sha256，old_text "
             "必须恰好匹配一次；overwrite 使用当前 sha256；create 不传 old_text 和"
-            "expected_sha256。create 会自动创建缺失的父目录。"
+            "sha256。create 会自动创建缺失的父目录。"
             "项目外绝对路径会"
             "暂停等待用户按路径批准，同一次调用不能混合项目内与外部路径。"
         ),

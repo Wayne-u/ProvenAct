@@ -104,8 +104,9 @@ def _remap_value(
         mapped["execution_id"] = execution_ids[value["execution_id"]]
     if isinstance(value.get("run_id"), str):
         mapped["run_id"] = run_ids[value["run_id"]]
-    if isinstance(value.get("artifact_path"), str):
-        mapped["artifact_path"] = storage_keys[value["artifact_path"]]
+    artifact_path = value.get("artifact_path")
+    if isinstance(artifact_path, str) and artifact_path:
+        mapped["artifact_path"] = storage_keys[artifact_path]
     return mapped
 
 

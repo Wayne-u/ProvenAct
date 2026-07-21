@@ -55,8 +55,8 @@ class ToolLoopState:
     tool_calls_used: int = 0
     round_index: int = 0
     group_seq: int = 0
-    recent_call_fingerprint: str = ""
-    recent_call_count: int = 0
+    call_fingerprint_counts: dict[str, int] = field(default_factory=dict)
+    invalid_call_fingerprints: list[str] = field(default_factory=list)
     pending_assistant: dict[str, Any] | None = None
     pending_calls: list[dict[str, Any]] = field(default_factory=list)
     pending_approvals: list[dict[str, Any]] = field(default_factory=list)
@@ -92,6 +92,12 @@ class ToolLoopState:
         return cls(**restored)
 
 
+@dataclass(frozen=True)
+class ToolGate:
+    required_names: frozenset[str]
+    instruction: str
+
+
 @dataclass
 class ToolLoopOutcome:
     state: ToolLoopState
@@ -101,7 +107,7 @@ class ToolLoopOutcome:
     terminated_by_tool: str = ""
     stop_reason: ToolStopReason = "round_limit"
     stop_detail: str = ""
-    tool_current_tokens: int = 0
+    active_tool_context_tokens: int = 0
 
     @property
     def citations(self) -> list[dict[str, Any]]:
@@ -140,6 +146,7 @@ ToolObserver = Callable[[ToolActivity], Awaitable[None]]
 NarrativeObserver = Callable[[str], Awaitable[None]]
 AfterTool = Callable[[InvokedTool, ToolLoopState], str | None]
 StateObserver = Callable[[ToolLoopState, int], Awaitable[None]]
+ToolGateResolver = Callable[[ToolLoopState], ToolGate | None]
 
 
 async def observe_finished_durably(

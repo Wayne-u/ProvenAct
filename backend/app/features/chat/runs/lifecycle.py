@@ -1,12 +1,206 @@
 from __future__ import annotations
 
-from sqlalchemy import update
+import json
+
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
+from app.features.chat.api.schemas import RunCreate
+from app.features.chat.context.budget import prepare_chat_context
+from app.features.chat.context.memory import RunHandoff
+from app.features.chat.context.models import ContextGeneration
+from app.features.chat.scope import (
+    ScopeError,
+    knowledge_tool_scopes,
+    reference_snapshots,
+    resolve_run_scope,
+)
+from app.features.projects.locking import claim_project_write
+from app.features.projects.models import Project
+from app.features.projects.shell_policy import (
+    ShellPolicyFileError,
+    canonical_policy_json,
+    load_shell_policy,
+)
+from app.features.tools.workspace_tools import chat_workspace_tools
 from app.persistence.database import SessionLocal
-from app.persistence.models import Message, utcnow
-from app.features.chat.runs.models import ConversationRun, ToolApproval, ToolExecution
-from app.features.chat.runs.events import add_event
+from app.persistence.models import Conversation, Message, ModelProfile, utcnow
+from app.runtime.tools.artifacts import delete_run_artifacts
+
+from .models import ConversationRun, RunEvent, ToolApproval, ToolExecution, WorkspacePatch
+
+
+INTERRUPTED_MUTATION_ERROR = (
+    "服务在修改型工具运行期间中断，工具结果无法确认；为避免重复副作用，未自动重试"
+)
+INVALID_CHECKPOINT_ERROR = "服务重启时检测到损坏的工具检查点，未自动恢复"
+
+
+def claim_run_project_write(session: Session, run_id: str) -> bool:
+    project_ids = (
+        select(Conversation.project_id)
+        .join(ConversationRun, ConversationRun.conversation_id == Conversation.id)
+        .where(ConversationRun.id == run_id)
+    )
+    claimed = session.execute(
+        update(Project)
+        .where(Project.id.in_(project_ids), Project.archived_at.is_(None))
+        .values(updated_at=Project.updated_at)
+    )
+    return claimed.rowcount == 1
+
+
+def _profile(session: Session, conversation: Conversation, profile_id: str | None) -> ModelProfile:
+    profile = session.get(ModelProfile, profile_id or conversation.chat_profile_id)
+    if not profile or profile.kind != "chat" or not profile.is_enabled:
+        raise ValueError("对话模型配置无效")
+    return profile
+
+
+def create_conversation_run(
+    session: Session,
+    conversation: Conversation,
+    body: RunCreate,
+) -> ConversationRun:
+    project = claim_project_write(session, conversation.project_id)
+    if not project:
+        raise ScopeError(404, "project_not_found", "项目不存在")
+    if project.archived_at is not None:
+        raise ScopeError(409, "project_archived", "项目已归档，请先恢复")
+    branch_id = conversation.current_branch_id
+    generation_id = conversation.current_generation_id
+    context_revision = conversation.context_revision
+    next_seq = conversation.next_message_seq
+    if not branch_id or not generation_id:
+        raise RuntimeError("会话上下文尚未初始化")
+    profile = _profile(session, conversation, body.chat_profile_id)
+    resolved = resolve_run_scope(session, conversation.project_id, body.references)
+    try:
+        shell_policy = load_shell_policy(project)
+    except ShellPolicyFileError:
+        shell_policy = None
+    snapshot = resolved.snapshot
+    knowledge_scopes = knowledge_tool_scopes(snapshot, profile.id)
+    prepare_chat_context(
+        session,
+        knowledge_scopes=knowledge_scopes,
+        conversation=conversation,
+        profile=profile,
+        current_content=body.content,
+        thinking_effort=body.thinking_effort,
+        folder_ids=[
+            folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
+        ],
+        knowledge_required=snapshot.knowledge_explicit,
+        workspace_paths=tuple(snapshot.workspace_paths),
+        extra_tools=tuple(
+            chat_workspace_tools(
+                resolved.workspace,
+                shell_enabled=bool(shell_policy and shell_policy.status == "valid"),
+            )
+        ),
+    )
+    references_json = json.dumps(reference_snapshots(snapshot), ensure_ascii=False)
+    user_message = Message(
+        conversation_id=conversation.id,
+        branch_id=branch_id,
+        seq=next_seq,
+        role="user",
+        content=body.content,
+        references_json=references_json,
+    )
+    assistant = Message(
+        conversation_id=conversation.id,
+        branch_id=branch_id,
+        seq=next_seq + 1,
+        role="assistant",
+        content="",
+        model_label=f"{profile.name} · {profile.model}",
+        status="queued",
+    )
+    session.add_all([user_message, assistant])
+    session.flush()
+    settings = get_settings()
+    inherited_memory = {}
+    previous_run = (
+        session.get(ConversationRun, conversation.active_head_run_id)
+        if conversation.active_head_run_id
+        else None
+    )
+    if previous_run:
+        if previous_run.branch_id != branch_id:
+            raise RuntimeError("当前分支 Head Run 与会话分支不一致")
+        previous_handoff = RunHandoff.model_validate_json(previous_run.context_handoff_json)
+        if previous_handoff.source_group_seq != previous_run.context_handoff_group_seq:
+            raise RuntimeError("Head Run 的 Handoff 边界不一致")
+        inherited_memory = {
+            "context_handoff_json": previous_run.context_handoff_json,
+            "context_handoff_tokens": previous_run.context_handoff_tokens,
+            "context_handoff_group_seq": previous_run.context_handoff_group_seq,
+        }
+    run = ConversationRun(
+        conversation_id=conversation.id,
+        branch_id=branch_id,
+        generation_id=generation_id,
+        user_message_id=user_message.id,
+        assistant_message_id=assistant.id,
+        model_profile_id=profile.id,
+        thinking_effort=body.thinking_effort,
+        scope_json=snapshot.model_dump_json(),
+        workspace_root=str(resolved.workspace.root),
+        shell_policy_json=(
+            canonical_policy_json(shell_policy.policy)
+            if shell_policy and shell_policy.status == "valid" and shell_policy.policy
+            else ""
+        ),
+        shell_policy_hash=shell_policy.policy_hash if shell_policy else "",
+        max_tool_calls=settings.chat_tool_max_calls,
+        **inherited_memory,
+    )
+    session.add(run)
+    session.flush()
+    from .events import add_event
+
+    add_event(session, run.id, "accepted", "运行已创建", status="queued")
+    conversation.chat_profile_id = profile.id
+    conversation.thinking_enabled = body.thinking_effort != "off"
+    if body.thinking_effort != "off":
+        conversation.thinking_effort = body.thinking_effort
+    if conversation.title == "新对话":
+        conversation.title = " ".join(body.content.split())[:32]
+    conversation.updated_at = utcnow()
+    generation = session.get(ContextGeneration, generation_id)
+    if not generation or generation.branch_id != branch_id:
+        raise RuntimeError("当前上下文 generation 无效")
+    raw_tail_ids = json.loads(generation.raw_tail_message_ids_json)
+    generation.raw_tail_message_ids_json = json.dumps(
+        [*raw_tail_ids, user_message.id, assistant.id]
+    )
+    session.flush()
+    revision_update = session.execute(
+        update(Conversation)
+        .where(
+            Conversation.id == conversation.id,
+            Conversation.current_branch_id == branch_id,
+            Conversation.current_generation_id == generation_id,
+            Conversation.context_revision == context_revision,
+            Conversation.next_message_seq == next_seq,
+        )
+        .values(
+            context_revision=context_revision + 1,
+            next_message_seq=next_seq + 2,
+            active_head_run_id=run.id,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if revision_update.rowcount != 1:
+        raise ScopeError(
+            409,
+            "conversation_context_changed",
+            "对话上下文在创建运行期间已更新，请重新发送",
+        )
+    return run
 
 
 def mark_run_canceled(
@@ -14,6 +208,8 @@ def mark_run_canceled(
     run: ConversationRun,
     assistant: Message | None = None,
 ) -> None:
+    from .events import add_event
+
     if run.status == "canceled":
         return
     now = utcnow()
@@ -67,6 +263,8 @@ def mark_run_failed(
     assistant: Message | None,
     detail: str,
 ) -> None:
+    from .events import add_event
+
     now = utcnow()
     run.status = "failed"
     run.stage = "failed"
@@ -104,3 +302,127 @@ def fail_run(run_id: str, error: Exception) -> None:
         else:
             mark_run_failed(session, run, assistant, str(error))
         session.commit()
+
+
+def _checkpoint_state(checkpoint_json: str) -> tuple[bool, set[str]]:
+    checkpoint = json.loads(checkpoint_json or "{}")
+    if not checkpoint:
+        return False, set()
+    if not isinstance(checkpoint, dict):
+        raise ValueError("聊天工具检查点不是 JSON 对象")
+    state = checkpoint.get("state")
+    if not isinstance(state, dict) or not isinstance(state.get("groups"), list):
+        raise ValueError("聊天工具检查点缺少有效 groups")
+    completed: set[str] = set()
+    for group in state["groups"]:
+        if not isinstance(group, dict):
+            raise ValueError("聊天工具检查点包含无效 group")
+        assistant = group.get("assistant")
+        results = group.get("results")
+        if not isinstance(assistant, dict) or not isinstance(results, list):
+            raise ValueError("聊天工具检查点包含不完整 group")
+        tool_calls = assistant.get("tool_calls")
+        if not isinstance(tool_calls, list) or not all(
+            isinstance(item, dict) for item in tool_calls
+        ):
+            raise ValueError("聊天工具检查点包含无效 tool_calls")
+        if not all(isinstance(item, dict) for item in results):
+            raise ValueError("聊天工具检查点包含无效 results")
+        expected = {str(item.get("id") or "") for item in tool_calls}
+        actual = {str(item.get("tool_call_id") or "") for item in results}
+        if not expected or "" in expected or expected != actual:
+            raise ValueError("聊天工具检查点 group 的调用结果不完整")
+        completed.update(expected)
+    return True, completed
+
+
+def _prepare_read_only_replay(
+    session: Session,
+    run: ConversationRun,
+    executions: list[ToolExecution],
+    has_checkpoint: bool,
+    checkpoint_call_ids: set[str],
+) -> None:
+    if has_checkpoint:
+        replayed_ids = [
+            item.id for item in executions if item.call_id not in checkpoint_call_ids
+        ]
+        if replayed_ids:
+            session.execute(delete(RunEvent).where(RunEvent.tool_execution_id.in_(replayed_ids)))
+            session.execute(delete(ToolExecution).where(ToolExecution.id.in_(replayed_ids)))
+    else:
+        session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
+        session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
+        run.tool_calls_used = 0
+        run.started_at = None
+    run.status = "queued"
+    run.stage = "queued"
+    run.current_activity = (
+        "服务重启后从只读检查点恢复" if has_checkpoint else "服务重启后重新执行只读运行"
+    )
+    assistant = session.get(Message, run.assistant_message_id)
+    if assistant:
+        assistant.status = "queued"
+        assistant.content = ""
+        assistant.citations_json = "[]"
+
+
+def recover_interrupted_chat_runs(session: Session) -> None:
+    runs = list(
+        session.scalars(select(ConversationRun).where(ConversationRun.status == "running"))
+    )
+    for run in runs:
+        try:
+            has_checkpoint, checkpoint_call_ids = _checkpoint_state(run.tool_checkpoint_json)
+        except ValueError as exc:
+            assistant = session.get(Message, run.assistant_message_id)
+            mark_run_failed(session, run, assistant, f"{INVALID_CHECKPOINT_ERROR}：{exc}")
+            continue
+        executions = list(
+            session.scalars(select(ToolExecution).where(ToolExecution.run_id == run.id))
+        )
+        if any(
+            item.effect != "read_only"
+            and item.side_effect_started
+            and not (item.status == "completed" and item.call_id in checkpoint_call_ids)
+            for item in executions
+        ):
+            assistant = session.get(Message, run.assistant_message_id)
+            mark_run_failed(session, run, assistant, INTERRUPTED_MUTATION_ERROR)
+            continue
+        _prepare_read_only_replay(
+            session,
+            run,
+            executions,
+            has_checkpoint,
+            checkpoint_call_ids,
+        )
+
+
+def recover_canceling_runs(session: Session) -> None:
+    runs = list(
+        session.scalars(
+            select(ConversationRun).where(ConversationRun.status == "canceling")
+        )
+    )
+    for run in runs:
+        assistant = session.get(Message, run.assistant_message_id)
+        mark_run_canceled(session, run, assistant)
+
+
+def delete_conversation_runs(session: Session, conversation_ids: list[str]) -> None:
+    run_ids = list(
+        session.scalars(
+            select(ConversationRun.id).where(
+                ConversationRun.conversation_id.in_(conversation_ids)
+            )
+        )
+    )
+    if not run_ids:
+        return
+    delete_run_artifacts(run_ids)
+    session.execute(delete(RunEvent).where(RunEvent.run_id.in_(run_ids)))
+    session.execute(delete(WorkspacePatch).where(WorkspacePatch.run_id.in_(run_ids)))
+    session.execute(delete(ToolExecution).where(ToolExecution.run_id.in_(run_ids)))
+    session.execute(delete(ToolApproval).where(ToolApproval.run_id.in_(run_ids)))
+    session.execute(delete(ConversationRun).where(ConversationRun.id.in_(run_ids)))

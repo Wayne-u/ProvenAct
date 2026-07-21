@@ -12,7 +12,6 @@ from app.features.chat.context.tail import apply_tail_to_state, tail_token_count
 from app.features.models.client import ModelClient
 from app.ingestion.chunking import token_count
 from app.persistence.database import SessionLocal
-from app.persistence.models import ModelProfile
 from app.runtime.tools.state import ToolLoopState
 
 from .events import add_event
@@ -62,10 +61,6 @@ async def synchronize_run_memory(
         if previous.source_group_seq != run.context_handoff_group_seq:
             raise RuntimeError("运行 Handoff 边界不一致")
         tail = ContextTail.model_validate_json(run.context_tail_json)
-        profile = session.get(ModelProfile, run.model_profile_id)
-        if not profile:
-            raise RuntimeError("Session Memory 缺少模型配置")
-        model_output_limit = profile.max_output_tokens or 4_000
 
     groups = _incremental_groups(tail, previous.source_group_seq)
     settings = get_settings()
@@ -84,10 +79,7 @@ async def synchronize_run_memory(
         groups,
         user_goal=user_goal,
         final_answer=final_answer,
-        max_tokens=min(
-            settings.chat_memory_max_output_tokens,
-            model_output_limit,
-        ),
+        max_tokens=settings.chat_memory_max_output_tokens,
     )
     handoff_json = handoff.model_dump_json()
     retained = (

@@ -54,7 +54,7 @@ class WorkflowClient:
                     "path": "calculator.py",
                     "old_text": "return left - right",
                     "new_text": "return left + right",
-                    "expected_sha256": expected_hash,
+                    "sha256": expected_hash,
                 },
             ),
             _tool_call("diff", "git_diff", {"scope": "working"}),
@@ -91,7 +91,7 @@ class RunCodeClient:
                     "path": "quicksort.py",
                     "old_text": "",
                     "new_text": source,
-                    "expected_sha256": "",
+                    "sha256": "",
                 },
             ),
             _tool_call(
@@ -173,8 +173,8 @@ async def test_chat_workspace_tools_complete_reviewed_and_tested_change(tmp_path
 
     assert outcome.stop_reason == "completed"
     assert outcome.content.startswith("已修正加法")
-    assert (tmp_path / "calculator.py").read_text(encoding="utf-8").endswith(
-        "return left + right\n"
+    assert (
+        (tmp_path / "calculator.py").read_text(encoding="utf-8").endswith("return left + right\n")
     )
     finished = [name for phase, name in activities if phase == "finished"]
     assert finished == [

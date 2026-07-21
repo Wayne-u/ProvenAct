@@ -1,4 +1,3 @@
-import json
 from uuid import uuid4
 
 import pytest
@@ -8,12 +7,14 @@ from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecuti
 from app.features.chat.context.models import ContextArtifact
 from app.features.chat.runs.events import _audit_fields
 from app.features.chat.runs.events import tool_observer
+from app.features.chat.runs.audit import parse_tool_argument_audit
 from app.features.projects.models import Project
 from app.features.tools.shell import shell_tool
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.tools.contracts import InvokedTool, ToolRegistry, ToolResult
 from app.runtime.tools.artifacts import persist_large_tool_output
+from app.runtime.tools.audit import tool_execution_id
 from app.runtime.tools.state import ToolActivity
 from app.runtime.workspace.paths import Workspace
 from tests.context_test_utils import activate_conversation, message_pair
@@ -39,9 +40,7 @@ def test_shell_audit_fields_redact_credential_arguments(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_preflight_failure_keeps_redacted_arguments_and_error_status(
-    tmp_path, monkeypatch
-):
+async def test_preflight_failure_keeps_redacted_arguments_and_error_status(tmp_path, monkeypatch):
     init_database()
     moments = iter([10.0, 20.0])
     monkeypatch.setattr(
@@ -139,18 +138,19 @@ async def test_preflight_failure_keeps_redacted_arguments_and_error_status(
             )
         )
         execution, shell_failure = executions
+        assert execution.id == tool_execution_id(run_id, "denied-call")
+        assert shell_failure.id == tool_execution_id(run_id, "exit-call")
         assert execution.status == "error"
         assert execution.elapsed_ms == 0
         assert execution.side_effect_started is False
         assert "secret-value" not in execution.arguments_json
-        assert json.loads(execution.arguments_json)[0]["value"].startswith(
-            "curl --api-key ***"
-        )
+        argument_audit = parse_tool_argument_audit(execution.arguments_json)
+        assert argument_audit.arguments["command"].startswith("curl --api-key ***")
+        assert argument_audit.arguments["cwd"] == "."
+        assert argument_audit.display[0].value.startswith("curl --api-key ***")
         assert shell_failure.status == "error"
         assert shell_failure.error == "Shell 命令退出码 1"
-        artifact = session.scalar(
-            select(ContextArtifact).where(ContextArtifact.run_id == run_id)
-        )
+        artifact = session.scalar(select(ContextArtifact).where(ContextArtifact.run_id == run_id))
         assert artifact.storage_key == artifact_key
         assert artifact.byte_count > 0
         assert len(artifact.sha256) == 64

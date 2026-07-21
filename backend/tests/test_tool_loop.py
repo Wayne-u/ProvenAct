@@ -4,6 +4,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 from app.runtime.tools.artifacts import render_tool_payload
+from app.runtime.tools.audit import tool_execution_id
 from app.runtime.tools.contracts import (
     DisplayField,
     InvokedTool,
@@ -15,6 +16,7 @@ from app.runtime.tools.contracts import (
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolLoopState
+from app.features.chat.runs.tool_session import verification_tool_gate
 from tests.tool_runtime_support import FakeRuntime, fake_spec, tool_context
 
 
@@ -41,6 +43,273 @@ def test_tool_payload_truncation_keeps_valid_complete_entries():
     )
     payload = json.loads(content)
     assert all(set(item) == {"evidence_id", "excerpt"} for item in payload["evidence"])
+
+
+def _completed_call_group(index: int, name: str) -> dict:
+    call_id = f"call-{index}"
+    arguments = '{"command":"git diff --check"}' if name == "shell" else "{}"
+    return {
+        "assistant": {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": call_id,
+                    "function": {"name": name, "arguments": arguments},
+                }
+            ],
+        },
+        "results": [{"role": "tool", "tool_call_id": call_id, "content": "{}"}],
+        "context_keys": [],
+        "kind": "file_change" if name == "edit_file" else "execution",
+    }
+
+
+def test_verification_gate_counts_edits_after_the_latest_shell():
+    state = ToolLoopState([{"role": "user", "content": "实现项目"}])
+    state.groups = [_completed_call_group(index, "edit_file") for index in range(5)]
+
+    gate = verification_tool_gate(state)
+
+    assert gate is not None
+    assert gate.required_names == frozenset({"shell"})
+    state.groups.append(_completed_call_group(6, "shell"))
+    assert verification_tool_gate(state) is None
+
+
+def test_verification_gate_does_not_accept_shell_file_mutation():
+    state = ToolLoopState([{"role": "user", "content": "实现项目"}])
+    state.groups = [_completed_call_group(index, "edit_file") for index in range(5)]
+    mutation = _completed_call_group(6, "shell")
+    mutation["assistant"]["tool_calls"][0]["function"]["arguments"] = (
+        '{"command":"Remove-Item src/old.cpp"}'
+    )
+    state.groups.append(mutation)
+
+    assert verification_tool_gate(state) is not None
+
+
+@pytest.mark.asyncio
+async def test_tool_gate_requires_shell_then_restores_all_definitions():
+    class EmptyInput(BaseModel):
+        pass
+
+    class ShellInput(BaseModel):
+        command: str
+
+    async def invoke(_context, _value):
+        return ToolResult({"exit_code": 0}, "验证完成")
+
+    registry = ToolRegistry(
+        [
+            ToolSpec("edit_file", "编辑", "编辑", EmptyInput, invoke, lambda _value: []),
+            ToolSpec(
+                "shell",
+                "终端",
+                "验证",
+                ShellInput,
+                invoke,
+                lambda _value: [],
+                result_kind="execution",
+            ),
+        ]
+    )
+
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, messages, tools, **kwargs):
+            self.calls += 1
+            names = {item["function"]["name"] for item in tools}
+            if self.calls == 1:
+                assert names == {"shell"}
+                assert kwargs["tool_choice"] == "required"
+                assert "必须调用 shell" in messages[-1]["content"]
+                return {
+                    "content": "先验证已有修改。",
+                    "tool_calls": [
+                        {
+                            "id": "verify",
+                            "function": {
+                                "name": "shell",
+                                "arguments": '{"command":"git diff --check"}',
+                            },
+                        }
+                    ],
+                }, {}
+            assert names == {"edit_file", "shell"}
+            return {"content": "验证完成", "tool_calls": []}, {}
+
+    async def observe(_activity):
+        return None
+
+    state = ToolLoopState([{"role": "user", "content": "实现项目"}])
+    state.groups = [_completed_call_group(index, "edit_file") for index in range(5)]
+    result = await run_tool_loop(
+        Client(),
+        state,
+        ToolRuntime(registry),
+        tool_context(),
+        max_rounds=2,
+        max_tool_calls=10,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=20_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+        tool_gate=verification_tool_gate,
+    )
+
+    assert result.stop_reason == "completed"
+    assert result.state.groups[-1]["kind"] == "execution"
+
+
+@pytest.mark.asyncio
+async def test_tool_gate_returns_disallowed_call_as_correctable_failure():
+    class EmptyInput(BaseModel):
+        pass
+
+    class ShellInput(BaseModel):
+        command: str
+
+    invoked = []
+
+    async def invoke(_context, _value):
+        invoked.append(True)
+        return ToolResult({"exit_code": 0}, "验证完成")
+
+    registry = ToolRegistry(
+        [
+            ToolSpec("edit_file", "编辑", "编辑", EmptyInput, invoke, lambda _value: []),
+            ToolSpec(
+                "shell",
+                "终端",
+                "验证",
+                ShellInput,
+                invoke,
+                lambda _value: [],
+                result_kind="execution",
+            ),
+        ]
+    )
+
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, messages, _tools, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "content": "继续编辑。",
+                    "tool_calls": [
+                        {
+                            "id": "blocked-edit",
+                            "function": {"name": "edit_file", "arguments": "{}"},
+                        }
+                    ],
+                }, {}
+            if self.calls == 2:
+                failure_message = next(
+                    message for message in reversed(messages) if message["role"] == "tool"
+                )
+                failure = json.loads(failure_message["content"])
+                assert failure["status"] == "failed"
+                assert "只允许执行验证工具" in failure["reason"]
+                return {
+                    "content": "改为验证。",
+                    "tool_calls": [
+                        {
+                            "id": "verify",
+                            "function": {
+                                "name": "shell",
+                                "arguments": '{"command":"cmake --build build"}',
+                            },
+                        }
+                    ],
+                }, {}
+            return {"content": "验证完成", "tool_calls": []}, {}
+
+    async def observe(_activity):
+        return None
+
+    state = ToolLoopState([{"role": "user", "content": "实现项目"}])
+    state.groups = [_completed_call_group(index, "edit_file") for index in range(5)]
+    result = await run_tool_loop(
+        Client(),
+        state,
+        ToolRuntime(registry),
+        tool_context(),
+        max_rounds=3,
+        max_tool_calls=10,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=20_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+        tool_gate=verification_tool_gate,
+    )
+
+    assert result.stop_reason == "completed"
+    assert len(invoked) == 1
+    assert result.tool_calls_used == 2
+
+
+@pytest.mark.asyncio
+async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
+    class EmptyInput(BaseModel):
+        pass
+
+    async def read(_context, _value):
+        return ToolResult(
+            {"path": "large.txt"},
+            "大型结果已保存",
+            artifact_path="runs/test-run/tools/large.json",
+        )
+
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("read", "读取", "读取", EmptyInput, read, lambda _value: [])])
+    )
+
+    class Client:
+        calls = 0
+        final_messages = []
+
+        async def tool_decision_with_usage(self, messages, _tools, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "content": "读取大型结果。",
+                    "tool_calls": [
+                        {
+                            "id": "large-call",
+                            "function": {"name": "read", "arguments": "{}"},
+                        }
+                    ],
+                }, {}
+            self.final_messages = messages
+            return {"content": "完成", "tool_calls": []}, {}
+
+    async def observe(_activity):
+        return None
+
+    client = Client()
+    await run_tool_loop(
+        client,
+        ToolLoopState([{"role": "user", "content": "读取"}]),
+        runtime,
+        tool_context(),
+        max_rounds=2,
+        max_tool_calls=2,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=2_500,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    tool_message = next(message for message in client.final_messages if message["role"] == "tool")
+    payload = json.loads(tool_message["content"])
+    assert payload["execution_id"] == tool_execution_id("test-run", "large-call")
 
 
 @pytest.mark.asyncio
@@ -84,9 +353,7 @@ async def test_truncated_tool_json_gets_one_smaller_retry():
         async def tool_decision_with_usage(self, *_args, **_kwargs):
             self.calls += 1
             if self.calls == 2:
-                return {"content": "已拆成较小文件。", "tool_calls": []}, {
-                    "finish_reason": "stop"
-                }
+                return {"content": "已拆成较小文件。", "tool_calls": []}, {"finish_reason": "stop"}
             return {
                 "content": "准备写入完整文件。",
                 "tool_calls": [
@@ -456,7 +723,7 @@ async def test_tool_result_budget_reserves_visible_space_for_later_calls():
         max_rounds=4,
         max_tool_calls=4,
         max_output_tokens=1000,
-        max_tool_result_tokens=1_000,
+        max_tool_result_tokens=2_000,
         max_context_tokens=100_000,
         thinking_effort="off",
         observer=observe,
@@ -595,7 +862,7 @@ async def test_tool_loop_can_limit_each_model_round_to_one_call():
         max_rounds=1,
         max_tool_calls=2,
         max_output_tokens=1000,
-        max_tool_result_tokens=100,
+        max_tool_result_tokens=500,
         max_context_tokens=100_000,
         thinking_effort="off",
         observer=observe,
@@ -604,7 +871,7 @@ async def test_tool_loop_can_limit_each_model_round_to_one_call():
 
     assert executed == ["first"]
     assert result.tool_calls_used == 1
-    assert result.tool_current_tokens > 0
+    assert result.active_tool_context_tokens > 0
     assert ("call-2", "planned", True) in activities
     assert ("call-2", "failed", False) in activities
     assistant_call = next(message for message in result.messages if message["role"] == "assistant")
@@ -640,8 +907,7 @@ async def test_one_model_round_executes_a_bounded_batch_serially_before_next_dec
         async def tool_decision_with_usage(self, messages, _tools, **_kwargs):
             self.decisions += 1
             assert not any(
-                "本次运行还可执行" in str(message.get("content") or "")
-                for message in messages
+                "本次运行还可执行" in str(message.get("content") or "") for message in messages
             )
             if self.decisions == 1:
                 return {
@@ -886,9 +1152,7 @@ async def test_round_limit_allows_one_tool_free_final_answer():
     class EmptyInput(BaseModel):
         pass
 
-    registry = ToolRegistry(
-        [ToolSpec("read", "读取", "读取", EmptyInput, read, lambda _value: [])]
-    )
+    registry = ToolRegistry([ToolSpec("read", "读取", "读取", EmptyInput, read, lambda _value: [])])
 
     class Client:
         decisions = 0
@@ -898,10 +1162,12 @@ async def test_round_limit_allows_one_tool_free_final_answer():
             if self.decisions == 1:
                 return {
                     "content": "",
-                    "tool_calls": [{
-                        "id": "read-1",
-                        "function": {"name": "read", "arguments": "{}"},
-                    }],
+                    "tool_calls": [
+                        {
+                            "id": "read-1",
+                            "function": {"name": "read", "arguments": "{}"},
+                        }
+                    ],
                 }, {}
             assert tools == []
             assert "工具阶段已结束" in messages[-1]["content"]

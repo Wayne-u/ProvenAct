@@ -7,7 +7,10 @@ from app.features.chat.context.models import ContextArtifact
 from app.features.chat.runs.models import ConversationRun, ToolExecution
 from app.features.projects.models import Project
 from app.persistence.migrations import runner as migrations
-from app.persistence.migrations.context_runtime import MIGRATION_ID
+from app.persistence.migrations.context_runtime import (
+    MIGRATION_ID,
+    TOOL_ARGUMENTS_MIGRATION_ID,
+)
 from app.persistence.models import Conversation, Message, ModelProfile
 from tests.context_test_utils import activate_conversation, message_pair
 
@@ -109,6 +112,10 @@ def test_context_runtime_cutover_preserves_audit_and_cancels_active_run(
             "DELETE FROM schema_migrations WHERE version = ?", (MIGRATION_ID,)
         )
         connection.exec_driver_sql(
+            "DELETE FROM schema_migrations WHERE version = ?",
+            (TOOL_ARGUMENTS_MIGRATION_ID,),
+        )
+        connection.exec_driver_sql(
             "UPDATE conversation_runs SET context_handoff_json = '{}', "
             "context_handoff_tokens = 0, context_handoff_group_seq = 0"
         )
@@ -124,6 +131,8 @@ def test_context_runtime_cutover_preserves_audit_and_cancels_active_run(
         assert session.get(ConversationRun, ids[3]).status == "canceled"
         assert session.get(Message, ids[4]).status == "canceled"
         assert session.scalar(select(ToolExecution.id).where(ToolExecution.id == ids[1]))
+        arguments = json.loads(session.get(ToolExecution, ids[1]).arguments_json)
+        assert arguments == {"arguments": {}, "display": [], "version": 1}
 
     columns = {item["name"] for item in inspect(test_db.engine).get_columns("conversation_runs")}
     assert "tool_current_tokens" not in columns

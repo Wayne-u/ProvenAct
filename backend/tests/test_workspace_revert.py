@@ -15,8 +15,10 @@ from app.features.chat.runs.models import (
     ToolExecution,
     WorkspacePatch,
 )
+from app.features.chat.runs.audit import tool_argument_audit_json
 from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
 from app.features.chat.api.workspace_changes import (
+    _context_reconciliation_paths,
     fork_run,
     get_workspace_changes,
     rollback_to_run,
@@ -39,7 +41,7 @@ from app.features.chat.context.rollback import apply_context_rollback
 from app.features.chat.context.reconciliation import complete_workspace_reread
 from app.features.chat.context.budget import prepare_chat_context
 from app.features.chat.api.conversations import list_messages
-from app.features.chat.runs.cleanup import delete_conversation_runs
+from app.features.chat.runs.lifecycle import delete_conversation_runs
 from app.features.chat.api.schemas import RunRollbackCreate
 from tests.context_test_utils import activate_conversation, message_pair
 from app.features.chat.scope import RunScopeSnapshot
@@ -62,6 +64,16 @@ from app.runtime.tools.artifacts import (
 from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
+
+
+def test_revert_reread_paths_exclude_generated_metadata():
+    patches = [
+        WorkspacePatch(path="src/tensor.cpp", content_kind="text"),
+        WorkspacePatch(path="build/tensor.cpp.obj", content_kind="metadata"),
+        WorkspacePatch(path="build/demo.exe", content_kind="metadata"),
+    ]
+
+    assert _context_reconciliation_paths(patches) == ["src/tensor.cpp"]
 
 
 class ChangeInput(BaseModel):
@@ -251,6 +263,7 @@ async def test_checkpoint_fork_and_atomic_both_rollback(tmp_path: Path):
                 select(ToolExecution).where(ToolExecution.run_id == ids["run"])
             )
             source_execution_id = execution.id
+            execution.result_json = json.dumps({"artifact_path": ""})
             session.add(
                 RunEvent(
                     run_id=ids["run"],
@@ -501,6 +514,32 @@ async def test_both_rollback_restores_workspace_when_database_commit_fails(
 
 
 @pytest.mark.asyncio
+async def test_both_rollback_restores_changes_moved_to_an_inactive_branch(tmp_path: Path):
+    workspace, root, ids = await _captured_run(tmp_path)
+    try:
+        await create_terminal_checkpoint(ids["run"])
+        second_run_id = await _append_second_mutation(workspace, root, ids)
+        await create_terminal_checkpoint(second_run_id)
+        with SessionLocal() as session:
+            context = await rollback_to_run(
+                ids["run"], RunRollbackCreate(mode="context"), session
+            )
+        assert context.workspace_reverted is False
+        assert (root / "modify.py").read_text(encoding="utf-8") == "later\n"
+
+        with SessionLocal() as session:
+            both = await rollback_to_run(
+                ids["run"], RunRollbackCreate(mode="both"), session
+            )
+
+        assert both.workspace_reverted is True
+        assert both.context_workspace_consistent is True
+        assert (root / "modify.py").read_text(encoding="utf-8") == "changed\n"
+    finally:
+        _cleanup(workspace, ids)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["code", "context"])
 async def test_single_axis_rollback_records_workspace_context_divergence(
     tmp_path: Path,
@@ -599,7 +638,10 @@ async def test_completed_workspace_reread_clears_reconciliation_gate(tmp_path: P
                     call_id="reread-modify",
                     tool_name="read_file",
                     effect="read_only",
-                    arguments_json=json.dumps({"path": "modify.py"}),
+                    arguments_json=tool_argument_audit_json(
+                        {"path": "modify.py"},
+                        [{"label": "文件", "value": "modify.py"}],
+                    ),
                     result_json=json.dumps({"data": {"path": "modify.py"}}),
                     status="completed",
                 )

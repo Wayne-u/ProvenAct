@@ -8,7 +8,7 @@ import threading
 from sqlalchemy import case, func, select, update
 
 from ..features.chat.runs.models import ConversationRun
-from ..features.chat.runs.recovery import (
+from ..features.chat.runs.lifecycle import (
     recover_canceling_runs,
     recover_interrupted_chat_runs,
 )

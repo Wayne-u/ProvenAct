@@ -143,6 +143,70 @@ def _superseded_indices(groups: list[TailGroup]) -> set[int]:
     return superseded
 
 
+def _compact_edit_arguments(
+    call: dict[str, Any],
+    result: dict[str, Any] | None,
+) -> str | None:
+    function = call.get("function")
+    if not isinstance(function, dict) or function.get("name") != "edit_file" or not result:
+        return None
+    payload = _payload(result)
+    if payload.get("status") in {"failed", "denied"} or payload.get("is_error") is True:
+        return None
+    files = payload.get("files")
+    if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict):
+        return None
+    file = files[0]
+    path = file.get("path")
+    operation = file.get("operation")
+    sha256 = file.get("sha256")
+    if (
+        not isinstance(path, str)
+        or not path
+        or operation not in {"create", "overwrite", "replace"}
+        or not isinstance(sha256, str)
+        or len(sha256) != 64
+    ):
+        return None
+    try:
+        arguments = json.loads(str(function.get("arguments") or ""))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(arguments, dict) or arguments.get("operation") != operation:
+        return None
+    return json.dumps(
+        {
+            "operation": operation,
+            "path": path,
+            "sha256": sha256,
+            "audit": "tool_execution",
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+def _receipt_assistant(group: TailGroup) -> dict[str, Any]:
+    assistant = dict(group.assistant)
+    results_by_call_id = {str(result.get("tool_call_id") or ""): result for result in group.results}
+    calls: list[dict[str, Any]] = []
+    for source in assistant.get("tool_calls") or []:
+        call = dict(source)
+        call_id = str(call.get("id") or "")
+        compact_arguments = _compact_edit_arguments(
+            call,
+            results_by_call_id.get(call_id),
+        )
+        if compact_arguments is not None:
+            call["function"] = {
+                **dict(call["function"]),
+                "arguments": compact_arguments,
+            }
+        calls.append(call)
+    assistant["tool_calls"] = calls
+    return assistant
+
+
 def microcompaction_triggered(
     tail: ContextTail,
     *,
@@ -190,11 +254,13 @@ def _receipt(group: TailGroup) -> TailGroup:
                 "content": render_tool_receipt(content, execution_id=execution_id),
             }
         )
+    assistant = _receipt_assistant(group)
     return group.model_copy(
         update={
             "state": "receipt",
+            "assistant": assistant,
             "results": results,
-            "token_count": serialized_tokens([group.assistant, *results]),
+            "token_count": serialized_tokens([assistant, *results]),
         },
         deep=True,
     )

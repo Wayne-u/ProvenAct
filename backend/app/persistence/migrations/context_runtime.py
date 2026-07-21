@@ -11,6 +11,7 @@ from ...ingestion.chunking import token_count
 
 MIGRATION_ID = "20260721_context_runtime_v1"
 CHECKPOINT_DIGEST_MIGRATION_ID = "20260721_checkpoint_digest_v2"
+TOOL_ARGUMENTS_MIGRATION_ID = "20260721_tool_arguments_v1"
 ACTIVE_STATUSES = ("queued", "running", "canceling", "awaiting_approval")
 TERMINAL_STATUSES = ("succeeded", "failed", "canceled")
 
@@ -206,4 +207,46 @@ def migrate_checkpoint_digests(connection) -> None:
     connection.exec_driver_sql(
         "INSERT INTO schema_migrations (version) VALUES (?)",
         (CHECKPOINT_DIGEST_MIGRATION_ID,),
+    )
+
+
+def migrate_tool_arguments(connection) -> None:
+    migrated = connection.exec_driver_sql(
+        "SELECT 1 FROM schema_migrations WHERE version = ?",
+        (TOOL_ARGUMENTS_MIGRATION_ID,),
+    ).first()
+    tables = inspect(connection).get_table_names()
+    if migrated or "tool_executions" not in tables:
+        return
+    rows = connection.exec_driver_sql("SELECT id, arguments_json FROM tool_executions").mappings()
+    for row in rows:
+        value = json.loads(row["arguments_json"])
+        if isinstance(value, dict) and value.get("version") == 1:
+            continue
+        if value == {}:
+            value = []
+        if not isinstance(value, list) or any(
+            not isinstance(item, dict)
+            or set(item) != {"label", "value"}
+            or not isinstance(item["label"], str)
+            or not isinstance(item["value"], (str, list))
+            or (
+                isinstance(item["value"], list)
+                and any(not isinstance(part, str) for part in item["value"])
+            )
+            for item in value
+        ):
+            raise RuntimeError("旧 ToolExecution 参数审计格式无效")
+        migrated_value = {
+            "version": 1,
+            "arguments": {},
+            "display": value,
+        }
+        connection.exec_driver_sql(
+            "UPDATE tool_executions SET arguments_json = ? WHERE id = ?",
+            (_canonical(migrated_value), row["id"]),
+        )
+    connection.exec_driver_sql(
+        "INSERT INTO schema_migrations (version) VALUES (?)",
+        (TOOL_ARGUMENTS_MIGRATION_ID,),
     )

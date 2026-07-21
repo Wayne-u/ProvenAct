@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 
 from app.features.chat.context.store import initialize_conversation_context
 from app.features.chat.runs.models import ConversationRun
-from app.features.chat.runs.creation import create_conversation_run
+from app.features.chat.runs.lifecycle import create_conversation_run
 from app.features.chat.api.schemas import RunCreate
 from app.features.chat.scope import ScopeError
 from app.features.projects.models import Project
@@ -19,7 +19,7 @@ def test_run_creation_context_cas_conflict_rolls_back(monkeypatch, tmp_path: Pat
     init_database()
     workspace = Workspace.open(str(tmp_path))
     monkeypatch.setattr(
-        "app.features.chat.runs.creation.prepare_chat_context",
+        "app.features.chat.runs.lifecycle.prepare_chat_context",
         lambda *_args, **_kwargs: None,
     )
 

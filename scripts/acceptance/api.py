@@ -29,6 +29,8 @@ ApprovalHandler = Callable[[dict], str | None]
 def approve_internal_opaque(approval: dict) -> str | None:
     risks = set(approval.get("risk_types") or [])
     targets = approval.get("targets") or []
+    if risks == {"doom_loop"} and not targets:
+        return "reject"
     return "once" if risks and risks <= {"opaque_execution"} and not targets else None
 
 

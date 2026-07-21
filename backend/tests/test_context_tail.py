@@ -69,6 +69,36 @@ def _compact(tail: ContextTail, **overrides):
     return microcompact_tail(tail, **options)
 
 
+def _edit_group(seq: int, *, size: int = 60_000, failed: bool = False) -> dict:
+    group = _group(seq, kind="file_change", failed=failed)
+    new_text = "\n".join(
+        f"int model_value_{index} = {index};" for index in range(max(1, size // 28))
+    )
+    group["assistant"]["tool_calls"][0]["function"]["arguments"] = json.dumps(
+        {
+            "operation": "create",
+            "path": "src/model.cpp",
+            "old_text": "",
+            "new_text": new_text,
+            "sha256": "",
+        }
+    )
+    if not failed:
+        group["results"][0]["content"] = json.dumps(
+            {
+                "summary": "file updated",
+                "files": [
+                    {
+                        "path": "src/model.cpp",
+                        "operation": "create",
+                        "sha256": "a" * 64,
+                    }
+                ],
+            }
+        )
+    return group
+
+
 def test_tail_materializes_complete_groups_and_artifact_execution_ids():
     state = [_group(1)]
     tail = tail_from_state(
@@ -213,6 +243,53 @@ def test_successful_execution_releases_older_file_changes():
     result = _compact(tail, recent_protected_groups=2)
 
     assert result.tail.groups[0].state == "receipt"
+
+
+def test_verified_edit_receipt_compacts_large_arguments_and_round_trips():
+    groups = [
+        _edit_group(1),
+        _group(2, kind="execution", tool_name="shell"),
+        *[_group(index, size=100) for index in range(3, 9)],
+    ]
+    groups[1]["results"][0]["content"] = json.dumps({"summary": "tests passed", "exit_code": 0})
+    tail = tail_from_state(groups, {})
+
+    result = _compact(tail, recent_protected_groups=2)
+
+    assert result.changed
+    assert result.before_tokens - result.after_tokens > 10_000
+    edit = result.tail.groups[0]
+    assert edit.state == "receipt"
+    arguments = json.loads(edit.assistant["tool_calls"][0]["function"]["arguments"])
+    assert arguments == {
+        "operation": "create",
+        "path": "src/model.cpp",
+        "sha256": "a" * 64,
+        "audit": "tool_execution",
+    }
+    assert "new_text" not in arguments
+    assert "old_text" not in arguments
+    restored = ContextTail.model_validate_json(result.tail.model_dump_json())
+    assert restored.model_dump_json() == result.tail.model_dump_json()
+
+
+def test_failed_edit_receipt_keeps_original_arguments():
+    failed = _edit_group(1, failed=True)
+    original_arguments = failed["assistant"]["tool_calls"][0]["function"]["arguments"]
+    groups = [
+        failed,
+        _edit_group(2, size=10),
+        _group(3, kind="execution", tool_name="shell"),
+        *[_group(index, size=100) for index in range(4, 10)],
+    ]
+    groups[2]["results"][0]["content"] = json.dumps({"summary": "tests passed", "exit_code": 0})
+    tail = tail_from_state(groups, {})
+
+    result = _compact(tail, recent_protected_groups=2)
+
+    failed_receipt = result.tail.groups[0]
+    assert failed_receipt.state == "receipt"
+    assert failed_receipt.assistant["tool_calls"][0]["function"]["arguments"] == original_arguments
 
 
 def test_microcompaction_fails_when_protected_groups_exceed_hard_limit():

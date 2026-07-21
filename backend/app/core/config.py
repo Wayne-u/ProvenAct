@@ -89,7 +89,7 @@ class Settings(BaseSettings):
     chat_tool_compact_min_savings_tokens: TokenBudget = 12_000
     chat_memory_trigger_tokens: TokenBudget = 12_000
     chat_memory_trigger_calls: int = Field(default=8, ge=1, le=64)
-    chat_memory_max_output_tokens: TokenBudget = 4_000
+    chat_memory_max_output_tokens: TokenBudget = 8_000
     context_safety_ratio: float = Field(default=0.03, ge=0.01, le=0.15)
     context_safety_min_tokens: TokenBudget = 2_048
     context_compact_ratio: float = Field(default=0.82, ge=0.7, le=0.9)

@@ -12,7 +12,7 @@ from sqlalchemy import delete, select
 
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
 from app.features.chat.api.runs import cancel_run
-from app.features.chat.runs.cleanup import delete_conversation_runs
+from app.features.chat.runs.lifecycle import delete_conversation_runs
 from app.features.chat.runs.events import tool_observer
 from app.features.chat.scope import RunScopeSnapshot
 from tests.context_test_utils import activate_conversation, message_pair

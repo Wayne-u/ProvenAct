@@ -19,6 +19,7 @@ from app.features.chat.runs.models import (
     ToolExecution,
     WorkspacePatch,
 )
+from app.features.chat.runs.audit import parse_tool_argument_audit
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.chat.workspace.revert import (
     aggregate_workspace_patches,
@@ -52,6 +53,7 @@ def active_project_run(session: Session, run_id: str) -> ConversationRun:
 
 def tool_read(session: Session, execution: ToolExecution) -> ToolExecutionRead:
     result = json_value(execution.result_json, {})
+    argument_audit = parse_tool_argument_audit(execution.arguments_json)
     return ToolExecutionRead(
         id=execution.id,
         call_id=execution.call_id,
@@ -62,23 +64,17 @@ def tool_read(session: Session, execution: ToolExecution) -> ToolExecutionRead:
         elapsed_ms=execution.elapsed_ms,
         parameters=[
             DisplayFieldRead.model_validate(item)
-            for item in json_value(execution.arguments_json, [])
+            for item in argument_audit.model_dump(mode="json")["display"]
         ],
-        results=[
-            DisplayFieldRead.model_validate(item) for item in result.get("fields", [])
-        ],
-        citations=mark_deleted_sources(
-            session, json_value(execution.citations_json, [])
-        ),
+        results=[DisplayFieldRead.model_validate(item) for item in result.get("fields", [])],
+        citations=mark_deleted_sources(session, json_value(execution.citations_json, [])),
         error=execution.error,
     )
 
 
 def event_read(session: Session, event: RunEvent) -> RunEventRead:
     execution = (
-        session.get(ToolExecution, event.tool_execution_id)
-        if event.tool_execution_id
-        else None
+        session.get(ToolExecution, event.tool_execution_id) if event.tool_execution_id else None
     )
     return RunEventRead(
         id=event.id,
@@ -87,12 +83,9 @@ def event_read(session: Session, event: RunEvent) -> RunEventRead:
         title=event.title,
         detail=event.detail,
         fields=[
-            DisplayFieldRead.model_validate(item)
-            for item in json_value(event.fields_json, [])
+            DisplayFieldRead.model_validate(item) for item in json_value(event.fields_json, [])
         ],
-        citations=mark_deleted_sources(
-            session, json_value(event.citations_json, [])
-        ),
+        citations=mark_deleted_sources(session, json_value(event.citations_json, [])),
         tool=tool_read(session, execution) if execution else None,
         created_at=event.created_at,
     )
@@ -127,9 +120,10 @@ def approval_read(approval: ToolApproval) -> ToolApprovalRead:
 
 
 def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
-    tool_execution_count = session.scalar(
-        select(func.count(ToolExecution.id)).where(ToolExecution.run_id == run.id)
-    ) or 0
+    tool_execution_count = (
+        session.scalar(select(func.count(ToolExecution.id)).where(ToolExecution.run_id == run.id))
+        or 0
+    )
     pending_approvals = list(
         session.scalars(
             select(ToolApproval)
@@ -154,9 +148,7 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         retry_of_run_id=run.retry_of_run_id,
         workspace_change_count=workspace_change_count,
         can_revert=(
-            run.status in TERMINAL_STATUSES
-            and run.reverted_at is None
-            and source_change_count > 0
+            run.status in TERMINAL_STATUSES and run.reverted_at is None and source_change_count > 0
         ),
         reverted_at=run.reverted_at,
         code_validation_stale=run.code_validation_stale,

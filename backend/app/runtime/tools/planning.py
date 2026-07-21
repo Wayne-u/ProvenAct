@@ -2,16 +2,72 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from app.runtime.tools.contracts import ToolContext, ToolInputError, ToolSpec
+from app.runtime.tools.contracts import (
+    ToolContext,
+    ToolInputError,
+    ToolResultKind,
+    ToolSpec,
+    ToolStopReason,
+)
+from app.runtime.tools.failures import render_failure_payload
 from app.runtime.tools.memo import RunToolMemo
 from app.runtime.tools.runtime import PreparedToolCall, ToolRuntime
 from app.runtime.tools.state import ToolActivity, ToolObserver
 
 
 _MAX_CONTEXT_ARGUMENT_CHARS = 12_000
+
+
+def group_kind(current: ToolResultKind, candidate: ToolResultKind) -> ToolResultKind:
+    priorities = {"file_change": 4, "execution": 3, "evidence": 2, "control": 1, "text": 0}
+    return candidate if priorities[candidate] > priorities[current] else current
+
+
+def invalid_stop_detail(
+    fingerprint: str,
+    prior_round: set[str],
+    current_round: set[str],
+    truncated: bool,
+) -> str:
+    current_round.add(fingerprint)
+    if fingerprint not in prior_round:
+        return ""
+    return "repeated_truncated_tool_call" if truncated else "repeated_invalid_tool_call"
+
+
+def limit_reason(
+    state,
+    *,
+    max_rounds: int,
+    max_tool_calls: int,
+    budget_tools_available: bool,
+) -> ToolStopReason | None:
+    if state.tool_calls_used >= max_tool_calls and not budget_tools_available:
+        return "budget_exhausted"
+    if state.round_index >= max_rounds:
+        return "round_limit"
+    return None
+
+
+def decision_messages(
+    messages: list[dict[str, Any]],
+    *,
+    current_limit: ToolStopReason | None,
+    corrected: bool,
+) -> list[dict[str, Any]]:
+    if not current_limit:
+        return messages
+    instruction = (
+        "上一次收尾请求中的工具调用已被拒绝并写回。现在必须只输出纯文本里程碑总结，"
+        "说明已完成、验证结果、未完成项和下一步；不得请求、描述或输出工具调用协议。"
+        if corrected
+        else "工具阶段已结束。只能根据已有上下文直接给出纯文本里程碑总结；"
+        "不得请求、描述或输出任何工具调用协议。"
+    )
+    return [*messages, {"role": "system", "content": instruction}]
 
 
 @dataclass(frozen=True)
@@ -59,17 +115,18 @@ async def observe_planned_calls(
         )
 
 
-async def keep_required_first_plans(
+async def keep_required_plans(
     plans: list[ToolCallPlan],
     required_names: frozenset[str],
     observer: ToolObserver,
+    *,
+    missing_error: str,
+    rejected_error: str,
 ) -> list[ToolCallPlan]:
     required = [
-        plan for plan in plans
-        if plan.prepared and not plan.error and plan.name in required_names
+        plan for plan in plans if plan.prepared and not plan.error and plan.name in required_names
     ]
     if not required:
-        error = "模型首轮未有效调用要求的知识工具"
         for plan in plans:
             await observer(
                 ToolActivity(
@@ -77,11 +134,11 @@ async def keep_required_first_plans(
                     plan.call_id,
                     plan.name,
                     plan.arguments,
-                    error=plan.error or error,
+                    error=plan.error or missing_error,
                     counts_toward_budget=False,
                 )
             )
-        raise RuntimeError("模型首轮未有效调用要求的工具")
+        raise RuntimeError(missing_error)
     required_ids = {plan.call_id for plan in required}
     for plan in plans:
         if plan.call_id in required_ids:
@@ -92,11 +149,22 @@ async def keep_required_first_plans(
                 plan.call_id,
                 plan.name,
                 plan.arguments,
-                error=plan.error or "显式知识范围的首批调用只允许知识工具",
+                error=plan.error or rejected_error,
                 counts_toward_budget=False,
             )
         )
     return required
+
+
+def reject_plans_outside_gate(
+    plans: list[ToolCallPlan],
+    required_names: frozenset[str],
+    error: str,
+) -> list[ToolCallPlan]:
+    return [
+        plan if plan.name in required_names else replace(plan, error=plan.error or error)
+        for plan in plans
+    ]
 
 
 async def keep_budgeted_plans(
@@ -168,9 +236,7 @@ def plan_tool_call(
     )
 
 
-def assistant_tool_message(
-    decision: dict[str, Any], plans: list[ToolCallPlan]
-) -> dict[str, Any]:
+def assistant_tool_message(decision: dict[str, Any], plans: list[ToolCallPlan]) -> dict[str, Any]:
     calls = []
     for plan in plans:
         call = dict(plan.raw)
@@ -196,3 +262,37 @@ def assistant_tool_message(
     if decision.get("reasoning_content"):
         message["reasoning_content"] = decision["reasoning_content"]
     return message
+
+
+async def rejected_tool_group(
+    decision: dict[str, Any],
+    calls: list[dict[str, Any]],
+    runtime: ToolRuntime,
+    context: ToolContext,
+    memo: RunToolMemo,
+    observer: ToolObserver,
+    error: str,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    plans = [plan_tool_call(call, runtime, context, memo) for call in calls]
+    await observe_planned_calls(plans, [], observer)
+    assistant = assistant_tool_message(decision, plans)
+    results = []
+    for plan in plans:
+        await observer(
+            ToolActivity(
+                "failed",
+                plan.call_id,
+                plan.name,
+                plan.arguments,
+                error=error,
+                counts_toward_budget=False,
+            )
+        )
+        results.append(
+            {
+                "role": "tool",
+                "tool_call_id": plan.call_id,
+                "content": render_failure_payload(error),
+            }
+        )
+    return assistant, results

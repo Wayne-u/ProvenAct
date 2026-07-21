@@ -215,3 +215,25 @@ def prepare_workspace_reversion(
     if conflicts:
         raise WorkspaceRevertConflict(conflicts)
     return WorkspaceReversion(workspace.root, operations)
+
+
+def prepare_workspace_snapshot_reversion(
+    workspace: Workspace,
+    tree_id: str,
+) -> WorkspaceReversion:
+    store = WorkspaceSnapshotStore(workspace, get_settings().workspace_snapshot_dir)
+    target_blobs = store.objects.read_tree(tree_id)
+    current = store.capture()
+    current_blobs = {
+        path: entry.blob_id
+        for path, entry in current.entries.items()
+        if entry.kind == "text"
+    }
+    operations = []
+    for path in sorted(set(current_blobs) | set(target_blobs), key=str.casefold):
+        target_blob = target_blobs.get(path)
+        if target_blob == current_blobs.get(path):
+            continue
+        content = store.read_blob(target_blob) if target_blob else None
+        operations.append(_RestoreOperation(path, _target(workspace, path), content, None))
+    return WorkspaceReversion(workspace.root, operations)

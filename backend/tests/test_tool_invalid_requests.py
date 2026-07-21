@@ -102,6 +102,53 @@ async def test_repeated_malformed_tool_request_stops_without_approval():
 
 
 @pytest.mark.asyncio
+async def test_duplicate_invalid_calls_in_one_response_get_a_correction_round():
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            self.calls += 1
+            if self.calls == 2:
+                return {"content": "已根据错误反馈修正。", "tool_calls": []}, {}
+            call = {
+                "function": {"name": "edit_file", "arguments": "{"},
+            }
+            return {
+                "content": "",
+                "tool_calls": [
+                    {"id": "bad-first", **call},
+                    {"id": "bad-second", **call},
+                ],
+            }, {}
+
+    registry = ToolRegistry(
+        [ToolSpec("edit_file", "编辑文件", "test", EmptyInput, _unused, lambda _: [])]
+    )
+
+    async def observe(_activity):
+        return None
+
+    client = Client()
+    result = await run_tool_loop(
+        client,
+        ToolLoopState([{"role": "user", "content": "修改文件"}]),
+        ToolRuntime(registry),
+        ToolContext("duplicate-invalid-test"),
+        max_rounds=3,
+        max_tool_calls=4,
+        max_output_tokens=1000,
+        max_tool_result_tokens=2000,
+        max_context_tokens=10_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert result.stop_reason == "completed"
+    assert result.tool_calls_used == 2
+    assert client.calls == 2
+
+
+@pytest.mark.asyncio
 async def test_different_invalid_shapes_do_not_trigger_repeat_stop():
     class Client:
         calls = 0

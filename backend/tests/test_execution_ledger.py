@@ -5,6 +5,7 @@ from sqlalchemy import delete
 
 from app.features.chat.workspace.ledger import build_execution_ledger
 from app.features.chat.runs.models import ConversationRun, ToolExecution
+from app.features.chat.runs.audit import tool_argument_audit_json
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
@@ -55,7 +56,10 @@ def test_execution_ledger_projects_results_without_raw_protocol_or_output(tmp_pa
                     run_id=run.id,
                     call_id="patch",
                     tool_name="edit_file",
-                    arguments_json='[{"label":"目标文件","value":["src/app.py"]}]',
+                    arguments_json=tool_argument_audit_json(
+                        {"path": "src/app.py", "operation": "replace"},
+                        [{"label": "目标文件", "value": ["src/app.py"]}],
+                    ),
                     status="completed",
                     result_json=json.dumps(
                         {
@@ -79,7 +83,13 @@ def test_execution_ledger_projects_results_without_raw_protocol_or_output(tmp_pa
                     run_id=run.id,
                     call_id="shell",
                     tool_name="shell",
-                    arguments_json='[{"label":"命令","value":"python app.py"},{"label":"工作目录","value":"."}]',
+                    arguments_json=tool_argument_audit_json(
+                        {"command": "python app.py", "cwd": "."},
+                        [
+                            {"label": "命令", "value": "python app.py"},
+                            {"label": "工作目录", "value": "."},
+                        ],
+                    ),
                     status="completed",
                     result_json=json.dumps(
                         {

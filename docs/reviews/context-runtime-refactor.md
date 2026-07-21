@@ -385,3 +385,171 @@ Fork、Context Revert 和 Workspace Revert 必须复制或重建 Generation 投�
 ### 下一阶段门禁
 
 删除剩余旧路径和死代码，执行全部后端/前端静态检查、单元测试、构建与 E2E；随后使用隔离数据库、Artifact 目录和项目副本完成真实模型长程业务、L1/L2/L3 与 Fork/Revert 验收，并把逐轮证据写入本文档。
+
+## 阶段 8：清理、全量回归与真实业务验收
+
+### 目标
+
+删除重构后不再承担独立职责的旧业务模块，修复真实长程业务暴露的剩余边界问题，并使用隔离数据库、Artifact 目录、真实模型与真实 C++ 工具链完成最终验收。任何失败尝试保留审计，不通过 Mock、调低阈值或替换模型规避。
+
+### 实际修改
+
+- 将聊天运行创建、锁、恢复、清理并入 `runs/lifecycle.py`，将终态写入并入 `runs/service.py`；删除 `cleanup.py`、`creation.py`、`finalizer.py`、`locking.py`、`recovery.py`，没有兼容导出或旧路径别名。
+- 将模型可见工具参数审计与数据库展示审计分别集中到 `runtime/tools/audit.py` 和 `runs/audit.py`，去除 API、事件、Loop 和测试中的重复 JSON 解析。
+- 最终回答达到供应商输出上限时，使用执行 Ledger 发起独立 `purpose=final_answer` 调用；只持久化完整短答，不保存被截断正文。
+- Doom Loop 改为跨轮累计相同调用指纹；修改型调用清除无关读取计数，但保留自身计数。单轮同批重复的无效调用只进入一次纠错轮，只有后续模型轮再次生成相同无效指纹才停止。
+- Fork 对空 `artifact_path` 不做映射；非空引用仍要求严格存在。Fork 验收忽略已复制的源 Head Run，只等待真实新 Run。
+- Revert 重读路径只包含文本补丁，不再把构建产物元数据当作源码；Both Revert 使用 Checkpoint Git Tree 精确恢复文本快照，Code-only 保持冲突感知的补丁回退。
+- `GitObjectStore` 增加严格 `read_tree`；工作区快照恢复先验证全部路径和 Blob，再进入文件事务。
+- L1 的有效触发、目标和硬限改为 `min(固定工具预算, 当前请求剩余输入空间)`；保留固定 32K、12-call、20K、12K 最小收益和最近 5 组规则，解决长会话尚未到 32K 就先撞总输入上限的问题。
+- L3 为 Summary System Message 与 JSON 序列化显式预留 512 Token；紧邻 30% 边界时减少保护尾部至最近 2 轮，避免估算低于目标、实际序列化略超目标。
+- 真实验收器拆出 API、环境/构建、证据、恢复和 Revert 模块；每个阶段状态即时写入 `result.json`，终态 Run 恢复不重复执行工具或伪造活动 Token 峰值。
+- 验收器的 active→conversation 断言按 Generation 边界判断：无 L3 时要求对话 Token 严格增长；同次创建发生 pressure Generation 时要求终态 `used_tokens` 高于该 Generation 的 `after_tokens`。
+- Generation、Checkpoint、Run、Message 等 ORM 数据在 Session 内冻结为标量快照，避免异步等待 Checkpoint 后读取已过期对象。
+- L3 触发证据直接读取不可变 Generation 的 `before_tokens/actual_ratio`，不再错误使用压缩后成功 Run 的 Preview；恢复集合纳入 `failed_attempts`，同一失败 Run 不重复登记。
+
+### 理由
+
+真实业务不是只验证“能否得到最终回答”，还会反复经过工具预算、模型输出上限、进程恢复、构建产物、Fork Artifact 和三种 Revert。阶段 8 暴露的问题都位于这些边界：固定工具硬限没有考虑长会话的剩余空间、30% 目标没有计算序列化外壳、验收器混淆 L3 前后 Generation。修正均落在唯一负责该语义的层，不增加备用模型、静默裁剪、重试或旧实现兜底。
+
+### 无用业务代码审计
+
+- `python -m vulture backend/app --min-confidence 80`：无输出，未发现高置信度未使用生产符号。
+- `npm run lint:dead-code`：Knip 无输出。
+- 已删除五个聊天运行旧模块，共移除约 430 行拆散的创建/锁/恢复/终态代码；`rg` 确认没有旧聊天模块导入。
+- `context_prune_ratio`、旧 `context_target_ratio`、ORM `tool_current_tokens` 和旧 68% ToolLoop 压缩入口只存在于迁移/回归断言或历史审阅文档中，生产运行路径没有双读。
+- 生产 Python 文件均不超过 600 行；最大文件为 `runtime/tools/loop.py` 600 行，`context/forking.py` 578 行，`context/budget.py` 538 行，`runs/service.py` 441 行。
+
+### 自动化门禁结果
+
+- 后端：`PYTHONPATH=backend .venv/Scripts/python.exe -m pytest backend/tests -q` → `374 passed, 1 warning`；警告为第三方 Starlette/httpx 弃用提示。
+- Ruff：`.venv/Scripts/python.exe -m ruff check backend/app backend/tests scripts` → `All checks passed`。
+- 前端单测：`npm test -- --run` → `22 files, 76 passed`。
+- ESLint：`npm run lint` → 通过。
+- Knip：`npm run lint:dead-code` → 通过。
+- TypeScript/Vite：`npm run build` → 通过；仍有既有 Mermaid 大 Chunk 警告，没有构建错误。
+- 浏览器 E2E：`npm run test:e2e` → `6 passed`。
+- `git diff --check`：通过，仅有 Git 的 LF→CRLF 工作区提示。
+
+### 真实验收环境与总结果
+
+- 验收目录：`D:\my-rag\data\acceptance\context-refactor-20260721T045844Z`。
+- 隔离数据库：`D:\my-rag\data\acceptance\context-refactor-20260721T045844Z\runtime\data\metadata.db`。
+- 最终证据：`D:\my-rag\data\acceptance\context-refactor-20260721T045844Z\result.json`，状态 `passed`。
+- 真实模型：`opencode_go:deepseek-v4-flash`；主 Profile 为 256K，压缩 Profile 声明窗口 96K、实际输入上限 77,120。
+- 主 Conversation：`00b592bf-ab47-4d32-a056-7ef2b39706c7`；Project：`bb7ba1ea-7665-4f9a-93f7-9601f92b2830`。
+- Fork Conversation：`09506bde-cc93-49aa-97e6-4fcd63c94f00`。
+- 96K Conversation：`2893e3ec-c65f-470d-a637-ff00e9e3c21b`；Project：`0687cef6-51de-44ec-8260-764a9c6ad441`。
+- 主业务从原始提示 `用c++写一个深度学习框架，要求能进行mlp cnn trans` 开始，至少 5 次“继续”后形成可构建项目；组件检查确认 MLP、Conv2D/CNN、Transformer、训练/前向示例、CMake 和自动化测试均存在。
+- 主业务成功轮共 26 个，记录 464 个真实 ToolExecution、734 次模型调用、6 次缓存命中和 204 个 Artifact 工具结果。
+- Fork 延续轮记录 18 个真实 ToolExecution、23 次模型调用和 5 个 Artifact 工具结果。
+- 96K 的 12 个成功轮记录 403 个真实 ToolExecution、578 次模型调用、13 次缓存命中和 179 个 Artifact 工具结果；包含失败尝试后，该会话数据库不可变 ToolExecution 总数为 429。
+- 每个成功 Run 的 API `tool_execution_count` 与数据库计数一致；Session Memory、Receipt、Handoff 和 L3 没有生成虚拟工具调用。
+
+### 主业务逐轮 Token 分类
+
+表中“前对话/后对话”为 `conversation_context_tokens`，“活动峰值”为该轮观测到的 `active_tool_context_tokens` 最大值。
+
+| 轮 | Run ID | Generation/原因 | 前对话 | 活动峰值 | 后对话 | 工具 | 模型 |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 1 | `930a1acf-2d3c-41c2-aaf9-483f3b19abdb` | 1/initial | 1 | 35363 | 3168 | 65 | 103 |
+| 2 | `a1243c76-6540-498d-bb23-939743662c0b` | 1/initial | 3168 | 32634 | 14363 | 66 | 104 |
+| 3 | `9b4240b4-b435-435b-b931-a0d9c513cea5` | 1/initial | 14363 | 32466 | 20067 | 65 | 108 |
+| 4 | `a785ade3-d346-4d7b-af78-d2d6fb5e4427` | 1/initial | 20067 | 32151 | 24324 | 65 | 111 |
+| 5 | `5e55ebb1-bf75-4012-b33a-9a7adadf8fd2` | 1/initial | 37184 | 32033 | 41029 | 65 | 110 |
+| 6 | `831ad646-8009-4f09-9452-fe3627af7a68` | 1/initial | 75527 | 20284 | 82927 | 17 | 21 |
+| 7 | `39e6b1bf-e554-44f1-9763-88ebe64ecdef` | 1/initial | 82927 | 11624 | 95247 | 5 | 7 |
+| 8 | `2220b9ca-92a3-42d0-88ce-b1e1d9dee85e` | 1/initial | 95247 | 1278 | 96696 | 3 | 5 |
+| 9 | `1529522d-667c-42df-8973-b3f3686f2a57` | 15/rollback | 95247 | 1246 | 96787 | 3 | 5 |
+| 10 | `a0c52d13-ca07-409b-bc29-6f72a2ee87af` | 17/workspace_correction | 96787 | 2854 | 100004 | 2 | 4 |
+| 11 | `44ca1cd8-6cf4-4fb9-950e-c824c3f86656` | 17/workspace_correction | 100004 | 1252 | 101496 | 3 | 5 |
+| 12 | `9e68b54b-5fd5-4577-a8d9-82c35640262c` | 20/rollback | 95247 | 13389 | 102369 | 9 | 12 |
+| 13 | `59a8dec3-ffd7-49a8-8a20-d200963ffc8c` | 24/rollback | 95247 | 1332 | 96748 | 3 | 5 |
+| 14 | `a779f5f5-e1f4-4eff-ab68-70b25a29b6ba` | 26/workspace_correction | 96748 | 2830 | 99544 | 2 | 4 |
+| 15 | `7753ddf4-fab2-4bdf-9c7d-8b24ca5eeac3` | 26/workspace_correction | 99544 | 1276 | 100943 | 3 | 5 |
+| 16 | `c0404eb2-dd3c-47ee-9241-56f2632edf3a` | 29/rollback | 95247 | 16871 | 100640 | 12 | 15 |
+| 17 | `79f8e62f-6692-4a14-a44b-5cc69d952fda` | 31/workspace_correction | 100640 | 3706 | 104651 | 5 | 7 |
+| 18 | `518cd4df-0888-48b3-9551-289b9a49f53e` | 33/rollback | 122167 | 1474 | 123970 | 4 | 6 |
+| 19 | `d81e1ff6-e736-4279-92b4-42ebf3d6feeb` | 36/workspace_correction | 123970 | 3098 | 127346 | 3 | 5 |
+| 20 | `a55acb7e-48e8-4ff1-9016-a57c18a14a63` | 36/workspace_correction | 127346 | 1437 | 129101 | 4 | 6 |
+| 21 | `96530556-265b-4b41-900d-15bab3bcea16` | 41/rollback | 95247 | 1451 | 97069 | 4 | 6 |
+| 22 | `0e06353b-d6c4-4779-8242-e7c46ff71edf` | 43/workspace_correction | 97069 | 3083 | 100455 | 3 | 5 |
+| 23 | `0a9b5274-4e79-40f9-aec5-d5f8b525d4ea` | 43/workspace_correction | 100455 | 1790 | 102371 | 5 | 7 |
+| 24 | `886bf40c-5f83-4743-a721-c378a4532635` | 46/rollback | 95247 | 7213 | 99176 | 7 | 9 |
+| 25 | `4e35220f-f852-4d5a-8c14-1a2ccd3a1ea7` | 48/workspace_correction | 99176 | 5772 | 101565 | 8 | 10 |
+| 26 | `c43c4287-2364-4020-9362-b55d4070b431` | 51/rollback | 95247 | 31944 | 99909 | 33 | 49 |
+
+主流程的对话区随成功轮累积；表中的回落均对应显式 Rollback/Workspace Correction Generation。活动工具 Token 在运行结束后归零，其持久 Tail/Handoff 进入对话投影。
+
+### 96K 压缩业务逐轮 Token 分类
+
+| 轮 | Run ID | Generation/原因 | 前对话 | 活动峰值 | 后对话 | 工具 | 模型 |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 1 | `7bbe9062-4b0e-45c0-98a9-7ec91cbd9d06` | 1/initial | 11248 | 35241 | 18769 | 67 | 95 |
+| 2 | `2ed1be48-3195-4427-bb9d-8c204a1f0626` | 1/initial | 18769 | 32028 | 24631 | 69 | 103 |
+| 3 | `6e60e6a7-0b6f-4a6b-afa5-9179f3eca157` | 1/initial | 24631 | 38534 | 28584 | 65 | 106 |
+| 4 | `6d6d1e30-9882-4b4d-9d2f-f79cb702ba9f` | 1/initial | 28584 | 34283 | 37638 | 65 | 99 |
+| 5 | `db0f76b4-3f6c-4332-89d0-ccd7b9f39379` | 1/initial | 37638 | 13188 | 47358 | 7 | 10 |
+| 6 | `75816376-e797-49ee-bb54-451a32ad4c8e` | 9/pressure | 17060 | 0 | 17060 | 44 | 49 |
+| 7 | `3f596dd7-8cfe-4d58-a32a-6a5e44aaac72` | 9/pressure | 17060 | 20944 | 23391 | 15 | 19 |
+| 8 | `12a1ee17-b806-42d0-88ce-b1e1d9dee85e` | 9/pressure | 23391 | 16505 | 26704 | 15 | 19 |
+| 9 | `85657480-f752-49b0-8ea3-8060d827a0f2` | 9/pressure | 26704 | 40151 | 31697 | 50 | 66 |
+| 10 | `b5f61d2d-9912-4e6d-8636-caacb1e7f04e` | 9/pressure | 35430 | 0 | 35430 | 1 | 3 |
+| 11 | `5df7bcf0-90a1-43d9-976d-806c3be4dc57` | 9/pressure | 35430 | 923 | 37124 | 1 | 3 |
+| 12 | `09c42db9-48f9-40b3-b0e4-01bbe76cbf1f` | 9/pressure | 37124 | 3887 | 41732 | 4 | 6 |
+
+第 6、10 轮由恢复器登记终态，无法伪造运行期峰值，因此峰值记录为 0；数据库中的 Tail、Handoff、ToolExecution、ModelCallUsage 和 Checkpoint 均经过校验。
+
+### L1/L2/L3 证据
+
+- L1：96K 会话记录 18 个 `context_compaction` 事件；真实运行多次观察到 Tail 在 32K 附近降至约 20K，受保护组不足以释放 12K 时保持前缀不变。
+- L2：96K 会话记录 185 个 `purpose=session_memory` 模型调用；模型调用计数增加，ToolExecution 数量不变。
+- L3：Generation `e99f62a4-5cd9-4390-a7e9-29a444f30dbf`，`reason=pressure`，`before_tokens=77328`，输入上限 77,120，触发比例 100.27%；`after_tokens=12600`，实际比例 16%，低于 30%。
+- L3 后继续完成 7 个成功业务轮次并再次实际构建/测试，证明摘要不是只满足统计而无法续写。
+- 曾出现 Run `31d2461d-be1e-4456-a0fb-0f9daee8768e` 在固定 32K 之前撞总输入硬限；修正动态 L1 后，替代 Run `75816376-e797-49ee-bb54-451a32ad4c8e` 在同一会话完成 44 个真实 ToolExecution 并成功结束。
+
+### Search、Artifact、缓存与分页读取
+
+- 工具链验收 Run：`39e6b1bf-e554-44f1-9763-88ebe64ecdef`。
+- `search_code` 分别对单文件 `acceptance_tool_probe.txt` 和目录 `.` 执行，共 2 次真实调用。
+- `read_tool_output` 使用同一 Execution ID 和 `next_offset` 完成两页读取，共 2 次真实调用。
+- 关联 Artifact Execution ID：`f036505c-29c2-509b-90a2-962ea88cad2d`、`5fb29355-a071-5598-8058-9e5f08c1cde8`、`53b70cf2-c9fd-5f04-90e1-1f91c50c7152`。
+- 三个会话成功轮共观察到 19 次缓存命中；每个命中仍对应一次真实 ToolExecution，没有因缓存或压缩改变工具计数。
+
+### 构建、Fork 与 Revert 结果
+
+- 主项目首次独立构建日志：`build-primary-turn-6.json`；CMake configure、Ninja build、CTest 全部返回 0，`test_all` 通过。
+- 96K 最终构建日志：`build-compact-96k-turn-12.json`；`test_tensor/test_ops/test_mlp/test_cnn/test_transformer` 共 5 项全部通过。
+- Revert 后最终构建日志：`build-after-reverts.json`；重新编译静态库、Demo、测试，CTest `1/1` 通过。
+- Fork 基线 Checkpoint：`c40671cf-352b-416c-b83f-4194f694b687`；Fork 延续 Run：`ee9e54d4-6c0c-46cf-bf00-55ce3abaf1ad`；Fork 终态 Checkpoint：`c60c6f00-0c33-429c-a66d-6b0ccbadcc36`。
+- Fork 延续轮从 94,833 对话 Token 增至 99,587，活动工具峰值 22,855；源 Artifact 与 Fork Artifact 独立，分页读取和后续构建正常。
+- Code Revert：Generation 43，`workspace_reverted=true`、验证失效并强制重读。
+- Context Revert：Generation 46，工作区保留、上下文标记不一致并强制重读。
+- Both Revert：Generation 51，`workspace_reverted=true`、`context_workspace_consistent=true`；后续 Run `c43c4287-2364-4020-9362-b55d4070b431` 完成 33 个工具调用并通过构建测试。
+
+### 失败与中断审计
+
+- `e19ae203-99c4-48e5-8d2e-757b7fa3111b`：最终回答达到模型输出上限；修复为 Ledger 投影短答，未保存截断内容。
+- `69f1c73b-dbcc-41d6-b0fb-a00bf0f46723`：同批重复无效工具调用被误判为跨轮 Doom Loop；修复后同批只触发纠错，跨轮重复才停止。
+- `31d2461d-be1e-4456-a0fb-0f9daee8768e`：长会话中固定 L1 阈值晚于总输入硬限；修复为动态剩余空间硬限。
+- `927868c9-59f0-462d-9e6e-a141de8964da`：Revert 重读错误包含 Build 元数据；修复为只使用文本补丁路径。
+- `398bf686-38c9-4452-99e1-e43974eff9f2`、`76451b9f-91fd-4bce-9091-f05e5d6e938b`：修改型工具运行期间外部进程中断；为避免重复副作用不自动重试，证据保留为外部中断。
+- Fork 空 Artifact 路径、Both Revert 漏恢复非活动分支修改、A/B/C 缓存读循环、L3 序列化边界、验收 Generation/ORM 生命周期问题均有对应回归或真实验收证据。
+
+### 结果
+
+- 上下文在正常业务中随轮次积累；只有记录明确的 L1、L2、L3 或用户发起的 Revert Generation 会下降。
+- 活动工具区在运行内有界增长，运行结束后归零；Tail/Handoff 和完整审计转入当前 Generation 的对话投影，不再“运行中无限膨胀、结束后只剩一点”。
+- UI/API 的对话统计覆盖当前 Generation 的所有实际选中轮次，不再只统计最近一次运行。
+- ToolExecution、ContextArtifact、Generation 和 Checkpoint 保持不可变审计；压缩与 Memory 不虚增工具调用。
+- 主业务、96K 长程业务、Search/Artifact、Fork、三种 Revert 和最终构建均通过，阶段 8 验收状态为 `passed`。
+
+### 计划偏差
+
+- 真实 96K 压缩在恢复失败 Run 后达到 100.27%，而不是刚好在 82% 附近；没有修改阈值，L3 仍由真实 `≥82%` 请求触发并压至 16%。
+- 主业务为了完整验证外部中断恢复、Fork 和三种 Revert，最终保留 26 个成功轮，超过最低 6 轮；所有额外轮次均属于原验收范围。
+- 真实验收中发现产品缺陷后允许修改代码并从同一隔离数据库恢复；失败 Run 和中断未删除，最终结果只把成功 Run 计入业务轮次。
+
+### 下一阶段进入条件
+
+无后续阶段。阶段 8 独立提交后，本计划完成；验收目录与 `result.json` 保留供复核，原项目和用户已有前端工作区修改不纳入本次提交。

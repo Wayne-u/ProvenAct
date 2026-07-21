@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from app.features.chat.runs.models import ConversationRun, ToolExecution
-from app.features.chat.runs.recovery import (
+from app.features.chat.runs.lifecycle import (
     INTERRUPTED_MUTATION_ERROR,
     recover_canceling_runs,
     recover_interrupted_chat_runs,

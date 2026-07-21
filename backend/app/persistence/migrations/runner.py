@@ -9,7 +9,11 @@ from ...core.config import get_settings
 from ..context_generation_migration import migrate_context_generations
 from ..database import Base, engine
 from ..deep_research_removal import rebuild_research_step_tables, remove_deep_research
-from .context_runtime import migrate_checkpoint_digests, migrate_context_runtime
+from .context_runtime import (
+    migrate_checkpoint_digests,
+    migrate_context_runtime,
+    migrate_tool_arguments,
+)
 
 SHELL_TOOL_CUTOVER = "20260716_shell_tool_cutover_v1"
 SHELL_PREFLIGHT_CUTOVER = "20260717_shell_preflight_v2"
@@ -370,6 +374,7 @@ def migrate_database() -> None:
         migrate_context_generations(connection)
         migrate_context_runtime(connection)
         migrate_checkpoint_digests(connection)
+        migrate_tool_arguments(connection)
         connection.exec_driver_sql(
             "UPDATE conversation_runs SET generation_id = ("
             "SELECT current_generation_id FROM conversations "
