@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUSINESS_PROMPT = "用c++写一个深度学习框架，要求能进行mlp cnn trans"
 TERMINAL = {"succeeded", "failed", "canceled"}
 
+
 class ContextAcceptance:
     def __init__(self, port: int, resume: Path | None = None) -> None:
         self.output, self.result = acceptance_state(ROOT, resume)
@@ -324,7 +325,9 @@ class ContextAcceptance:
                     else generation_snapshot["reason"] == "pressure"
                     and after["used_tokens"] > generation_snapshot["after_tokens"]
                 )
-                self.require(transferred, "工具运行结束后上下文没有转入 conversation 分类")
+                self.require(
+                    transferred, "工具运行结束后上下文没有转入 conversation 分类"
+                )
         item = {
             "turn": len(record["turns"]) + 1,
             "prompt": prompt,
@@ -487,7 +490,11 @@ class ContextAcceptance:
                     self._fork_and_revert(api, primary, probe)
 
                 compact_record = next(
-                    (x for x in self.result["conversations"] if x["name"] == "compact-96k"),
+                    (
+                        x
+                        for x in self.result["conversations"]
+                        if x["name"] == "compact-96k"
+                    ),
                     None,
                 )
                 compact = self._framework_conversation(
@@ -502,7 +509,8 @@ class ContextAcceptance:
                     compact["turns"][0]["before_budget"]["input_limit"],
                 )
                 self.require(
-                    compact["compaction"]["l1_events"] > 0, "96K 真实业务未触发 L1"
+                    compact["compaction"]["tool_compaction_events"] > 0,
+                    "96K 真实业务未触发工具压力压缩",
                 )
                 self.require(
                     compact["compaction"]["l2_calls"] > 0, "96K 真实业务未触发 L2"

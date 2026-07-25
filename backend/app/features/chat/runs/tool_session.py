@@ -23,7 +23,7 @@ from app.features.chat.context.models import ModelCallUsage
 from app.features.chat.context.tail import (
     ExecutionRef,
     apply_tail_to_state,
-    microcompact_tail,
+    compact_tail,
     tail_from_state,
     tail_token_count,
 )
@@ -190,7 +190,6 @@ def _execution_refs(session, run_id: str) -> dict[str, ExecutionRef]:
 
 def loop_state_observer(
     run_id: str,
-    tool_hard_limit: int,
     max_context_tokens: int,
     client: ModelClient,
     user_goal: str,
@@ -216,10 +215,10 @@ def loop_state_observer(
 
         settings = get_settings()
         fixed_tokens = serialized_tokens(state.initial_messages)
-        context_tail_limit = max(0, max_context_tokens - fixed_tokens - 64)
-        hard_limit = min(tool_hard_limit, context_tail_limit)
-        trigger_tokens = min(settings.chat_tool_soft_max_tokens, hard_limit)
-        target_tokens = min(settings.chat_tool_compact_target_tokens, hard_limit)
+        input_limit = max(0, max_context_tokens - 64)
+        soft_limit = round(input_limit * settings.chat_tool_compact_soft_ratio)
+        target_limit = round(input_limit * settings.chat_tool_compact_target_ratio)
+        mandatory_limit = round(input_limit * settings.chat_tool_compact_mandatory_ratio)
         memory_tokens = await synchronize_run_memory(
             run_id,
             client,
@@ -228,14 +227,15 @@ def loop_state_observer(
         )
         if memory_tokens is not None:
             persist_loop_metrics(run_id, state)
-        compacted = microcompact_tail(
+        compacted = compact_tail(
             tail,
-            trigger_tokens=trigger_tokens,
-            trigger_calls=settings.chat_tool_compact_trigger_calls,
-            target_tokens=target_tokens,
+            fixed_tokens=fixed_tokens,
+            soft_limit=soft_limit,
+            target_limit=target_limit,
+            mandatory_limit=mandatory_limit,
+            hard_limit=input_limit,
             recent_protected_groups=settings.chat_tool_compact_protected_groups,
-            minimum_savings=settings.chat_tool_compact_min_savings_tokens,
-            hard_limit=hard_limit,
+            minimum_savings_ratio=settings.chat_tool_compact_min_savings_ratio,
         )
         if not compacted.changed:
             return
@@ -250,12 +250,33 @@ def loop_state_observer(
                 session,
                 run.id,
                 "context_compaction",
-                "工具上下文已执行 L1 压缩",
+                "工具上下文已按压力压缩",
                 detail=(
-                    f"{compacted.before_tokens} -> {compacted.after_tokens} tokens；"
+                    f"原因 {compacted.reason}；总输入 "
+                    f"{fixed_tokens + compacted.before_tokens} -> "
+                    f"{fixed_tokens + compacted.after_tokens} tokens；"
+                    f"阈值 soft={soft_limit}，mandatory={mandatory_limit}，"
+                    f"target={target_limit}，hard={input_limit}；"
                     f"压缩 {compacted.compacted_groups} 组，"
                     f"保护 {compacted.protected_groups} 组。"
                 ),
+                fields=[
+                    {"label": "触发原因", "value": compacted.reason},
+                    {
+                        "label": "输入 token",
+                        "value": (
+                            f"{fixed_tokens + compacted.before_tokens} -> "
+                            f"{fixed_tokens + compacted.after_tokens}"
+                        ),
+                    },
+                    {
+                        "label": "阈值 token",
+                        "value": (
+                            f"soft={soft_limit}, mandatory={mandatory_limit}, "
+                            f"target={target_limit}, hard={input_limit}"
+                        ),
+                    },
+                ],
             )
             session.commit()
 

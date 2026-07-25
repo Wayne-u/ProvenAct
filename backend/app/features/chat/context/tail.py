@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from app.runtime.context import serialized_tokens
 from app.runtime.tools.artifacts import render_tool_receipt
@@ -18,12 +18,13 @@ class ExecutionRef:
 
 
 @dataclass(frozen=True)
-class MicroCompactionResult:
+class ToolCompactionResult:
     tail: ContextTail
     before_tokens: int
     after_tokens: int
     compacted_groups: int
     protected_groups: int
+    reason: Literal["none", "soft_pressure", "mandatory_pressure", "hard_limit"]
 
     @property
     def changed(self) -> bool:
@@ -198,17 +199,6 @@ def _protected_indices(groups: list[TailGroup], recent_count: int) -> set[int]:
     return protected
 
 
-def _superseded_indices(groups: list[TailGroup]) -> set[int]:
-    seen: set[str] = set()
-    superseded: set[int] = set()
-    for index in range(len(groups) - 1, -1, -1):
-        keys = set(groups[index].context_keys)
-        if keys and keys <= seen:
-            superseded.add(index)
-        seen.update(keys)
-    return superseded
-
-
 def _call_arguments(call: dict[str, Any]) -> dict[str, Any]:
     function = call.get("function") or {}
     try:
@@ -245,41 +235,6 @@ def _call_receipt(
             if len(value) > 500:
                 record[f"{key}_chars"] = len(value)
     return record
-
-
-def microcompaction_triggered(
-    tail: ContextTail,
-    *,
-    trigger_tokens: int,
-    trigger_calls: int,
-    recent_protected_groups: int,
-    hard_limit: int,
-) -> bool:
-    groups = tail.groups
-    protected = _protected_indices(groups, recent_protected_groups)
-    compactable_calls = sum(
-        len(group.tool_names)
-        for index, group in enumerate(groups)
-        if group.state == "raw" and index not in protected
-    )
-    raw_tokens = serialized_tokens(
-        [
-            message
-            for group in groups
-            if group.state == "raw"
-            for message in (group.assistant, *group.results)
-        ]
-    )
-    stale_receipt = any(
-        group.state == "receipt" and _receipt(group).token_count < group.token_count
-        for group in groups
-    )
-    return (
-        raw_tokens >= trigger_tokens
-        or compactable_calls >= trigger_calls
-        or tail_token_count(tail) > hard_limit
-        or stale_receipt
-    )
 
 
 def _receipt(group: TailGroup) -> TailGroup:
@@ -326,69 +281,64 @@ def _receipt(group: TailGroup) -> TailGroup:
     )
 
 
-def microcompact_tail(
+def compact_tail(
     tail: ContextTail,
     *,
-    trigger_tokens: int,
-    trigger_calls: int,
-    target_tokens: int,
-    recent_protected_groups: int,
-    minimum_savings: int,
+    fixed_tokens: int,
+    soft_limit: int,
+    target_limit: int,
+    mandatory_limit: int,
     hard_limit: int,
-) -> MicroCompactionResult:
+    recent_protected_groups: int,
+    minimum_savings_ratio: float,
+) -> ToolCompactionResult:
     original = tail.model_copy(deep=True)
     groups = [group.model_copy(deep=True) for group in tail.groups]
     before = tail_token_count(original)
+    before_input = fixed_tokens + before
     protected = _protected_indices(groups, recent_protected_groups)
-    candidates = [
-        index
-        for index, group in enumerate(groups)
-        if index not in protected or group.state == "receipt"
-    ]
-    if not microcompaction_triggered(
-        original,
-        trigger_tokens=trigger_tokens,
-        trigger_calls=trigger_calls,
-        recent_protected_groups=recent_protected_groups,
-        hard_limit=hard_limit,
-    ):
-        return MicroCompactionResult(original, before, before, 0, len(protected))
+    if before_input > hard_limit:
+        reason = "hard_limit"
+    elif before_input >= mandatory_limit:
+        reason = "mandatory_pressure"
+    elif before_input >= soft_limit:
+        reason = "soft_pressure"
+    else:
+        return ToolCompactionResult(original, before, before, 0, len(protected), "none")
 
-    superseded = _superseded_indices(groups)
-    candidates.sort(key=lambda index: (index not in superseded, index))
+    target_tail_tokens = max(0, target_limit - fixed_tokens)
     compacted = 0
     current = before
-    for index in candidates:
-        if current <= target_tokens:
-            break
-        receipt = _receipt(groups[index])
-        if receipt.token_count >= groups[index].token_count:
-            continue
-        groups[index] = receipt
-        current = tail_token_count(ContextTail(groups=groups))
-        compacted += 1
 
-    if current > hard_limit:
-        for index in sorted(protected):
+    def compact(indices: list[int]) -> None:
+        nonlocal compacted, current
+        for index in indices:
+            if current <= target_tail_tokens:
+                break
             receipt = _receipt(groups[index])
             if receipt.token_count >= groups[index].token_count:
                 continue
             groups[index] = receipt
             current = tail_token_count(ContextTail(groups=groups))
             compacted += 1
-            if current <= hard_limit:
-                break
 
-    savings = before - current
-    if before <= hard_limit and savings < minimum_savings:
-        return MicroCompactionResult(original, before, before, 0, len(protected))
-    if current > hard_limit:
-        raise ToolContextExhausted("tool_context_exhausted: 最小工具投影超过模型输入空间")
+    compact([index for index in range(len(groups)) if index not in protected])
+    if reason != "soft_pressure" and current > target_tail_tokens:
+        compact(sorted(protected))
+
+    savings_ratio = (before - current) / before if before else 0
+    if reason == "soft_pressure" and savings_ratio < minimum_savings_ratio:
+        return ToolCompactionResult(original, before, before, 0, len(protected), "none")
+    if fixed_tokens + current > hard_limit:
+        raise ToolContextExhausted("tool_context_exhausted: 最小工具投影超过模型输入硬上限")
+    if not compacted:
+        return ToolCompactionResult(original, before, before, 0, len(protected), "none")
     compacted_tail = ContextTail(groups=groups)
-    return MicroCompactionResult(
+    return ToolCompactionResult(
         compacted_tail,
         before,
         current,
         compacted,
         len(protected),
+        reason,
     )

@@ -55,9 +55,7 @@ def test_conversation_run_schema_is_created():
         "shell_policy_hash",
     } <= run_columns
     assert "code_tools_enabled" not in run_columns
-    execution_columns = {
-        item["name"] for item in inspect(engine).get_columns("tool_executions")
-    }
+    execution_columns = {item["name"] for item in inspect(engine).get_columns("tool_executions")}
     assert {"effect", "side_effect_started"} <= execution_columns
     assert "research_steps" not in names
 
@@ -66,17 +64,12 @@ def test_migration_drops_multiple_obsolete_columns_in_one_transaction():
     init_database()
     with engine.begin() as connection:
         assert connection.exec_driver_sql(
-            "SELECT 1 FROM schema_migrations "
-            "WHERE version = '20260716_project_scoped_chat_v1'"
+            "SELECT 1 FROM schema_migrations WHERE version = '20260716_project_scoped_chat_v1'"
         ).first()
-        message_columns = {
-            item["name"] for item in inspect(connection).get_columns("messages")
-        }
+        message_columns = {item["name"] for item in inspect(connection).get_columns("messages")}
         for column in ("failure_stage", "locally_retryable"):
             if column not in message_columns:
-                connection.exec_driver_sql(
-                    f"ALTER TABLE messages ADD COLUMN {column} VARCHAR(24)"
-                )
+                connection.exec_driver_sql(f"ALTER TABLE messages ADD COLUMN {column} VARCHAR(24)")
 
     migrate_database()
 
@@ -92,7 +85,8 @@ def test_context_limits_scale_hard_tool_space_with_large_context_profiles():
     assert limits_128k.output_tokens == limits_200k.output_tokens == 16_000
     assert limits_128k.evidence_tokens == limits_200k.evidence_tokens == 64_000
     assert limits_128k.history_tokens == limits_200k.history_tokens == 24_000
-    assert limits_128k.tool_tokens == limits_200k.tool_tokens == 32_000
+    assert limits_128k.tool_tokens == round(limits_128k.input_tokens * 0.6)
+    assert limits_200k.tool_tokens == round(limits_200k.input_tokens * 0.6)
     assert limits_128k.tool_min_tokens == limits_200k.tool_min_tokens == 2_000
     assert context_limits(profile(128_000, 16_000), "deep").output_tokens == 8_000
     no_rag = context_limits(
@@ -156,9 +150,7 @@ def _tool_group(call_id: str, content: str):
         {
             "role": "assistant",
             "content": "",
-            "tool_calls": [
-                {"id": call_id, "function": {"name": "read", "arguments": "{}"}}
-            ],
+            "tool_calls": [{"id": call_id, "function": {"name": "read", "arguments": "{}"}}],
         },
         [{"role": "tool", "tool_call_id": call_id, "content": content}],
     )
@@ -250,9 +242,10 @@ def test_tool_context_never_silently_drops_complete_groups():
 
     with pytest.raises(ToolContextExhausted, match="tool_context_exhausted"):
         buffer.ensure_within_limits()
-    assert [
-        group.messages[0]["tool_calls"][0]["id"] for group in buffer.groups
-    ] == ["call-1", "call-2"]
+    assert [group.messages[0]["tool_calls"][0]["id"] for group in buffer.groups] == [
+        "call-1",
+        "call-2",
+    ]
 
 
 def test_tool_context_tokens_include_assistant_arguments_and_results():

@@ -3,7 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -81,11 +81,11 @@ class Settings(BaseSettings):
     chat_tool_result_max_tokens: TokenBudget = 8_000
     chat_history_soft_max_tokens: TokenBudget = 24_000
     chat_tool_min_tokens: TokenBudget = 2_000
-    chat_tool_soft_max_tokens: TokenBudget = 32_000
-    chat_tool_compact_trigger_calls: int = Field(default=12, ge=1, le=64)
-    chat_tool_compact_target_tokens: TokenBudget = 20_000
+    chat_tool_compact_soft_ratio: float = Field(default=0.60, gt=0, lt=1)
+    chat_tool_compact_target_ratio: float = Field(default=0.35, gt=0, lt=1)
+    chat_tool_compact_mandatory_ratio: float = Field(default=0.85, gt=0, lt=1)
+    chat_tool_compact_min_savings_ratio: float = Field(default=0.20, ge=0, le=1)
     chat_tool_compact_protected_groups: int = Field(default=5, ge=1, le=16)
-    chat_tool_compact_min_savings_tokens: TokenBudget = 12_000
     chat_memory_trigger_tokens: TokenBudget = 12_000
     chat_memory_trigger_calls: int = Field(default=8, ge=1, le=64)
     chat_memory_max_output_tokens: TokenBudget = 8_000
@@ -103,6 +103,16 @@ class Settings(BaseSettings):
     public_https: bool = False
     origin_token: str = ""
     run_background_worker: bool = True
+
+    @model_validator(mode="after")
+    def validate_tool_compaction_ratios(self) -> "Settings":
+        if not (
+            self.chat_tool_compact_target_ratio
+            < self.chat_tool_compact_soft_ratio
+            < self.chat_tool_compact_mandatory_ratio
+        ):
+            raise ValueError("工具压缩比例必须满足 target < soft < mandatory")
+        return self
 
     @property
     def database_url(self) -> str:

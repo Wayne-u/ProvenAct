@@ -4,7 +4,7 @@ from app.features.chat.context.memory import ContextTail
 from app.features.chat.context.tail import (
     ExecutionRef,
     apply_tail_to_state,
-    microcompact_tail,
+    compact_tail,
     tail_from_state,
     tail_token_count,
 )
@@ -27,6 +27,7 @@ def _group(
         else {"summary": f"result-{seq}", "text": "x" * size}
     )
     return {
+        "seq": seq,
         "assistant": {
             "role": "assistant",
             "content": "",
@@ -55,15 +56,16 @@ def _group(
 
 def _compact(tail: ContextTail, **overrides):
     options = {
-        "trigger_tokens": 1,
-        "trigger_calls": 1,
-        "target_tokens": 1,
-        "recent_protected_groups": 5,
-        "minimum_savings": 0,
+        "fixed_tokens": 0,
+        "soft_limit": 1,
+        "target_limit": 1,
+        "mandatory_limit": 85_000,
         "hard_limit": 100_000,
+        "recent_protected_groups": 5,
+        "minimum_savings_ratio": 0,
     }
     options.update(overrides)
-    return microcompact_tail(tail, **options)
+    return compact_tail(tail, **options)
 
 
 def _receipt_payload(group) -> dict:
@@ -115,7 +117,7 @@ def test_tail_materializes_complete_groups_and_artifact_execution_ids():
     assert tail_token_count(tail) == group.token_count
 
 
-def test_microcompaction_replaces_old_pairs_with_non_executable_receipts():
+def test_pressure_compaction_replaces_old_pairs_with_non_executable_receipts():
     tail = tail_from_state([_group(index) for index in range(1, 11)], {})
 
     result = _compact(tail)
@@ -138,47 +140,53 @@ def test_microcompaction_replaces_old_pairs_with_non_executable_receipts():
     }
 
 
-def test_microcompaction_reaches_twenty_thousand_token_target():
+def test_soft_pressure_compaction_reaches_target():
     tail = tail_from_state(
         [_group(index, size=16_000) for index in range(1, 21)],
         {},
     )
 
-    result = microcompact_tail(
+    result = compact_tail(
         tail,
-        trigger_tokens=32_000,
-        trigger_calls=12,
-        target_tokens=20_000,
+        fixed_tokens=0,
+        soft_limit=32_000,
+        target_limit=20_000,
+        mandatory_limit=1_000_000,
+        hard_limit=1_000_000,
         recent_protected_groups=5,
-        minimum_savings=12_000,
-        hard_limit=48_000,
+        minimum_savings_ratio=0.2,
     )
 
     assert result.before_tokens >= 32_000
     assert result.after_tokens <= 20_000
-    assert result.before_tokens - result.after_tokens >= 12_000
+    assert (result.before_tokens - result.after_tokens) / result.before_tokens >= 0.2
+    assert result.reason == "soft_pressure"
 
 
-def test_microcompaction_triggers_at_twelve_compactable_calls():
-    tail = tail_from_state(
-        [_group(index, size=100) for index in range(1, 18)],
-        {},
-    )
+def test_sixty_four_small_calls_do_not_trigger_count_based_compaction():
+    tail = ContextTail()
+    compactions = 0
+    for index in range(1, 65):
+        group = tail_from_state([_group(index, size=100)], {}).groups[0]
+        tail = ContextTail(groups=[*tail.groups, group])
+        result = compact_tail(
+            tail,
+            fixed_tokens=20_000,
+            soft_limit=round(256_000 * 0.60),
+            target_limit=round(256_000 * 0.35),
+            mandatory_limit=round(256_000 * 0.85),
+            hard_limit=256_000,
+            recent_protected_groups=5,
+            minimum_savings_ratio=0.20,
+        )
+        tail = result.tail
+        compactions += int(result.changed)
 
-    result = microcompact_tail(
-        tail,
-        trigger_tokens=32_000,
-        trigger_calls=12,
-        target_tokens=1,
-        recent_protected_groups=5,
-        minimum_savings=0,
-        hard_limit=48_000,
-    )
-
-    assert result.changed
+    assert compactions <= 2
+    assert all(group.state == "raw" for group in tail.groups)
 
 
-def test_microcompaction_prefers_superseded_context_keys():
+def test_pressure_compaction_starts_with_oldest_eligible_group():
     groups = [
         _group(1, context_key="file:a"),
         _group(2, context_key="file:b"),
@@ -189,7 +197,7 @@ def test_microcompaction_prefers_superseded_context_keys():
 
     result = _compact(
         tail,
-        target_tokens=tail_token_count(tail) - 100,
+        target_limit=tail_token_count(tail) - 100,
         recent_protected_groups=1,
     )
 
@@ -197,21 +205,21 @@ def test_microcompaction_prefers_superseded_context_keys():
     assert result.tail.groups[1].state == "raw"
 
 
-def test_microcompaction_keeps_prefix_when_savings_are_too_small():
+def test_soft_pressure_keeps_prefix_when_savings_are_too_small():
     tail = tail_from_state([_group(index, size=20) for index in range(1, 4)], {})
     original = tail.model_dump_json()
 
     result = _compact(
         tail,
         recent_protected_groups=1,
-        minimum_savings=100_000,
+        minimum_savings_ratio=1,
     )
 
     assert not result.changed
     assert result.tail.model_dump_json() == original
 
 
-def test_microcompaction_protects_unverified_changes():
+def test_soft_pressure_protects_unverified_changes():
     tail = tail_from_state(
         [_group(1, kind="file_change"), *[_group(index) for index in range(2, 8)]],
         {},
@@ -223,7 +231,7 @@ def test_microcompaction_protects_unverified_changes():
     assert any(group.state == "receipt" for group in result.tail.groups[1:-2])
 
 
-def test_microcompaction_protects_unresolved_errors():
+def test_soft_pressure_protects_unresolved_errors():
     tail = tail_from_state(
         [
             _group(1, failed=True, tool_name="search_code"),
@@ -331,17 +339,17 @@ def test_failed_edit_receipt_compacts_original_arguments():
     assert result.before_tokens - result.after_tokens > 10_000
 
 
-def test_microcompaction_receipts_protected_groups_under_hard_pressure():
+def test_mandatory_pressure_receipts_protected_groups():
     tail = tail_from_state([_group(index) for index in range(1, 6)], {})
 
-    result = _compact(tail, hard_limit=1_000)
+    result = _compact(tail, mandatory_limit=1, hard_limit=100_000)
 
     assert result.changed
-    assert result.after_tokens <= 1_000
+    assert result.reason == "mandatory_pressure"
     assert any(group.state == "receipt" for group in result.tail.groups)
 
 
-def test_microcompaction_can_shrink_existing_failed_edit_receipt():
+def test_pressure_compaction_can_shrink_existing_failed_edit_receipt():
     failed = _edit_group(1, failed=True)
     failed["state"] = "receipt"
     tail = tail_from_state([failed, *[_group(index, size=100) for index in range(2, 8)]], {})
@@ -358,18 +366,20 @@ def test_failed_edit_storm_no_longer_poison_tool_hard_limit():
     groups = [_edit_group(index, failed=True) for index in range(1, 13)]
     tail = tail_from_state(groups, {})
 
-    result = microcompact_tail(
+    result = compact_tail(
         tail,
-        trigger_tokens=32_000,
-        trigger_calls=12,
-        target_tokens=20_000,
-        recent_protected_groups=5,
-        minimum_savings=12_000,
+        fixed_tokens=0,
+        soft_limit=32_000,
+        target_limit=20_000,
+        mandatory_limit=40_000,
         hard_limit=48_000,
+        recent_protected_groups=5,
+        minimum_savings_ratio=0.20,
     )
 
     assert result.before_tokens > 48_000
     assert result.after_tokens <= 48_000
+    assert result.reason == "hard_limit"
     for group in result.tail.groups:
         if group.state == "receipt":
             assert "tool_calls" not in group.assistant

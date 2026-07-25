@@ -40,14 +40,18 @@ def compaction_evidence(conversation_id: str, input_limit: int) -> dict:
         )
     pressure = [item for item in generations if item.reason == "pressure"]
     return {
-        "l1_events": sum(event.event_type == "context_compaction" for event in events),
+        "tool_compaction_events": sum(
+            event.event_type == "context_compaction" for event in events
+        ),
         "l2_calls": sum(item.purpose == "session_memory" for item in usages),
         "l3_generations": [
             {
                 "id": item.id,
                 "generation": item.generation,
                 "before_tokens": item.before_tokens,
-                "before_ratio_percent": round(item.before_tokens / input_limit * 100, 2),
+                "before_ratio_percent": round(
+                    item.before_tokens / input_limit * 100, 2
+                ),
                 "after_tokens": item.after_tokens,
                 "after_ratio_percent": item.actual_ratio,
             }

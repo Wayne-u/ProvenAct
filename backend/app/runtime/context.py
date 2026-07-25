@@ -93,7 +93,7 @@ def context_limits(
     shared_tokens = max(0, usable - tool_min_tokens)
     history_tokens = min(settings.chat_history_soft_max_tokens, int(shared_tokens * 0.35))
     tool_tokens = (
-        min(settings.chat_tool_soft_max_tokens, int(shared_tokens * 0.45)) if tools_enabled else 0
+        round(input_tokens * settings.chat_tool_compact_soft_ratio) if tools_enabled else 0
     )
     evidence_tokens = (
         min(settings.chat_evidence_budgets[bucket], shared_tokens) if tools_enabled else 0

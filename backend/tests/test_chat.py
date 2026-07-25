@@ -580,7 +580,7 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
 
 
 @pytest.mark.asyncio
-async def test_l1_hard_failure_keeps_raw_tail_for_audit(tmp_path):
+async def test_hard_context_failure_keeps_raw_tail_for_audit(tmp_path):
     init_database()
     with SessionLocal() as session:
         profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
@@ -639,7 +639,6 @@ async def test_l1_hard_failure_keeps_raw_tail_for_audit(tmp_path):
     with pytest.raises(ToolContextExhausted, match="tool_context_exhausted"):
         await loop_state_observer(
             ids[0],
-            tool_hard_limit=100_000,
             max_context_tokens=1,
             client=MemoryClient(),
             user_goal="读取大型结果",
