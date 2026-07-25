@@ -1,0 +1,254 @@
+.chat-main {
+  background:
+    radial-gradient(circle at 75% -10%, rgba(218, 120, 87, .045), transparent 26rem),
+    #f9f8f5;
+}
+
+.chat-scroll {
+  padding: 32px max(32px, calc((100% - 880px) / 2)) 24px;
+  overflow-x: hidden;
+  scroll-padding-bottom: 140px;
+}
+
+.chat-welcome {
+  max-width: 680px;
+  margin-top: 11vh;
+}
+
+.chat-welcome > span {
+  width: 54px;
+  height: 54px;
+  margin-bottom: 22px;
+  color: #fff9f3;
+  background: #d16f4d;
+  border-radius: 50%;
+  box-shadow: 0 10px 28px rgba(174, 85, 54, .18);
+}
+
+.chat-welcome h2 {
+  color: #332d29;
+  font-size: clamp(28px, 4vw, 38px);
+  letter-spacing: -.025em;
+}
+
+.chat-welcome p {
+  color: #766f68;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.prompt-suggestions {
+  max-width: 540px;
+  gap: 10px;
+  margin-top: 32px;
+}
+
+.prompt-suggestions button {
+  min-height: 52px;
+  padding: 0 17px;
+  color: #4d4741;
+  background: rgba(253, 252, 249, .8);
+  border-color: #ded8ce;
+  border-radius: 14px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.prompt-suggestions button:hover {
+  color: #8e432f;
+  background: #fffefa;
+  border-color: #cdb9a9;
+}
+
+.message {
+  max-width: 800px;
+  margin-bottom: 34px;
+}
+
+.answer-text,
+.run-note,
+.run-note .answer-text,
+.run-step-narrative .answer-text {
+  color: #37322e;
+  line-height: 1.76;
+}
+
+.message.user {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 38px;
+}
+
+.message.user .message-body {
+  width: fit-content;
+  max-width: min(72%, 620px);
+  padding: 11px 16px;
+  background: #eeeae3;
+  border: 1px solid #e5e0d8;
+  border-radius: 18px;
+}
+
+.message.user .answer-text {
+  color: #3b3632;
+  line-height: 1.62;
+}
+
+.message-scope {
+  color: #837b73;
+}
+
+.markdown-content code {
+  color: #8c432f;
+  background: #eee9e2;
+}
+
+.markdown-content pre,
+.shell-output,
+.tool-live-output {
+  color: #e9e2da;
+  background: #302d2a;
+  border-color: #302d2a;
+}
+
+.markdown-content pre code {
+  color: inherit;
+  background: transparent;
+}
+
+.markdown-content blockquote {
+  color: #716a63;
+  border-left-color: #cf856b;
+}
+
+.markdown-content a,
+.citation-chips a,
+.version-link {
+  color: #a64f35;
+}
+
+.run-disclosure > summary:hover,
+.run-step-disclosure > summary:hover {
+  color: #4d4640;
+  background: #f0ece5;
+}
+
+.run-disclosure[open] > summary,
+.tool-execution[open] > summary {
+  color: #6f483a;
+}
+
+.run-actions button,
+.message-actions > button:hover {
+  color: #9d4b33;
+  background: #f1e6dd;
+  border-color: #e0cfc1;
+}
+
+.code-changes-card,
+.shell-output {
+  border-color: #ddd7ce;
+  background: #f5f2ed;
+}
+
+.chat-composer {
+  width: min(880px, calc(100% - 64px));
+  margin-bottom: 20px;
+  background: rgba(255, 254, 250, .97);
+  border: 1px solid #d3ccc1;
+  border-radius: 20px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, .8) inset,
+    0 14px 38px rgba(51, 43, 37, .11);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+
+.chat-composer:focus-within {
+  border-color: #bba99b;
+  box-shadow:
+    0 0 0 3px rgba(190, 102, 71, .07),
+    0 18px 46px rgba(51, 43, 37, .13);
+}
+
+.chat-composer textarea {
+  min-height: 50px;
+  padding: 14px 17px 7px;
+  color: #322d29;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.chat-composer textarea::placeholder {
+  color: #928a81;
+}
+
+.chat-composer > div {
+  padding: 7px 9px 10px 11px;
+}
+
+.composer-select-trigger,
+.context-trigger {
+  color: #69625b;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.composer-select-trigger:hover,
+.context-trigger:hover {
+  color: #3d3833;
+  background: #f0ece5;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.composer-select.active .composer-select-trigger {
+  color: #8e432f;
+  background: #f0e3d9;
+  border-color: transparent;
+}
+
+.composer-select-menu,
+.command-menu,
+.suggestion-menu,
+.context-popover,
+.rollback-menu {
+  background: #fffefa;
+  border-color: #d8d1c7;
+  border-radius: 13px;
+  box-shadow: 0 18px 48px rgba(49, 42, 36, .16);
+}
+
+.composer-select-menu button:hover,
+.composer-select-menu button.selected,
+.command-menu button.active,
+.suggestion-menu button.active {
+  color: #8e432f;
+  background: #f0e5dc;
+}
+
+.send-button,
+.composer-footer .send-button {
+  width: 38px;
+  min-width: 38px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  color: #fffaf5;
+  background: #2d2926;
+  border-radius: 11px;
+  box-shadow: none;
+}
+
+.send-button:hover {
+  color: #fffaf5;
+  background: #49413b;
+}
+
+.send-button.stop-button {
+  color: #fffaf5;
+  background: #b85c3d;
+}
+
+.send-button.stop-button:hover {
+  background: #9f4b32;
+}

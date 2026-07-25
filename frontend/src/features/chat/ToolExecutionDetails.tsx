@@ -1,4 +1,6 @@
-import { CheckCircle2, CircleAlert, LoaderCircle } from 'lucide-react'
+import { CircleAlert, LoaderCircle, SquareTerminal } from 'lucide-react'
+import { useState } from 'react'
+import { getToolOutput } from '../../shared/api'
 import type { DisplayField, ToolExecution } from '../../shared/types'
 import { citationGroupKey, citationHref, citationKey, citationLabel } from './citations'
 
@@ -37,17 +39,37 @@ export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecut
   const planned = tool.status === 'planned'
   const failed = tool.status === 'error' || tool.status === 'canceled'
   const stateLabel = failed ? (tool.status === 'canceled' ? '已取消' : '失败') : running ? '执行中' : planned ? '等待执行' : '完成'
+  const shell = tool.tool_name === 'shell'
+  const command = shell ? String(tool.parameters.find((field) => field.label === '命令')?.value || '') : ''
+  const [output, setOutput] = useState('')
+  const [outputLoading, setOutputLoading] = useState(false)
+  const [outputError, setOutputError] = useState('')
+
+  const loadOutput = () => {
+    if (!shell || running || planned || output || outputLoading || outputError) return
+    setOutputLoading(true)
+    void getToolOutput(tool.id)
+      .then(setOutput)
+      .catch((error: Error) => setOutputError(error.message))
+      .finally(() => setOutputLoading(false))
+  }
+
   return (
-    <details className={`tool-execution ${failed ? 'failed' : tool.status}`}>
+    <details className={`tool-execution ${failed ? 'failed' : tool.status}`} onToggle={(event) => { if (event.currentTarget.open) loadOutput() }}>
       <summary>
-        {running || planned ? <LoaderCircle className={running ? 'spin' : ''} size={14} /> : failed ? <CircleAlert size={14} /> : <CheckCircle2 size={14} />}
+        {running || planned ? <LoaderCircle className={running ? 'spin' : ''} size={14} /> : failed ? <CircleAlert size={14} /> : <SquareTerminal size={14} />}
         <div className="tool-execution-title"><strong>{tool.display_name}</strong>{tool.summary && <small>{tool.summary}</small>}</div>
         <span>{stateLabel}{tool.elapsed_ms ? ` · ${(tool.elapsed_ms / 1000).toFixed(1)} 秒` : ''}</span>
       </summary>
       <div className="tool-execution-body">
-        <FieldList title="调用参数" fields={tool.parameters} />
-        <FieldList title="执行结果" fields={tool.results} />
-        {running && progress && <pre className="tool-live-output">{progress}</pre>}
+        {shell ? <section className="shell-output">
+          <h5>Shell</h5>
+          <pre>{command && <><span className="shell-command">$ {command}</span>{'\n'}</>}{running ? progress : outputLoading ? '正在读取完整输出…' : outputError || output}</pre>
+        </section> : <>
+          <FieldList title="调用参数" fields={tool.parameters} />
+          <FieldList title="执行结果" fields={tool.results} />
+          {running && progress && <pre className="tool-live-output">{progress}</pre>}
+        </>}
         {tool.error && <p className="tool-error">{tool.error}</p>}
         {tool.citations.length > 0 && (
           <section className="tool-field-section">

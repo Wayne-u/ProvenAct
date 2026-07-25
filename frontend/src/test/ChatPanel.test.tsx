@@ -11,7 +11,7 @@ vi.mock('../shared/api', () => ({
     context_window: 128000, input_limit: 108000, available_tokens: 100000,
     scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
     used_tokens: 1000, system_tokens: 1000, semantic_tokens: 0, conversation_context_tokens: 0, tool_schema_tokens: 0,
-    active_tool_context_tokens: 0, tool_min_tokens: 0, tool_soft_tokens: 0, tool_hard_tokens: 0,
+    active_tool_context_tokens: 0, tool_min_tokens: 0, tool_soft_tokens: 0,
     output_tokens: 16000, safety_tokens: 4000,
     total_input_tokens: 0, total_cached_input_tokens: 0,
   })),
@@ -167,5 +167,25 @@ describe('ChatPanel model selection', () => {
     expect(screen.getByRole('button', { name: '模型' })).toBeDisabled()
     await act(async () => { resolveRename({ ...conversation, title: '新名称' }); await rename })
     await waitFor(() => expect(composer).toBeEnabled())
+  })
+
+  it('uses the composer stop icon as the only active-run cancellation action', async () => {
+    const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], run_id: activeRun.id }
+    vi.mocked(api).mockImplementation((path, options) => {
+      if (path.includes('/messages')) return Promise.resolve([message] as never)
+      if (path === `/runs/${activeRun.id}/cancel` && options?.method === 'POST') {
+        return Promise.resolve({ ...activeRun, status: 'canceling' } as never)
+      }
+      return Promise.resolve([] as never)
+    })
+    vi.mocked(getRun).mockResolvedValue(activeRun)
+    vi.mocked(streamRun).mockImplementation(() => new Promise(() => undefined))
+
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+
+    const stop = await screen.findByRole('button', { name: '停止回答' })
+    expect(screen.queryByRole('button', { name: '取消回答' })).not.toBeInTheDocument()
+    fireEvent.click(stop)
+    await waitFor(() => expect(api).toHaveBeenCalledWith(`/runs/${activeRun.id}/cancel`, { method: 'POST' }))
   })
 })

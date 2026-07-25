@@ -78,11 +78,10 @@ class Settings(BaseSettings):
     chat_tool_max_rounds: int = Field(default=64, ge=1, le=64)
     chat_tool_max_calls: int = Field(default=64, ge=1, le=64)
     chat_tool_max_calls_per_round: int = Field(default=8, ge=1, le=16)
-    chat_tool_result_max_tokens: TokenBudget = 2_500
+    chat_tool_result_max_tokens: TokenBudget = 8_000
     chat_history_soft_max_tokens: TokenBudget = 24_000
     chat_tool_min_tokens: TokenBudget = 2_000
     chat_tool_soft_max_tokens: TokenBudget = 32_000
-    chat_tool_hard_max_tokens: TokenBudget = 48_000
     chat_tool_compact_trigger_calls: int = Field(default=12, ge=1, le=64)
     chat_tool_compact_target_tokens: TokenBudget = 20_000
     chat_tool_compact_protected_groups: int = Field(default=5, ge=1, le=16)

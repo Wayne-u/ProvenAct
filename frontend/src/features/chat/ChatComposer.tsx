@@ -1,4 +1,4 @@
-import { ChevronDown, Database, Folder, Send } from 'lucide-react'
+import { ChevronDown, Database, Folder, Send, Square } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import type { ModelProfile } from '../../shared/types'
 import { CommandMenu } from './CommandMenu'
@@ -48,7 +48,10 @@ export function ChatComposer({
   input,
   onInput,
   onSubmit,
+  onStop,
   disabled,
+  running,
+  stopDisabled,
   profiles,
   profileId,
   onProfile,
@@ -61,7 +64,10 @@ export function ChatComposer({
   input: string
   onInput: (value: string) => void
   onSubmit: (event: FormEvent) => void
+  onStop: () => void
   disabled: boolean
+  running: boolean
+  stopDisabled: boolean
   profiles: ModelProfile[]
   profileId: string
   onProfile: (value: string) => void
@@ -117,7 +123,7 @@ export function ChatComposer({
         value={input}
         onChange={(event) => onInput(event.target.value)}
         onKeyDown={onKeyDown}
-        placeholder={disabled ? '当前会话正在运行，请等待完成或取消' : '输入问题；用 @ 引用项目或知识库'}
+        placeholder={running ? '当前会话正在运行' : disabled ? '当前暂时无法输入' : '输入问题；用 @ 引用项目或知识库'}
         disabled={disabled}
         rows={1}
       />
@@ -128,7 +134,15 @@ export function ChatComposer({
         </div>
         <div className="composer-actions">
           {contextControl}
-          <button className="send-button" type="submit" aria-label="发送" disabled={disabled || !profileId || !input.trim()}><Send size={16} />发送</button>
+          <button
+            className={`send-button${running ? ' stop-button' : ''}`}
+            type={running ? 'button' : 'submit'}
+            aria-label={running ? '停止回答' : '发送'}
+            disabled={running ? stopDisabled : disabled || !profileId || !input.trim()}
+            onClick={running ? onStop : undefined}
+          >
+            {running ? <Square size={14} fill="currentColor" /> : <Send size={17} />}
+          </button>
         </div>
       </div>
     </form>

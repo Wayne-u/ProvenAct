@@ -40,7 +40,6 @@ from app.features.chat.runs.tool_session import (
     loop_state_observer,
     persist_loop_metrics,
     prepare_chat_tool_session,
-    verification_tool_gate,
     set_loop_usage,
     store_call_usages,
 )
@@ -275,9 +274,6 @@ async def process_chat_run(run_id: str) -> None:
                 tool_session.max_context_tokens,
                 client,
                 user_goal,
-            ),
-            tool_gate=(
-                verification_tool_gate if {"edit_file", "shell"} <= registry.names else None
             ),
         )
     except Exception:

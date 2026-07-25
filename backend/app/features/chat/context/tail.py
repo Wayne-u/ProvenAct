@@ -50,9 +50,18 @@ def tail_from_state(
         previous_seq = seq
         call_ids = [str(call.get("id") or "") for call in assistant.get("tool_calls") or []]
         artifact_execution_ids = [
+            str(value)
+            for value in source.get("artifact_execution_ids") or []
+            if isinstance(value, str) and value
+        ] or [
             execution_refs[call_id].id
             for call_id in call_ids
             if call_id in execution_refs and execution_refs[call_id].has_artifact
+        ]
+        tool_names = _tool_names(assistant) or [
+            str(value)
+            for value in source.get("tool_names") or []
+            if isinstance(value, str) and value
         ]
         tail_groups.append(
             TailGroup(
@@ -62,7 +71,7 @@ def tail_from_state(
                 results=results,
                 context_keys=sorted(set(source.get("context_keys") or [])),
                 kind=source["kind"],
-                tool_names=_tool_names(assistant),
+                tool_names=tool_names,
                 token_count=serialized_tokens([assistant, *results]),
                 artifact_execution_ids=artifact_execution_ids,
             )
@@ -91,9 +100,27 @@ def _payload(result: dict[str, Any]) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _receipt_records(group: TailGroup) -> list[dict[str, Any]]:
+    content = group.assistant.get("content")
+    if not isinstance(content, str):
+        return []
+    try:
+        payload = json.loads(content)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(payload, dict) or payload.get("context_record") != "historical_tool_receipts":
+        return []
+    return [item for item in payload.get("calls") or [] if isinstance(item, dict)]
+
+
 def _failed(group: TailGroup) -> bool:
-    for result in group.results:
-        payload = _payload(result)
+    payloads = [_payload(result) for result in group.results]
+    payloads.extend(
+        record["result"]
+        for record in _receipt_records(group)
+        if isinstance(record.get("result"), dict)
+    )
+    for payload in payloads:
         if payload.get("status") in {"failed", "denied"}:
             return True
         if payload.get("is_error") is True:
@@ -104,17 +131,40 @@ def _failed(group: TailGroup) -> bool:
     return False
 
 
+def _resource_keys(group: TailGroup) -> set[str]:
+    keys = set(group.context_keys)
+    for record in _receipt_records(group):
+        name = str(record.get("tool") or "")
+        path = record.get("path")
+        if name in {"edit_file", "read_file"} and isinstance(path, str) and path:
+            keys.add(f"workspace:file:{path.casefold()}")
+    for call in group.assistant.get("tool_calls") or []:
+        function = call.get("function") or {}
+        name = str(function.get("name") or "")
+        try:
+            arguments = json.loads(str(function.get("arguments") or "{}"))
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(arguments, dict):
+            continue
+        path = arguments.get("path")
+        if name in {"edit_file", "read_file"} and isinstance(path, str) and path:
+            keys.add(f"workspace:file:{path.casefold()}")
+    return keys
+
+
 def _protected_indices(groups: list[TailGroup], recent_count: int) -> set[int]:
     protected = set(range(max(0, len(groups) - recent_count), len(groups)))
 
-    successful_names: set[str] = set()
+    successful_keys: set[str] = set()
     for index in range(len(groups) - 1, -1, -1):
         group = groups[index]
+        keys = _resource_keys(group)
         if _failed(group):
-            if not set(group.tool_names) <= successful_names:
+            if not keys or not keys <= successful_keys:
                 protected.add(index)
         else:
-            successful_names.update(group.tool_names)
+            successful_keys.update(keys)
 
     latest_verification = max(
         (
@@ -143,68 +193,42 @@ def _superseded_indices(groups: list[TailGroup]) -> set[int]:
     return superseded
 
 
-def _compact_edit_arguments(
-    call: dict[str, Any],
-    result: dict[str, Any] | None,
-) -> str | None:
-    function = call.get("function")
-    if not isinstance(function, dict) or function.get("name") != "edit_file" or not result:
-        return None
-    payload = _payload(result)
-    if payload.get("status") in {"failed", "denied"} or payload.get("is_error") is True:
-        return None
-    files = payload.get("files")
-    if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict):
-        return None
-    file = files[0]
-    path = file.get("path")
-    operation = file.get("operation")
-    sha256 = file.get("sha256")
-    if (
-        not isinstance(path, str)
-        or not path
-        or operation not in {"create", "overwrite", "replace"}
-        or not isinstance(sha256, str)
-        or len(sha256) != 64
-    ):
-        return None
+def _call_arguments(call: dict[str, Any]) -> dict[str, Any]:
+    function = call.get("function") or {}
     try:
-        arguments = json.loads(str(function.get("arguments") or ""))
+        arguments = json.loads(str(function.get("arguments") or "{}"))
     except json.JSONDecodeError:
-        return None
-    if not isinstance(arguments, dict) or arguments.get("operation") != operation:
-        return None
-    return json.dumps(
-        {
-            "operation": operation,
-            "path": path,
-            "sha256": sha256,
-            "audit": "tool_execution",
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
+        return {}
+    return arguments if isinstance(arguments, dict) else {}
 
 
-def _receipt_assistant(group: TailGroup) -> dict[str, Any]:
-    assistant = dict(group.assistant)
-    results_by_call_id = {str(result.get("tool_call_id") or ""): result for result in group.results}
-    calls: list[dict[str, Any]] = []
-    for source in assistant.get("tool_calls") or []:
-        call = dict(source)
-        call_id = str(call.get("id") or "")
-        compact_arguments = _compact_edit_arguments(
-            call,
-            results_by_call_id.get(call_id),
-        )
-        if compact_arguments is not None:
-            call["function"] = {
-                **dict(call["function"]),
-                "arguments": compact_arguments,
-            }
-        calls.append(call)
-    assistant["tool_calls"] = calls
-    return assistant
+def _call_receipt(
+    call: dict[str, Any],
+    result: dict[str, Any],
+    execution_id: str,
+) -> dict[str, Any]:
+    function = call.get("function") or {}
+    arguments = _call_arguments(call)
+    record: dict[str, Any] = {
+        "tool": str(function.get("name") or ""),
+        "result": json.loads(
+            render_tool_receipt(
+                str(result.get("content") or ""),
+                execution_id=execution_id,
+            )
+        ),
+    }
+    for key in ("operation", "path", "cwd"):
+        value = arguments.get(key)
+        if isinstance(value, str) and value:
+            record[key] = value
+    for key in ("command", "query"):
+        value = arguments.get(key)
+        if isinstance(value, str) and value:
+            record[f"{key}_excerpt"] = value[:500]
+            if len(value) > 500:
+                record[f"{key}_chars"] = len(value)
+    return record
 
 
 def microcompaction_triggered(
@@ -230,37 +254,57 @@ def microcompaction_triggered(
             for message in (group.assistant, *group.results)
         ]
     )
+    stale_receipt = any(
+        group.state == "receipt" and _receipt(group).token_count < group.token_count
+        for group in groups
+    )
     return (
         raw_tokens >= trigger_tokens
         or compactable_calls >= trigger_calls
         or tail_token_count(tail) > hard_limit
+        or stale_receipt
     )
 
 
 def _receipt(group: TailGroup) -> TailGroup:
+    calls = group.assistant.get("tool_calls") or []
+    if group.state == "receipt" and not calls:
+        return group
     artifact_execution_ids = iter(group.artifact_execution_ids)
-    results = []
-    for result in group.results:
-        content = str(result.get("content") or "")
+    results_by_call_id = {str(result.get("tool_call_id") or ""): result for result in group.results}
+    receipts = []
+    for call in calls:
+        result = results_by_call_id.get(str(call.get("id") or ""), {})
         payload = _payload(result)
-        execution_id = (
-            next(artifact_execution_ids, "")
-            if payload.get("artifact_id") or payload.get("artifact_path")
-            else ""
+        receipts.append(
+            _call_receipt(
+                call,
+                result,
+                (
+                    next(artifact_execution_ids, "")
+                    if payload.get("artifact_id") or payload.get("artifact_path")
+                    else ""
+                ),
+            )
         )
-        results.append(
-            {
-                **result,
-                "content": render_tool_receipt(content, execution_id=execution_id),
-            }
-        )
-    assistant = _receipt_assistant(group)
+    content: dict[str, Any] = {
+        "context_record": "historical_tool_receipts",
+        "reuse_as_tool_arguments": False,
+        "calls": receipts,
+    }
+    note = str(group.assistant.get("content") or "").strip()
+    if note:
+        content["assistant_note"] = note[:1_000]
+    assistant = {
+        "role": "assistant",
+        "content": json.dumps(content, ensure_ascii=False, separators=(",", ":")),
+    }
     return group.model_copy(
         update={
             "state": "receipt",
             "assistant": assistant,
-            "results": results,
-            "token_count": serialized_tokens([assistant, *results]),
+            "results": [],
+            "token_count": serialized_tokens([assistant]),
         },
         deep=True,
     )
@@ -283,7 +327,7 @@ def microcompact_tail(
     candidates = [
         index
         for index, group in enumerate(groups)
-        if group.state == "raw" and index not in protected
+        if index not in protected or group.state == "receipt"
     ]
     if not microcompaction_triggered(
         original,
@@ -308,11 +352,22 @@ def microcompact_tail(
         current = tail_token_count(ContextTail(groups=groups))
         compacted += 1
 
+    if current > hard_limit:
+        for index in sorted(protected):
+            receipt = _receipt(groups[index])
+            if receipt.token_count >= groups[index].token_count:
+                continue
+            groups[index] = receipt
+            current = tail_token_count(ContextTail(groups=groups))
+            compacted += 1
+            if current <= hard_limit:
+                break
+
     savings = before - current
     if before <= hard_limit and savings < minimum_savings:
         return MicroCompactionResult(original, before, before, 0, len(protected))
     if current > hard_limit:
-        raise ToolContextExhausted("tool_context_exhausted: 受保护工具组使 Tail 无法降至硬上限")
+        raise ToolContextExhausted("tool_context_exhausted: 最小工具投影超过模型输入空间")
     compacted_tail = ContextTail(groups=groups)
     return MicroCompactionResult(
         compacted_tail,

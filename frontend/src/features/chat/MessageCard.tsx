@@ -1,4 +1,4 @@
-import { Bot, GitFork, RotateCcw, UserRound } from 'lucide-react'
+import { GitFork, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, Message, MessageReference, RunEvent } from '../../shared/types'
@@ -33,7 +33,6 @@ export function MessageCard({
   message,
   run,
   events,
-  onCancel,
   onRestart,
   onRevert,
   onLoadEvents,
@@ -44,7 +43,6 @@ export function MessageCard({
   message: Message
   run?: ConversationRun
   events: RunEvent[]
-  onCancel: () => void
   onRestart: () => void
   onRevert?: () => void
   onLoadEvents: () => void
@@ -63,11 +61,9 @@ export function MessageCard({
   )
   return (
     <article className={`message ${message.role}`}>
-      <span className="message-avatar">{message.role === 'user' ? <UserRound size={16} /> : <Bot size={17} />}</span>
       <div className="message-body">
-        <div className="message-label">{message.role === 'user' ? '你' : '智能助手'}</div>
         {message.role === 'assistant' && run && (
-          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onCancel={onCancel} onRestart={onRestart} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
+          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onRestart={onRestart} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
         )}
         {text && <MarkdownContent enabled={message.role === 'assistant'} text={text} />}
         {message.role === 'user' && message.references.length ? (
@@ -84,7 +80,7 @@ export function MessageCard({
               {rollbackOpen && <div className="rollback-menu">{(['code', 'context', 'both'] as const).map((mode) => <button type="button" key={mode} onClick={() => { setRollbackOpen(false); onRollback?.(mode) }}>{mode === 'code' ? '仅代码' : mode === 'context' ? '仅会话' : '代码与会话'}</button>)}</div>}
               <button type="button" title="从此处 Fork" aria-label="从此处 Fork" disabled={actionBusy} onClick={onFork}><GitFork size={13} /></button>
             </div>}
-            <small className="message-model">{run ? `输入 ${tokenLabel(run.input_tokens)} · 输出 ${tokenLabel(run.output_tokens)}` : ''}{run && message.model_label ? ' · ' : ''}{message.model_label || ''}</small>
+            <small className="message-model">{run ? `累计输入 ${tokenLabel(run.input_tokens)} · 累计输出 ${tokenLabel(run.output_tokens)}` : ''}{run && message.model_label ? ' · ' : ''}{message.model_label || ''}</small>
           </div>
         )}
       </div>

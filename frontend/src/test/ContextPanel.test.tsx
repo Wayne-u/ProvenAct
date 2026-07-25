@@ -20,7 +20,6 @@ const preview: ContextBudget = {
   active_tool_context_tokens: 0,
   tool_min_tokens: 2000,
   tool_soft_tokens: 32000,
-  tool_hard_tokens: 48000,
   output_tokens: 16000,
   safety_tokens: 4000,
   total_input_tokens: 10000,

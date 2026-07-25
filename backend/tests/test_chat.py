@@ -338,8 +338,11 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
     assert "退出码 0 只证明进程结束成功" in prompt
     assert "read_file 返回的 sha256" in prompt
     assert "不要在一次edit_file调用中生成整个多模块项目" in prompt.replace(" ", "")
-    assert "每连续完成不超过 5 次 edit_file 后" in prompt
-    assert "至少执行 git diff --check" in prompt
+    assert "长任务按可验证批次推进" in prompt
+    assert "不得改用 shell 的 Set-Content" in prompt
+    assert "不要嵌套 cmd /c" in prompt
+    assert "每连续完成不超过 5 次 edit_file 后" not in prompt
+    assert "用 shell 执行 git diff --check" in prompt
     assert "本轮只交付最小、可构建、可测试的垂直里程碑" in prompt
     assert "用户继续后基于已有文件和 Handoff 扩展" in prompt
     assert "严格按返回顺序串行执行，每批最多 8 个" in prompt

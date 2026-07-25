@@ -5,7 +5,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .command_executor import CommandExecutor, CommandRequest
 from .shell_models import ShellCommandPlan, ShellConnector, ShellPathAccess, ShellPlan
@@ -53,6 +53,52 @@ PATH_PARAMETERS = {"path", "literalpath", "filepath", "targetpath"}
 DESTINATION_PARAMETERS = {"destination", "dest", "output", "outfile", "newname"}
 COMMAND_PATH_PARAMETERS = {
     "cmake": {"s": False, "b": True, "build": True},
+}
+NON_PATH_VALUE_PARAMETERS = {
+    "encoding",
+    "erroraction",
+    "exclude",
+    "filter",
+    "first",
+    "include",
+    "informationaction",
+    "inputobject",
+    "itemtype",
+    "last",
+    "name",
+    "outbuffer",
+    "outvariable",
+    "pipelinevariable",
+    "property",
+    "skip",
+    "stream",
+    "value",
+    "warningaction",
+    "width",
+}
+POSITIONAL_PATH_LIMITS = {
+    "add-content": 1,
+    "clear-content": 1,
+    "new-item": 1,
+    "ni": 1,
+    "out-file": 1,
+    "sc": 1,
+    "set-content": 1,
+    "set-itemproperty": 1,
+}
+OPAQUE_INTERPRETER_FLAGS = {
+    "bash": {"-c"},
+    "cmd": {"/c", "/k"},
+    "cmd.exe": {"/c", "/k"},
+    "node": {"-e", "--eval"},
+    "node.exe": {"-e", "--eval"},
+    "powershell": {"-c", "-command", "-e", "-encodedcommand"},
+    "powershell.exe": {"-c", "-command", "-e", "-encodedcommand"},
+    "pwsh": {"-c", "-command", "-e", "-encodedcommand"},
+    "pwsh.exe": {"-c", "-command", "-e", "-encodedcommand"},
+    "py": {"-c"},
+    "python": {"-c"},
+    "python.exe": {"-c"},
 }
 CONTROL_ANCESTORS = {
     "CatchClauseAst",
@@ -139,9 +185,18 @@ def _static_arguments(name: str, elements: list[dict[str, Any]]) -> tuple[list[s
 
 
 def _looks_like_path(value: str, cwd: Path) -> bool:
-    if not value or value.startswith("-") or "://" in value:
+    if (
+        not value
+        or value.startswith("-")
+        or "://" in value
+        or "\n" in value
+        or "\r" in value
+        or len(value) > 1_000
+    ):
         return False
     if "$" in value or "`" in value:
+        return False
+    if re.fullmatch(r"/[A-Za-z?]+", value) and value.casefold() not in {"/dev/null", "/workspace"}:
         return False
     if value.startswith((".", "~", "\\\\", "//")) or any(mark in value for mark in ("/", "\\")):
         return True
@@ -156,8 +211,14 @@ def _argument_paths(
 ) -> list[tuple[str, bool]]:
     lowered = name.casefold()
     candidates: list[tuple[str, bool]] = []
+    interpreter_flags = OPAQUE_INTERPRETER_FLAGS.get(lowered, set())
+    if interpreter_flags and any(
+        element.get("static") and str(element.get("value") or "").casefold() in interpreter_flags
+        for element in elements
+    ):
+        return candidates
     positional: list[str] = []
-    pending_parameter: str | None = None
+    pending_parameter: tuple[str, bool] | Literal["skip"] | None = None
     command_parameters = COMMAND_PATH_PARAMETERS.get(lowered, {})
     for index, element in enumerate(elements):
         if index == 0:
@@ -165,32 +226,38 @@ def _argument_paths(
         parameter = str(element.get("parameter_name") or "").casefold()
         value = str(element.get("value") or "") if element.get("static") else ""
         if parameter:
+            attached = bool(value and value != str(element.get("text") or ""))
             if parameter in command_parameters:
-                if value and not value.startswith("-"):
+                if attached:
                     candidates.append((value, command_parameters[parameter]))
                 else:
-                    pending_parameter = parameter
+                    pending_parameter = (
+                        parameter,
+                        command_parameters[parameter],
+                    )
             elif parameter in PATH_PARAMETERS | DESTINATION_PARAMETERS:
-                if value and not value.startswith("-"):
-                    candidates.append((value, parameter in DESTINATION_PARAMETERS))
+                write = (
+                    parameter in DESTINATION_PARAMETERS
+                    or lowered in WRITE_COMMANDS
+                    or lowered in MOVE_COMMANDS
+                )
+                if attached:
+                    candidates.append((value, write))
                 else:
-                    pending_parameter = parameter
+                    pending_parameter = (parameter, write)
+            elif parameter in NON_PATH_VALUE_PARAMETERS:
+                pending_parameter = None if attached else "skip"
             else:
                 pending_parameter = None
             continue
         if not value:
             pending_parameter = None
             continue
-        if pending_parameter:
-            candidates.append(
-                (
-                    value,
-                    command_parameters.get(
-                        pending_parameter,
-                        pending_parameter in DESTINATION_PARAMETERS,
-                    ),
-                )
-            )
+        if pending_parameter == "skip":
+            pending_parameter = None
+            continue
+        if isinstance(pending_parameter, tuple):
+            candidates.append((value, pending_parameter[1]))
             pending_parameter = None
             continue
         if not value.startswith("-"):
@@ -201,7 +268,10 @@ def _argument_paths(
     elif lowered in READ_COMMANDS:
         candidates.extend((value, False) for value in positional if _looks_like_path(value, cwd))
     elif lowered in WRITE_COMMANDS:
-        candidates.extend((value, True) for value in positional if _looks_like_path(value, cwd))
+        limit = POSITIONAL_PATH_LIMITS.get(lowered, len(positional))
+        candidates.extend(
+            (value, True) for value in positional[:limit] if _looks_like_path(value, cwd)
+        )
     elif lowered in COPY_COMMANDS:
         candidates.extend(
             (value, index > 0)
@@ -231,8 +301,10 @@ def path_access(
     write: bool,
 ) -> ShellPathAccess:
     dialect_path = raw.replace("\\", "/").casefold()
-    if dialect_path == "/dev/null" or dialect_path == "/workspace" or dialect_path.startswith(
-        "/workspace/"
+    if (
+        dialect_path == "/dev/null"
+        or dialect_path == "/workspace"
+        or dialect_path.startswith("/workspace/")
     ):
         raise ShellAnalysisError(
             f"PowerShell 不能使用 Unix 路径 {raw}；丢弃输出请使用 $null，项目路径请使用相对路径"
@@ -256,9 +328,10 @@ def path_access(
     external = not _within(workspace.root, resolved)
     relative = workspace.relative(resolved) if not external else resolved.as_posix()
     sensitive = Workspace.is_sensitive(relative)
-    policy_file = relative.replace("\\", "/").casefold().endswith(
-        "/.my-rag/permissions.json"
-    ) or relative.casefold() == ".my-rag/permissions.json"
+    policy_file = (
+        relative.replace("\\", "/").casefold().endswith("/.my-rag/permissions.json")
+        or relative.casefold() == ".my-rag/permissions.json"
+    )
     return ShellPathAccess(
         raw=raw,
         resolved=resolved.as_posix(),
@@ -367,12 +440,17 @@ class PowerShellAnalyzer:
             encoded = lowered in {"pwsh", "powershell", "powershell.exe", "pwsh.exe"} and any(
                 argument.casefold() in ENCODED_FLAGS for argument in arguments
             )
+            interpreter = any(
+                argument.casefold() in OPAQUE_INTERPRETER_FLAGS.get(lowered, set())
+                for argument in arguments
+            )
             opaque = (
                 not name
                 or element_opaque
                 or control_opaque
                 or lowered in OPAQUE_COMMANDS
                 or encoded
+                or interpreter
             )
             paths: list[ShellPathAccess] = []
             for raw_path, write in _argument_paths(name, elements, current_cwd):
@@ -402,9 +480,7 @@ class PowerShellAnalyzer:
                 name=name,
                 start=int(raw_command.get("start") or 0),
                 end=int(raw_command.get("end") or 0),
-                invocation_operator=str(
-                    raw_command.get("invocation_operator") or "Unknown"
-                ),
+                invocation_operator=str(raw_command.get("invocation_operator") or "Unknown"),
                 arguments=arguments,
                 cwd=_display_cwd(workspace, current_cwd),
                 opaque=opaque,
@@ -427,8 +503,7 @@ class PowerShellAnalyzer:
         if not command_plans:
             raise ShellAnalysisError("PowerShell command 未包含可执行命令")
         connectors = [
-            ShellConnector.model_validate(item)
-            for item in payload.get("connectors") or []
+            ShellConnector.model_validate(item) for item in payload.get("connectors") or []
         ]
         plan_payload = {
             "version": 1,

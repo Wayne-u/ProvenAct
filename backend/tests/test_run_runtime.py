@@ -85,16 +85,15 @@ def test_migration_drops_multiple_obsolete_columns_in_one_transaction():
     assert "locally_retryable" not in message_columns
 
 
-def test_context_limits_use_the_same_workflow_for_large_context_profiles():
+def test_context_limits_scale_hard_tool_space_with_large_context_profiles():
     limits_128k = context_limits(profile(128_000, 16_000), "comparison", "high", 1_000)
     limits_200k = context_limits(profile(200_000, 16_000), "comparison", "high", 2_000)
 
     assert limits_128k.output_tokens == limits_200k.output_tokens == 16_000
-    assert limits_128k.evidence_tokens == limits_200k.evidence_tokens == 48_000
+    assert limits_128k.evidence_tokens == limits_200k.evidence_tokens == 64_000
     assert limits_128k.history_tokens == limits_200k.history_tokens == 24_000
     assert limits_128k.tool_tokens == limits_200k.tool_tokens == 32_000
     assert limits_128k.tool_min_tokens == limits_200k.tool_min_tokens == 2_000
-    assert limits_128k.tool_hard_tokens == limits_200k.tool_hard_tokens == 48_000
     assert context_limits(profile(128_000, 16_000), "deep").output_tokens == 8_000
     no_rag = context_limits(
         profile(128_000, 16_000),
@@ -104,7 +103,6 @@ def test_context_limits_use_the_same_workflow_for_large_context_profiles():
     )
     assert no_rag.tool_tokens == 0
     assert no_rag.tool_min_tokens == 0
-    assert no_rag.tool_hard_tokens == 0
     assert no_rag.evidence_tokens == 0
 
 

@@ -13,7 +13,7 @@ from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.runtime.tools.contracts import ToolRegistry, ToolSpec
-from app.runtime.tools.state import ToolGate, ToolLoopState
+from app.runtime.tools.state import ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
 from app.features.tools.workspace_tools import chat_workspace_tools
@@ -33,62 +33,6 @@ from app.features.chat.runs.models import ConversationRun
 from app.features.chat.runs.models import ToolExecution
 from app.features.chat.runs.events import add_event
 from app.features.chat.runs.memory import synchronize_run_memory
-
-
-_MAX_CONSECUTIVE_EDITS_WITHOUT_SHELL = 5
-_VERIFICATION_COMMAND_MARKERS = (
-    "git diff --check",
-    "cmake ",
-    "ctest",
-    "ninja",
-    "msbuild",
-    "pytest",
-    "unittest",
-    "compileall",
-    "cargo build",
-    "cargo test",
-    "go build",
-    "go test",
-    "npm run build",
-    "npm test",
-    "pnpm build",
-    "pnpm test",
-    "yarn build",
-    "yarn test",
-)
-
-
-def _is_verification_shell(call: dict[str, Any]) -> bool:
-    function = call.get("function") or {}
-    try:
-        arguments = json.loads(str(function.get("arguments") or "{}"))
-    except json.JSONDecodeError:
-        return False
-    if not isinstance(arguments, dict):
-        return False
-    command = str(arguments.get("command") or "").casefold()
-    return any(marker in command for marker in _VERIFICATION_COMMAND_MARKERS)
-
-
-def verification_tool_gate(state: ToolLoopState) -> ToolGate | None:
-    edits = 0
-    for group in state.groups:
-        for call in group.get("assistant", {}).get("tool_calls") or []:
-            name = str((call.get("function") or {}).get("name") or "")
-            if name == "shell" and _is_verification_shell(call):
-                edits = 0
-            elif name == "edit_file":
-                edits += 1
-    if edits < _MAX_CONSECUTIVE_EDITS_WITHOUT_SHELL:
-        return None
-    return ToolGate(
-        frozenset({"shell"}),
-        (
-            "已连续修改多个文件，当前批次必须调用 shell 验证已有修改，不得继续编辑。"
-            "尚不能完整构建时执行 git diff --check；能够构建时执行实际 configure、build "
-            "或 test。验证完成后下一轮会恢复其他工具。"
-        ),
-    )
 
 
 class _Checkpoint(BaseModel):
@@ -391,6 +335,11 @@ def prepare_chat_tool_session(
         ),
         group_seq=handoff.source_group_seq,
     )
+    max_context_tokens = prepared.limits.input_tokens - prepared.tool_schema_tokens
+    max_tool_result_tokens = max(
+        0,
+        max_context_tokens - serialized_tokens(prepared.messages) - 64,
+    )
     return ChatToolSession(
         prepared.registry,
         state,
@@ -399,7 +348,7 @@ def prepare_chat_tool_session(
         get_settings().chat_tool_max_rounds,
         run.max_tool_calls,
         prepared.limits.output_tokens,
-        prepared.limits.tool_hard_tokens,
-        prepared.limits.input_tokens - prepared.tool_schema_tokens,
+        max_tool_result_tokens,
+        max_context_tokens,
         False,
     )

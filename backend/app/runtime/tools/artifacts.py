@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import asyncio
 import hashlib
 import json
@@ -186,43 +185,189 @@ def delete_run_artifacts(run_ids: list[str]) -> None:
 def _bounded_json(payload: dict[str, Any], max_tokens: int) -> str:
     if max_tokens <= 0:
         return ""
-    candidate = copy.deepcopy(payload)
+    content = json.dumps(payload, ensure_ascii=False, default=str, separators=(",", ":"))
+    if token_count(content) <= max_tokens:
+        return content
 
-    def serialize() -> str:
-        return json.dumps(candidate, ensure_ascii=False, default=str, separators=(",", ":"))
+    scalar_keys = (
+        "summary",
+        "status",
+        "code",
+        "retryable",
+        "is_error",
+        "path",
+        "operation",
+        "sha256",
+        "start_line",
+        "end_line",
+        "total_lines",
+        "next_start_line",
+        "offset",
+        "next_offset",
+        "total_chars",
+        "complete",
+        "exit_code",
+        "cwd",
+        "elapsed_ms",
+        "timed_out",
+        "result_scope",
+        "additions",
+        "deletions",
+        "artifact_path",
+        "execution_id",
+        "trust",
+    )
+    projected = {
+        key: payload[key]
+        for key in scalar_keys
+        if key in payload and not isinstance(payload[key], (dict, list))
+    }
+    reason = payload.get("reason")
+    if isinstance(reason, str):
+        projected["reason"] = reason[:2_000]
+        if len(reason) > 2_000:
+            projected["reason_sha256"] = hashlib.sha256(reason.encode("utf-8")).hexdigest()
+    projected["context_projection"] = "artifact" if payload.get("artifact_path") else "bounded"
+    projected["truncated"] = True
 
-    content = serialize()
-    while token_count(content) > max_tokens:
-        lists = [
-            (key, value) for key, value in candidate.items() if isinstance(value, list) and value
-        ]
-        if lists:
-            max(lists, key=lambda item: len(item[1]))[1].pop()
-            candidate["truncated"] = True
-            content = serialize()
+    def fits(candidate: dict[str, Any]) -> bool:
+        return (
+            token_count(
+                json.dumps(candidate, ensure_ascii=False, default=str, separators=(",", ":"))
+            )
+            <= max_tokens
+        )
+
+    for key, values in payload.items():
+        if key == "files" or not isinstance(values, list):
             continue
-        strings = [
-            (key, value)
-            for key, value in candidate.items()
-            if isinstance(value, str)
-            and key not in {"summary", "artifact_path"}
-            and len(value) > 80
-        ]
-        if strings:
-            key, value = max(strings, key=lambda item: len(item[1]))
-            length = max(80, len(value) // 2)
-            candidate[key] = value[-length:] if key.endswith("_tail") else value[:length]
-            candidate["truncated"] = True
-            content = serialize()
+        selected: list[Any] = []
+        projected[key] = selected
+        for item in values:
+            selected.append(item)
+            if not fits(projected):
+                selected.pop()
+                break
+        omitted = len(values) - len(selected)
+        if omitted:
+            projected[f"{key}_omitted"] = omitted
+            if not fits(projected):
+                projected.pop(f"{key}_omitted")
+
+    files = payload.get("files")
+    if isinstance(files, list):
+        projected_files: list[dict[str, Any]] = []
+        projected["files"] = projected_files
+        for item in files:
+            if not isinstance(item, dict):
+                continue
+            projected_files.append(
+                {
+                    key: item[key]
+                    for key in ("path", "operation", "additions", "deletions", "sha256")
+                    if key in item
+                }
+            )
+            if not fits(projected):
+                projected_files.pop()
+                break
+        omitted = len(files) - len(projected_files)
+        if omitted:
+            projected["files_omitted"] = omitted
+            if not fits(projected):
+                projected.pop("files_omitted")
+
+    omitted_strings = [
+        (key, value)
+        for key, value in payload.items()
+        if isinstance(value, str)
+        and key not in projected
+        and key not in {"summary", "reason", "artifact_path", "trust"}
+    ]
+    string_priority = {
+        "stderr_tail": 0,
+        "stdout_tail": 1,
+        "content": 2,
+        "diff": 3,
+        "text": 4,
+        "command": 5,
+    }
+    omitted_strings.sort(key=lambda item: string_priority.get(item[0], 6))
+    for key, value in omitted_strings:
+        low, high, best = 0, len(value), ""
+        while low <= high:
+            middle = (low + high) // 2
+            excerpt = value[-middle:] if key.endswith("_tail") and middle else value[:middle]
+            projected[key] = excerpt
+            projected[f"{key}_truncated"] = middle < len(value)
+            if fits(projected):
+                best = excerpt
+                low = middle + 1
+            else:
+                high = middle - 1
+        if not best:
+            projected.pop(key, None)
+            projected.pop(f"{key}_truncated", None)
             continue
-        minimal = {
-            key: candidate[key]
-            for key in ("summary", "artifact_path", "truncated")
-            if key in candidate
-        }
-        content = json.dumps(minimal, ensure_ascii=False, separators=(",", ":"))
-        return content if token_count(content) <= max_tokens else ""
-    return content
+        if len(best) < len(value) and key in {"content", "diff"}:
+            last_newline = max(best.rfind("\n"), best.rfind("\r"))
+            best = best[: last_newline + 1] if last_newline >= 0 else ""
+            if not best:
+                projected.pop(key, None)
+                projected.pop(f"{key}_truncated", None)
+                continue
+        projected[key] = best
+        projected[f"{key}_truncated"] = len(best) < len(value)
+        if len(best) < len(value):
+            if key == "content" and isinstance(payload.get("start_line"), int):
+                while best:
+                    projected[key] = best
+                    projected_lines = len(best.splitlines())
+                    projected["projected_end_line"] = (
+                        payload["start_line"] + projected_lines - 1
+                    )
+                    projected["next_start_line"] = projected["projected_end_line"] + 1
+                    if fits(projected):
+                        break
+                    without_ending = best.rstrip("\r\n")
+                    previous_newline = max(
+                        without_ending.rfind("\n"),
+                        without_ending.rfind("\r"),
+                    )
+                    best = without_ending[: previous_newline + 1]
+                if not best:
+                    for field in (
+                        key,
+                        f"{key}_truncated",
+                        "projected_end_line",
+                        "next_start_line",
+                    ):
+                        projected.pop(field, None)
+                    continue
+            elif key == "content" and isinstance(payload.get("offset"), int):
+                projected["next_offset"] = payload["offset"] + len(best)
+            projected[f"{key}_sha256"] = hashlib.sha256(value.encode("utf-8")).hexdigest()
+            if not fits(projected):
+                projected.pop(f"{key}_sha256")
+
+    omitted_fields = sorted(key for key in payload if key not in projected)
+    if omitted_fields:
+        projected["omitted_fields"] = omitted_fields
+        if not fits(projected):
+            projected.pop("omitted_fields")
+    content = json.dumps(projected, ensure_ascii=False, default=str, separators=(",", ":"))
+    if token_count(content) <= max_tokens:
+        return content
+
+    minimal = {
+        key: projected[key]
+        for key in ("summary", "status", "code", "artifact_path", "execution_id", "trust")
+        if key in projected
+    }
+    minimal["context_projection"] = projected["context_projection"]
+    minimal["truncated"] = True
+    content = json.dumps(minimal, ensure_ascii=False, separators=(",", ":"))
+    return content if token_count(content) <= max_tokens else ""
 
 
 def render_tool_payload(
@@ -243,11 +388,29 @@ def render_tool_receipt(content: str, *, execution_id: str = "") -> str:
         payload = json.loads(content or "{}")
     except json.JSONDecodeError:
         payload = {}
-    receipt = {
+    status = str(payload.get("status") or "")
+    exit_code = payload.get("exit_code")
+    failed = (
+        status in {"failed", "denied"}
+        or payload.get("is_error") is True
+        or isinstance(exit_code, int)
+        and exit_code != 0
+    )
+    receipt: dict[str, Any] = {
         "receipt": True,
-        "summary": str(payload.get("summary") or "工具结果已消费"),
+        "summary": str(payload.get("summary") or ("工具调用失败" if failed else "工具结果已消费")),
         "trust": "untrusted",
     }
+    if failed:
+        receipt["status"] = status or "failed"
+        for key in ("code", "retryable", "exit_code", "timed_out"):
+            if key in payload:
+                receipt[key] = payload[key]
+        reason = payload.get("reason")
+        if isinstance(reason, str) and reason:
+            receipt["reason"] = reason[:2_000]
+            if len(reason) > 2_000:
+                receipt["reason_sha256"] = hashlib.sha256(reason.encode("utf-8")).hexdigest()
     artifact = str(payload.get("artifact_id") or payload.get("artifact_path") or "")
     if artifact:
         receipt["artifact_id"] = Path(artifact).name

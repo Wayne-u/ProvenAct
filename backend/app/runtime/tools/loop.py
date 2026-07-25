@@ -18,7 +18,6 @@ from app.runtime.tools.planning import (
     limit_reason,
     observe_planned_calls,
     plan_tool_call,
-    reject_plans_outside_gate,
     rejected_tool_group,
 )
 from app.runtime.tools.citations import citation_key, merge_citations
@@ -46,7 +45,6 @@ from app.runtime.tools.state import (
     ToolActivity,
     ToolLoopOutcome,
     ToolLoopState,
-    ToolGateResolver,
     ToolObserver,
     observe_finished_durably,
 )
@@ -99,7 +97,6 @@ async def run_tool_loop(
     max_single_tool_result_tokens: int | None = None,
     after_tool: AfterTool | None = None,
     state_observer: StateObserver | None = None,
-    tool_gate: ToolGateResolver | None = None,
     approved_call_ids: frozenset[str] = frozenset(),
     rejected_call_ids: frozenset[str] = frozenset(),
 ) -> ToolLoopOutcome:
@@ -131,9 +128,6 @@ async def run_tool_loop(
                 tool_policy == "required" and runtime.registry.has_budget_exempt_tools
             ),
         )
-        gate = (
-            None if current_limit or resuming_pending_batch or not tool_gate else tool_gate(state)
-        )
         definitions = [] if current_limit else runtime.definitions()
         if state.round_index == 0 and required_first_tool_names:
             definitions = [
@@ -141,20 +135,10 @@ async def run_tool_loop(
                 for definition in definitions
                 if definition["function"]["name"] in required_first_tool_names
             ]
-        if gate:
-            if not gate.required_names or not gate.required_names <= runtime.registry.names:
-                raise RuntimeError("工具门引用了当前运行不存在的工具")
-            definitions = [
-                definition
-                for definition in definitions
-                if definition["function"]["name"] in gate.required_names
-            ]
         if tool_policy == "disabled" and definitions:
             raise RuntimeError("禁用工具的运行不应包含工具定义")
         current_choice = (
-            "required"
-            if gate or (tool_policy == "required" and state.round_index == 0)
-            else tool_choice
+            "required" if tool_policy == "required" and state.round_index == 0 else tool_choice
         )
         if resuming_pending_batch:
             decision = state.pending_assistant or {"role": "assistant", "content": ""}
@@ -166,11 +150,6 @@ async def run_tool_loop(
                 current_limit=current_limit,
                 corrected=finalization_corrected,
             )
-            if gate:
-                request_messages = [
-                    *request_messages,
-                    {"role": "system", "content": gate.instruction},
-                ]
             decision, usage = await client.tool_decision_with_usage(
                 request_messages,
                 definitions,
@@ -281,12 +260,6 @@ async def run_tool_loop(
                 missing_error="模型首轮未有效调用要求的工具",
                 rejected_error="显式知识范围的首批调用只允许知识工具",
             )
-        if gate:
-            plans = reject_plans_outside_gate(
-                plans,
-                gate.required_names,
-                "当前工具门只允许执行验证工具；请按当前工具定义调用 shell",
-            )
         contains_mutation = any(plan.spec and plan.spec.effect == "mutating" for plan in plans)
         allowed = await keep_budgeted_plans(plans, remaining_budget, contains_mutation, observer)
         if not allowed:
@@ -354,7 +327,7 @@ async def run_tool_loop(
             ),
         )
         policy_decisions = {}
-        for plan_index, plan in enumerate(allowed):
+        for plan in allowed:
             evaluations = [
                 decisions[plan.call_id]
                 for decisions in (guard_decisions, tool_policy_decisions)
@@ -405,7 +378,7 @@ async def run_tool_loop(
         policy_detail = ""
         prior_invalid, round_invalid = set(state.invalid_call_fingerprints), set()
 
-        for plan in allowed:
+        for plan_index, plan in enumerate(allowed):
             cost = plan.spec.budget_cost if plan.spec else 1
             policy_decision = policy_decisions.get(plan.call_id)
             if policy_decision and policy_decision.action == "deny":

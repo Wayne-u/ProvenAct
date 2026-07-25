@@ -1,7 +1,16 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import mermaid from 'mermaid'
 
 import { MarkdownContent } from "../shared/MarkdownContent";
+
+vi.mock('mermaid', () => ({
+  default: {
+    initialize: vi.fn(),
+    parse: vi.fn().mockResolvedValue(true),
+    render: vi.fn().mockResolvedValue({ svg: '<svg viewBox="0 0 1600 900"><text>flowchart</text></svg>' }),
+  },
+}))
 
 describe("MarkdownContent", () => {
   it("switches between rendered Markdown and plain text", () => {
@@ -20,4 +29,42 @@ describe("MarkdownContent", () => {
     expect(screen.getByRole("table")).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "很长的说明文本" })).toBeInTheDocument();
   });
+
+  it('renders Mermaid fenced blocks as diagrams', async () => {
+    render(<MarkdownContent enabled text={'```mermaid\ngraph TD\nA-->B\nstyle A fill:#000\n```'} />)
+
+    const diagram = await screen.findByRole('img', { name: 'Mermaid 图形' })
+    await waitFor(() => expect(diagram.querySelector('svg')).toBeInTheDocument())
+    const svg = diagram.querySelector('svg')!
+    expect(svg).toHaveStyle({ width: '1600px', height: '900px' })
+    expect(mermaid.initialize).toHaveBeenCalledWith(expect.objectContaining({
+      theme: 'base',
+      darkMode: false,
+      suppressErrorRendering: true,
+      secure: expect.arrayContaining(['theme', 'themeVariables', 'darkMode']),
+    }))
+    expect(mermaid.parse).toHaveBeenCalledWith('graph TD\nA-->B')
+    expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), 'graph TD\nA-->B')
+
+    Object.defineProperties(diagram, {
+      scrollLeft: { value: 100, writable: true },
+      scrollTop: { value: 50, writable: true },
+      setPointerCapture: { value: vi.fn() },
+      releasePointerCapture: { value: vi.fn() },
+    })
+    fireEvent.pointerDown(diagram, { button: 0, pointerId: 1, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(diagram, { pointerId: 1, clientX: 70, clientY: 60 })
+    expect(diagram.scrollLeft).toBe(130)
+    expect(diagram.scrollTop).toBe(90)
+    fireEvent.pointerUp(diagram, { pointerId: 1 })
+  })
+
+  it('shows a compact error when Mermaid syntax is invalid', async () => {
+    vi.mocked(mermaid.parse).mockRejectedValueOnce(new Error('Parse error on line 3'))
+
+    render(<MarkdownContent enabled text={'```mermaid\ngraph TD\nA--\n```'} />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Mermaid 语法错误（第 3 行）')
+    expect(document.body).not.toHaveTextContent('Syntax error in text')
+  })
 });

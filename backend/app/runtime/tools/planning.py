@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import hashlib
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from app.runtime.tools.contracts import (
@@ -16,9 +15,6 @@ from app.runtime.tools.failures import render_failure_payload
 from app.runtime.tools.memo import RunToolMemo
 from app.runtime.tools.runtime import PreparedToolCall, ToolRuntime
 from app.runtime.tools.state import ToolActivity, ToolObserver
-
-
-_MAX_CONTEXT_ARGUMENT_CHARS = 12_000
 
 
 def group_kind(current: ToolResultKind, candidate: ToolResultKind) -> ToolResultKind:
@@ -156,17 +152,6 @@ async def keep_required_plans(
     return required
 
 
-def reject_plans_outside_gate(
-    plans: list[ToolCallPlan],
-    required_names: frozenset[str],
-    error: str,
-) -> list[ToolCallPlan]:
-    return [
-        plan if plan.name in required_names else replace(plan, error=plan.error or error)
-        for plan in plans
-    ]
-
-
 async def keep_budgeted_plans(
     plans: list[ToolCallPlan],
     remaining_budget: int,
@@ -237,27 +222,10 @@ def plan_tool_call(
 
 
 def assistant_tool_message(decision: dict[str, Any], plans: list[ToolCallPlan]) -> dict[str, Any]:
-    calls = []
-    for plan in plans:
-        call = dict(plan.raw)
-        function = dict(call.get("function") or {})
-        raw_arguments = function.get("arguments")
-        arguments = raw_arguments if isinstance(raw_arguments, str) else "{}"
-        if len(arguments) > _MAX_CONTEXT_ARGUMENT_CHARS:
-            function["arguments"] = json.dumps(
-                {
-                    "context_projection": "validated arguments omitted",
-                    "original_chars": len(arguments),
-                    "sha256": hashlib.sha256(arguments.encode("utf-8")).hexdigest(),
-                },
-                separators=(",", ":"),
-            )
-        call["function"] = function
-        calls.append(call)
     message: dict[str, Any] = {
         "role": "assistant",
         "content": decision.get("content") or "",
-        "tool_calls": calls,
+        "tool_calls": [plan.raw for plan in plans],
     }
     if decision.get("reasoning_content"):
         message["reasoning_content"] = decision["reasoning_content"]

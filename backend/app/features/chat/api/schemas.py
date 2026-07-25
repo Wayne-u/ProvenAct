@@ -97,7 +97,6 @@ class ContextBudgetRead(BaseModel):
     active_tool_context_tokens: int
     tool_min_tokens: int
     tool_soft_tokens: int
-    tool_hard_tokens: int
     output_tokens: int
     safety_tokens: int
     total_input_tokens: int

@@ -26,7 +26,7 @@ const toolEvent: RunEvent = {
 
 describe('RunDisclosure', () => {
   it('shows the chat timeline without duplicating the code-change action', () => {
-    render(<RunDisclosure run={run} events={[toolEvent]} citationCount={1} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<RunDisclosure run={run} events={[toolEvent]} citationCount={1} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
     expect(screen.getByText(/调用 2 个工具/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '回退本次源码改动' })).not.toBeInTheDocument()
@@ -34,7 +34,7 @@ describe('RunDisclosure', () => {
 
   it('loads events when a closed disclosure is opened', () => {
     const onLoadEvents = vi.fn()
-    render(<RunDisclosure run={run} events={[]} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={onLoadEvents} />)
+    render(<RunDisclosure run={run} events={[]} citationCount={0} onRestart={vi.fn()} onLoadEvents={onLoadEvents} />)
 
     const details = screen.getByText(/调用 2 个工具/).closest('details')!
     details.open = true
@@ -47,10 +47,21 @@ describe('RunDisclosure', () => {
       { id: 2, event_type: 'assistant_note', status: 'succeeded', title: '过程说明', detail: '模型本轮未返回可见说明；继续执行。', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:01Z' },
       { id: 3, event_type: 'assistant_note', status: 'succeeded', title: '过程说明', detail: '先读取文件，再执行测试。', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:02Z' },
     ]
-    render(<RunDisclosure run={run} events={notes} citationCount={0} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<RunDisclosure run={run} events={notes} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
     expect(screen.queryByText(/模型本轮未返回可见说明/)).not.toBeInTheDocument()
     expect(screen.getByText(/先读取文件/)).toBeInTheDocument()
+  })
+
+  it('groups the tools below each process note so they can be collapsed together', () => {
+    const note: RunEvent = { id: 2, event_type: 'assistant_note', status: 'succeeded', title: '过程说明', detail: '先检查项目。', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:00Z' }
+    render(<RunDisclosure run={run} events={[note, toolEvent]} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    const group = screen.getByText('工具详情').closest('details')!
+    expect(screen.getByText('先检查项目。').closest('summary')).toBeNull()
+    expect(group.open).toBe(false)
+    fireEvent.click(group.querySelector('summary')!)
+    expect(group.open).toBe(true)
   })
 })
 
@@ -59,10 +70,11 @@ describe('MessageCard', () => {
     const message: Message = {
       id: 'assistant-1', role: 'assistant', content: '完成。', citations: [], references: [], model_label: 'MiMo 2.5',
     }
-    render(<MessageCard message={message} run={{ ...run, workspace_change_count: 0, can_revert: false }} events={[]} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<MessageCard message={message} run={{ ...run, workspace_change_count: 0, can_revert: false }} events={[]} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
     expect(screen.getByText('完成。')).toBeInTheDocument()
-    expect(screen.getByText('输入 100 · 输出 20 · MiMo 2.5')).toBeInTheDocument()
+    expect(screen.queryByText('智能助手')).not.toBeInTheDocument()
+    expect(screen.getByText('累计输入 100 · 累计输出 20 · MiMo 2.5')).toBeInTheDocument()
     expect(screen.queryByText(/缓存命中/)).not.toBeInTheDocument()
   })
 
@@ -70,7 +82,7 @@ describe('MessageCard', () => {
     const onRollback = vi.fn()
     const onFork = vi.fn()
     const message: Message = { id: 'assistant-1', role: 'assistant', content: '完成。', citations: [], references: [] }
-    render(<MessageCard message={message} run={{ ...run, workspace_change_count: 0, can_revert: false }} events={[]} onCancel={vi.fn()} onRestart={vi.fn()} onLoadEvents={vi.fn()} onRollback={onRollback} onFork={onFork} />)
+    render(<MessageCard message={message} run={{ ...run, workspace_change_count: 0, can_revert: false }} events={[]} onRestart={vi.fn()} onLoadEvents={vi.fn()} onRollback={onRollback} onFork={onFork} />)
 
     fireEvent.click(screen.getByRole('button', { name: '回滚' }))
     fireEvent.click(screen.getByRole('button', { name: '仅会话' }))

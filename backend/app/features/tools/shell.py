@@ -70,11 +70,7 @@ async def run_shell(
         "artifact_path": artifact_path,
         "result_scope": "process_exit_only",
     }
-    summary = (
-        "Shell 命令执行超时"
-        if result.timed_out
-        else f"Shell 命令退出码 {result.exit_code}"
-    )
+    summary = "Shell 命令执行超时" if result.timed_out else f"Shell 命令退出码 {result.exit_code}"
     return ToolResult(
         data,
         summary,
@@ -108,7 +104,8 @@ def shell_tool(workspace: Workspace) -> ToolSpec:
             "在项目目录内以前台非交互 PowerShell 7 运行命令。支持管道、重定向和多个"
             "顺序命令；依赖前一步成功时使用 &&，丢弃输出使用 $null，不要使用 /dev/null、"
             "ls -la 或 /workspace。返回真实退出码和输出尾部，完整输出保存为日志。退出码 0 只表示"
-            "进程成功，仍须根据用户目标核对输出的业务正确性。工作区外访问、"
+            "进程成功，仍须根据用户目标核对输出的业务正确性。源码修改必须使用 edit_file，"
+            "不得通过本工具写文件。工作区外访问、"
             "不透明命令和重复循环可能暂停等待用户批准。"
         ),
         ShellInput,

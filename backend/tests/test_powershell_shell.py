@@ -55,6 +55,36 @@ async def test_powershell_analyzer_tracks_commands_cwd_paths_and_redirections(tm
 
 
 @pytest.mark.asyncio
+async def test_powershell_analyzer_does_not_treat_flags_or_content_values_as_paths(
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+    plan = await PowerShellAnalyzer().analyze(
+        workspace,
+        'cmd.exe /c "where cmake 2>nul"; '
+        'Set-Content -Path src/main.cpp -Value "// test placeholder"',
+    )
+
+    assert plan.commands[0].opaque is True
+    assert [(path.raw, path.write) for path in plan.paths] == [("src/main.cpp", True)]
+
+
+@pytest.mark.asyncio
+async def test_powershell_analyzer_keeps_interpreter_source_out_of_path_targets(
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+    plan = await PowerShellAnalyzer().analyze(
+        workspace,
+        """python -c "print('D:/ << source / FAIL /')"
+""",
+    )
+
+    assert plan.opaque is True
+    assert plan.paths == []
+
+
+@pytest.mark.asyncio
 async def test_powershell_analyzer_marks_dynamic_and_rejects_invalid_syntax(tmp_path: Path):
     workspace = Workspace.open(str(tmp_path))
     dynamic = await PowerShellAnalyzer().analyze(
@@ -105,10 +135,12 @@ async def test_safe_select_calculated_property_is_not_opaque(tmp_path: Path):
         policy=ShellPermissionPolicy(workspace, policy, policy_hash(policy)),
     )
     prepared = runtime.prepare("shell", {"command": command})
-    decision = (await runtime.preflight(
-        ToolContext("safe-select"),
-        [("call", prepared)],
-    ))["call"]
+    decision = (
+        await runtime.preflight(
+            ToolContext("safe-select"),
+            [("call", prepared)],
+        )
+    )["call"]
 
     assert plan.opaque is False
     assert all(not item.opaque for item in plan.commands)
@@ -138,10 +170,12 @@ async def test_safe_where_object_filter_does_not_require_approval(tmp_path: Path
 
     plan = await PowerShellAnalyzer().analyze(workspace, command)
     prepared = runtime.prepare("shell", {"command": command})
-    decision = (await runtime.preflight(
-        ToolContext("safe-where"),
-        [("call", prepared)],
-    ))["call"]
+    decision = (
+        await runtime.preflight(
+            ToolContext("safe-where"),
+            [("call", prepared)],
+        )
+    )["call"]
     dynamic = await PowerShellAnalyzer().analyze(
         workspace,
         'Get-ChildItem | Where-Object { $_.Name -like "$env:TEMP*" }',
@@ -271,9 +305,10 @@ async def test_powershell_executor_returns_tails_and_persists_full_streams(tmp_p
 
         assert result.exit_code == 7
         assert result.truncated is True
-        assert len(result.stdout_tail.encode("utf-8")) + len(
-            result.stderr_tail.encode("utf-8")
-        ) <= 4_104
+        assert (
+            len(result.stdout_tail.encode("utf-8")) + len(result.stderr_tail.encode("utf-8"))
+            <= 4_104
+        )
         artifact = artifact_path.read_bytes()
         assert len(artifact) > 20_000
         assert b"--- stdout ---" in artifact
@@ -290,7 +325,7 @@ async def test_powershell_executor_limits_model_tail_to_two_thousand_lines(
     workspace = Workspace.open(str(tmp_path))
     plan = await PowerShellAnalyzer().analyze(
         workspace,
-        "1..2500 | ForEach-Object { Write-Output \"line $_\" }",
+        '1..2500 | ForEach-Object { Write-Output "line $_" }',
     )
 
     result = await PowerShellExecutor().run(
@@ -321,10 +356,12 @@ async def test_shell_tool_executes_verified_plan_and_returns_nonzero_result(tmp_
         "shell",
         {"command": "Write-Output '工具输出'; Write-Error '错误输出'; exit 3"},
     )
-    decision = (await runtime.preflight(
-        ToolContext("shell-tool-test"),
-        [("call", prepared)],
-    ))["call"]
+    decision = (
+        await runtime.preflight(
+            ToolContext("shell-tool-test"),
+            [("call", prepared)],
+        )
+    )["call"]
 
     try:
         invoked = await runtime.invoke(
@@ -340,8 +377,6 @@ async def test_shell_tool_executes_verified_plan_and_returns_nonzero_result(tmp_
         assert "错误输出" in invoked.result.data["stderr_tail"]
         assert invoked.result.context_key.startswith("workspace:shell:")
         assert invoked.result.is_error is True
-        assert (
-            get_settings().context_artifact_dir / invoked.result.artifact_path
-        ).is_file()
+        assert (get_settings().context_artifact_dir / invoked.result.artifact_path).is_file()
     finally:
         delete_run_artifacts(["shell-tool-test"])

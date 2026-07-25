@@ -9,6 +9,7 @@ from app.runtime.tools.artifacts import (
     delete_run_artifacts,
     persist_large_tool_output,
     render_tool_payload,
+    render_tool_receipt,
     resolve_artifact,
 )
 from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
@@ -112,6 +113,49 @@ def test_renderer_only_exposes_the_payload_selected_by_the_tool():
     }
     assert evidence["evidence"][0]["evidence_id"] == "E1"
     assert evidence["summary"] == "检索完成"
+
+
+def test_read_projection_exposes_an_exact_continuation_line():
+    projection = json.loads(
+        render_tool_payload(
+            {
+                "path": "src/large.cpp",
+                "start_line": 10,
+                "end_line": 109,
+                "content": "".join(f"line-{index} {'x' * 100}\n" for index in range(100)),
+            },
+            summary="读取大文件",
+            artifact_path="artifacts/runs/run/tools/read.json",
+            max_tokens=300,
+        )
+    )
+
+    assert projection["content"].endswith("\n")
+    assert projection["content_truncated"] is True
+    assert 10 <= projection["projected_end_line"] < 109
+    assert projection["next_start_line"] == projection["projected_end_line"] + 1
+
+
+def test_failure_receipt_keeps_the_actionable_error_without_large_payload():
+    receipt = json.loads(
+        render_tool_receipt(
+            json.dumps(
+                {
+                    "status": "failed",
+                    "code": "tool_request_failed",
+                    "reason": "文件哈希已变化：src/ops.cpp",
+                    "retryable": True,
+                    "new_text": "x" * 20_000,
+                },
+                ensure_ascii=False,
+            )
+        )
+    )
+
+    assert receipt["status"] == "failed"
+    assert receipt["code"] == "tool_request_failed"
+    assert receipt["reason"] == "文件哈希已变化：src/ops.cpp"
+    assert "new_text" not in receipt
 
 
 @pytest.mark.asyncio

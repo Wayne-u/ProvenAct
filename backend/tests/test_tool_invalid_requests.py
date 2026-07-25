@@ -94,9 +94,7 @@ async def test_repeated_malformed_tool_request_stops_without_approval():
         "failed",
     ]
     failures = [
-        json.loads(message["content"])
-        for message in result.messages
-        if message["role"] == "tool"
+        json.loads(message["content"]) for message in result.messages if message["role"] == "tool"
     ]
     assert all("当前工具 schema" in failure["reason"] for failure in failures)
 
@@ -160,18 +158,20 @@ async def test_different_invalid_shapes_do_not_trigger_repeat_stop():
             arguments = {"first": "x"} if self.calls == 1 else {"second": "x"}
             return {
                 "content": "",
-                "tool_calls": [{
-                    "id": f"bad-{self.calls}",
-                    "function": {
-                        "name": "pair",
-                        "arguments": json.dumps(arguments),
-                    },
-                }],
+                "tool_calls": [
+                    {
+                        "id": f"bad-{self.calls}",
+                        "function": {
+                            "name": "pair",
+                            "arguments": json.dumps(arguments),
+                        },
+                    }
+                ],
             }, {}
 
-    registry = ToolRegistry([
-        ToolSpec("pair", "Pair", "test", PairInput, _unused, lambda _value: [])
-    ])
+    registry = ToolRegistry(
+        [ToolSpec("pair", "Pair", "test", PairInput, _unused, lambda _value: [])]
+    )
 
     async def observe(_activity):
         return None
@@ -212,19 +212,21 @@ def test_unknown_tool_error_lists_the_actual_registry():
         registry.get("invented_tool")
 
 
-def test_large_tool_arguments_are_hashed_in_followup_context():
-    arguments = json.dumps({"new_text": "x" * 20_000})
+def test_large_tool_arguments_remain_exact_in_followup_context():
+    arguments = json.dumps(
+        {
+            "operation": "create",
+            "path": "src/model.cpp",
+            "new_text": "x" * 20_000,
+        }
+    )
     raw = {
         "id": "large-call",
         "type": "function",
         "function": {"name": "edit_file", "arguments": arguments},
     }
-    plan = ToolCallPlan(raw, "large-call", "edit_file", {}, "invalid", None, None, False)
+    plan = ToolCallPlan(raw, "large-call", "edit_file", {}, "", None, None, False)
 
     message = assistant_tool_message({"content": "", "tool_calls": [raw]}, [plan])
-    projected = json.loads(message["tool_calls"][0]["function"]["arguments"])
 
-    assert projected["context_projection"] == "validated arguments omitted"
-    assert projected["original_chars"] == len(arguments)
-    assert len(projected["sha256"]) == 64
-    assert "x" * 100 not in json.dumps(message)
+    assert message["tool_calls"][0]["function"]["arguments"] == arguments

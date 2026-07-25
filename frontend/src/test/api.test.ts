@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { streamRun } from '../shared/api'
+import { getToolOutput, streamRun } from '../shared/api'
 import type { RunEvent } from '../shared/types'
 
 describe('streamRun', () => {
@@ -16,5 +16,16 @@ describe('streamRun', () => {
 
     expect(received.map((event) => event.id)).toEqual([4, 5])
     expect(lastId).toBe(5)
+  })
+})
+
+describe('getToolOutput', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reads the complete shell log as text', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('line 1\nline 2', { status: 200, headers: { 'Content-Type': 'text/plain' } })))
+
+    await expect(getToolOutput('tool-1')).resolves.toBe('line 1\nline 2')
+    expect(fetch).toHaveBeenCalledWith('/api/tool-executions/tool-1/output', expect.objectContaining({ credentials: 'same-origin' }))
   })
 })

@@ -31,10 +31,6 @@ class PreparedChatContext:
     registry: ToolRegistry
     tool_policy: ToolPolicy
     required_first_tool_names: frozenset[str]
-    fixed_tokens: int
-    semantic_tokens: int
-    system_tokens: int
-    conversation_context_tokens: int
     tool_schema_tokens: int
 
 
@@ -48,7 +44,6 @@ class ContextBudgetPreview:
     tool_schema_tokens: int
     available_tokens: int
     active_tool_context_tokens: int
-    tool_hard_tokens: int
     total_input_tokens: int
     total_cached_input_tokens: int
 
@@ -236,7 +231,9 @@ def _context_parts(
                     + available_tools
                     + "；不得臆造工具名，也不得在正文中书写 XML、DSML 或工具协议。"
                     + (
-                        "所有文件修改统一使用 edit_file，每次只修改一个文件，顶层直接传字段。"
+                        "所有文件修改统一使用 edit_file，每次只修改一个文件，顶层直接传字段；"
+                        "不得改用 shell 的 Set-Content、Add-Content、Out-File、python -c 或"
+                        "其他脚本写入源码。"
                         "修改现有文件时使用 read_file 返回的 sha256 "
                         "作为 sha256；文件修改后，旧 read_file 哈希立即失效，后续覆盖"
                         "必须使用修改结果 files[].sha256 或重新读取，不要再用 Shell 计算哈希。"
@@ -248,15 +245,17 @@ def _context_parts(
                         "本轮只交付最小、可构建、可测试的垂直里程碑并明确下一步，随后结束本轮；"
                         "不得擅自扩展自动求导、优化器、训练器、数据加载等用户未要求的子系统。"
                         "用户继续后基于已有文件和 Handoff 扩展，不得重新搭建项目。"
-                        "长任务不得一直累积未验证修改：每连续完成不超过 5 次 edit_file 后，"
-                        "必须用 shell 验证当前阶段；尚不能构建时至少执行 git diff --check，"
-                        "能够构建后立即改用实际 configure、build 和 test。不得等所有文件写完"
-                        "才首次验证。"
+                        "长任务按可验证批次推进；一个批次形成后用 shell 执行 git diff --check，"
+                        "能够构建后改用实际 configure、build 和 test，不要等所有文件写完才"
+                        "首次验证。"
                         + (
                             "运行代码、构建、测试和其他终端操作统一使用 shell。shell 支持"
                             "Windows PowerShell 7 管道、重定向和顺序命令；依赖前一步成功时使用"
                             " &&，丢弃输出使用 $null，不得使用 /dev/null 或 ls -la。cwd 默认已经是项目"
                             "根目录，应使用项目内相对路径，不要假设 /workspace 存在。"
+                            "直接使用 PowerShell 命令，不要嵌套 cmd /c、powershell -Command、"
+                            "python -c 或 node -e。探测程序和路径是否存在时使用 Get-Command、"
+                            "Test-Path，避免通过执行预期可能不存在的命令制造退出码 1。"
                             "创建目录使用 New-Item -ItemType Directory -Force，不得使用 mkdir -p。"
                             "CMake 必须使用 cmake -S . -B build 和 cmake --build build，不得先进入"
                             "build 再用 .. 引用父目录。退出码 0 "
@@ -391,11 +390,6 @@ def preview_chat_context(
         ).one()
     used_tokens = fixed_tokens + conversation_context_tokens + active_tool_context_tokens
     actual_remaining = max(0, limits.input_tokens - used_tokens)
-    tool_hard_tokens = (
-        min(get_settings().chat_tool_hard_max_tokens, actual_remaining)
-        if parts.registry.names
-        else 0
-    )
     return ContextBudgetPreview(
         limits=limits,
         used_tokens=used_tokens,
@@ -405,7 +399,6 @@ def preview_chat_context(
         tool_schema_tokens=parts.tool_schema_tokens,
         available_tokens=max(0, actual_remaining - limits.tool_min_tokens),
         active_tool_context_tokens=active_tool_context_tokens,
-        tool_hard_tokens=tool_hard_tokens,
         total_input_tokens=int(total_input_tokens),
         total_cached_input_tokens=int(total_cached_input_tokens),
     )
@@ -514,7 +507,7 @@ def prepare_chat_context(
     if parts.registry.names and limits.tool_min_tokens < settings.chat_tool_min_tokens:
         raise ValueError("当前消息未给工具结果留下最小上下文空间")
 
-    history, conversation_context_tokens = _recent_history(
+    history, _ = _recent_history(
         session,
         conversation,
         current_message_id,
@@ -530,9 +523,5 @@ def prepare_chat_context(
         registry=parts.registry,
         tool_policy=parts.tool_policy,
         required_first_tool_names=parts.required_first_tool_names,
-        fixed_tokens=fixed_tokens,
-        system_tokens=parts.system_tokens,
-        semantic_tokens=parts.semantic_tokens,
-        conversation_context_tokens=conversation_context_tokens,
         tool_schema_tokens=parts.tool_schema_tokens,
     )

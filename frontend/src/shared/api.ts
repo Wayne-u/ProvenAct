@@ -69,6 +69,15 @@ export function getRunEvents(runId: string, afterId = 0): Promise<RunEvent[]> {
   return api(`/runs/${runId}/events?after_id=${afterId}`)
 }
 
+export async function getToolOutput(executionId: string): Promise<string> {
+  const response = await fetch(`/api/tool-executions/${executionId}/output`, {
+    credentials: 'same-origin',
+    headers: { Accept: 'text/plain' },
+  })
+  if (!response.ok) throw new Error('无法读取 Shell 完整输出')
+  return response.text()
+}
+
 export function previewProjectContext(projectId: string, input: {
   profile_id: string
   conversation_id?: string

@@ -112,7 +112,7 @@ class ToolContextBuffer:
     ) -> None:
         expected = {str(call.get("id") or "") for call in assistant.get("tool_calls") or []}
         actual = {str(result.get("tool_call_id") or "") for result in results}
-        if not expected or expected != actual:
+        if expected != actual:
             raise ValueError("工具调用组缺少对应结果")
         self.groups.append(
             ToolMessageGroup(

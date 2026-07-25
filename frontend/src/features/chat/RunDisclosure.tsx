@@ -49,14 +49,43 @@ function EventRow({ event }: { event: RunEvent }) {
   )
 }
 
+function groupedEvents(events: RunEvent[]) {
+  const groups: { note: RunEvent | null; tools: RunEvent[] }[] = []
+  for (const event of events) {
+    if (event.event_type === 'assistant_note') groups.push({ note: event, tools: [] })
+    else {
+      if (!groups.length) groups.push({ note: null, tools: [] })
+      groups.at(-1)!.tools.push(event)
+    }
+  }
+  return groups
+}
+
+function ProcessGroup({ note, tools }: { note: RunEvent | null; tools: RunEvent[] }) {
+  const [open, setOpen] = useState(false)
+  if (!tools.length) return note ? <EventRow event={note} /> : null
+  return (
+    <section className="run-step">
+      {note && <div className="run-step-narrative"><MarkdownContent enabled text={note.detail} /></div>}
+      <details className="run-step-disclosure" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>
+          <ChevronRight size={13} />
+          <span>工具详情</span>
+          <small>{tools.length} 个工具</small>
+        </summary>
+        <div className="run-step-tools">{tools.map((event) => <EventRow key={event.tool?.id ?? event.id} event={event} />)}</div>
+      </details>
+    </section>
+  )
+}
+
 function Timeline({ events }: { events: RunEvent[] }) {
-  return <>{events.map((event) => <EventRow key={event.tool?.id ?? event.id} event={event} />)}</>
+  return <>{groupedEvents(events).map((group) => <ProcessGroup key={group.note?.id ?? group.tools[0].id} {...group} />)}</>
 }
 
 export function RunDisclosure({
   run,
   events,
-  onCancel,
   onRestart,
   onLoadEvents,
   citationCount,
@@ -64,7 +93,6 @@ export function RunDisclosure({
 }: {
   run: ConversationRun
   events: RunEvent[]
-  onCancel: () => void
   onRestart: () => void
   onLoadEvents: () => void
   citationCount: number
@@ -87,10 +115,7 @@ export function RunDisclosure({
       <div className="run-disclosure-body">
         {run.scope.warnings.length > 0 && <div className="scope-warning" role="alert">{run.scope.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
         <Timeline events={displayedEvents} />
-        <div className="run-actions">
-          {active && <button type="button" disabled={actionBusy || run.status === 'canceling'} onClick={onCancel}>取消回答</button>}
-          {!active && <button type="button" disabled={actionBusy} onClick={onRestart}>重新回答</button>}
-        </div>
+        {!active && <div className="run-actions"><button type="button" disabled={actionBusy} onClick={onRestart}>重新回答</button></div>}
       </div>
     </details>
   )

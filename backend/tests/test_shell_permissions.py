@@ -69,6 +69,35 @@ async def test_default_policy_allows_project_command_and_snapshots_plan(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_project_content_value_does_not_request_external_path_approval(tmp_path: Path):
+    runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
+
+    decision = await _decision(
+        runtime,
+        'Set-Content -Path src/main.cpp -Value "// test placeholder"',
+    )
+
+    assert decision.action == "allow"
+    assert decision.requests == ()
+
+
+@pytest.mark.asyncio
+async def test_inline_interpreter_source_only_requests_opaque_execution(tmp_path: Path):
+    runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
+
+    decision = await _decision(
+        runtime,
+        """python -c "print('D:/ << source / FAIL /')"
+""",
+    )
+
+    assert decision.action == "approval"
+    assert len(decision.requests) == 1
+    assert decision.requests[0].risk_types == ("opaque_execution",)
+    assert decision.requests[0].targets == ()
+
+
+@pytest.mark.asyncio
 async def test_windows_dialect_error_is_a_correctable_denial(tmp_path: Path):
     runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
 

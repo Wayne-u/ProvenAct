@@ -192,7 +192,6 @@ export interface ContextBudget {
   active_tool_context_tokens: number
   tool_min_tokens: number
   tool_soft_tokens: number
-  tool_hard_tokens: number
   output_tokens: number
   safety_tokens: number
   total_input_tokens: number

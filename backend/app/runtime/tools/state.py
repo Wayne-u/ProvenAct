@@ -92,12 +92,6 @@ class ToolLoopState:
         return cls(**restored)
 
 
-@dataclass(frozen=True)
-class ToolGate:
-    required_names: frozenset[str]
-    instruction: str
-
-
 @dataclass
 class ToolLoopOutcome:
     state: ToolLoopState
@@ -146,7 +140,6 @@ ToolObserver = Callable[[ToolActivity], Awaitable[None]]
 NarrativeObserver = Callable[[str], Awaitable[None]]
 AfterTool = Callable[[InvokedTool, ToolLoopState], str | None]
 StateObserver = Callable[[ToolLoopState, int], Awaitable[None]]
-ToolGateResolver = Callable[[ToolLoopState], ToolGate | None]
 
 
 async def observe_finished_durably(

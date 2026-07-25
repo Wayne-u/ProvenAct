@@ -1,11 +1,8 @@
 import json
 
-import pytest
-
 from app.features.chat.context.memory import ContextTail
 from app.features.chat.context.tail import (
     ExecutionRef,
-    ToolContextExhausted,
     apply_tail_to_state,
     microcompact_tail,
     tail_from_state,
@@ -69,6 +66,10 @@ def _compact(tail: ContextTail, **overrides):
     return microcompact_tail(tail, **options)
 
 
+def _receipt_payload(group) -> dict:
+    return json.loads(group.assistant["content"])
+
+
 def _edit_group(seq: int, *, size: int = 60_000, failed: bool = False) -> dict:
     group = _group(seq, kind="file_change", failed=failed)
     new_text = "\n".join(
@@ -114,7 +115,7 @@ def test_tail_materializes_complete_groups_and_artifact_execution_ids():
     assert tail_token_count(tail) == group.token_count
 
 
-def test_microcompaction_preserves_pairs_and_recent_five_groups():
+def test_microcompaction_replaces_old_pairs_with_non_executable_receipts():
     tail = tail_from_state([_group(index) for index in range(1, 11)], {})
 
     result = _compact(tail)
@@ -122,10 +123,15 @@ def test_microcompaction_preserves_pairs_and_recent_five_groups():
     assert result.changed
     assert all(group.state == "receipt" for group in result.tail.groups[:5])
     assert all(group.state == "raw" for group in result.tail.groups[-5:])
-    for group in result.tail.groups:
+    for group in result.tail.groups[:5]:
+        assert "tool_calls" not in group.assistant
+        assert group.results == []
+    for group in result.tail.groups[-5:]:
         assert group.assistant["tool_calls"][0]["id"] == group.results[0]["tool_call_id"]
-    receipt = json.loads(result.tail.groups[0].results[0]["content"])
-    assert receipt == {
+    receipt = _receipt_payload(result.tail.groups[0])
+    assert receipt["context_record"] == "historical_tool_receipts"
+    assert receipt["reuse_as_tool_arguments"] is False
+    assert receipt["calls"][0]["result"] == {
         "receipt": True,
         "summary": "result-1",
         "trust": "untrusted",
@@ -231,6 +237,32 @@ def test_microcompaction_protects_unresolved_errors():
     assert result.tail.groups[0].state == "raw"
 
 
+def test_success_on_another_file_does_not_release_failed_edit():
+    failed = _edit_group(1, failed=True)
+    failed_arguments = json.loads(failed["assistant"]["tool_calls"][0]["function"]["arguments"])
+    failed_arguments["path"] = "src/failed.cpp"
+    failed["assistant"]["tool_calls"][0]["function"]["arguments"] = json.dumps(failed_arguments)
+    succeeded = _edit_group(2, size=10)
+    succeeded_arguments = json.loads(
+        succeeded["assistant"]["tool_calls"][0]["function"]["arguments"]
+    )
+    succeeded_arguments["path"] = "src/other.cpp"
+    succeeded["assistant"]["tool_calls"][0]["function"]["arguments"] = json.dumps(
+        succeeded_arguments
+    )
+    succeeded_payload = json.loads(succeeded["results"][0]["content"])
+    succeeded_payload["files"][0]["path"] = "src/other.cpp"
+    succeeded["results"][0]["content"] = json.dumps(succeeded_payload)
+    tail = tail_from_state(
+        [failed, succeeded, *[_group(index, size=100) for index in range(3, 9)]],
+        {},
+    )
+
+    result = _compact(tail, recent_protected_groups=2)
+
+    assert result.tail.groups[0].state == "raw"
+
+
 def test_successful_execution_releases_older_file_changes():
     groups = [
         _group(1, kind="file_change"),
@@ -260,22 +292,21 @@ def test_verified_edit_receipt_compacts_large_arguments_and_round_trips():
     assert result.before_tokens - result.after_tokens > 10_000
     edit = result.tail.groups[0]
     assert edit.state == "receipt"
-    arguments = json.loads(edit.assistant["tool_calls"][0]["function"]["arguments"])
-    assert arguments == {
-        "operation": "create",
-        "path": "src/model.cpp",
-        "sha256": "a" * 64,
-        "audit": "tool_execution",
-    }
-    assert "new_text" not in arguments
-    assert "old_text" not in arguments
+    assert "tool_calls" not in edit.assistant
+    receipt = _receipt_payload(edit)
+    call = receipt["calls"][0]
+    assert call["tool"] == "edit_file"
+    assert call["operation"] == "create"
+    assert call["path"] == "src/model.cpp"
+    assert call["result"]["summary"] == "file updated"
+    assert "sha256" not in json.dumps(receipt)
+    assert "new_text" not in json.dumps(receipt)
     restored = ContextTail.model_validate_json(result.tail.model_dump_json())
     assert restored.model_dump_json() == result.tail.model_dump_json()
 
 
-def test_failed_edit_receipt_keeps_original_arguments():
+def test_failed_edit_receipt_compacts_original_arguments():
     failed = _edit_group(1, failed=True)
-    original_arguments = failed["assistant"]["tool_calls"][0]["function"]["arguments"]
     groups = [
         failed,
         _edit_group(2, size=10),
@@ -289,14 +320,60 @@ def test_failed_edit_receipt_keeps_original_arguments():
 
     failed_receipt = result.tail.groups[0]
     assert failed_receipt.state == "receipt"
-    assert failed_receipt.assistant["tool_calls"][0]["function"]["arguments"] == original_arguments
+    receipt = _receipt_payload(failed_receipt)
+    call = receipt["calls"][0]
+    assert call["tool"] == "edit_file"
+    assert call["operation"] == "create"
+    assert call["path"] == "src/model.cpp"
+    assert call["result"]["status"] == "failed"
+    assert call["result"]["reason"] == "broken"
+    assert "new_text" not in json.dumps(receipt)
+    assert result.before_tokens - result.after_tokens > 10_000
 
 
-def test_microcompaction_fails_when_protected_groups_exceed_hard_limit():
+def test_microcompaction_receipts_protected_groups_under_hard_pressure():
     tail = tail_from_state([_group(index) for index in range(1, 6)], {})
 
-    with pytest.raises(ToolContextExhausted, match="tool_context_exhausted"):
-        _compact(tail, hard_limit=1)
+    result = _compact(tail, hard_limit=1_000)
+
+    assert result.changed
+    assert result.after_tokens <= 1_000
+    assert any(group.state == "receipt" for group in result.tail.groups)
+
+
+def test_microcompaction_can_shrink_existing_failed_edit_receipt():
+    failed = _edit_group(1, failed=True)
+    failed["state"] = "receipt"
+    tail = tail_from_state([failed, *[_group(index, size=100) for index in range(2, 8)]], {})
+
+    result = _compact(tail, recent_protected_groups=2, hard_limit=5_000)
+
+    assert result.tail.groups[0].state == "receipt"
+    receipt = _receipt_payload(result.tail.groups[0])
+    assert receipt["context_record"] == "historical_tool_receipts"
+    assert "new_text" not in json.dumps(receipt)
+
+
+def test_failed_edit_storm_no_longer_poison_tool_hard_limit():
+    groups = [_edit_group(index, failed=True) for index in range(1, 13)]
+    tail = tail_from_state(groups, {})
+
+    result = microcompact_tail(
+        tail,
+        trigger_tokens=32_000,
+        trigger_calls=12,
+        target_tokens=20_000,
+        recent_protected_groups=5,
+        minimum_savings=12_000,
+        hard_limit=48_000,
+    )
+
+    assert result.before_tokens > 48_000
+    assert result.after_tokens <= 48_000
+    for group in result.tail.groups:
+        if group.state == "receipt":
+            assert "tool_calls" not in group.assistant
+            assert "new_text" not in json.dumps(_receipt_payload(group))
 
 
 def test_receipts_round_trip_without_regeneration():
@@ -307,7 +384,8 @@ def test_receipts_round_trip_without_regeneration():
 
     restored = ContextTail.model_validate_json(compacted.model_dump_json())
     assert restored.model_dump_json() == compacted.model_dump_json()
-    assert state[0]["results"][0]["content"] == compacted.groups[0].results[0]["content"]
+    assert state[0]["results"] == []
+    assert state[0]["assistant"]["content"] == compacted.groups[0].assistant["content"]
 
 
 def test_artifact_receipt_exposes_execution_id_for_read_tool_output():
@@ -325,7 +403,7 @@ def test_artifact_receipt_exposes_execution_id_for_read_tool_output():
     )
 
     compacted = _compact(tail, recent_protected_groups=0).tail
-    receipt = json.loads(compacted.groups[0].results[0]["content"])
+    receipt = _receipt_payload(compacted.groups[0])["calls"][0]["result"]
 
     assert receipt["execution_id"] == "execution-1"
     assert receipt["artifact_id"] == "call-1.json"

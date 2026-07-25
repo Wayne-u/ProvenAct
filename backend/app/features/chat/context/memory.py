@@ -21,7 +21,7 @@ class TailGroup(BaseModel):
     seq: int = Field(ge=1)
     state: Literal["raw", "receipt"] = "raw"
     assistant: dict[str, Any]
-    results: list[dict[str, Any]] = Field(min_length=1)
+    results: list[dict[str, Any]] = Field(default_factory=list)
     context_keys: list[str] = Field(default_factory=list)
     kind: Literal["file_change", "execution", "evidence", "control", "text"]
     tool_names: list[str] = Field(min_length=1)
@@ -32,7 +32,15 @@ class TailGroup(BaseModel):
     def validate_tool_pairing(self) -> "TailGroup":
         if self.assistant.get("role") != "assistant":
             raise ValueError("Tail 组必须以 assistant 工具调用开始")
+        if len(set(self.artifact_execution_ids)) != len(self.artifact_execution_ids):
+            raise ValueError("Tail 组包含重复 Artifact Execution")
         calls = self.assistant.get("tool_calls") or []
+        if self.state == "receipt" and not calls:
+            if self.results:
+                raise ValueError("非执行 Tail 收据不能包含 tool result")
+            if not self.tool_names or any(not name for name in self.tool_names):
+                raise ValueError("Tail 收据缺少工具名称")
+            return self._validate_tokens()
         call_ids = [str(call.get("id") or "") for call in calls]
         result_ids = [str(result.get("tool_call_id") or "") for result in self.results]
         if not call_ids or any(not call_id for call_id in call_ids):
@@ -42,8 +50,9 @@ class TailGroup(BaseModel):
         names = [str((call.get("function") or {}).get("name") or "") for call in calls]
         if names != self.tool_names or any(not name for name in names):
             raise ValueError("Tail 组的工具名称与 Assistant 调用不一致")
-        if len(set(self.artifact_execution_ids)) != len(self.artifact_execution_ids):
-            raise ValueError("Tail 组包含重复 Artifact Execution")
+        return self._validate_tokens()
+
+    def _validate_tokens(self) -> "TailGroup":
         actual_tokens = token_count(
             json.dumps(
                 [self.assistant, *self.results],
@@ -213,9 +222,7 @@ def _parse_memory_decision(
         handoff = RunHandoff.model_validate(arguments)
     except (TypeError, ValueError) as exc:
         detail = " ".join(str(exc).split())[:500]
-        raise SessionMemoryError(
-            f"Session Memory 输出不符合 RunHandoff Schema：{detail}"
-        ) from exc
+        raise SessionMemoryError(f"Session Memory 输出不符合 RunHandoff Schema：{detail}") from exc
     if handoff.source_group_seq != expected_source_seq:
         raise SessionMemoryError("Session Memory source_group_seq 与输入边界不一致")
     if not handoff.current_objective.strip():

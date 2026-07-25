@@ -283,7 +283,6 @@ def test_new_run_inherits_head_handoff_boundary(monkeypatch, tmp_path):
                 required_first_tool_names=frozenset(),
                 limits=SimpleNamespace(
                     output_tokens=4_000,
-                    tool_hard_tokens=48_000,
                     input_tokens=60_000,
                 ),
                 tool_schema_tokens=0,

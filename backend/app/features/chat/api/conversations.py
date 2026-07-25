@@ -198,7 +198,6 @@ def get_context_preview(
         active_tool_context_tokens=preview.active_tool_context_tokens,
         tool_min_tokens=limits.tool_min_tokens,
         tool_soft_tokens=limits.tool_tokens,
-        tool_hard_tokens=preview.tool_hard_tokens,
         output_tokens=limits.output_tokens,
         safety_tokens=limits.safety_tokens,
         total_input_tokens=preview.total_input_tokens,

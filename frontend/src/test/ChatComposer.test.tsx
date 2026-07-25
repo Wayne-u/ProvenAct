@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatComposer } from '../features/chat/ChatComposer'
 import type { ModelProfile } from '../shared/types'
@@ -20,6 +21,29 @@ const profiles: ModelProfile[] = ['主模型', '备用模型'].map((name, index)
   created_at: '2026-07-14T00:00:00Z',
 }))
 
+function renderComposer(overrides: Partial<ComponentProps<typeof ChatComposer>> = {}) {
+  const props: ComponentProps<typeof ChatComposer> = {
+    input: '',
+    onInput: vi.fn(),
+    onSubmit: vi.fn(),
+    onStop: vi.fn(),
+    disabled: false,
+    running: false,
+    stopDisabled: false,
+    profiles,
+    profileId: 'profile-0',
+    onProfile: vi.fn(),
+    thinking: 'off',
+    onThinking: vi.fn(),
+    mentionOptions: [],
+    onMention: vi.fn(),
+    contextControl: <button type="button">上下文</button>,
+    ...overrides,
+  }
+  render(<ChatComposer {...props} />)
+  return props
+}
+
 describe('ChatComposer', () => {
   afterEach(() => vi.unstubAllGlobals())
 
@@ -28,7 +52,7 @@ describe('ChatComposer', () => {
     vi.stubGlobal('fetch', fetchMock)
     const onProfile = vi.fn()
     const onThinking = vi.fn()
-    render(<ChatComposer input="" onInput={vi.fn()} onSubmit={vi.fn()} disabled={false} profiles={profiles} profileId="profile-0" onProfile={onProfile} thinking="off" onThinking={onThinking} mentionOptions={[]} onMention={vi.fn()} contextControl={<button type="button">上下文</button>} />)
+    renderComposer({ onProfile, onThinking })
 
     expect(screen.getByPlaceholderText(/输入问题/)).toHaveAttribute('rows', '1')
     fireEvent.click(screen.getByLabelText('模型'))
@@ -44,9 +68,18 @@ describe('ChatComposer', () => {
   })
 
   it('keeps chat available without mounted RAG sources', () => {
-    render(<ChatComposer input="普通聊天" onInput={vi.fn()} onSubmit={vi.fn()} disabled={false} profiles={profiles} profileId="profile-0" onProfile={vi.fn()} thinking="off" onThinking={vi.fn()} mentionOptions={[]} onMention={vi.fn()} contextControl={<button type="button">上下文</button>} />)
+    renderComposer({ input: '普通聊天' })
 
     expect(screen.getByPlaceholderText(/输入问题/)).toBeEnabled()
     expect(screen.getByRole('button', { name: '发送' })).toBeEnabled()
+  })
+
+  it('replaces the icon-only send action with a stop action while running', () => {
+    const onStop = vi.fn()
+    renderComposer({ disabled: true, running: true, onStop })
+
+    expect(screen.queryByRole('button', { name: '发送' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '停止回答' }))
+    expect(onStop).toHaveBeenCalledOnce()
   })
 })
