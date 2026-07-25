@@ -1,15 +1,22 @@
 import { defineConfig } from '@playwright/test'
 
+const apiPort = process.env.E2E_API_PORT || '8000'
+const frontendPort = process.env.E2E_FRONTEND_PORT || '5173'
+
 export default defineConfig({
   testDir: './e2e',
-  use: { baseURL: process.env.E2E_BASE_URL || 'http://127.0.0.1:5173' },
+  use: { baseURL: process.env.E2E_BASE_URL || `http://127.0.0.1:${frontendPort}` },
   webServer: [
     {
-      command: '..\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000',
+      command: `..\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port ${apiPort}`,
       cwd: '../backend',
-      url: 'http://127.0.0.1:8000/api/health',
-      reuseExistingServer: true,
+      url: `http://127.0.0.1:${apiPort}/api/health`,
+      reuseExistingServer: false,
     },
-    { command: 'npm run dev -- --host 127.0.0.1', url: 'http://127.0.0.1:5173', reuseExistingServer: true },
+    {
+      command: `npm run dev -- --host 127.0.0.1 --port ${frontendPort}`,
+      url: `http://127.0.0.1:${frontendPort}`,
+      reuseExistingServer: false,
+    },
   ],
 })

@@ -118,3 +118,37 @@
 - `ruff check backend`：通过。
 - `npm test`：23 个测试文件、85 项测试通过。
 - `npm run build`、`npm run lint`、`npm run lint:dead-code`：通过。
+
+## 第五步：整体验收、测试清理与文档收尾
+
+状态：已完成。
+
+完成内容：
+
+- 增加 Skill 管理 E2E，覆盖详情查看、禁用、重新启用、动态命令显隐和显式参数提交。
+- 增加运行快照隔离回归：运行创建后磁盘上的 `SKILL.md` 变化不会修改该运行的正文和 SHA。
+- 增加 checkpoint 往返回归：活动 Skill、工作流系统消息和收紧后的工具权限能够完整恢复。
+- 更新既有 E2E，使知识库操作统一经过项目设置，使上下文断言对应四组摘要和默认收起的详情。
+- E2E 后端和前端改为每次分配隔离端口，始终启动当前工作区代码，不复用可能已经过期的开发服务。
+
+删除与取舍：
+
+- 保留安全、快照、权限、预算和公开交互行为测试；没有增加对扫描辅助函数、静态调用顺序或固定长文案的断言。
+- 前一步已删除两个绕过真实上下文构建的无效测试桩；最终审查未发现可继续删除而不损失行为覆盖的 Skill 测试。
+- 没有为固定端口或旧开发服务增加探测、复用和回退分支。
+
+最终验证：
+
+- `.\.venv\Scripts\python.exe -m pytest backend\tests`：390 项通过，存在 1 条第三方 Starlette/httpx 弃用警告。
+- `.\.venv\Scripts\python.exe -m ruff check backend`：通过。
+- `.\.venv\Scripts\python.exe -m vulture backend\app --min-confidence 80`：通过，无报告。
+- `npm test`：23 个测试文件、85 项测试通过。
+- `npm run build`：通过，仅有既存的大分块体积警告。
+- `npm run lint`、`npm run lint:dead-code`：通过。
+- `npm run test:e2e`：7 项通过，包括 Skill 查看、禁用、重新启用和 `/review backend` 结构化提交。
+
+已知限制：
+
+- 首版只管理本地 Skill，不提供创建、编辑、删除、安装或远程市场。
+- 单次运行只允许一个 Skill；Skill 不能扩大项目已有的工具、Shell 或写入权限。
+- Skill 加载不执行脚本、Shell 或插值，资源只能通过受根目录约束的分页读取工具访问。

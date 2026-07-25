@@ -206,9 +206,16 @@ def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
         assert budget["skill_catalog_tokens"] > 0
         assert budget["active_skill_tokens"] == run["active_skill_tokens"]
         assert budget["tool_schema_tokens"] == run["tool_schema_tokens"]
+        _write_skill(
+            project_root / ".claude" / "skills",
+            "review",
+            extra="allowed-tools: [read_file]\n",
+            body="这是运行创建后的新内容。",
+        )
         with SessionLocal() as session:
             stored = session.get(ConversationRun, run["id"])
             assert "按顺序检查当前代码" in stored.active_skill_json
+            assert "运行创建后的新内容" not in stored.active_skill_json
             assert '"skills":[{' in stored.skill_catalog_json
 
 
@@ -255,6 +262,10 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
     assert state.active_skill["skill"]["name"] == "review"
     assert state.tool_allowlist == ["read_file", "read_skill_resource"]
     assert any("按顺序检查当前代码" in item["content"] for item in state.initial_messages)
+    restored = ToolLoopState.from_dict(state.to_dict())
+    assert restored.active_skill == state.active_skill
+    assert restored.tool_allowlist == state.tool_allowlist
+    assert restored.initial_messages == state.initial_messages
     denied = await SkillToolGuard(state).evaluate(
         ToolContext(run_id),
         "edit_file",

@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { expect, test, csrfToken } from './auth'
 import {
   createProject,
@@ -41,8 +43,10 @@ test('creates a local project and exposes the zero-knowledge agent baseline', as
     await expect(page.locator('.composer-actions > .context-control + .send-button')).toBeVisible()
     await contextButton.click()
     const contextDialog = page.getByRole('dialog', { name: '上下文预算' })
-    await expect(contextDialog.getByText('跨轮压缩状态')).toBeVisible()
-    await expect(contextDialog.getByRole('button', { name: '详情' })).toHaveCount(0)
+    await expect(contextDialog.getByText('会话上下文')).toBeVisible()
+    await expect(contextDialog.getByText('语义状态')).not.toBeVisible()
+    await contextDialog.getByText('详情', { exact: true }).click()
+    await expect(contextDialog.getByText('语义状态')).toBeVisible()
     await expect(page.getByRole('button', { name: '发送' })).toBeDisabled()
     await composer.fill('只使用项目代码分析测试结构')
     await expect(page.getByRole('button', { name: '发送' })).toBeEnabled()
@@ -81,12 +85,14 @@ test('mounts multiple knowledge bases and submits stable structured scope ids', 
     })
 
     await page.goto(`/projects/${project.id}/chat`)
-    await page.getByRole('button', { name: '管理挂载' }).click()
-    const dialog = page.getByRole('dialog', { name: '挂载知识库' })
+    await page.getByRole('button', { name: '项目设置' }).click()
+    const dialog = page.getByRole('dialog', { name: '项目设置' })
+    await dialog.getByRole('button', { name: '知识库' }).click()
     for (const knowledgeBase of knowledgeBases) {
       await dialog.getByRole('checkbox', { name: new RegExp(knowledgeBase.name) }).check()
     }
     await dialog.getByRole('button', { name: '保存挂载关系' }).click()
+    await dialog.getByRole('button', { name: '关闭项目设置' }).click()
     for (const knowledgeBase of knowledgeBases) {
       await expect(page.locator('.project-mount-summary')).toContainText(knowledgeBase.name)
     }
@@ -125,6 +131,68 @@ test('mounts multiple knowledge bases and submits stable structured scope ids', 
       const removed = await page.request.delete(`/api/knowledge-bases/${knowledgeBase.id}`, { headers })
       expect(removed.status()).toBe(204)
     }
+    await disposeProject(page.request, csrfToken!, fixture)
+  }
+})
+
+test('views, toggles, and explicitly invokes a project Skill', async ({ page }) => {
+  test.setTimeout(90_000)
+  const fixture = createProjectFixture()
+  const skillRoot = resolve(fixture.rootPath, '.claude', 'skills', 'review')
+  mkdirSync(skillRoot, { recursive: true })
+  writeFileSync(resolve(skillRoot, 'SKILL.md'), [
+    '---',
+    'name: review',
+    'description: 检查项目代码',
+    "version: '1'",
+    'argument-hint: "[范围]"',
+    'allowed-tools: [read_file]',
+    '---',
+    '',
+    '# 审查流程',
+    '',
+    '读取目标文件并报告问题。',
+  ].join('\n'))
+  try {
+    const project = await createProject(page.request, csrfToken!, fixture, 'Skill 项目')
+    await page.goto(`/projects/${project.id}/chat`)
+    await page.getByRole('button', { name: '项目设置' }).click()
+    let dialog = page.getByRole('dialog', { name: '项目设置' })
+    await expect(dialog.getByText('review', { exact: true }).first()).toBeVisible()
+    await expect(dialog.getByText('审查流程')).toBeVisible()
+    await dialog.getByRole('switch', { name: '禁用 review' }).click()
+    await dialog.getByRole('button', { name: '关闭项目设置' }).click()
+
+    const composer = page.getByPlaceholder(/输入问题/)
+    await composer.fill('/')
+    await expect(page.locator('.command-menu').getByText('/review [范围]')).toHaveCount(0)
+
+    await page.getByRole('button', { name: '项目设置' }).click()
+    dialog = page.getByRole('dialog', { name: '项目设置' })
+    await dialog.getByRole('switch', { name: '启用 review' }).click()
+    await dialog.getByRole('button', { name: '关闭项目设置' }).click()
+    await composer.fill('/')
+    await expect(page.locator('.command-menu').getByText('/review [范围]')).toBeVisible()
+
+    await page.route('**/api/conversations/*/runs', async (route) => {
+      await route.fulfill({
+        status: 422,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'E2E 已检查请求结构' }),
+      })
+    })
+    const submitted = page.waitForRequest((request) => (
+      request.url().includes('/runs') && request.method() === 'POST'
+    ))
+    await composer.fill('/review backend')
+    await page.getByRole('button', { name: '发送' }).click()
+    const request = await submitted
+    expect(request.postDataJSON()).toMatchObject({
+      content: '/review backend',
+      requested_skill: 'review',
+      skill_arguments: 'backend',
+    })
+  } finally {
     await disposeProject(page.request, csrfToken!, fixture)
   }
 })
