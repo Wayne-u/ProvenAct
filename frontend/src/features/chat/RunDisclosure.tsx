@@ -1,4 +1,4 @@
-import { Archive, ChevronRight, CircleAlert, LoaderCircle } from 'lucide-react'
+import { Archive, ChevronRight, CircleAlert, LoaderCircle, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, RunEvent } from '../../shared/types'
@@ -48,6 +48,16 @@ function EventRow({ event }: { event: RunEvent }) {
   if (event.tool) return <ToolExecutionDetails tool={event.tool} progress={event.event_type === 'tool_progress' ? event.detail : ''} />
   if (event.event_type === 'assistant_note') {
     return <div className="run-note"><MarkdownContent enabled text={event.detail} /></div>
+  }
+  if (event.event_type === 'skill_activated') {
+    const invocation = event.fields.find((field) => field.label === '调用方式')?.value
+    return (
+      <div className="run-event skill-activation-event">
+        <span className="run-event-marker"><Sparkles size={13} /></span>
+        <div><strong>Skill · {event.title}</strong><small>{invocation === 'model' ? '自动加载' : '显式加载'}</small></div>
+        <time>{new Date(event.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+      </div>
+    )
   }
   const compaction = event.event_type.startsWith('context_compaction')
   return (
@@ -119,6 +129,7 @@ export function RunDisclosure({
   const displayedEvents = visibleEvents(events).filter((event) => (
     Boolean(event.tool)
     || event.event_type === 'assistant_note'
+    || event.event_type === 'skill_activated'
     || event.event_type.startsWith('context_compaction')
   ))
   return (

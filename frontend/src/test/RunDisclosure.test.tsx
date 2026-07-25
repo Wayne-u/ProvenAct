@@ -78,6 +78,28 @@ describe('RunDisclosure', () => {
     expect(screen.getByText('工具详情').closest('details')).not.toContainElement(screen.getByText('正在更新语义快照。'))
   })
 
+  it('shows automatic and explicit Skill activation without exposing metadata', () => {
+    const events: RunEvent[] = [
+      {
+        id: 8, event_type: 'skill_activated', status: 'succeeded', title: 'pdf', detail: '',
+        fields: [{ label: '来源', value: 'user' }, { label: '调用方式', value: 'model' }],
+        citations: [], tool: null, created_at: '2026-07-14T00:00:03Z',
+      },
+      {
+        id: 9, event_type: 'skill_activated', status: 'succeeded', title: 'playwright', detail: '',
+        fields: [{ label: '来源', value: 'user' }, { label: '调用方式', value: 'manual' }],
+        citations: [], tool: null, created_at: '2026-07-14T00:00:04Z',
+      },
+    ]
+    render(<RunDisclosure run={run} events={events} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    expect(screen.getByText('Skill · pdf')).toBeInTheDocument()
+    expect(screen.getByText('自动加载')).toBeInTheDocument()
+    expect(screen.getByText('Skill · playwright')).toBeInTheDocument()
+    expect(screen.getByText('显式加载')).toBeInTheDocument()
+    expect(screen.queryByText('user')).not.toBeInTheDocument()
+  })
+
   it('uses distinct icons for file reads, file edits, and shell calls', () => {
     const toolEvents: RunEvent[] = [
       { ...toolEvent, id: 5, title: '读取文件', tool: { ...toolEvent.tool!, id: 'read-1', tool_name: 'read_file', display_name: '读取文件' } },

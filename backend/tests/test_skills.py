@@ -295,6 +295,13 @@ def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
             "invocation": "manual",
         }
         assert run["active_skill_tokens"] > 0
+        skill_event = next(
+            event
+            for event in client.get(f"/api/runs/{run['id']}/events").json()
+            if event["event_type"] == "skill_activated"
+        )
+        assert skill_event["title"] == "review"
+        assert {"label": "调用方式", "value": "manual"} in skill_event["fields"]
         budget = client.post(
             f"/api/projects/{project['id']}/context-preview",
             json={

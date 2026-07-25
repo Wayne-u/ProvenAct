@@ -238,6 +238,17 @@ def create_conversation_run(
     from .events import add_event
 
     add_event(session, run.id, "accepted", "运行已创建", status="queued")
+    if active_skill:
+        add_event(
+            session,
+            run.id,
+            "skill_activated",
+            active_skill.skill.name,
+            fields=[
+                {"label": "来源", "value": active_skill.skill.source},
+                {"label": "调用方式", "value": active_skill.invocation},
+            ],
+        )
     conversation.chat_profile_id = profile.id
     conversation.thinking_enabled = body.thinking_effort != "off"
     if body.thinking_effort != "off":
