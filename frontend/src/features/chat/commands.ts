@@ -2,6 +2,7 @@ export interface SlashCommand {
   name: string
   usage: string
   description: string
+  skill?: string
 }
 
 export interface ParsedSlashCommand {
@@ -20,9 +21,28 @@ export const slashCommands: SlashCommand[] = [
   { name: '/help', usage: '/help', description: '查看所有命令' },
 ]
 
-export function matchingCommands(input: string): SlashCommand[] {
+export function skillCommands(skills: Array<{
+  name: string
+  description: string
+  argument_hint: string
+  enabled: boolean
+  valid: boolean
+  user_invocable: boolean
+}>): SlashCommand[] {
+  return skills
+    .filter((skill) => skill.enabled && skill.valid && skill.user_invocable)
+    .map((skill) => ({
+      name: `/${skill.name}`,
+      usage: `/${skill.name}${skill.argument_hint ? ` ${skill.argument_hint}` : ''}`,
+      description: skill.description,
+      skill: skill.name,
+    }))
+    .sort((left, right) => left.name.localeCompare(right.name))
+}
+
+export function matchingCommands(input: string, commands = slashCommands): SlashCommand[] {
   if (!input.startsWith('/') || input.includes(' ')) return []
-  return slashCommands.filter((command) => command.name.startsWith(input.toLowerCase()))
+  return commands.filter((command) => command.name.startsWith(input.toLowerCase()))
 }
 
 export function parseSlashCommand(input: string): ParsedSlashCommand | null {

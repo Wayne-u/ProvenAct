@@ -1,44 +1,12 @@
-import { Archive, Database, FolderCode, LoaderCircle, Plus, SquareTerminal } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Archive, Database, FolderCode, LoaderCircle, Plus, Settings } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Modal } from '../../app/AppPrimitives'
 import { useApp } from '../../app/AppContext'
 import { ConfirmDialog } from '../../shared/Dialog'
 import { api } from '../../shared/api'
-import type { Project } from '../../shared/types'
+import type { SkillSummary } from '../../shared/types'
 import { ChatPanel } from '../chat/ChatPanel'
-import { ShellPolicyDialog } from './ShellPolicyDialog'
-
-function MountKnowledgeBases({ project, onClose }: { project: Project; onClose: () => void }) {
-  const { knowledgeBases, upsertProject } = useApp()
-  const [selected, setSelected] = useState(project.knowledge_bases.map(({ id }) => id))
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const save = async () => {
-    if (saving) return
-    setSaving(true); setError('')
-    try {
-      const updated = await api<Project>(`/projects/${project.id}/knowledge-bases`, {
-        method: 'PUT',
-        body: JSON.stringify({ knowledge_base_ids: selected }),
-      })
-      upsertProject(updated); onClose()
-    } catch (reason) { setError((reason as Error).message); setSaving(false) }
-  }
-  return (
-    <Modal title="挂载知识库" onClose={() => { if (!saving) onClose() }}>
-      <div className="project-mount-list">
-        {knowledgeBases.map((knowledgeBase) => <label key={knowledgeBase.id}>
-          <input type="checkbox" disabled={saving} checked={selected.includes(knowledgeBase.id)} onChange={() => setSelected((current) => current.includes(knowledgeBase.id) ? current.filter((id) => id !== knowledgeBase.id) : [...current, knowledgeBase.id])} />
-          <span><strong>{knowledgeBase.name}</strong><small>{knowledgeBase.retrieval_available ? '可检索' : knowledgeBase.retrieval_unavailable_reason || 'RAG 不可用'}</small></span>
-        </label>)}
-        {!knowledgeBases.length && <p>还没有可挂载的知识库。</p>}
-      </div>
-      {error && <p className="tool-error">{error}</p>}
-      <button className="primary wide" type="button" disabled={saving} onClick={() => void save()}>{saving ? '正在保存…' : '保存挂载关系'}</button>
-    </Modal>
-  )
-}
+import { ProjectSettingsDrawer } from './ProjectSettingsDrawer'
 
 export function ProjectChatPage() {
   const { projectId = '', conversationId } = useParams()
@@ -47,8 +15,9 @@ export function ProjectChatPage() {
     upsertConversation, removeProject, modelProfiles,
     applicationDataLoadState, refreshApplicationData,
   } = useApp()
-  const [mountOpen, setMountOpen] = useState(false)
-  const [shellPolicyOpen, setShellPolicyOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [skills, setSkills] = useState<SkillSummary[]>([])
+  const [skillError, setSkillError] = useState('')
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [archiveError, setArchiveError] = useState('')
@@ -60,6 +29,18 @@ export function ProjectChatPage() {
     () => modelProfiles.filter((item) => item.kind === 'chat' && item.is_enabled),
     [modelProfiles],
   )
+  useEffect(() => {
+    let active = true
+    setSkillError('')
+    void api<SkillSummary[]>(`/projects/${projectId}/skills`)
+      .then((value) => { if (active) setSkills(value) })
+      .catch((reason: Error) => {
+        if (!active) return
+        setSkills([])
+        setSkillError(`Skill 目录加载失败：${reason.message}`)
+      })
+    return () => { active = false }
+  }, [projectId])
   if (!project && applicationDataLoadState.status === 'loading') {
     return <div className="blank-canvas"><LoaderCircle className="spin" size={34} /><h3>正在读取项目</h3></div>
   }
@@ -106,15 +87,13 @@ export function ProjectChatPage() {
             {mountedKnowledgeBases.map(({ mounted, knowledgeBase }) => <span className={knowledgeBase?.retrieval_available ? '' : 'unavailable'} key={mounted.id}><Database size={12} />{mounted.name}</span>)}
             {!mountedKnowledgeBases.length && <span>未挂载知识库</span>}
           </div>
-          <button className="button-link" type="button" onClick={() => setMountOpen(true)}><Database size={15} />管理挂载</button>
-          <button className="button-link" type="button" onClick={() => setShellPolicyOpen(true)}><SquareTerminal size={15} />Shell 策略</button>
+          <button className="button-link" type="button" onClick={() => setSettingsOpen(true)}><Settings size={15} />项目设置</button>
           <button className="button-link" type="button" onClick={() => { setArchiveError(''); setArchiveOpen(true) }}><Archive size={15} />归档项目</button>
           <Link className="button-link primary" to={`/projects/${project.id}/chat`}><Plus size={15} />新建任务</Link>
         </div>
       </div>
-      <ChatPanel project={project} knowledgeBases={knowledgeBases} conversationId={conversationId} conversations={projectConversations} profiles={chatProfiles} refreshConversations={refreshConversations} upsertConversation={upsertConversation} />
-      {mountOpen && <MountKnowledgeBases project={project} onClose={() => setMountOpen(false)} />}
-      {shellPolicyOpen && <ShellPolicyDialog projectId={project.id} onClose={() => setShellPolicyOpen(false)} />}
+      <ChatPanel project={project} knowledgeBases={knowledgeBases} conversationId={conversationId} conversations={projectConversations} profiles={chatProfiles} skills={skills} refreshConversations={refreshConversations} upsertConversation={upsertConversation} />
+      {settingsOpen && <ProjectSettingsDrawer project={project} skills={skills} skillError={skillError} onSkills={setSkills} onClose={() => setSettingsOpen(false)} />}
       {archiveOpen && <ConfirmDialog title="归档项目" description={`归档“${project.name}”后将暂时隐藏其聊天，但不会修改本地文件。`} confirmLabel="确认归档" busy={archiveBusy} error={archiveError} onClose={() => { if (!archiveBusy) setArchiveOpen(false) }} onConfirm={() => void archiveProject()} />}
     </div>
   )

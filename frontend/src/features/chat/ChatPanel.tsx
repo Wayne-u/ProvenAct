@@ -16,6 +16,7 @@ import type {
   RunEvent,
   RunReference,
   RollbackResult,
+  SkillSummary,
 } from '../../shared/types'
 import { ApprovalPopover } from './ApprovalPopover'
 import { approvalActions } from './approvalActions'
@@ -23,7 +24,7 @@ import { ChatComposer } from './ChatComposer'
 import { isActiveRunStatus, loadConversationHistory } from './conversationHistory'
 import { ContextPanel } from './ContextPanel'
 import { MessageCard } from './MessageCard'
-import { parseSlashCommand, slashCommands } from './commands'
+import { parseSlashCommand, skillCommands, slashCommands } from './commands'
 import {
   draftReferences,
   insertMention,
@@ -38,12 +39,13 @@ import { useMentionOptions } from './useMentionOptions'
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
 const disabledProfileMessage = '当前会话使用的模型已被禁用，请重新选择模型。'
 
-export function ChatPanel({ project, knowledgeBases, conversationId, conversations, profiles, refreshConversations, upsertConversation }: {
+export function ChatPanel({ project, knowledgeBases, conversationId, conversations, profiles, skills, refreshConversations, upsertConversation }: {
   project: Project
   knowledgeBases: KnowledgeBase[]
   conversationId?: string
   conversations: Conversation[]
   profiles: ModelProfile[]
+  skills: SkillSummary[]
   refreshConversations: () => Promise<void>
   upsertConversation: (conversation: Conversation) => void
 }) {
@@ -168,6 +170,10 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   useEffect(() => { if (followLatest.current) bottom.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages, events])
 
   const runByMessage = useMemo(() => Object.fromEntries(Object.values(runs).map((run) => [run.assistant_message_id, run])), [runs])
+  const commandOptions = useMemo(
+    () => [...slashCommands, ...skillCommands(skills)],
+    [skills],
+  )
   const activeRun = Object.values(runs).find((run) => run.conversation_id === conversation?.id && isActiveRunStatus(run.status))
   const activeRunId = activeRun?.id
   useEffect(() => {
@@ -300,6 +306,8 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   const startRun = async (
     content: string,
     references: RunReference[],
+    requestedSkill?: string,
+    skillArguments = '',
   ) => {
     if (submitLock.current) return
     if (!profileId) { setCommandFeedback('请先在模型设置中启用对话模型。'); return }
@@ -314,6 +322,10 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         chat_profile_id: profileId,
         thinking_effort: thinking,
         references,
+        ...(requestedSkill ? {
+          requested_skill: requestedSkill,
+          skill_arguments: skillArguments,
+        } : {}),
       })
       setRuns((current) => ({ ...current, [accepted.run.id]: accepted.run }))
       setEvents((current) => ({ ...current, [accepted.run.id]: [] }))
@@ -377,7 +389,9 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         }
         return
       }
-      if (slash.name === '/help') { setCommandFeedback(slashCommands.map((item) => `- \`${item.usage}\` — ${item.description}`).join('\n')); return }
+      if (slash.name === '/help') { setCommandFeedback(commandOptions.map((item) => `- \`${item.usage}\` — ${item.description}`).join('\n')); return }
+      const skill = skills.find((item) => item.enabled && item.valid && item.user_invocable && `/${item.name}` === slash.name)
+      if (skill) { await startRun(value, references, skill.name, slash.argument); return }
       setCommandFeedback(`未知命令：\`${slash.name}\`。输入 \`/help\` 查看可用命令。`)
     } catch (error) {
       setCommandFeedback((error as Error).message)
@@ -516,7 +530,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
             onResetGrants={resetToolGrants}
           />
         ) : null}
-        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} onStop={() => activeRun && void cancelRun(activeRun)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} running={Boolean(activeRun)} stopDisabled={Boolean(actionBusy) || activeRun?.status === 'canceling'} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} />} />
+        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} onStop={() => activeRun && void cancelRun(activeRun)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} running={Boolean(activeRun)} stopDisabled={Boolean(actionBusy) || activeRun?.status === 'canceling'} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} />} slashCommandOptions={commandOptions} />
       </section>
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" busy={actionBusy === 'clear'} error={clearError} onClose={() => { if (!actionBusy) setConfirmClear(false) }} onConfirm={() => void clearConversation()} />}
     </div>

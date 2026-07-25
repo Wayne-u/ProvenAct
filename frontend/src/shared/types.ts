@@ -366,6 +366,9 @@ export interface ConversationRun {
   cached_input_tokens: number
   model_calls: number
   peak_input_tokens: number
+  active_skill: ActiveSkill | null
+  active_skill_tokens: number
+  context_tail_tokens: number
   error: string | null
   pending_approvals: ToolApproval[]
   created_at: string
@@ -397,6 +400,16 @@ export interface RunCreateInput {
   chat_profile_id?: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
   references: RunReference[]
+  requested_skill?: string
+  skill_arguments?: string
+}
+
+interface ActiveSkill {
+  name: string
+  version: string
+  source: 'project' | 'user'
+  sha256: string
+  invocation: 'manual' | 'model'
 }
 
 interface WorkspaceChange {
@@ -463,6 +476,28 @@ export interface ProjectShellPolicy {
   policy_hash: string
   policy: Record<string, unknown> | null
   errors: string[]
+}
+
+export interface SkillSummary {
+  name: string
+  description: string
+  version: string
+  argument_hint: string
+  when_to_use: string
+  allowed_tools: string[]
+  user_invocable: boolean
+  model_invocable: boolean
+  source: 'project' | 'user'
+  relative_path: string
+  sha256: string
+  enabled: boolean
+  valid: boolean
+  errors: string[]
+  shadowed_source: 'project' | 'user' | null
+}
+
+export interface SkillDetail extends SkillSummary {
+  content: string
 }
 
 export type RunReference =

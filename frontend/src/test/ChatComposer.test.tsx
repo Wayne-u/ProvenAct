@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatComposer } from '../features/chat/ChatComposer'
+import { slashCommands } from '../features/chat/commands'
 import type { ModelProfile } from '../shared/types'
 
 const profiles: ModelProfile[] = ['主模型', '备用模型'].map((name, index) => ({
@@ -38,6 +39,7 @@ function renderComposer(overrides: Partial<ComponentProps<typeof ChatComposer>> 
     mentionOptions: [],
     onMention: vi.fn(),
     contextControl: <button type="button">上下文</button>,
+    slashCommandOptions: slashCommands,
     ...overrides,
   }
   render(<ChatComposer {...props} />)

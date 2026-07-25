@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ShellPolicyDialog } from '../features/projects/ShellPolicyDialog'
+import { ShellPolicyPanel } from '../features/projects/ShellPolicyPanel'
 
 const defaultPolicy = {
   path: '.my-rag/permissions.json', source: 'default', status: 'valid', raw: '{\n  "version": 2\n}',
   file_sha256: '', policy_hash: 'default-hash', policy: { version: 2 }, errors: [],
 }
 
-describe('ShellPolicyDialog', () => {
+describe('ShellPolicyPanel', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('loads and saves the raw project policy with optimistic concurrency', async () => {
@@ -16,7 +16,7 @@ describe('ShellPolicyDialog', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(defaultPolicy), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       .mockResolvedValueOnce(new Response(JSON.stringify(saved), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     vi.stubGlobal('fetch', fetchMock)
-    render(<ShellPolicyDialog projectId="project-1" onClose={vi.fn()} />)
+    render(<ShellPolicyPanel projectId="project-1" />)
 
     const editor = await screen.findByRole('textbox', { name: '策略 JSON' })
     fireEvent.change(editor, { target: { value: '{"version":2,"permission":{}}' } })
@@ -33,7 +33,7 @@ describe('ShellPolicyDialog', () => {
   it('rejects malformed JSON before sending a request', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(defaultPolicy), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     vi.stubGlobal('fetch', fetchMock)
-    render(<ShellPolicyDialog projectId="project-1" onClose={vi.fn()} />)
+    render(<ShellPolicyPanel projectId="project-1" />)
 
     fireEvent.change(await screen.findByRole('textbox', { name: '策略 JSON' }), { target: { value: '{' } })
     fireEvent.click(screen.getByRole('button', { name: '保存策略' }))

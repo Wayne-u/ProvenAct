@@ -2,7 +2,7 @@ import { ChevronDown, Database, Folder, Send, Square } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import type { ModelProfile } from '../../shared/types'
 import { CommandMenu } from './CommandMenu'
-import { matchingCommands } from './commands'
+import { matchingCommands, type SlashCommand } from './commands'
 import { activeMention, type MentionOption } from './mentions'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
@@ -60,6 +60,7 @@ export function ChatComposer({
   mentionOptions,
   onMention,
   contextControl,
+  slashCommandOptions,
 }: {
   input: string
   onInput: (value: string) => void
@@ -76,10 +77,11 @@ export function ChatComposer({
   mentionOptions: MentionOption[]
   onMention: (option: MentionOption) => void
   contextControl: ReactNode
+  slashCommandOptions: SlashCommand[]
 }) {
   const [commandIndex, setCommandIndex] = useState(0)
   const [mentionIndex, setMentionIndex] = useState(0)
-  const commands = matchingCommands(input)
+  const commands = matchingCommands(input, slashCommandOptions)
   const mentionTerm = activeMention(input)?.term
   const mentions = mentionTerm === undefined ? [] : mentionOptions
     .filter((option) => option.label.toLowerCase().includes(mentionTerm.toLowerCase()))

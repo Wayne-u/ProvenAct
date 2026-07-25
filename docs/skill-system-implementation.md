@@ -63,3 +63,29 @@
 
 - Skill、工具循环、运行时、Session Memory 和压缩相关测试：62 项通过。
 - Skill、Chat、Tool Runtime 相关 Ruff 检查：通过。
+
+## 第三步：项目设置与斜杠命令 UI
+
+状态：已完成。
+
+完成内容：
+
+- 将知识库挂载和 Shell 策略收拢到统一“项目设置”入口，默认打开 Skills 页签。
+- Skills 页提供搜索、状态筛选、列表与只读 Markdown 详情，并展示来源、版本、路径、SHA、允许工具和错误。
+- 启用状态使用中性开关，切换后立即更新当前项目后续可用命令。
+- 启用、有效且允许手动调用的 Skill 动态加入斜杠命令；`/help` 使用同一动态命令目录。
+- `/skill-name` 创建运行时使用结构化的 `requested_skill` 和 `skill_arguments`，活动运行仍使用其后端不可变快照。
+- 移动端将双栏 Skill 视图改为纵向布局，列表和详情均支持键盘原生控件。
+
+删除与取舍：
+
+- 删除独立的知识库挂载弹窗和 Shell 策略弹窗入口，Shell 编辑器改为项目设置内嵌面板。
+- 删除旧 `ShellPolicyDialog` 组件及对应测试名称，没有保留新旧两套设置状态。
+- 没有加入 Skill 创建、编辑、删除、安装或远程市场入口。
+
+验证：
+
+- `npm test`：23 个测试文件、83 项测试通过。
+- `npm run build`：TypeScript 与生产构建通过。
+- `npm run lint`：通过。
+- `npm run lint:dead-code`：通过。

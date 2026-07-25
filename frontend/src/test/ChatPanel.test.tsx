@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatPanel } from '../features/chat/ChatPanel'
-import { api, getRun, getRunEvents, streamRun } from '../shared/api'
-import type { Conversation, ConversationRun, KnowledgeBase, Message, ModelProfile, RunEvent } from '../shared/types'
+import { api, createRun, getRun, getRunEvents, streamRun } from '../shared/api'
+import type { Conversation, ConversationRun, KnowledgeBase, Message, ModelProfile, RunEvent, SkillSummary } from '../shared/types'
 
 vi.mock('../shared/api', () => ({
   api: vi.fn(() => Promise.resolve([])),
@@ -54,13 +54,21 @@ const activeRun: ConversationRun = {
   workspace_root: project.root_path, max_tool_calls: 24, tool_calls_used: 0, tool_execution_count: 0,
   current_activity: '正在回答',
   input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, cached_input_tokens: 0, model_calls: 1, peak_input_tokens: 0,
+  active_skill: null, active_skill_tokens: 0, context_tail_tokens: 0,
   error: null, pending_approvals: [],
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:01Z', started_at: '2026-07-14T00:00:00Z', finished_at: null,
+}
+const reviewSkill: SkillSummary = {
+  name: 'review', description: '检查代码', version: '1', argument_hint: '[范围]',
+  when_to_use: '需要代码审查时', allowed_tools: ['read_file'], user_invocable: true,
+  model_invocable: true, source: 'project', relative_path: '.claude/skills/review/SKILL.md',
+  sha256: 'a'.repeat(64), enabled: true, valid: true, errors: [], shadowed_source: null,
 }
 
 describe('ChatPanel model selection', () => {
   beforeEach(() => {
     vi.mocked(api).mockReset(); vi.mocked(api).mockResolvedValue([] as never)
+    vi.mocked(createRun).mockReset()
     vi.mocked(getRun).mockReset()
     vi.mocked(getRunEvents).mockReset(); vi.mocked(getRunEvents).mockResolvedValue([])
     vi.mocked(streamRun).mockReset()
@@ -72,6 +80,7 @@ describe('ChatPanel model selection', () => {
       knowledgeBases: [kb],
       conversationId: conversation.id,
       conversations: [conversation],
+      skills: [],
       refreshConversations: vi.fn().mockResolvedValue(undefined),
       upsertConversation: vi.fn(),
     }
@@ -87,7 +96,7 @@ describe('ChatPanel model selection', () => {
 
   it('shows a history load failure instead of an empty-conversation welcome', async () => {
     vi.mocked(api).mockRejectedValue(new Error('历史服务暂时不可用'))
-    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
 
     expect(await screen.findByText('加载对话失败：历史服务暂时不可用')).toBeInTheDocument()
     expect(screen.queryByText('开始处理这个项目')).not.toBeInTheDocument()
@@ -111,7 +120,7 @@ describe('ChatPanel model selection', () => {
       return 1
     })
 
-    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
 
     expect(await screen.findByText('最终答案已持久化')).toBeInTheDocument()
     expect(messageLoads).toBe(2)
@@ -143,7 +152,7 @@ describe('ChatPanel model selection', () => {
       return await new Promise<number>(() => undefined)
     })
 
-    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
 
     expect(await screen.findByText(/工具 0/)).toBeInTheDocument()
     await act(async () => { resolveSnapshot({ ...activeRun, tool_execution_count: 1 }); await snapshot })
@@ -158,7 +167,7 @@ describe('ChatPanel model selection', () => {
         ? rename
         : Promise.resolve([])
     ) as never)
-    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
     const composer = await screen.findByRole('textbox')
     await waitFor(() => expect(composer).toBeEnabled())
 
@@ -169,6 +178,27 @@ describe('ChatPanel model selection', () => {
     expect(screen.getByRole('button', { name: '模型' })).toBeDisabled()
     await act(async () => { resolveRename({ ...conversation, title: '新名称' }); await rename })
     await waitFor(() => expect(composer).toBeEnabled())
+  })
+
+  it('sends a dynamic Skill command as a structured run request', async () => {
+    vi.mocked(api).mockResolvedValue([] as never)
+    vi.mocked(createRun).mockResolvedValue({
+      run: { ...activeRun, status: 'succeeded', finished_at: '2026-07-14T00:00:02Z' },
+      user_message_id: 'user-1',
+      assistant_message_id: 'assistant-1',
+    })
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[reviewSkill]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+    const composer = await screen.findByRole('textbox')
+    await waitFor(() => expect(composer).toBeEnabled())
+
+    fireEvent.change(composer, { target: { value: '/review backend' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => expect(createRun).toHaveBeenCalledWith(conversation.id, expect.objectContaining({
+      content: '/review backend',
+      requested_skill: 'review',
+      skill_arguments: 'backend',
+    })))
   })
 
   it('uses the composer stop icon as the only active-run cancellation action', async () => {
@@ -183,7 +213,7 @@ describe('ChatPanel model selection', () => {
     vi.mocked(getRun).mockResolvedValue(activeRun)
     vi.mocked(streamRun).mockImplementation(() => new Promise(() => undefined))
 
-    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
 
     const stop = await screen.findByRole('button', { name: '停止回答' })
     expect(screen.queryByRole('button', { name: '取消回答' })).not.toBeInTheDocument()
