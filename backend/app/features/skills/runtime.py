@@ -27,7 +27,7 @@ class SkillSnapshot(BaseModel):
     allowed_tools: tuple[str, ...] = ()
     user_invocable: bool = True
     model_invocable: bool = True
-    source: Literal["project", "user"]
+    source: Literal["project", "user", "system"]
     root: str
     relative_path: str
     sha256: str

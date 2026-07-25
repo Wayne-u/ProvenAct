@@ -149,6 +149,30 @@
 
 已知限制：
 
-- 首版只管理本地 Skill，不提供创建、编辑、删除、安装或远程市场。
+- 项目设置 UI 只管理本地 Skill，不提供创建、编辑、删除或远程市场。
 - 单次运行只允许一个 Skill；Skill 不能扩大项目已有的工具、Shell 或写入权限。
 - Skill 加载不执行脚本、Shell 或插值，资源只能通过受根目录约束的分页读取工具访问。
+
+## 后续增强：内置系统 Skill
+
+状态：已完成。
+
+完成内容：
+
+- 增加仓库内 `system` Skill 来源，形成 `system → user → project` 的覆盖顺序；高优先级同名 Skill 无效时不回退。
+- 内置 LocalRAG 版 `skill-creator`，用于创建和更新符合严格 Schema 的项目 Skill。
+- 内置 LocalRAG 版 `skill-installer`，用于把用户提供或 GitHub 来源的 UTF-8 文本 Skill 安装到当前项目。
+- 系统 Skill 默认启用，并复用按项目禁用表；API、运行快照和项目设置显示“内置”来源。
+- 安装器只用 Shell 获取远程清单和文本，项目文件始终通过 `edit_file` 写入；不支持二进制资源或静默覆盖。
+
+删除与取舍：
+
+- 没有扫描 Codex 私有 `.codex/skills/.system`，运行时只依赖仓库随应用发布的确定版本。
+- 没有增加旧来源别名、来源回退或第二套禁用表。
+
+验证：
+
+- 后端全量：391 项通过。
+- 前端全量：23 个测试文件、86 项测试通过。
+- Ruff、Vulture、前端构建、Lint 和 dead-code：通过。
+- E2E：7 项通过，项目设置可看到两个内置 Skill。

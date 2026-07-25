@@ -11,14 +11,15 @@ from .models import SkillFrontmatter, SkillRecord, SkillSource
 
 SKILL_FILE = "SKILL.md"
 MAX_SKILL_BYTES = 64 * 1024
+BUILTIN_SKILLS_ROOT = Path(__file__).resolve().parent / "builtin"
 
 
 def _relative_skill_path(source: SkillSource, name: str) -> str:
-    return (
-        f".claude/skills/{name}/{SKILL_FILE}"
-        if source == "project"
-        else f"skills/{name}/{SKILL_FILE}"
-    )
+    if source == "project":
+        return f".claude/skills/{name}/{SKILL_FILE}"
+    if source == "user":
+        return f"skills/{name}/{SKILL_FILE}"
+    return f"builtin/{name}/{SKILL_FILE}"
 
 
 def _invalid_record(
@@ -153,10 +154,15 @@ def load_skill_root(root: Path, source: SkillSource) -> dict[str, SkillRecord]:
 def load_effective_skills(
     project_root: Path,
     user_root: Path,
+    system_root: Path,
 ) -> dict[str, SkillRecord]:
+    system = load_skill_root(system_root, "system")
     user = load_skill_root(user_root, "user")
     project = load_skill_root(project_root / ".claude" / "skills", "project")
-    effective = dict(user)
+    effective = dict(system)
+    for name, record in user.items():
+        effective[name] = record.with_shadowed("system" if name in system else None)
     for name, record in project.items():
-        effective[name] = record.with_shadowed("user" if name in user else None)
+        shadowed = "user" if name in user else "system" if name in system else None
+        effective[name] = record.with_shadowed(shadowed)
     return effective

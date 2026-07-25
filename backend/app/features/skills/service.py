@@ -9,7 +9,7 @@ from app.runtime.workspace.paths import Workspace, WorkspacePathError
 from app.features.projects.models import Project, ProjectDisabledSkill
 from app.features.projects.service import require_project
 
-from .loader import load_effective_skills
+from .loader import BUILTIN_SKILLS_ROOT, load_effective_skills
 from .models import SkillRecord
 
 
@@ -29,7 +29,11 @@ def _project_root(project: Project):
 
 def project_skills(session: Session, project_id: str) -> dict[str, SkillRecord]:
     project = require_project(session, project_id)
-    records = load_effective_skills(_project_root(project), get_settings().user_skills_dir)
+    records = load_effective_skills(
+        _project_root(project),
+        get_settings().user_skills_dir,
+        BUILTIN_SKILLS_ROOT,
+    )
     disabled = set(
         session.scalars(
             select(ProjectDisabledSkill.skill_name).where(

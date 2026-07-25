@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
-from app.features.skills.loader import load_effective_skills
+from app.features.skills.loader import BUILTIN_SKILLS_ROOT, load_effective_skills
 from app.features.skills.policy import SkillToolGuard
 from app.features.skills.tools import skill_tools
 from app.features.chat.runs.models import ConversationRun
@@ -44,9 +44,12 @@ def _write_skill(
     return path
 
 
-def test_skill_loader_uses_project_precedence_without_fallback(tmp_path: Path):
+def test_skill_loader_uses_three_level_precedence_without_fallback(tmp_path: Path):
+    system_root = tmp_path / "system-skills"
     user_root = tmp_path / "user-skills"
     project_root = tmp_path / "project"
+    _write_skill(system_root, "review", description="内置版本")
+    _write_skill(system_root, "system-only", description="仅内置")
     _write_skill(user_root, "review", description="用户版本")
     project_path = _write_skill(
         project_root / ".claude" / "skills",
@@ -55,16 +58,17 @@ def test_skill_loader_uses_project_precedence_without_fallback(tmp_path: Path):
     )
     _write_skill(user_root, "shared", description="共享 Skill")
 
-    records = load_effective_skills(project_root, user_root)
+    records = load_effective_skills(project_root, user_root, system_root)
 
-    assert list(records) == ["review", "shared"]
+    assert set(records) == {"review", "shared", "system-only"}
     assert records["review"].source == "project"
     assert records["review"].description == "项目版本"
     assert records["review"].shadowed_source == "user"
     assert records["shared"].source == "user"
+    assert records["system-only"].source == "system"
 
     project_path.write_text("---\nname: wrong\n---\nbody\n", encoding="utf-8")
-    records = load_effective_skills(project_root, user_root)
+    records = load_effective_skills(project_root, user_root, system_root)
     assert records["review"].source == "project"
     assert records["review"].valid is False
     assert records["review"].shadowed_source == "user"
@@ -83,7 +87,11 @@ def test_skill_loader_rejects_invalid_and_oversized_files(tmp_path: Path):
     oversized = _write_skill(skill_root, "oversized")
     oversized.write_bytes(oversized.read_bytes() + b"x" * (64 * 1024))
 
-    records = load_effective_skills(project_root, tmp_path / "missing")
+    records = load_effective_skills(
+        project_root,
+        tmp_path / "missing-user",
+        tmp_path / "missing-system",
+    )
 
     assert records["valid"].valid is True
     assert records["valid"].allowed_tools == ("read_file", "search_code")
@@ -122,6 +130,8 @@ def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
             assert items["review"]["source"] == "project"
             assert items["review"]["allowed_tools"] == ["read_file"]
             assert items["shared"]["source"] == "user"
+            assert items["skill-creator"]["source"] == "system"
+            assert items["skill-installer"]["source"] == "system"
             assert "content" not in items["review"]
 
             detail = client.get(f"{endpoint}/review")
@@ -144,7 +154,10 @@ def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
             )
             assert disabled.status_code == 200
             assert disabled.json()["enabled"] is False
-            assert client.get(endpoint).json()[0]["enabled"] is False
+            refreshed = {
+                item["name"]: item for item in client.get(endpoint).json()
+            }
+            assert refreshed["review"]["enabled"] is False
 
             enabled = client.put(
                 f"{endpoint}/review",
@@ -160,6 +173,20 @@ def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
     finally:
         user_skill.unlink(missing_ok=True)
         user_skill.parent.rmdir()
+
+
+def test_builtin_skills_are_valid_and_bounded(tmp_path: Path):
+    records = load_effective_skills(
+        tmp_path / "missing-project",
+        tmp_path / "missing-user",
+        BUILTIN_SKILLS_ROOT,
+    )
+
+    assert set(records) == {"skill-creator", "skill-installer"}
+    assert all(record.source == "system" for record in records.values())
+    assert all(record.valid and record.content for record in records.values())
+    assert "edit_file" in records["skill-creator"].allowed_tools
+    assert "shell" in records["skill-installer"].allowed_tools
 
 
 def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):

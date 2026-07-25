@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-SkillSource = Literal["project", "user"]
+SkillSource = Literal["project", "user", "system"]
 
 
 class SkillFrontmatter(BaseModel):

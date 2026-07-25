@@ -9,6 +9,7 @@ import { ShellPolicyPanel } from './ShellPolicyPanel'
 
 type Tab = 'skills' | 'knowledge' | 'shell'
 type Filter = 'all' | 'enabled' | 'disabled' | 'invalid'
+const skillSourceLabels = { project: '项目', user: '用户', system: '内置' } as const
 
 function KnowledgePanel({ project }: { project: Project }) {
   const { knowledgeBases, upsertProject } = useApp()
@@ -110,7 +111,7 @@ function SkillPanel({ projectId, skills, onSkills }: {
     <div className="skill-detail">
       {detail ? <>
         <header><div><h3>{detail.name}</h3><p>{detail.description}</p></div><button className="neutral-switch" type="button" role="switch" aria-label={`${detail.enabled ? '禁用' : '启用'} ${detail.name}`} aria-checked={detail.enabled} disabled={Boolean(busy) || !detail.valid} onClick={() => void toggle(detail)}><span /></button></header>
-        <dl><div><dt>来源</dt><dd>{detail.source === 'project' ? '项目' : '用户'}</dd></div><div><dt>路径</dt><dd>{detail.relative_path}</dd></div>{detail.version && <div><dt>版本</dt><dd>{detail.version}</dd></div>}<div><dt>SHA</dt><dd>{detail.sha256.slice(0, 12)}</dd></div><div><dt>工具</dt><dd>{detail.allowed_tools.join('、') || '当前运行工具'}</dd></div></dl>
+        <dl><div><dt>来源</dt><dd>{skillSourceLabels[detail.source]}</dd></div><div><dt>路径</dt><dd>{detail.relative_path}</dd></div>{detail.version && <div><dt>版本</dt><dd>{detail.version}</dd></div>}<div><dt>SHA</dt><dd>{detail.sha256.slice(0, 12)}</dd></div><div><dt>工具</dt><dd>{detail.allowed_tools.join('、') || '当前运行工具'}</dd></div></dl>
         {detail.errors.map((message) => <p className="tool-error" key={message}>{message}</p>)}
         <div className="skill-content"><MarkdownContent enabled text={detail.content} /></div>
       </> : <p className="dialog-description">选择一个 Skill 查看内容。</p>}

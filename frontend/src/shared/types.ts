@@ -412,7 +412,7 @@ export interface RunCreateInput {
 interface ActiveSkill {
   name: string
   version: string
-  source: 'project' | 'user'
+  source: 'project' | 'user' | 'system'
   sha256: string
   invocation: 'manual' | 'model'
 }
@@ -492,13 +492,13 @@ export interface SkillSummary {
   allowed_tools: string[]
   user_invocable: boolean
   model_invocable: boolean
-  source: 'project' | 'user'
+  source: 'project' | 'user' | 'system'
   relative_path: string
   sha256: string
   enabled: boolean
   valid: boolean
   errors: string[]
-  shadowed_source: 'project' | 'user' | null
+  shadowed_source: 'project' | 'user' | 'system' | null
 }
 
 export interface SkillDetail extends SkillSummary {

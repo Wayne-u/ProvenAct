@@ -16,13 +16,13 @@ class SkillSummaryRead(BaseModel):
     allowed_tools: list[str]
     user_invocable: bool
     model_invocable: bool
-    source: Literal["project", "user"]
+    source: Literal["project", "user", "system"]
     relative_path: str
     sha256: str
     enabled: bool
     valid: bool
     errors: list[str]
-    shadowed_source: Literal["project", "user"] | None
+    shadowed_source: Literal["project", "user", "system"] | None
 
     @classmethod
     def from_record(cls, record: SkillRecord) -> "SkillSummaryRead":
