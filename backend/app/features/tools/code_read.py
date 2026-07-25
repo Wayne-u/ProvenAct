@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Literal
+from typing import Callable, Literal
 
 from pydantic import BaseModel, Field
 
@@ -17,6 +17,8 @@ from ...runtime.workspace.git_reader import GitReader
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from ...runtime.workspace.reader import WorkspaceReader
 
+SkillFileBinding = Callable[[str], tuple[Workspace, str, str]]
+
 
 class InspectRepositoryInput(BaseModel):
     include_git_status: bool = True
@@ -26,7 +28,10 @@ class ReadFileInput(BaseModel):
     path: str = Field(
         min_length=1,
         max_length=500,
-        description="项目内相对文件路径，或经用户审批的外部绝对文件路径；不能传目录",
+        description=(
+            "项目内相对文件路径、当前 Skill 的 @skill/ 相对路径，"
+            "或经用户审批的外部绝对文件路径；不能传目录"
+        ),
     )
     start_line: int = Field(default=1, ge=1, description="起始行，包含该行")
     line_count: int = Field(
@@ -71,21 +76,36 @@ async def inspect_repository(
 
 
 async def read_file(
-    workspace: Workspace, context: ToolContext, value: BaseModel
+    workspace: Workspace,
+    context: ToolContext,
+    value: BaseModel,
+    skill_file_binding: SkillFileBinding | None = None,
 ) -> ToolResult:
     params = ReadFileInput.model_validate(value)
     try:
-        binding = bind_file_path(workspace, context, params.path, write=False)
-        data = WorkspaceReader(binding.workspace).read(
-            binding.relative,
+        if params.path.startswith("@skill/"):
+            if skill_file_binding is None:
+                raise WorkspacePathError("当前运行没有可读取的 Skill")
+            bound_workspace, relative, display = skill_file_binding(params.path)
+            external = True
+        else:
+            binding = bind_file_path(workspace, context, params.path, write=False)
+            bound_workspace, relative, display = (
+                binding.workspace,
+                binding.relative,
+                binding.display,
+            )
+            external = binding.external
+        data = WorkspaceReader(bound_workspace).read(
+            relative,
             params.start_line,
             params.start_line + params.line_count - 1,
         )
-    except WorkspacePathError as exc:
+    except (ValueError, WorkspacePathError) as exc:
         raise ToolInputError(str(exc)) from exc
-    if binding.external:
-        data["path"] = binding.display
-        data["citation"]["path"] = binding.display
+    if external:
+        data["path"] = display
+        data["citation"]["path"] = display
     citation = data.pop("citation")
     model_payload = {**data, "sha256": data["content_hash"]}
     model_payload.pop("content_hash")
@@ -99,7 +119,7 @@ async def read_file(
         [citation],
         model_payload=model_payload,
         context_key=f"workspace:file:{data['path']}:{data['start_line']}:{data['end_line']}",
-        cache_paths=(binding.display,),
+        cache_paths=(display,),
     )
 
 
@@ -282,7 +302,11 @@ def _combine_cached_reads(candidates, requested: BaseModel):
     return None
 
 
-def code_read_tools(workspace: Workspace) -> list[ToolSpec]:
+def code_read_tools(
+    workspace: Workspace,
+    *,
+    skill_file_binding: SkillFileBinding | None = None,
+) -> list[ToolSpec]:
     capability = frozenset({"workspace_read"})
     return [
         ToolSpec(
@@ -311,11 +335,11 @@ def code_read_tools(workspace: Workspace) -> list[ToolSpec]:
             "读取代码文件",
             (
                 "读取已定位文件的指定行，单次最多 400 行，返回可引用的代码证据。项目外绝对"
-                "路径会暂停等待用户按路径批准。"
+                "路径会暂停等待用户按路径批准；活动 Skill 的资源使用 @skill/ 相对路径读取。"
                 "edit_file 会统一 CRLF/LF 后进行严格唯一匹配，仍应只提供足以唯一定位的最小原文。"
             ),
             ReadFileInput,
-            partial(read_file, workspace),
+            partial(read_file, workspace, skill_file_binding=skill_file_binding),
             _fields,
             result_kind="evidence",
             capabilities=capability,

@@ -378,6 +378,7 @@ def prepare_chat_tool_session(
     workspace_specs = chat_workspace_tools(
         workspace,
         shell_enabled=bool(run.shell_policy_json),
+        skill_run_id=run.id,
     )
     catalog = SkillCatalogSnapshot.model_validate_json(run.skill_catalog_json)
     active_skill = (

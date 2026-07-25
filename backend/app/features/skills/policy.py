@@ -26,9 +26,9 @@ def skill_tool_allowlist(
             raise ValueError(
                 "Skill 声明了当前运行不可用的工具：" + "、".join(sorted(unknown))
             )
-        task_tools = declared or (tool_names - {"invoke_skill", "read_skill_resource"})
-        return sorted(task_tools | {"read_skill_resource"})
-    available = tool_names - {"read_skill_resource"}
+        task_tools = declared or (tool_names - {"invoke_skill"})
+        return sorted(task_tools)
+    available = set(tool_names)
     if not any(skill.model_invocable for skill in catalog.skills):
         available.discard("invoke_skill")
     return sorted(available)

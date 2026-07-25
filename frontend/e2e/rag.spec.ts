@@ -136,9 +136,11 @@ test('mounts multiple knowledge bases and submits stable structured scope ids', 
 })
 
 test('views, toggles, and explicitly invokes a project Skill', async ({ page }) => {
-  test.setTimeout(90_000)
+  test.setTimeout(120_000)
   const fixture = createProjectFixture()
   const skillRoot = resolve(fixture.rootPath, '.claude', 'skills', 'review')
+  const headers = { 'X-CSRF-Token': csrfToken! }
+  let profileId = ''
   mkdirSync(skillRoot, { recursive: true })
   writeFileSync(resolve(skillRoot, 'SKILL.md'), [
     '---',
@@ -151,9 +153,26 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
     '',
     '# 审查流程',
     '',
+    'REVIEW_BODY_MARKER',
+    '',
     '读取目标文件并报告问题。',
   ].join('\n'))
   try {
+    const profileResponse = await page.request.post('/api/model-profiles', {
+      headers,
+      data: {
+        name: `Skill E2E ${Date.now()}`,
+        kind: 'chat',
+        provider: 'openai_compatible',
+        base_url: process.env.E2E_SKILL_MODEL_URL,
+        model: 'skill-e2e',
+        context_window: 32_000,
+        max_output_tokens: 1_024,
+        api_key: 'skill-e2e-key',
+      },
+    })
+    expect(profileResponse.status()).toBe(201)
+    profileId = (await profileResponse.json()).id
     const project = await createProject(page.request, csrfToken!, fixture, 'Skill 项目')
     await page.goto(`/projects/${project.id}/chat`)
     await page.getByRole('button', { name: '项目设置' }).click()
@@ -176,26 +195,95 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
     await composer.fill('/')
     await expect(page.locator('.command-menu').getByText('/review [范围]')).toBeVisible()
 
-    await page.route('**/api/conversations/*/runs', async (route) => {
-      await route.fulfill({
-        status: 422,
-        contentType: 'application/json',
-        body: JSON.stringify({ detail: 'E2E 已检查请求结构' }),
-      })
-    })
-    const submitted = page.waitForRequest((request) => (
-      request.url().includes('/runs') && request.method() === 'POST'
+    const automaticConversationResponse = await page.request.post(
+      `/api/projects/${project.id}/conversations`,
+      {
+        headers,
+        data: {
+          title: '自动 Skill 验收',
+          chat_profile_id: profileId,
+          thinking_effort: 'medium',
+        },
+      },
+    )
+    expect(automaticConversationResponse.status()).toBe(201)
+    const automaticConversation = await automaticConversationResponse.json()
+    await page.goto(`/projects/${project.id}/chat/${automaticConversation.id}`)
+
+    const automaticSubmitted = page.waitForResponse((response) => (
+      response.url().includes(`/api/conversations/${automaticConversation.id}/runs`)
+      && response.request().method() === 'POST'
     ))
-    await composer.fill('/review backend')
+    await page.getByPlaceholder(/输入问题/).fill('AUTO_SKILL_E2E 请自动使用 review 检查 backend')
+    await page.getByRole('button', { name: '发送' }).click()
+    const automaticRun = (await (await automaticSubmitted).json()).run
+    await expect.poll(async () => {
+      const response = await page.request.get(`/api/runs/${automaticRun.id}`)
+      const run = await response.json()
+      return {
+        active_skill: run.active_skill,
+        status: run.status,
+        error: run.error,
+      }
+    }).toMatchObject({
+      active_skill: { name: 'review', invocation: 'model' },
+      status: 'running',
+      error: null,
+    })
+
+    await page.getByRole('button', { name: '查看上下文' }).click()
+    const contextDialog = page.getByRole('dialog', { name: '上下文预算' })
+    await contextDialog.getByText('详情', { exact: true }).click()
+    await expect(contextDialog.locator('.context-budget-row').filter({ hasText: 'Skill 目录' }).locator('strong')).toHaveText('0')
+    await expect(contextDialog.locator('.context-budget-row').filter({ hasText: '活动 Skill' }).locator('strong')).not.toHaveText('0')
+    await page.getByRole('button', { name: '查看上下文' }).click()
+
+    await expect(page.getByText('SKILL_E2E_OK')).toBeVisible({ timeout: 30_000 })
+    const automaticDisclosure = page.locator('.run-disclosure').last()
+    await automaticDisclosure.locator(':scope > summary').click()
+    await expect(automaticDisclosure.getByText('Skill · review')).toBeVisible()
+    await expect(automaticDisclosure.getByText('自动加载')).toBeVisible()
+
+    const manualConversationResponse = await page.request.post(
+      `/api/projects/${project.id}/conversations`,
+      {
+        headers,
+        data: {
+          title: '显式 Skill 验收',
+          chat_profile_id: profileId,
+          thinking_effort: 'medium',
+        },
+      },
+    )
+    expect(manualConversationResponse.status()).toBe(201)
+    const manualConversation = await manualConversationResponse.json()
+    await page.goto(`/projects/${project.id}/chat/${manualConversation.id}`)
+    const manualComposer = page.getByPlaceholder(/输入问题/)
+    await manualComposer.fill('/')
+    await expect(page.locator('.command-menu').getByText('/review [范围]')).toBeVisible()
+    const submitted = page.waitForRequest((request) => (
+      request.url().includes(`/api/conversations/${manualConversation.id}/runs`)
+      && request.method() === 'POST'
+    ))
+    await manualComposer.fill('/review MANUAL_SKILL_E2E backend')
     await page.getByRole('button', { name: '发送' }).click()
     const request = await submitted
     expect(request.postDataJSON()).toMatchObject({
-      content: '/review backend',
+      content: '/review MANUAL_SKILL_E2E backend',
       requested_skill: 'review',
-      skill_arguments: 'backend',
+      skill_arguments: 'MANUAL_SKILL_E2E backend',
     })
+    await expect(page.getByText('SKILL_E2E_OK')).toBeVisible({ timeout: 30_000 })
+    const manualDisclosure = page.locator('.run-disclosure').last()
+    await manualDisclosure.locator(':scope > summary').click()
+    await expect(manualDisclosure.getByText('Skill · review')).toBeVisible()
+    await expect(manualDisclosure.getByText('显式加载')).toBeVisible()
   } finally {
     await disposeProject(page.request, csrfToken!, fixture)
+    if (profileId) {
+      const removed = await page.request.delete(`/api/model-profiles/${profileId}`, { headers })
+      expect(removed.status()).toBe(204)
+    }
   }
 })
 

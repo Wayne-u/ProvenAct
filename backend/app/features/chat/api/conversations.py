@@ -208,6 +208,7 @@ def get_context_preview(
             *chat_workspace_tools(
                 resolved.workspace,
                 shell_enabled=shell_enabled,
+                skill_run_id=active_run.id if active_run else "",
             ),
             *skill_tools(active_run.id if active_run else ""),
         ]

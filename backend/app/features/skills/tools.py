@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import hashlib
+from functools import partial
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,7 @@ from app.runtime.tools.contracts import (
     ToolSpec,
 )
 from app.features.chat.runs.models import ConversationRun
+from app.runtime.workspace.paths import Workspace, WorkspacePathError
 
 from .runtime import SkillActivation, SkillCatalogSnapshot, safe_skill_resource
 
@@ -26,14 +27,6 @@ class InvokeSkillInput(BaseModel):
         pattern=r"^[a-z0-9][a-z0-9-]{0,63}$",
     )
     args: str = Field(default="", max_length=10_000)
-
-
-class ReadSkillResourceInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    path: str = Field(min_length=1, max_length=500)
-    start_line: int = Field(default=1, ge=1)
-    line_count: int = Field(default=200, ge=1, le=400)
 
 
 def _run(session: Session, run_id: str) -> ConversationRun:
@@ -75,67 +68,37 @@ async def _invoke_skill(run_id: str, _context: ToolContext, value: BaseModel) ->
     )
 
 
-async def _read_resource(run_id: str, _context: ToolContext, value: BaseModel) -> ToolResult:
-    params = ReadSkillResourceInput.model_validate(value)
+def _bind_skill_file(run_id: str, path: str) -> tuple[Workspace, str, str]:
+    if not run_id:
+        raise WorkspacePathError("当前运行没有可读取的 Skill")
+    relative = path.removeprefix("@skill/")
+    if not relative or relative == path:
+        raise WorkspacePathError("Skill 文件路径必须使用 @skill/ 前缀")
     with SessionLocal() as session:
         run = _run(session, run_id)
         if run.active_skill_json == "{}":
-            raise ToolInputError("当前运行尚未激活 Skill")
+            raise WorkspacePathError("当前运行尚未激活 Skill")
         activation = SkillActivation.model_validate_json(run.active_skill_json)
     try:
-        path = safe_skill_resource(activation, params.path)
-        payload = path.read_bytes()
-        text = payload.decode("utf-8")
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
-        raise ToolInputError(str(exc)) from exc
-    lines = text.splitlines()
-    start = params.start_line
-    end = min(len(lines), start + params.line_count - 1)
-    if start > max(1, len(lines)):
-        raise ToolInputError("起始行超过 Skill 资源范围")
-    content = "\n".join(lines[start - 1 : end])
-    data = {
-        "skill": activation.skill.name,
-        "path": params.path,
-        "start_line": start,
-        "end_line": end,
-        "total_lines": len(lines),
-        "sha256": hashlib.sha256(payload).hexdigest(),
-        "content": content,
-        "next_start_line": end + 1 if end < len(lines) else None,
-    }
-    return ToolResult(
-        data,
-        f"读取 Skill 资源 {params.path} 第 {start}-{end} 行",
-        [
-            DisplayField("Skill", activation.skill.name),
-            DisplayField("文件", params.path),
-            DisplayField("行号", f"{start}-{end}"),
-        ],
-        model_payload=data,
-        context_key=(
-            f"skill:{activation.skill.name}:{params.path}:{start}:{end}:"
-            f"{data['sha256']}"
-        ),
-    )
+        resolved = safe_skill_resource(activation, relative)
+        workspace = Workspace.open(activation.skill.root)
+    except (OSError, ValueError, WorkspacePathError) as exc:
+        raise WorkspacePathError(str(exc)) from exc
+    return workspace, workspace.relative(resolved), f"@skill/{relative}"
+
+
+def skill_file_binding(run_id: str):
+    return partial(_bind_skill_file, run_id)
 
 
 def _fields(value: BaseModel) -> list[DisplayField]:
-    if isinstance(value, InvokeSkillInput):
-        return [DisplayField("Skill", value.skill)]
-    params = ReadSkillResourceInput.model_validate(value)
-    return [
-        DisplayField("文件", params.path),
-        DisplayField("起始行", str(params.start_line)),
-    ]
+    params = InvokeSkillInput.model_validate(value)
+    return [DisplayField("Skill", params.skill)]
 
 
 def skill_tools(run_id: str) -> list[ToolSpec]:
     async def invoke(context: ToolContext, value: BaseModel) -> ToolResult:
         return await _invoke_skill(run_id, context, value)
-
-    async def read(context: ToolContext, value: BaseModel) -> ToolResult:
-        return await _read_resource(run_id, context, value)
 
     return [
         ToolSpec(
@@ -151,15 +114,5 @@ def skill_tools(run_id: str) -> list[ToolSpec]:
             result_kind="control",
             budget_cost=0,
             exclusive_round=True,
-        ),
-        ToolSpec(
-            name="read_skill_resource",
-            display_name="读取 Skill 资源",
-            description="分页读取当前已激活 Skill 目录内的 UTF-8 文本资源。",
-            input_model=ReadSkillResourceInput,
-            handler=read,
-            format_parameters=_fields,
-            result_kind="text",
-            budget_cost=0,
         ),
     ]

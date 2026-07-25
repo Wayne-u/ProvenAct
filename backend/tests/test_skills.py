@@ -390,7 +390,11 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
 
     registry = ToolRegistry(
         [
-            *chat_workspace_tools(Workspace.open(str(project_root)), shell_enabled=False),
+            *chat_workspace_tools(
+                Workspace.open(str(project_root)),
+                shell_enabled=False,
+                skill_run_id=run_id,
+            ),
             *skill_tools(run_id),
         ]
     )
@@ -406,7 +410,7 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
             catalog_message,
             {"role": "user", "content": "检查"},
         ],
-        tool_allowlist=sorted(registry.names - {"read_skill_resource"}),
+        tool_allowlist=sorted(registry.names),
         input_limit=180_000,
         tool_schema_tokens=1_000,
     )
@@ -441,7 +445,7 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
                         }
                     ],
                 }, {}
-            assert names == {"read_file", "read_skill_resource"}
+            assert names == {"read_file"}
             assert any(
                 "按顺序检查当前代码" in str(item.get("content") or "")
                 for item in messages
@@ -476,7 +480,7 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
     assert outcome.content == "检查完成"
     assert client.calls == 2
     assert state.active_skill["skill"]["name"] == "review"
-    assert state.tool_allowlist == ["read_file", "read_skill_resource"]
+    assert state.tool_allowlist == ["read_file"]
     assert any("按顺序检查当前代码" in item["content"] for item in state.initial_messages)
     assert not any(
         str(item.get("content") or "").startswith("以下是本次运行已启用 Skill")
@@ -486,6 +490,12 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
     assert restored.active_skill == state.active_skill
     assert restored.tool_allowlist == state.tool_allowlist
     assert restored.initial_messages == state.initial_messages
+    read_spec = registry.get("read_file")
+    read_result = await read_spec.handler(
+        ToolContext(run_id),
+        read_spec.validate({"path": "@skill/reference.md"}),
+    )
+    assert read_result.model_payload["content"].splitlines() == ["第一行", "第二行"]
     denied = await SkillToolGuard(state).evaluate(
         ToolContext(run_id),
         "edit_file",
@@ -539,7 +549,7 @@ async def test_model_skill_budget_rejection_does_not_commit_activation(tmp_path:
             message,
             {"role": "user", "content": "检查代码"},
         ],
-        tool_allowlist=sorted(registry.names - {"read_skill_resource"}),
+        tool_allowlist=sorted(registry.names),
         input_limit=5_000,
         tool_schema_tokens=1_000,
     )
@@ -598,7 +608,7 @@ def test_first_task_tool_releases_unactivated_skill_catalog(tmp_path: Path):
             message,
             {"role": "user", "content": "读取代码"},
         ],
-        tool_allowlist=sorted(registry.names - {"read_skill_resource"}),
+        tool_allowlist=sorted(registry.names),
         input_limit=180_000,
         tool_schema_tokens=1_000,
     )

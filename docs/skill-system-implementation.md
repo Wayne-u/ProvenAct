@@ -46,7 +46,7 @@
 完成内容：
 
 - 运行创建时保存有界 Skill 目录快照；显式 Skill 在第一次模型调用前形成活动快照。
-- 增加稳定的 `invoke_skill` 和受当前 Skill 根目录约束的 `read_skill_resource`。
+- 增加稳定的 `invoke_skill`；Skill 资源通过现有 `read_file @skill/...` 读取，并受当前 Skill 根目录约束。
 - 自动 Skill 必须在任务工具前独占一批调用；运行内只允许一个 Skill。
 - Skill 正文作为受基础系统规则约束的系统工作流消息注入，工具结果只保留激活收据。
 - `allowed-tools` 在工具定义和执行守卫两层收紧，不能扩大原有 Shell 或写权限。
@@ -272,3 +272,31 @@
 - 后端 Skill 与 Chat 测试：29 项通过。
 - 前端全量：23 个测试文件、89 项通过。
 - 前端生产构建、ESLint 和 dead-code 检查：通过；仅保留既存分块体积警告。
+
+## 渐进式披露改进：确定性与真实端到端验收
+
+状态：已完成。
+
+完成内容：
+
+- 增加独立 OpenAI-compatible 确定性模型服务，对首次目录披露、自动激活后的正文替换、工具权限收紧和 Session Memory 提交做协议级断言。
+- 前端 Skill E2E 不再拦截运行创建请求，实际完成自动 `invoke_skill` 和显式 `/review` 两条运行，并在运行中验证目录 token 为 0、活动 Skill token 大于 0。
+- 前端 E2E 使用独立 data/private-state，避免本机常驻旧 Worker 与测试 Worker 竞争同一数据库运行。
+- 将 Skill resource 读取合并到普通 `read_file`；使用 `@skill/` 命名空间映射当前不可变活动 Skill 根目录，删除独立 `read_skill_resource` Schema、处理器和权限分支。
+- 用户级目录安装并保留 `pdf`、`playwright` 和 `localrag-skill-probe`。前两项来自 `openai/skills` 的固定提交 `49f948faa9258a0c61caceaf225e179651397431`，探针只允许显式调用和 `read_file`。
+- 增加隔离真实模型验收脚本；配置和凭据只进入临时验收进程，不写入结果 Artifact。
+
+删除与取舍：
+
+- 删除独立 Skill resource 工具及重复分页读取代码，没有为 Skill 增加第二套文件缓存。
+- 不允许普通绝对路径静默访问用户 Skill 目录；只有活动 Skill 的 `@skill/` 路径可直接读取，其他外部路径仍走原审批规则。
+- E2E 不复用本机开发服务或日常数据库，也不增加旧 Skill Schema fallback。
+
+验证：
+
+- Skill 与文件工具行为测试：26 项通过。
+- 确定性 Skill 浏览器 E2E：自动和显式调用 1 项通过。
+- 完整浏览器 E2E：7 项通过。
+- 真实 OpenCode Go `deepseek-v4-flash`：自动激活用户级 `pdf` 成功，目录 0 token、活动正文 714 token；显式探针成功且只执行 1 次 `read_file`，返回 `LOCALRAG_RESOURCE_OK`。
+- 最终通过 Artifact：`data/acceptance/skill-live-505eb4a655/result.json`。
+- DeepSeek 官方配置因余额不足返回 402，失败记录保留在 `data/acceptance/skill-live-b5341cefd4/result.json`；没有对同一配置做重试。
