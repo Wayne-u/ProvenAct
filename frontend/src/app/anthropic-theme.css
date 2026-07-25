@@ -2,11 +2,11 @@
   font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
     "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
   color: #2d2926;
-  background: #f7f6f2;
+  background: #fafafa;
   --ink: #2d2926;
   --muted: #716c65;
-  --line: #dedad2;
-  --paper: #fdfcf9;
+  --line: #dfddd8;
+  --paper: #ffffff;
   --green: #2d2926;
   --green-2: #b85c3d;
   --mint: #eee8df;
@@ -16,14 +16,14 @@
 }
 
 html {
-  background: #f7f6f2;
+  background: #fafafa;
 }
 
 body {
   color: var(--ink);
   background:
-    radial-gradient(circle at 84% 0, rgba(217, 119, 87, .05), transparent 28rem),
-    #f7f6f2;
+    radial-gradient(circle at 84% 0, rgba(217, 119, 87, .025), transparent 28rem),
+    #fafafa;
 }
 
 ::selection {
@@ -54,7 +54,7 @@ body {
 
 .app-shell {
   grid-template-columns: 280px minmax(0, 1fr);
-  background: #f7f6f2;
+  background: #fafafa;
 }
 
 .app-shell.sidebar-collapsed {
@@ -65,8 +65,8 @@ body {
   width: 280px;
   padding: 16px 12px 12px;
   color: #37322e;
-  background: #efede7;
-  border-right-color: #ddd8ce;
+  background: #f2f2f0;
+  border-right-color: #dfddd8;
 }
 
 .sidebar-collapsed .sidebar {
@@ -125,7 +125,7 @@ body {
 }
 
 .sidebar-search {
-  background: rgba(253, 252, 249, .8);
+  background: rgba(255, 255, 255, .82);
   border-color: #d8d2c8;
   border-radius: 10px;
 }
@@ -185,7 +185,7 @@ body {
 }
 
 .main-content {
-  background: #f7f6f2;
+  background: #fafafa;
 }
 
 .page {
@@ -215,7 +215,7 @@ body {
 button,
 .button-link {
   color: #332f2b;
-  background: #fdfcf9;
+  background: #ffffff;
   border-color: #d7d2c9;
   border-radius: 10px;
   box-shadow: 0 1px 0 rgba(49, 43, 38, .03);
@@ -282,7 +282,7 @@ button:hover,
 .profile-card,
 .folder-browser,
 .document-table {
-  background: rgba(253, 252, 249, .92);
+  background: rgba(255, 255, 255, .94);
   border-color: #ded9d0;
   box-shadow: 0 2px 0 rgba(48, 42, 36, .02);
 }
@@ -316,7 +316,7 @@ button:hover,
 }
 
 .modal {
-  background: #fdfcf9;
+  background: #ffffff;
   border: 1px solid rgba(255, 255, 255, .55);
   border-radius: 20px;
   box-shadow: 0 28px 90px rgba(39, 33, 29, .24);
@@ -335,7 +335,7 @@ button:hover,
 .aside-card input,
 .shell-policy-editor textarea {
   color: #2d2926;
-  background: #fffefa;
+  background: #ffffff;
   border-color: #d8d2c8;
   border-radius: 10px;
 }
@@ -352,7 +352,7 @@ textarea:focus {
 .workspace-topbar {
   height: 62px;
   padding: 0 26px;
-  background: rgba(247, 246, 242, .9);
+  background: rgba(250, 250, 250, .92);
   border-bottom-color: #dfdad1;
   backdrop-filter: blur(16px);
 }
