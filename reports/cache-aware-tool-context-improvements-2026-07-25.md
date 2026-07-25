@@ -129,3 +129,32 @@
 - 全仓后端测试：385 项通过；Ruff、Vulture、修改文件格式检查和 `git diff --check` 通过。
 - 已验证静态控制流不再触发 Shell 批准，自定义 `ask` 规则仍会触发批准，常量解析后的外部路径仍请求外部目录授权。
 - 服务已重启，`/api/health` 返回 `status=ok`、数据库正常。
+
+## 步骤 6：PowerShell 7 输出编码与 Mermaid 渲染
+
+提交标题：`fix: normalize pwsh output and mermaid styles`
+
+完成内容：
+
+- Windows Shell 执行使用系统原生编码识别原生命令输出，并逐行保留有效 UTF-8 或转换本地编码，统一向流式事件、输出尾部和日志写入 UTF-8。
+- 输出规范化保留跨读取块的未完成字符和行；单行超过 1 MiB 时增量处理，避免无界缓冲。
+- Shell 计划和执行继续共用同一个 PowerShell 路径校验；实机确认路径为 `C:\Program Files\PowerShell\7\pwsh.exe`、版本为 7.6.3，测试要求主版本不低于 7。
+- `.log` 工具产物显式声明 `text/plain; charset=utf-8`。
+- Mermaid 的浅色主题变量补齐节点、分组、文本、边框和连线颜色；生产 CSP 只对样式开放 inline 执行，脚本仍限制为 `script-src 'self'`，以支持 Mermaid 生成的 SVG 样式和定位。
+- Mermaid 继续使用 `securityLevel: strict`，并在渲染前移除用户输入中的 `style`、`classDef` 和 `linkStyle`。
+
+删除内容：
+
+- 删除 Mermaid 无效的根级 `darkMode` 配置，统一由 `themeVariables.darkMode` 管理。
+- 删除排查过程中验证无效的动态 `themeCSS` 覆盖方案。
+- 删除浏览器验收产生的控制台日志、页面快照、截图和临时认证会话，未保留调试分支或 fallback。
+
+验证结果：
+
+- PowerShell、命令执行、工具输出和安全头定向测试：35 项通过。
+- 全仓后端测试：387 项通过；Ruff、Vulture 和 `git diff --check` 通过。
+- 全仓前端测试：22 个文件、78 项通过；ESLint、Knip 和生产构建通过。
+- 混合流回归覆盖同一 stdout 中的 CP936 原生命令中文与 PowerShell 7 UTF-8 中文，结果统一为无乱码 UTF-8。
+- 真实浏览器确认 Mermaid 节点、边框、分组和连线恢复浅色主题，SVG 尺寸正常；控制台不再出现 CSP 样式拦截。
+- 服务已重启；`/api/health` 返回 200，响应 CSP 包含 `style-src 'self' 'unsafe-inline'`。
+- 所有修改文件均少于 600 行；仅保留依赖库已有的 Starlette 弃用提示和前端大 chunk 提示。

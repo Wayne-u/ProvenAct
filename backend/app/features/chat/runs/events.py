@@ -302,7 +302,7 @@ def tool_observer(
                             byte_count=byte_count,
                             token_count=artifact_tokens,
                             media_type=(
-                                "text/plain"
+                                "text/plain; charset=utf-8"
                                 if artifact_key.endswith(".log")
                                 else "application/json"
                             ),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import locale
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -99,6 +100,7 @@ class PowerShellExecutor:
                 exclusive=True,
                 lock_root=workspace.root,
                 output_sink=output_sink,
+                native_output_encoding=locale.getencoding() if os.name == "nt" else "utf-8",
             )
         )
         stdout, stderr, line_truncated = _bounded_lines(result.stdout, result.stderr)

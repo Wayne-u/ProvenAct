@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import os
 import sys
 import time
@@ -15,6 +16,7 @@ from .trusted_programs import resolved_argv
 
 
 OutputSink = Callable[[str, bytes], Awaitable[None]]
+MAX_PENDING_TEXT_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,7 @@ class CommandRequest:
     lock_root: Path | None = None
     stdin_bytes: bytes | None = None
     output_sink: OutputSink | None = None
+    native_output_encoding: str = "utf-8"
 
     def __post_init__(self) -> None:
         if not self.argv or not self.argv[0].strip():
@@ -39,6 +42,10 @@ class CommandRequest:
             raise ValueError("命令 argv 包含空字符")
         if self.stdin_bytes is not None and len(self.stdin_bytes) > 2 * 1024 * 1024:
             raise ValueError("命令 stdin 超过 2 MiB 上限")
+        try:
+            codecs.lookup(self.native_output_encoding)
+        except LookupError as exc:
+            raise ValueError("命令输出编码无效") from exc
 
 
 @dataclass(frozen=True)
@@ -119,18 +126,86 @@ class _OutputTail:
         return sum(self.seen.values()) > self.limit
 
 
+class _TextOutputNormalizer:
+    def __init__(self, native_encoding: str) -> None:
+        self.native_encoding = codecs.lookup(native_encoding).name
+        self.pending = bytearray()
+
+    @staticmethod
+    def _line_end(data: bytearray, start: int) -> int:
+        for index in range(start, len(data)):
+            if data[index] == 10:
+                return index + 1
+            if data[index] == 13:
+                if index + 1 == len(data):
+                    return -1
+                return index + 2 if data[index + 1] == 10 else index + 1
+        return -1
+
+    def _normalize(self, value: bytes) -> bytes:
+        try:
+            value.decode("utf-8")
+            return value
+        except UnicodeDecodeError:
+            return value.decode(self.native_encoding, errors="replace").encode("utf-8")
+
+    def _normalize_partial(self, value: bytes) -> tuple[bytes, bytes]:
+        for encoding in ("utf-8", self.native_encoding):
+            decoder = codecs.getincrementaldecoder(encoding)(errors="strict")
+            try:
+                text = decoder.decode(value, final=False)
+            except UnicodeDecodeError:
+                continue
+            pending, _state = decoder.getstate()
+            return text.encode("utf-8"), pending
+        return (
+            value.decode(self.native_encoding, errors="replace").encode("utf-8"),
+            b"",
+        )
+
+    def feed(self, chunk: bytes, *, final: bool = False) -> bytes:
+        if self.native_encoding == "utf-8":
+            return chunk
+        self.pending.extend(chunk)
+        output = bytearray()
+        start = 0
+        while (end := self._line_end(self.pending, start)) >= 0:
+            output.extend(self._normalize(bytes(self.pending[start:end])))
+            start = end
+        if start:
+            del self.pending[:start]
+        if len(self.pending) > MAX_PENDING_TEXT_BYTES:
+            normalized, pending = self._normalize_partial(bytes(self.pending))
+            output.extend(normalized)
+            self.pending = bytearray(pending)
+        if final and self.pending:
+            output.extend(self._normalize(bytes(self.pending)))
+            self.pending.clear()
+        return bytes(output)
+
+
 async def _read_stream(
     stream: asyncio.StreamReader | None,
     tail: _OutputTail,
     stream_name: str,
     output_sink: OutputSink | None,
+    native_output_encoding: str,
 ) -> None:
     if stream is None:
         return
+    normalizer = _TextOutputNormalizer(native_output_encoding)
     while chunk := await stream.read(64 * 1024):
+        chunk = normalizer.feed(chunk)
+        if not chunk:
+            continue
         if output_sink:
             await output_sink(stream_name, chunk)
         await tail.append(stream_name, chunk)
+    final = normalizer.feed(b"", final=True)
+    if output_sink and final:
+        await output_sink(stream_name, final)
+    if final:
+        await tail.append(stream_name, final)
 
 
 async def _write_stdin(
@@ -226,10 +301,22 @@ class CommandExecutor:
         output_tail = _OutputTail(request.max_output_bytes)
         stdin_task = asyncio.create_task(_write_stdin(process.stdin, request.stdin_bytes))
         stdout_task = asyncio.create_task(
-            _read_stream(process.stdout, output_tail, "stdout", request.output_sink)
+            _read_stream(
+                process.stdout,
+                output_tail,
+                "stdout",
+                request.output_sink,
+                request.native_output_encoding,
+            )
         )
         stderr_task = asyncio.create_task(
-            _read_stream(process.stderr, output_tail, "stderr", request.output_sink)
+            _read_stream(
+                process.stderr,
+                output_tail,
+                "stderr",
+                request.output_sink,
+                request.native_output_encoding,
+            )
         )
         wait_task = asyncio.create_task(process.wait())
         timed_out = False

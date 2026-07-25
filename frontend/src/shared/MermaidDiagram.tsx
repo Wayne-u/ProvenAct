@@ -2,6 +2,16 @@ import { useEffect, useId, useRef, useState, type PointerEvent } from 'react'
 
 let mermaidPromise: Promise<(typeof import('mermaid'))['default']> | null = null
 
+const lightTheme = {
+  canvas: '#f5f6f3',
+  node: '#eef3f0',
+  nodeText: '#172521',
+  border: '#91aaa2',
+  line: '#52615c',
+  secondary: '#f6f2e8',
+  cluster: '#fffefa',
+}
+
 function loadMermaid() {
   if (!mermaidPromise) {
     mermaidPromise = import('mermaid').then(({ default: mermaid }) => {
@@ -9,17 +19,24 @@ function loadMermaid() {
         startOnLoad: false,
         suppressErrorRendering: true,
         securityLevel: 'strict',
-        secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'theme', 'themeVariables', 'darkMode'],
+        secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'theme', 'themeVariables'],
         theme: 'base',
-        darkMode: false,
         themeVariables: {
-          background: '#f5f6f3',
-          primaryColor: '#eef3f0',
-          primaryTextColor: '#172521',
-          primaryBorderColor: '#91aaa2',
-          lineColor: '#52615c',
-          secondaryColor: '#f6f2e8',
-          tertiaryColor: '#fffefa',
+          darkMode: false,
+          background: lightTheme.canvas,
+          primaryColor: lightTheme.node,
+          primaryTextColor: lightTheme.nodeText,
+          primaryBorderColor: lightTheme.border,
+          lineColor: lightTheme.line,
+          secondaryColor: lightTheme.secondary,
+          tertiaryColor: lightTheme.cluster,
+          mainBkg: lightTheme.node,
+          nodeBorder: lightTheme.border,
+          nodeTextColor: lightTheme.nodeText,
+          textColor: lightTheme.nodeText,
+          clusterBkg: lightTheme.cluster,
+          clusterBorder: lightTheme.border,
+          edgeLabelBackground: lightTheme.canvas,
         },
       })
       return mermaid

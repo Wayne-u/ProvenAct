@@ -43,7 +43,10 @@ def test_health_and_knowledge_base_crud():
         assert "reranker_ready" in health.json()
         assert health.json()["rag_auto_start"] is False
         assert health.headers["x-content-type-options"] == "nosniff"
-        assert "frame-ancestors 'none'" in health.headers["content-security-policy"]
+        content_security_policy = health.headers["content-security-policy"]
+        assert "script-src 'self'" in content_security_policy
+        assert "style-src 'self' 'unsafe-inline'" in content_security_policy
+        assert "frame-ancestors 'none'" in content_security_policy
         assert client.get("/api/knowledge-bases").status_code == 401
         authenticate(client)
         csrf = client.headers.pop("X-CSRF-Token")

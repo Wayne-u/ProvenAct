@@ -78,6 +78,28 @@ async def test_command_executor_closes_stdin_and_streams_full_output_before_tail
 
 
 @pytest.mark.asyncio
+async def test_command_executor_normalizes_mixed_native_output_to_utf8(tmp_path: Path):
+    chunks: list[bytes] = []
+
+    async def output_sink(_channel: str, chunk: bytes) -> None:
+        chunks.append(chunk)
+
+    result = await CommandExecutor().run(
+        python_request(
+            tmp_path,
+            "import sys; sys.stdout.buffer.write("
+            "'PowerShell中文\\n'.encode('utf-8') + '原生中文\\n'.encode('gbk'))",
+            output_sink=output_sink,
+            native_output_encoding="cp936",
+        )
+    )
+
+    expected = "PowerShell中文\n原生中文\n"
+    assert result.stdout == expected
+    assert b"".join(chunks).decode("utf-8") == expected
+
+
+@pytest.mark.asyncio
 async def test_timeout_terminates_the_entire_process_tree(tmp_path: Path):
     marker = tmp_path / "child-finished"
     child = (
@@ -233,7 +255,13 @@ async def test_cancellation_closes_both_output_readers_after_process_exit(
     started = 0
     canceled = 0
 
-    async def blocked_reader(_stream, _tail, _stream_name, _output_sink):
+    async def blocked_reader(
+        _stream,
+        _tail,
+        _stream_name,
+        _output_sink,
+        _native_output_encoding,
+    ):
         nonlocal started, canceled
         started += 1
         if started == 2:

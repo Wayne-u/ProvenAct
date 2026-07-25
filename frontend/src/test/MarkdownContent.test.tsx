@@ -39,9 +39,14 @@ describe("MarkdownContent", () => {
     expect(svg).toHaveStyle({ width: '1600px', height: '900px' })
     expect(mermaid.initialize).toHaveBeenCalledWith(expect.objectContaining({
       theme: 'base',
-      darkMode: false,
       suppressErrorRendering: true,
-      secure: expect.arrayContaining(['theme', 'themeVariables', 'darkMode']),
+      secure: expect.arrayContaining(['theme', 'themeVariables']),
+      themeVariables: expect.objectContaining({
+        darkMode: false,
+        mainBkg: '#eef3f0',
+        nodeTextColor: '#172521',
+        clusterBkg: '#fffefa',
+      }),
     }))
     expect(mermaid.parse).toHaveBeenCalledWith('graph TD\nA-->B')
     expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), 'graph TD\nA-->B')

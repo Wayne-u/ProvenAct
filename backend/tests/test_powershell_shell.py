@@ -1,5 +1,6 @@
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,8 @@ async def test_powershell_analyzer_tracks_commands_cwd_paths_and_redirections(tm
     assert plan.commands[-1].redirections == ["> result.txt"]
     assert [connector.kind for connector in plan.connectors] == ["Semi", "Semi"]
     assert any(path.resolved.endswith("/sub/result.txt") and path.write for path in plan.paths)
+    assert Path(plan.shell_path).name.casefold() == "pwsh.exe"
+    assert int(plan.shell_version.split(".", 1)[0]) >= 7
     assert plan.opaque is False
     assert verify_shell_plan(plan)
 
@@ -349,6 +352,24 @@ async def test_powershell_executor_returns_tails_and_persists_full_streams(tmp_p
         assert {channel for channel, _text in progress} == {"stdout", "stderr"}
     finally:
         delete_run_artifacts([run_id])
+
+
+@pytest.mark.asyncio
+async def test_powershell7_normalizes_native_and_managed_output_to_utf8(tmp_path: Path):
+    workspace = Workspace.open(str(tmp_path))
+    source = "import locale,sys;sys.stdout.buffer.write('原生中文\\n'.encode(locale.getencoding()))"
+    command = f"& '{sys.executable}' -c \"{source}\"; Write-Output 'PowerShell中文'"
+    plan = await PowerShellAnalyzer().analyze(workspace, command)
+
+    result = await PowerShellExecutor().run(
+        workspace,
+        plan,
+        timeout_seconds=30,
+    )
+
+    assert Path(plan.shell_path).name.casefold() == "pwsh.exe"
+    assert int(plan.shell_version.split(".", 1)[0]) >= 7
+    assert result.stdout_tail == "原生中文\nPowerShell中文\r\n"
 
 
 @pytest.mark.asyncio
