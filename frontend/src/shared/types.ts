@@ -184,18 +184,21 @@ export interface ContextBudget {
   context_window: number
   input_limit: number
   used_tokens: number
-  available_tokens: number
+  remaining_tokens: number
   system_tokens: number
   semantic_tokens: number
-  conversation_context_tokens: number
   dialogue_tokens: number
   session_memory_tokens: number
   historical_tool_context_tokens: number
   tool_schema_tokens: number
+  skill_catalog_tokens: number
+  active_skill_tokens: number
   active_tool_context_tokens: number
   tool_min_tokens: number
   output_tokens: number
   safety_tokens: number
+  generation: number
+  auto_compact_reserve_tokens: number
   total_input_tokens: number
   total_cached_input_tokens: number
   agent_input_tokens: number
@@ -367,6 +370,8 @@ export interface ConversationRun {
   model_calls: number
   peak_input_tokens: number
   active_skill: ActiveSkill | null
+  tool_schema_tokens: number
+  skill_catalog_tokens: number
   active_skill_tokens: number
   context_tail_tokens: number
   error: string | null

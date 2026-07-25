@@ -18,7 +18,7 @@ from app.runtime.tools.state import ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
 from app.features.tools.workspace_tools import chat_workspace_tools
-from app.features.chat.context.budget import prepare_chat_context
+from app.features.chat.context.budget import prepare_chat_context, tool_schema_tokens
 from app.features.chat.context.memory import RunHandoff
 from app.features.chat.context.models import ModelCallUsage
 from app.features.chat.context.tail import (
@@ -33,9 +33,9 @@ from app.features.skills.runtime import (
     SkillActivation,
     SkillCatalogSnapshot,
     activation_system_message,
-    activation_tokens,
     catalog_system_message,
 )
+from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.tools import skill_tools
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.runs.models import ToolExecution
@@ -104,27 +104,6 @@ def _checkpoint_registry(checkpoint: _Checkpoint, candidates: list[ToolSpec]) ->
     return ToolRegistry([by_name[name] for name in checkpoint.tool_names])
 
 
-def _skill_allowlist(
-    registry: ToolRegistry,
-    activation: SkillActivation | None,
-    catalog: SkillCatalogSnapshot,
-) -> list[str]:
-    names = registry.names
-    if activation:
-        declared = set(activation.skill.allowed_tools)
-        unknown = declared - names
-        if unknown:
-            raise ValueError(
-                "Skill 声明了当前运行不可用的工具：" + "、".join(sorted(unknown))
-            )
-        task_tools = declared or (names - {"invoke_skill", "read_skill_resource"})
-        return sorted(task_tools | {"read_skill_resource"})
-    available = names - {"read_skill_resource"}
-    if not any(skill.model_invocable for skill in catalog.skills):
-        available.discard("invoke_skill")
-    return sorted(available)
-
-
 def skill_after_tool(run_id: str, registry: ToolRegistry):
     def activate(invoked, state: ToolLoopState) -> str | None:
         if invoked.name != "invoke_skill":
@@ -139,14 +118,19 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             and state.initial_messages[system_end].get("role") == "system"
         ):
             system_end += 1
+        before_tokens = serialized_tokens(state.initial_messages)
         state.initial_messages.insert(system_end, message)
         state.active_skill = activation.model_dump(mode="json")
         catalog = SkillCatalogSnapshot.model_validate_json(
             _run_skill_catalog(run_id)
         )
-        state.tool_allowlist = _skill_allowlist(registry, activation, catalog)
+        state.tool_allowlist = skill_tool_allowlist(
+            registry.names,
+            activation,
+            catalog,
+        )
         state.round_index = -1
-        tokens = activation_tokens(activation)
+        tokens = serialized_tokens(state.initial_messages) - before_tokens
         with SessionLocal() as session:
             run = session.get(ConversationRun, run_id)
             if not run or run.status in {"canceling", "canceled", "failed"}:
@@ -155,6 +139,10 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
                 raise RuntimeError("运行已持久化另一个 Skill")
             run.active_skill_json = activation.model_dump_json()
             run.active_skill_tokens = tokens
+            run.tool_schema_tokens = tool_schema_tokens(
+                registry,
+                set(state.tool_allowlist),
+            )
             add_event(
                 session,
                 run_id,
@@ -480,6 +468,17 @@ def prepare_chat_tool_session(
             True,
         )
 
+    catalog_message = catalog_system_message(
+        catalog,
+        context_window=profile.context_window or 200_000,
+    )
+    tool_allowlist = frozenset(
+        skill_tool_allowlist(
+            {spec.name for spec in candidates},
+            active_skill,
+            catalog,
+        )
+    )
     prepared = prepare_chat_context(
         session,
         knowledge_scopes=knowledge_scopes,
@@ -492,17 +491,11 @@ def prepare_chat_tool_session(
         knowledge_required=knowledge_required,
         workspace_paths=workspace_paths,
         extra_tools=tuple([*workspace_specs, *skill_specs]),
-        additional_system_messages=tuple(
-            message["content"]
-            for message in (
-                catalog_system_message(
-                    catalog,
-                    context_window=profile.context_window or 200_000,
-                ),
-                activation_system_message(active_skill) if active_skill else None,
-            )
-            if message
+        skill_catalog_message=catalog_message["content"] if catalog_message else "",
+        active_skill_message=(
+            activation_system_message(active_skill)["content"] if active_skill else ""
         ),
+        tool_allowlist=tool_allowlist,
     )
     handoff = RunHandoff.model_validate_json(run.context_handoff_json)
     if handoff.source_group_seq != run.context_handoff_group_seq:
@@ -515,7 +508,7 @@ def prepare_chat_tool_session(
         ),
         group_seq=handoff.source_group_seq,
         active_skill=(active_skill.model_dump(mode="json") if active_skill else None),
-        tool_allowlist=_skill_allowlist(prepared.registry, active_skill, catalog),
+        tool_allowlist=list(tool_allowlist),
     )
     max_context_tokens = prepared.limits.input_tokens - prepared.tool_schema_tokens
     max_tool_result_tokens = max(

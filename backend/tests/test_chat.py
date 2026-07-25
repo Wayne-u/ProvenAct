@@ -262,6 +262,7 @@ def test_rebuilt_chat_schema_contains_generation_context_and_current_run_scope()
         "context_handoff_json",
         "context_handoff_tokens",
         "context_handoff_group_seq",
+        "tool_schema_tokens",
     } <= run_columns
     assert "tool_current_tokens" not in run_columns
     assert {"scope_json", "workspace_root"} <= run_columns

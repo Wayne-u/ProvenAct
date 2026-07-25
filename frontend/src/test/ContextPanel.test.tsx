@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContextPanel } from '../features/chat/ContextPanel'
 import { previewProjectContext } from '../shared/api'
-import type { ContextBudget, RunReference } from '../shared/types'
+import type { ContextBudget, ConversationRun, RunReference } from '../shared/types'
 
 vi.mock('../shared/api', () => ({ previewProjectContext: vi.fn() }))
 
@@ -12,27 +12,48 @@ const preview: ContextBudget = {
   context_window: 128000,
   input_limit: 108000,
   used_tokens: 6000,
-  available_tokens: 100000,
+  remaining_tokens: 102000,
   system_tokens: 1200,
-  semantic_tokens: 800,
-  conversation_context_tokens: 4000,
+  semantic_tokens: 300,
   dialogue_tokens: 1000,
-  session_memory_tokens: 1200,
-  historical_tool_context_tokens: 1800,
-  tool_schema_tokens: 1000,
+  session_memory_tokens: 900,
+  historical_tool_context_tokens: 1400,
+  tool_schema_tokens: 700,
+  skill_catalog_tokens: 500,
+  active_skill_tokens: 0,
   active_tool_context_tokens: 0,
-  tool_min_tokens: 2000,
+  tool_min_tokens: 10000,
   output_tokens: 16000,
   safety_tokens: 4000,
+  generation: 2,
+  auto_compact_reserve_tokens: 13000,
   total_input_tokens: 10000,
   total_cached_input_tokens: 7500,
   agent_input_tokens: 8000,
   agent_cached_input_tokens: 7600,
 }
 
-function Harness({ references, projectId = 'project-1', profileId = 'profile-1' }: { references: RunReference[]; projectId?: string; profileId?: string }) {
+const activeRun: ConversationRun = {
+  id: 'run-1', conversation_id: 'chat-1', user_message_id: 'user-1', assistant_message_id: 'assistant-1',
+  retry_of_run_id: null, workspace_change_count: 0, can_revert: false, reverted_at: null,
+  status: 'running', stage: 'tools', model_profile_id: 'profile-1', thinking_effort: 'off',
+  scope: preview.scope, workspace_root: 'D:\\my-rag', max_tool_calls: 64, tool_calls_used: 2,
+  tool_execution_count: 2, current_activity: '正在读取文件', input_tokens: 0, output_tokens: 0,
+  reasoning_tokens: 0, cached_input_tokens: 0, model_calls: 1, peak_input_tokens: 0,
+  active_skill: { name: 'review', version: '1', source: 'project', sha256: 'a'.repeat(64), invocation: 'manual' },
+  tool_schema_tokens: 700, skill_catalog_tokens: 600, active_skill_tokens: 900, context_tail_tokens: 2500,
+  error: null, pending_approvals: [], created_at: '2026-07-14T00:00:00Z',
+  updated_at: '2026-07-14T00:00:01Z', started_at: '2026-07-14T00:00:00Z', finished_at: null,
+}
+
+function Harness({ references, projectId = 'project-1', profileId = 'profile-1', run }: {
+  references: RunReference[]
+  projectId?: string
+  profileId?: string
+  run?: ConversationRun
+}) {
   const [open, setOpen] = useState(false)
-  return <ContextPanel projectId={projectId} conversationId="chat-1" profileId={profileId} thinking="off" references={references} open={open} onOpen={setOpen} refreshVersion={0} active={false} />
+  return <ContextPanel projectId={projectId} conversationId="chat-1" profileId={profileId} thinking="off" references={references} open={open} onOpen={setOpen} refreshVersion={0} activeRun={run} />
 }
 
 describe('ContextPanel', () => {
@@ -41,28 +62,49 @@ describe('ContextPanel', () => {
     vi.mocked(previewProjectContext).mockResolvedValue(preview)
   })
 
-  it('loads the budget and refreshes with the latest reference snapshot', async () => {
+  it('shows true remaining tokens and keeps mutually exclusive details collapsed', async () => {
     const view = render(<Harness references={[]} />)
     await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1))
     const reference: RunReference = { kind: 'knowledge_folder', knowledge_base_id: 'kb-1', folder_id: 'folder-1' }
     view.rerender(<Harness references={[reference]} />)
-    expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1)
-
     fireEvent.click(screen.getByRole('button', { name: '查看上下文' }))
-    expect(await screen.findByRole('dialog', { name: '上下文预算' })).toHaveTextContent('100K 剩余')
+
+    expect(await screen.findByRole('dialog', { name: '上下文预算' })).toHaveTextContent('102K 剩余')
     expect(screen.getByRole('button', { name: '查看上下文' }).querySelector('.context-ring-value')).toHaveStyle({ strokeDashoffset: 94 })
-    expect(screen.queryByRole('button', { name: '详情' })).not.toBeInTheDocument()
-    expect(screen.getByText('运行记忆')).toBeInTheDocument()
-    expect(screen.getByText('跨轮压缩状态')).toBeInTheDocument()
-    expect(screen.getByText('最近工具记录')).toBeInTheDocument()
-    expect(screen.getByText('用户与回答')).toBeInTheDocument()
-    expect(screen.getByText('当前工具过程')).toBeInTheDocument()
+    expect(screen.getByText('固定指令与 Skill')).toBeInTheDocument()
+    expect(screen.getByText('会话上下文')).toBeInTheDocument()
+    expect(screen.getByText('工具上下文')).toBeInTheDocument()
+    expect(screen.getByText('系统指令')).not.toBeVisible()
+    fireEvent.click(screen.getByText('详情'))
+    expect(screen.getByText('系统指令')).toBeVisible()
+    expect(screen.getByText('Skill 目录')).toBeInTheDocument()
+    expect(screen.getByText('Session Memory')).toBeInTheDocument()
     expect(screen.getByText('主 Agent 缓存命中率')).toBeInTheDocument()
-    expect(screen.getByText('95%')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '刷新上下文预算' }))
 
     await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(2))
     expect(vi.mocked(previewProjectContext).mock.calls.at(-1)?.[1].references).toEqual([reference])
+  })
+
+  it('updates Skill and tool usage from run snapshots without another preview request', async () => {
+    const view = render(<Harness references={[]} />)
+    await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1))
+    view.rerender(<Harness references={[]} run={activeRun} />)
+    fireEvent.click(screen.getByRole('button', { name: '查看上下文' }))
+
+    expect(screen.getByText('9.5K 已用')).toBeInTheDocument()
+    expect(screen.getByText('99K 剩余')).toBeInTheDocument()
+    expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows only a neutral status while compaction is active', async () => {
+    render(<Harness references={[]} run={{ ...activeRun, current_activity: '正在压缩上下文' }} />)
+    await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: '查看上下文' }))
+
+    const dialog = screen.getByRole('dialog', { name: '上下文预算' })
+    expect(dialog).toHaveTextContent('正在压缩上下文')
+    expect(dialog).not.toHaveTextContent('固定指令与 Skill')
   })
 
   it('uses the current reference snapshot when the project changes', async () => {
@@ -87,7 +129,7 @@ describe('ContextPanel', () => {
     view.rerender(<Harness references={[]} profileId="" />)
     await act(async () => { resolvePreview(preview); await Promise.resolve() })
 
-    expect(screen.queryByText('100K')).not.toBeInTheDocument()
+    expect(screen.queryByText('102K')).not.toBeInTheDocument()
     expect(screen.getByTitle('请先选择模型')).toBeDisabled()
   })
 

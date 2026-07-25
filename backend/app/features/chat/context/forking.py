@@ -267,6 +267,7 @@ def fork_from_checkpoint(
             workspace_root=item.workspace_root,
             shell_policy_json=item.shell_policy_json,
             shell_policy_hash=item.shell_policy_hash,
+            tool_schema_tokens=item.tool_schema_tokens,
             skill_catalog_json=item.skill_catalog_json,
             skill_catalog_tokens=item.skill_catalog_tokens,
             active_skill_json=item.active_skill_json,

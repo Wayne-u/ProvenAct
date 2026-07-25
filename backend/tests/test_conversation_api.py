@@ -89,15 +89,14 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
 
         completed = client.post(preview_url, json=preview_body).json()
         assert completed["active_tool_context_tokens"] == 0
-        assert completed["conversation_context_tokens"] >= active_tokens
         assert completed["session_memory_tokens"] > 0
         assert completed["historical_tool_context_tokens"] > 0
         assert completed["dialogue_tokens"] > 0
-        assert completed["conversation_context_tokens"] == (
+        assert (
             completed["session_memory_tokens"]
             + completed["historical_tool_context_tokens"]
             + completed["dialogue_tokens"]
-        )
+        ) >= active_tokens
 
 
 def test_conversation_management(tmp_path: Path):
@@ -127,16 +126,22 @@ def test_conversation_management(tmp_path: Path):
         assert preview.status_code == 200
         budget = preview.json()
         assert budget["context_window"] > budget["input_limit"]
-        assert budget["available_tokens"] <= budget["input_limit"]
+        assert budget["remaining_tokens"] == budget["input_limit"] - budget["used_tokens"]
         assert budget["used_tokens"] == (
             budget["system_tokens"]
             + budget["semantic_tokens"]
-            + budget["conversation_context_tokens"]
+            + budget["dialogue_tokens"]
+            + budget["session_memory_tokens"]
+            + budget["historical_tool_context_tokens"]
             + budget["tool_schema_tokens"]
+            + budget["skill_catalog_tokens"]
+            + budget["active_skill_tokens"]
             + budget["active_tool_context_tokens"]
         )
         assert budget["active_tool_context_tokens"] == 0
         assert budget["semantic_tokens"] == 0
+        assert budget["generation"] == 1
+        assert budget["auto_compact_reserve_tokens"] == 13_000
         assert budget["total_input_tokens"] == 0
         assert budget["total_cached_input_tokens"] == 0
         assert budget["agent_input_tokens"] == 0

@@ -186,6 +186,7 @@ def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
         )
         assert accepted.status_code == 202
         run = accepted.json()["run"]
+        assert run["tool_schema_tokens"] > 0
         assert run["active_skill"] == {
             "name": "review",
             "version": "",
@@ -194,6 +195,17 @@ def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
             "invocation": "manual",
         }
         assert run["active_skill_tokens"] > 0
+        budget = client.post(
+            f"/api/projects/{project['id']}/context-preview",
+            json={
+                "profile_id": conversation["chat_profile_id"],
+                "conversation_id": conversation["id"],
+                "thinking_effort": "off",
+            },
+        ).json()
+        assert budget["skill_catalog_tokens"] > 0
+        assert budget["active_skill_tokens"] == run["active_skill_tokens"]
+        assert budget["tool_schema_tokens"] == run["tool_schema_tokens"]
         with SessionLocal() as session:
             stored = session.get(ConversationRun, run["id"])
             assert "按顺序检查当前代码" in stored.active_skill_json

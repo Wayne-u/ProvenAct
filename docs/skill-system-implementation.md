@@ -89,3 +89,32 @@
 - `npm run build`：TypeScript 与生产构建通过。
 - `npm run lint`：通过。
 - `npm run lint:dead-code`：通过。
+
+## 第四步：精简上下文 UI 与准确统计
+
+状态：已完成。
+
+完成内容：
+
+- 上下文环继续严格使用 `used_tokens / input_limit`，真实剩余量改为 `input_limit - used_tokens`。
+- 预算 API 改为系统指令、工具 Schema、Skill 目录、活动 Skill、语义状态、Session Memory、对话、历史工具和当前工具九个互斥输入项，其和等于 `used_tokens`。
+- 增加 generation、13K 自动压缩剩余阈值和缓存命中统计。
+- 工具 Schema、Skill 目录和活动 Skill token 固化进运行快照；Skill 自动激活收紧工具后同步更新 Schema token。
+- 活动运行通过运行快照更新工具和 Skill 占用，不在每次工具调用后请求预算；运行开始、压缩完成和运行结束刷新完整预算。
+- 上下文面板默认只展示四个汇总组，原始互斥项放入默认收起的“详情”。
+- 正在压缩时面板只显示一行中性状态。
+- 将上下文压力测量从 569 行的预算组装模块拆到独立模块，保持文件职责和长度边界。
+
+删除与取舍：
+
+- 删除语义含混的 `available_tokens`，没有保留字段别名。
+- 删除与 Memory、对话和历史工具重复的 API `conversation_context_tokens` 汇总项。
+- 删除原八行平铺布局、运行结束后刷新提示和旧前端预算映射。
+- 删除两个通过把上下文构建函数替换为 `None` 来穿透流程的无效测试桩，保留 CAS 与 Handoff 的公开行为验证。
+
+验证：
+
+- 上下文、Chat、Skill、Session Memory、工具输出和工作区回退相关后端测试：104 项通过。
+- `ruff check backend`：通过。
+- `npm test`：23 个测试文件、85 项测试通过。
+- `npm run build`、`npm run lint`、`npm run lint:dead-code`：通过。

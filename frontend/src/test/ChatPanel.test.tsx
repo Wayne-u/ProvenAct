@@ -8,12 +8,13 @@ import type { Conversation, ConversationRun, KnowledgeBase, Message, ModelProfil
 vi.mock('../shared/api', () => ({
   api: vi.fn(() => Promise.resolve([])),
   previewProjectContext: vi.fn(() => Promise.resolve({
-    context_window: 128000, input_limit: 108000, available_tokens: 100000,
+    context_window: 128000, input_limit: 108000, remaining_tokens: 107000,
     scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
-    used_tokens: 1000, system_tokens: 1000, semantic_tokens: 0, conversation_context_tokens: 0, tool_schema_tokens: 0,
+    used_tokens: 1000, system_tokens: 1000, semantic_tokens: 0, tool_schema_tokens: 0,
     dialogue_tokens: 0, session_memory_tokens: 0, historical_tool_context_tokens: 0,
-    active_tool_context_tokens: 0, tool_min_tokens: 0,
+    skill_catalog_tokens: 0, active_skill_tokens: 0, active_tool_context_tokens: 0, tool_min_tokens: 0,
     output_tokens: 16000, safety_tokens: 4000,
+    generation: 1, auto_compact_reserve_tokens: 13000,
     total_input_tokens: 0, total_cached_input_tokens: 0,
     agent_input_tokens: 0, agent_cached_input_tokens: 0,
   })),
@@ -54,7 +55,7 @@ const activeRun: ConversationRun = {
   workspace_root: project.root_path, max_tool_calls: 24, tool_calls_used: 0, tool_execution_count: 0,
   current_activity: '正在回答',
   input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, cached_input_tokens: 0, model_calls: 1, peak_input_tokens: 0,
-  active_skill: null, active_skill_tokens: 0, context_tail_tokens: 0,
+  active_skill: null, tool_schema_tokens: 0, skill_catalog_tokens: 0, active_skill_tokens: 0, context_tail_tokens: 0,
   error: null, pending_approvals: [],
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:01Z', started_at: '2026-07-14T00:00:00Z', finished_at: null,
 }

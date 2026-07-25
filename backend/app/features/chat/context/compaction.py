@@ -14,7 +14,7 @@ from app.features.models.client import ModelClient
 from app.features.projects.models import Project
 from app.features.projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from app.features.tools.workspace_tools import chat_workspace_tools
-from app.features.chat.context.budget import ContextPressure, measure_chat_context_pressure
+from app.features.chat.context.pressure import ContextPressure, measure_chat_context_pressure
 from app.features.chat.context.models import ContextFact, ContextGeneration
 from app.features.chat.context.state import CompactionDraft, CompactionOutput
 from app.features.chat.runs.models import ConversationRun

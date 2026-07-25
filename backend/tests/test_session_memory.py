@@ -279,10 +279,6 @@ def test_new_run_inherits_head_handoff_boundary(monkeypatch, tmp_path):
         decisions=["保持当前模块边界"],
         source_group_seq=1,
     )
-    monkeypatch.setattr(
-        "app.features.chat.runs.lifecycle.prepare_chat_context",
-        lambda *_args, **_kwargs: None,
-    )
     with SessionLocal() as session:
         previous = session.get(ConversationRun, ids[0])
         previous.status = "succeeded"

@@ -210,7 +210,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         const prior = current[activeRunId] || []
         return prior.some((item) => item.id === event.id) ? current : { ...current, [activeRunId]: [...prior, event] }
       })
-      if (event.event_type === 'context_compaction') {
+      if (event.event_type === 'context_compaction' || event.event_type === 'context_compaction_finished') {
         setContextRefreshVersion((value) => value + 1)
       }
       if (event.event_type === 'context_compaction_started' || event.event_type === 'context_compaction_finished' || event.event_type === 'context_compaction') {
@@ -329,6 +329,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       })
       setRuns((current) => ({ ...current, [accepted.run.id]: accepted.run }))
       setEvents((current) => ({ ...current, [accepted.run.id]: [] }))
+      setContextRefreshVersion((value) => value + 1)
       refreshedTerminalRuns.current.delete(accepted.run.id)
       setInput(''); setMentionTokens([])
       const refreshes = await Promise.allSettled([loadMessages(target.id), refreshConversations()])
@@ -530,7 +531,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
             onResetGrants={resetToolGrants}
           />
         ) : null}
-        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} onStop={() => activeRun && void cancelRun(activeRun)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} running={Boolean(activeRun)} stopDisabled={Boolean(actionBusy) || activeRun?.status === 'canceling'} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} active={Boolean(activeRun)} />} slashCommandOptions={commandOptions} />
+        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} onStop={() => activeRun && void cancelRun(activeRun)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} running={Boolean(activeRun)} stopDisabled={Boolean(actionBusy) || activeRun?.status === 'canceling'} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} thinking={thinking} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} activeRun={activeRun} />} slashCommandOptions={commandOptions} />
       </section>
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" busy={actionBusy === 'clear'} error={clearError} onClose={() => { if (!actionBusy) setConfirmClear(false) }} onConfirm={() => void clearConversation()} />}
     </div>

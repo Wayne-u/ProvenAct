@@ -15,13 +15,9 @@ from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.workspace.paths import Workspace
 
 
-def test_run_creation_context_cas_conflict_rolls_back(monkeypatch, tmp_path: Path):
+def test_run_creation_context_cas_conflict_rolls_back(tmp_path: Path):
     init_database()
     workspace = Workspace.open(str(tmp_path))
-    monkeypatch.setattr(
-        "app.features.chat.runs.lifecycle.prepare_chat_context",
-        lambda *_args, **_kwargs: None,
-    )
 
     with SessionLocal() as stale_session:
         profile = ModelProfile(

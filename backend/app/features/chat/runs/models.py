@@ -37,6 +37,7 @@ class ConversationRun(Base, TimestampMixin):
     workspace_root: Mapped[str] = mapped_column(Text)
     shell_policy_json: Mapped[str] = mapped_column(Text, default="")
     shell_policy_hash: Mapped[str] = mapped_column(String(64), default="")
+    tool_schema_tokens: Mapped[int] = mapped_column(Integer, default=0)
     skill_catalog_json: Mapped[str] = mapped_column(Text, default='{"version":1,"skills":[]}')
     skill_catalog_tokens: Mapped[int] = mapped_column(Integer, default=0)
     active_skill_json: Mapped[str] = mapped_column(Text, default="{}")

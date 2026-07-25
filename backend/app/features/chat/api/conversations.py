@@ -34,6 +34,16 @@ from app.features.chat.context.compaction_commit import (
 from app.features.chat.context.budget import preview_chat_context
 from app.features.chat.citations import mark_deleted_references, mark_deleted_sources
 from app.features.tools.workspace_tools import chat_workspace_tools
+from app.features.tools.knowledge import knowledge_tools
+from app.features.skills.policy import skill_tool_allowlist
+from app.features.skills.runtime import (
+    SkillActivation,
+    SkillCatalogSnapshot,
+    activation_system_message,
+    catalog_system_message,
+    snapshot_project_skills,
+)
+from app.features.skills.tools import skill_tools
 from app.features.chat.api.schemas import (
     ConversationCreate,
     ConversationContextStateRead,
@@ -162,6 +172,49 @@ def get_context_preview(
             shell_enabled = load_shell_policy(project).status == "valid"
         except ShellPolicyFileError:
             shell_enabled = False
+        active_run = (
+            session.scalar(
+                select(ConversationRun).where(
+                    ConversationRun.conversation_id == conversation.id,
+                    ConversationRun.status.in_(ACTIVE_RUN_STATUSES),
+                )
+            )
+            if conversation
+            else None
+        )
+        skill_catalog = (
+            SkillCatalogSnapshot.model_validate_json(active_run.skill_catalog_json)
+            if active_run
+            else snapshot_project_skills(session, project_id)
+        )
+        active_skill = (
+            SkillActivation.model_validate_json(active_run.active_skill_json)
+            if active_run and active_run.active_skill_json != "{}"
+            else None
+        )
+        if active_run:
+            shell_enabled = bool(active_run.shell_policy_json)
+        catalog_message = catalog_system_message(
+            skill_catalog,
+            context_window=profile.context_window or 200_000,
+        )
+        extra_tools = [
+            *chat_workspace_tools(
+                resolved.workspace,
+                shell_enabled=shell_enabled,
+            ),
+            *skill_tools(active_run.id if active_run else ""),
+        ]
+        tool_allowlist = frozenset(
+            skill_tool_allowlist(
+                {
+                    spec.name
+                    for spec in (*knowledge_tools(knowledge_scopes), *extra_tools)
+                },
+                active_skill,
+                skill_catalog,
+            )
+        )
         preview = preview_chat_context(
             session,
             knowledge_scopes=knowledge_scopes,
@@ -171,11 +224,16 @@ def get_context_preview(
             folder_ids=folder_ids,
             knowledge_required=resolved.snapshot.knowledge_explicit,
             workspace_paths=tuple(resolved.snapshot.workspace_paths),
-            extra_tools=tuple(
-                chat_workspace_tools(
-                    resolved.workspace,
-                    shell_enabled=shell_enabled,
-                )
+            extra_tools=tuple(extra_tools),
+            skill_catalog_message=catalog_message["content"] if catalog_message else "",
+            active_skill_message=(
+                activation_system_message(active_skill)["content"]
+                if active_skill
+                else ""
+            ),
+            tool_allowlist=tool_allowlist,
+            tool_schema_tokens_override=(
+                active_run.tool_schema_tokens if active_run else None
             ),
         )
     except ScopeError as exc:
@@ -190,18 +248,21 @@ def get_context_preview(
         context_window=limits.context_window,
         input_limit=limits.input_tokens,
         used_tokens=preview.used_tokens,
-        available_tokens=preview.available_tokens,
+        remaining_tokens=preview.remaining_tokens,
         system_tokens=preview.system_tokens,
         semantic_tokens=preview.semantic_tokens,
-        conversation_context_tokens=preview.conversation_context_tokens,
         dialogue_tokens=preview.dialogue_tokens,
         session_memory_tokens=preview.session_memory_tokens,
         historical_tool_context_tokens=preview.historical_tool_context_tokens,
         tool_schema_tokens=preview.tool_schema_tokens,
+        skill_catalog_tokens=preview.skill_catalog_tokens,
+        active_skill_tokens=preview.active_skill_tokens,
         active_tool_context_tokens=preview.active_tool_context_tokens,
         tool_min_tokens=limits.tool_min_tokens,
         output_tokens=limits.output_tokens,
         safety_tokens=limits.safety_tokens,
+        generation=preview.generation,
+        auto_compact_reserve_tokens=preview.auto_compact_reserve_tokens,
         total_input_tokens=preview.total_input_tokens,
         total_cached_input_tokens=preview.total_cached_input_tokens,
         agent_input_tokens=preview.agent_input_tokens,

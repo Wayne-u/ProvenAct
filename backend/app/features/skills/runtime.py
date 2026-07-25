@@ -9,8 +9,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.ingestion.chunking import token_count
-from app.runtime.context import serialized_tokens
-
 from .models import SkillRecord
 
 
@@ -125,10 +123,6 @@ def activation_system_message(activation: SkillActivation) -> dict[str, str]:
         + skill.content
     )
     return {"role": "system", "content": content}
-
-
-def activation_tokens(activation: SkillActivation) -> int:
-    return serialized_tokens([activation_system_message(activation)])
 
 
 def catalog_hash(catalog: SkillCatalogSnapshot) -> str:

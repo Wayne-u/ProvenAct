@@ -89,18 +89,21 @@ class ContextBudgetRead(BaseModel):
     context_window: int
     input_limit: int
     used_tokens: int
-    available_tokens: int
+    remaining_tokens: int
     system_tokens: int
     semantic_tokens: int
-    conversation_context_tokens: int
     dialogue_tokens: int
     session_memory_tokens: int
     historical_tool_context_tokens: int
     tool_schema_tokens: int
+    skill_catalog_tokens: int
+    active_skill_tokens: int
     active_tool_context_tokens: int
     tool_min_tokens: int
     output_tokens: int
     safety_tokens: int
+    generation: int
+    auto_compact_reserve_tokens: int
     total_input_tokens: int
     total_cached_input_tokens: int
     agent_input_tokens: int
@@ -241,6 +244,8 @@ class ConversationRunRead(BaseModel):
     model_calls: int
     peak_input_tokens: int
     active_skill: dict[str, Any] | None = None
+    tool_schema_tokens: int = 0
+    skill_catalog_tokens: int = 0
     active_skill_tokens: int = 0
     context_tail_tokens: int = 0
     error: str | None

@@ -24,17 +24,17 @@ from app.features.projects.shell_policy import (
     load_shell_policy,
 )
 from app.features.tools.workspace_tools import chat_workspace_tools
+from app.features.tools.knowledge import knowledge_tools
+from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.runtime import (
     SkillActivation,
     activation_system_message,
-    activation_tokens,
     catalog_system_message,
     snapshot_project_skills,
 )
 from app.features.skills.tools import skill_tools
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile, utcnow
-from app.runtime.context import serialized_tokens
 from app.runtime.tools.artifacts import delete_run_artifacts
 
 from .models import ConversationRun, RunEvent, ToolApproval, ToolExecution, WorkspacePatch
@@ -112,15 +112,25 @@ def create_conversation_run(
         skill_catalog,
         context_window=profile.context_window or 200_000,
     )
-    skill_messages = tuple(
-        message["content"]
-        for message in (
-            catalog_message,
-            activation_system_message(active_skill) if active_skill else None,
-        )
-        if message
-    )
     available_skill_tools = skill_tools("")
+    workspace_tools = chat_workspace_tools(
+        resolved.workspace,
+        shell_enabled=bool(shell_policy and shell_policy.status == "valid"),
+    )
+    tool_allowlist = frozenset(
+        skill_tool_allowlist(
+            {
+                spec.name
+                for spec in (
+                    *knowledge_tools(knowledge_scopes),
+                    *workspace_tools,
+                    *available_skill_tools,
+                )
+            },
+            active_skill,
+            skill_catalog,
+        )
+    )
     prepared_context = prepare_chat_context(
         session,
         knowledge_scopes=knowledge_scopes,
@@ -135,14 +145,15 @@ def create_conversation_run(
         workspace_paths=tuple(snapshot.workspace_paths),
         extra_tools=tuple(
             [
-                *chat_workspace_tools(
-                resolved.workspace,
-                shell_enabled=bool(shell_policy and shell_policy.status == "valid"),
-                ),
+                *workspace_tools,
                 *available_skill_tools,
             ]
         ),
-        additional_system_messages=skill_messages,
+        skill_catalog_message=catalog_message["content"] if catalog_message else "",
+        active_skill_message=(
+            activation_system_message(active_skill)["content"] if active_skill else ""
+        ),
+        tool_allowlist=tool_allowlist,
     )
     if active_skill:
         unavailable = set(active_skill.skill.allowed_tools) - prepared_context.registry.names
@@ -204,12 +215,11 @@ def create_conversation_run(
             else ""
         ),
         shell_policy_hash=shell_policy.policy_hash if shell_policy else "",
+        tool_schema_tokens=prepared_context.tool_schema_tokens,
         skill_catalog_json=skill_catalog.model_dump_json(),
-        skill_catalog_tokens=(
-            serialized_tokens([catalog_message]) if catalog_message else 0
-        ),
+        skill_catalog_tokens=prepared_context.skill_catalog_tokens,
         active_skill_json=active_skill.model_dump_json() if active_skill else "{}",
-        active_skill_tokens=activation_tokens(active_skill) if active_skill else 0,
+        active_skill_tokens=prepared_context.active_skill_tokens,
         max_tool_calls=settings.chat_tool_max_calls,
         **inherited_memory,
     )

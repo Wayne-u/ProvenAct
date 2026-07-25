@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-from app.features.chat.context.budget import ContextPressure
+from app.features.chat.context.pressure import ContextPressure
 from app.features.chat.context.compaction import maintain_context
 from app.features.chat.context.compaction_commit import ContextCompactionError
 from app.features.chat.context.models import (

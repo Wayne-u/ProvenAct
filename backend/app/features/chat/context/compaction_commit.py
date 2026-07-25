@@ -13,7 +13,7 @@ from app.ingestion.chunking import token_count
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile, uid
 
-from .budget import ContextPressure
+from .pressure import ContextPressure
 from .history import (
     GenerationHistoryProjection,
     ProjectedHistoryTurn,

@@ -11,6 +11,28 @@ from app.runtime.tools.policy import (
 )
 from app.runtime.tools.state import ToolLoopState
 
+from .runtime import SkillActivation, SkillCatalogSnapshot
+
+
+def skill_tool_allowlist(
+    tool_names: set[str],
+    activation: SkillActivation | None,
+    catalog: SkillCatalogSnapshot,
+) -> list[str]:
+    if activation:
+        declared = set(activation.skill.allowed_tools)
+        unknown = declared - tool_names
+        if unknown:
+            raise ValueError(
+                "Skill 声明了当前运行不可用的工具：" + "、".join(sorted(unknown))
+            )
+        task_tools = declared or (tool_names - {"invoke_skill", "read_skill_resource"})
+        return sorted(task_tools | {"read_skill_resource"})
+    available = tool_names - {"read_skill_resource"}
+    if not any(skill.model_invocable for skill in catalog.skills):
+        available.discard("invoke_skill")
+    return sorted(available)
+
 
 class SkillToolGuard:
     def __init__(

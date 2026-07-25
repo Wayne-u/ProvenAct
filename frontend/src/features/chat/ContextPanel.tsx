@@ -1,7 +1,7 @@
 import { RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { previewProjectContext } from '../../shared/api'
-import type { ContextBudget, RunReference } from '../../shared/types'
+import type { ContextBudget, ConversationRun, RunReference } from '../../shared/types'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
 
@@ -13,7 +13,29 @@ function BudgetRow({ label, value, percent = false }: { label: string; value: nu
   return <div className="context-budget-row"><span>{label}</span><strong>{percent ? `${value}%` : tokenLabel(value)}</strong></div>
 }
 
-export function ContextPanel({ projectId, conversationId, profileId, thinking, references, open, onOpen, refreshVersion, active }: {
+function liveBudget(preview: ContextBudget | null, run?: ConversationRun): ContextBudget | null {
+  if (!preview || !run) return preview
+  const usedTokens = preview.used_tokens
+    - preview.tool_schema_tokens
+    - preview.skill_catalog_tokens
+    - preview.active_skill_tokens
+    - preview.active_tool_context_tokens
+    + run.tool_schema_tokens
+    + run.skill_catalog_tokens
+    + run.active_skill_tokens
+    + run.context_tail_tokens
+  return {
+    ...preview,
+    used_tokens: usedTokens,
+    remaining_tokens: preview.input_limit - usedTokens,
+    tool_schema_tokens: run.tool_schema_tokens,
+    skill_catalog_tokens: run.skill_catalog_tokens,
+    active_skill_tokens: run.active_skill_tokens,
+    active_tool_context_tokens: run.context_tail_tokens,
+  }
+}
+
+export function ContextPanel({ projectId, conversationId, profileId, thinking, references, open, onOpen, refreshVersion, activeRun }: {
   projectId: string
   conversationId?: string
   profileId: string
@@ -22,7 +44,7 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
   open: boolean
   onOpen: (open: boolean) => void
   refreshVersion: number
-  active: boolean
+  activeRun?: ConversationRun
 }) {
   const [preview, setPreview] = useState<ContextBudget | null>(null)
   const [loading, setLoading] = useState(false)
@@ -62,10 +84,12 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
     return () => document.removeEventListener('mousedown', close)
   }, [onOpen, open])
 
-  const used = preview?.used_tokens ?? 0
-  const usedPercent = preview ? Math.max(0, Math.min(100, Math.round(used / preview.input_limit * 100))) : 0
-  const cached = preview?.agent_cached_input_tokens ?? 0
-  const total = preview?.agent_input_tokens ?? 0
+  const budget = useMemo(() => liveBudget(preview, activeRun), [activeRun, preview])
+  const used = budget?.used_tokens ?? 0
+  const usedPercent = budget ? Math.max(0, Math.min(100, Math.round(used / budget.input_limit * 100))) : 0
+  const cached = budget?.agent_cached_input_tokens ?? 0
+  const total = budget?.agent_input_tokens ?? 0
+  const compacting = activeRun?.current_activity === '正在压缩上下文'
   return (
     <div className="context-control" ref={root}>
       <button type="button" className="context-trigger" aria-label="查看上下文" title={profileId ? `上下文已使用 ${usedPercent}%` : '请先选择模型'} onClick={() => onOpen(!open)} disabled={!profileId}>
@@ -75,22 +99,38 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
         </svg>
       </button>
       {open && <div className="context-popover" role="dialog" aria-label="上下文预算">
-        <div className="context-popover-head">
-          <div><strong>{preview ? tokenLabel(used) : '—'} 已用</strong><span>{preview ? `${tokenLabel(preview.available_tokens)} 剩余` : '正在读取'}</span></div>
-          <button type="button" aria-label="刷新上下文预算" onClick={() => void loadPreview()} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} size={14} /></button>
-        </div>
-        {error && <p className="context-error">{error}</p>}
-        {preview && <div className="context-budget-list">
-          <BudgetRow label="固定指令与工具" value={preview.system_tokens + preview.tool_schema_tokens} />
-          <BudgetRow label="运行记忆" value={preview.session_memory_tokens} />
-          <BudgetRow label="跨轮压缩状态" value={preview.semantic_tokens} />
-          <BudgetRow label="最近工具记录" value={preview.historical_tool_context_tokens} />
-          <BudgetRow label="用户与回答" value={preview.dialogue_tokens} />
-          <BudgetRow label="当前工具过程" value={preview.active_tool_context_tokens} />
-          <BudgetRow label="输出与安全预留" value={preview.output_tokens + preview.safety_tokens} />
-          <BudgetRow label="主 Agent 缓存命中率" value={total ? Math.round(cached / total * 100) : 0} percent />
-        </div>}
-        {active && <small className="context-note">工具运行结束后刷新实际数据。</small>}
+        {compacting ? <div className="context-compacting">正在压缩上下文</div> : <>
+          <div className="context-popover-head">
+            <div><strong>{budget ? tokenLabel(used) : '—'} 已用</strong><span>{budget ? `${tokenLabel(budget.remaining_tokens)} 剩余` : '正在读取'}</span></div>
+            <button type="button" aria-label="刷新上下文预算" onClick={() => void loadPreview()} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} size={14} /></button>
+          </div>
+          {error && <p className="context-error">{error}</p>}
+          {budget && <>
+            <div className="context-budget-list context-budget-summary">
+              <BudgetRow label="固定指令与 Skill" value={budget.system_tokens + budget.tool_schema_tokens + budget.skill_catalog_tokens + budget.active_skill_tokens} />
+              <BudgetRow label="会话上下文" value={budget.semantic_tokens + budget.session_memory_tokens + budget.dialogue_tokens} />
+              <BudgetRow label="工具上下文" value={budget.historical_tool_context_tokens + budget.active_tool_context_tokens} />
+              <BudgetRow label="输出、安全与工具启动预留" value={budget.output_tokens + budget.safety_tokens + budget.tool_min_tokens} />
+            </div>
+            <details className="context-budget-details">
+              <summary>详情</summary>
+              <div className="context-budget-list">
+                <BudgetRow label="系统指令" value={budget.system_tokens} />
+                <BudgetRow label="工具 Schema" value={budget.tool_schema_tokens} />
+                <BudgetRow label="Skill 目录" value={budget.skill_catalog_tokens} />
+                <BudgetRow label="活动 Skill" value={budget.active_skill_tokens} />
+                <BudgetRow label="语义状态" value={budget.semantic_tokens} />
+                <BudgetRow label="Session Memory" value={budget.session_memory_tokens} />
+                <BudgetRow label="对话" value={budget.dialogue_tokens} />
+                <BudgetRow label="历史工具" value={budget.historical_tool_context_tokens} />
+                <BudgetRow label="当前工具" value={budget.active_tool_context_tokens} />
+                <BudgetRow label="Generation" value={budget.generation} />
+                <BudgetRow label="自动压缩剩余阈值" value={budget.auto_compact_reserve_tokens} />
+                <BudgetRow label="主 Agent 缓存命中率" value={total ? Math.round(cached / total * 100) : 0} percent />
+              </div>
+            </details>
+          </>}
+        </>}
       </div>}
     </div>
   )
