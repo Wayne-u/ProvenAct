@@ -42,9 +42,9 @@ from app.features.chat.runs.tool_session import (
     persist_loop_metrics,
     prepare_chat_tool_session,
     set_loop_usage,
-    skill_after_tool,
     store_call_usages,
 )
+from app.features.chat.runs.skill_transition import skill_after_tool
 
 
 def _ledger_answer_messages(

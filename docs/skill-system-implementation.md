@@ -222,3 +222,30 @@
 
 - `pytest backend/tests/test_skills.py backend/tests/test_skill_snapshot_migration.py backend/tests/test_project_chat_migration.py backend/tests/test_chat.py -q`：33 项通过。
 - Skill、Chat、持久化与新增测试 Ruff 检查：通过。
+
+## 渐进式披露改进：原子激活与上下文替换
+
+状态：已完成。
+
+完成内容：
+
+- 显式 `/skill-name` 从第一次模型请求开始只注入活动正文，不再同时携带 Skill 目录。
+- 自动 `invoke_skill` 改为一次原子状态转换：从正文 Blob 加载工作流、移除目录、收紧工具、校验下一次请求预算，再使用 CAS 提交运行状态。
+- 激活准入改为正文注入后仍至少保留 10K token 工具上下文；低于阈值时返回模型可纠正的工具错误，不写活动 Skill 或成功事件。
+- 自动激活工具结果只返回名称、版本、来源和 SHA，不返回目录元数据副本或正文。
+- 修复原激活回调返回状态文字导致工具循环提前 `policy_stop` 的问题；成功激活后继续下一次模型请求。
+- 第一个普通任务工具执行后释放未使用的 Skill 目录并移除 `invoke_skill`，不让已经错过的选择窗口继续占用上下文。
+- ToolLoopState 保存真实输入上限和当前工具 Schema token，审批 checkpoint 恢复后按活动工具集合计算上下文容量。
+- 活动正文继续作为固定工作流上下文；Handoff 只保留名称、版本、SHA 和调用方式。
+
+删除与取舍：
+
+- 将 Skill 状态转换从工具会话组装文件拆到独立模块，删除旧的先改内存后写数据库路径。
+- 删除 `invoke_skill` Tool Result 中的完整 Activation 结构和重复目录读取函数。
+- 不增加激活重试、第二 Skill、预算 fallback 或权限扩张。
+
+验证：
+
+- Skill、工具循环、审批、上下文压缩、Tail 和 Session Memory 相关测试：80 项通过。
+- 新增完整两轮模型测试，断言首轮只有目录、第二轮只有活动正文且 `invoke_skill` 已消失。
+- Ruff 检查：通过。

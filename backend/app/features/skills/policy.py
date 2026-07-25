@@ -56,7 +56,8 @@ class SkillToolGuard:
             PolicyEvaluation("deny", "当前 Skill 不允许调用该工具")
             if allowed is not None and tool_name not in allowed
             else PolicyEvaluation("deny", "Skill 必须在任何任务工具之前调用")
-            if tool_name == "invoke_skill" and self.state.tool_calls_used
+            if tool_name == "invoke_skill"
+            and (self.state.tool_calls_used or self.state.skill_invocation_attempted)
             else PolicyEvaluation("allow")
         )
         evaluated = self.inner.evaluate(

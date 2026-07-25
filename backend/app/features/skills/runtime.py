@@ -15,6 +15,7 @@ from .storage import store_skill_content
 
 MAX_CATALOG_TOKENS = 2_000
 CATALOG_MIN_TOKENS = 256
+SKILL_CATALOG_PREFIX = "以下是本次运行已启用 Skill 的权威目录"
 
 
 class SkillSnapshot(BaseModel):
@@ -99,7 +100,7 @@ def catalog_system_message(
         return None
     budget = min(MAX_CATALOG_TOKENS, max(CATALOG_MIN_TOKENS, context_window // 100))
     heading = (
-        "以下是本次运行已启用 Skill 的权威目录；Skill 可以来自内置、用户或项目来源，"
+        f"{SKILL_CATALOG_PREFIX}；Skill 可以来自内置、用户或项目来源，"
         "不等同于工作区文件。用户询问有哪些 Skill、Skill 能力或使用方式时，直接依据"
         "此目录回答，不得搜索工作区。只有标记“可自动调用”的 Skill 才能由模型在任何"
         "任务工具前单独调用 invoke_skill；一次运行只能激活一个 Skill，且 Skill 不是"

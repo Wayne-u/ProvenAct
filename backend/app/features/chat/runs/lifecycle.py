@@ -109,9 +109,13 @@ def create_conversation_run(
         if requested_skill
         else None
     )
-    catalog_message = catalog_system_message(
-        skill_catalog,
-        context_window=profile.context_window or 200_000,
+    catalog_message = (
+        None
+        if active_skill
+        else catalog_system_message(
+            skill_catalog,
+            context_window=profile.context_window or 200_000,
+        )
     )
     available_skill_tools = skill_tools("")
     workspace_tools = chat_workspace_tools(

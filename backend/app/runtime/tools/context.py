@@ -149,3 +149,9 @@ def build_context_buffer(
             kind=group["kind"],
         )
     return buffer
+
+
+def state_context_capacity(state: ToolLoopState, fallback: int) -> int:
+    if state.input_limit and state.tool_schema_tokens:
+        return state.input_limit - state.tool_schema_tokens
+    return fallback

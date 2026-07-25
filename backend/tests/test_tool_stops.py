@@ -70,7 +70,7 @@ async def test_research_loop_stops_after_repeated_evidence_calls_add_nothing_new
     seen = set()
     stalled = 0
 
-    def after_tool(invoked, _state):
+    def after_tool(invoked, _state, *_transition):
         nonlocal stalled
         current = {item["chunk_id"] for item in invoked.result.citations}
         if current - seen:

@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.features.skills.loader import BUILTIN_SKILLS_ROOT, load_effective_skills
 from app.features.skills.policy import SkillToolGuard
 from app.features.skills.runtime import (
+    SkillActivation,
     SkillCatalogSnapshot,
     SkillSnapshot,
     catalog_system_message,
@@ -20,10 +21,18 @@ from app.features.skills.storage import SkillContentBlob
 from app.ingestion.chunking import token_count
 from app.features.skills.tools import skill_tools
 from app.features.chat.runs.models import ConversationRun
-from app.features.chat.runs.tool_session import skill_after_tool
+from app.features.chat.runs.skill_transition import skill_after_tool
 from app.main import app
 from app.persistence.database import SessionLocal
-from app.runtime.tools.contracts import InvokedTool, ToolContext, ToolRegistry
+from app.runtime.tools.contracts import (
+    InvokedTool,
+    ToolContext,
+    ToolInputError,
+    ToolRegistry,
+    ToolResult,
+)
+from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.workspace_tools import chat_workspace_tools
@@ -294,7 +303,7 @@ def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
                 "thinking_effort": "off",
             },
         ).json()
-        assert budget["skill_catalog_tokens"] > 0
+        assert budget["skill_catalog_tokens"] == 0
         assert budget["active_skill_tokens"] == run["active_skill_tokens"]
         assert budget["tool_schema_tokens"] == run["tool_schema_tokens"]
         _write_skill(
@@ -317,6 +326,37 @@ def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
                 .where(SkillContentBlob.sha256 == active["skill"]["sha256"])
             )
             assert count == 1
+
+
+def test_large_manual_skill_is_admitted_by_context_budget(tmp_path: Path):
+    project_root = tmp_path / "large-manual-skill"
+    _write_skill(
+        project_root / ".claude" / "skills",
+        "long-workflow",
+        body="step\n" * 7_000,
+    )
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, project_root)
+        conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        accepted = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={
+                "content": "/long-workflow",
+                "requested_skill": "long-workflow",
+            },
+        )
+
+    assert accepted.status_code == 202
+    run = accepted.json()["run"]
+    assert run["skill_catalog_tokens"] == 0
+    with SessionLocal() as session:
+        stored = session.get(ConversationRun, run["id"])
+        active = SkillActivation.model_validate_json(stored.active_skill_json)
+        assert active.skill.content_tokens > 6_000
 
 
 @pytest.mark.asyncio
@@ -347,21 +387,94 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
             *skill_tools(run_id),
         ]
     )
-    spec = registry.get("invoke_skill")
-    parameters = spec.validate({"skill": "review"})
-    result = await spec.handler(ToolContext(run_id), parameters)
+    with SessionLocal() as session:
+        stored = session.get(ConversationRun, run_id)
+        stored.status = "running"
+        catalog = SkillCatalogSnapshot.model_validate_json(stored.skill_catalog_json)
+        catalog_message = catalog_system_message(catalog, context_window=200_000)
+        session.commit()
     state = ToolLoopState(
-        [{"role": "system", "content": "基础规则"}, {"role": "user", "content": "检查"}],
+        [
+            {"role": "system", "content": "基础规则"},
+            catalog_message,
+            {"role": "user", "content": "检查"},
+        ],
         tool_allowlist=sorted(registry.names - {"read_skill_resource"}),
-    )
-    skill_after_tool(run_id, registry)(
-        InvokedTool("invoke_skill", "Skill", [], result),
-        state,
+        input_limit=180_000,
+        tool_schema_tokens=1_000,
     )
 
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, messages, tools, **_kwargs):
+            self.calls += 1
+            names = {item["function"]["name"] for item in tools}
+            if self.calls == 1:
+                assert "invoke_skill" in names
+                assert any(
+                    str(item.get("content") or "").startswith(
+                        "以下是本次运行已启用 Skill"
+                    )
+                    for item in messages
+                )
+                assert not any(
+                    "按顺序检查当前代码" in str(item.get("content") or "")
+                    for item in messages
+                )
+                return {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "skill-call",
+                            "function": {
+                                "name": "invoke_skill",
+                                "arguments": '{"skill":"review"}',
+                            },
+                        }
+                    ],
+                }, {}
+            assert names == {"read_file", "read_skill_resource"}
+            assert any(
+                "按顺序检查当前代码" in str(item.get("content") or "")
+                for item in messages
+            )
+            assert not any(
+                str(item.get("content") or "").startswith(
+                    "以下是本次运行已启用 Skill"
+                )
+                for item in messages
+            )
+            return {"content": "检查完成", "tool_calls": []}, {}
+
+    async def observe(_activity):
+        return None
+
+    client = Client()
+    outcome = await run_tool_loop(
+        client,
+        state,
+        ToolRuntime(registry, call_guard=SkillToolGuard(state)),
+        ToolContext(run_id),
+        max_rounds=4,
+        max_tool_calls=4,
+        max_output_tokens=2_000,
+        max_tool_result_tokens=8_000,
+        max_context_tokens=179_000,
+        thinking_effort="off",
+        observer=observe,
+        after_tool=skill_after_tool(run_id, registry),
+    )
+
+    assert outcome.content == "检查完成"
+    assert client.calls == 2
     assert state.active_skill["skill"]["name"] == "review"
     assert state.tool_allowlist == ["read_file", "read_skill_resource"]
     assert any("按顺序检查当前代码" in item["content"] for item in state.initial_messages)
+    assert not any(
+        str(item.get("content") or "").startswith("以下是本次运行已启用 Skill")
+        for item in state.initial_messages
+    )
     restored = ToolLoopState.from_dict(state.to_dict())
     assert restored.active_skill == state.active_skill
     assert restored.tool_allowlist == state.tool_allowlist
@@ -378,3 +491,124 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
         stored = session.get(ConversationRun, run_id)
         assert stored.active_skill_tokens > 0
         assert '"invocation":"model"' in stored.active_skill_json
+
+
+@pytest.mark.asyncio
+async def test_model_skill_budget_rejection_does_not_commit_activation(tmp_path: Path):
+    project_root = tmp_path / "skill-budget-project"
+    _write_skill(project_root / ".claude" / "skills", "review")
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, project_root)
+        conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        run_id = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "检查代码"},
+        ).json()["run"]["id"]
+
+    registry = ToolRegistry(
+        [
+            *chat_workspace_tools(Workspace.open(str(project_root)), shell_enabled=False),
+            *skill_tools(run_id),
+        ]
+    )
+    spec = registry.get("invoke_skill")
+    result = await spec.handler(
+        ToolContext(run_id),
+        spec.validate({"skill": "review"}),
+    )
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, run_id)
+        run.status = "running"
+        catalog = SkillCatalogSnapshot.model_validate_json(run.skill_catalog_json)
+        message = catalog_system_message(catalog, context_window=200_000)
+        session.commit()
+    state = ToolLoopState(
+        [
+            {"role": "system", "content": "基础规则"},
+            message,
+            {"role": "user", "content": "检查代码"},
+        ],
+        tool_allowlist=sorted(registry.names - {"read_skill_resource"}),
+        input_limit=5_000,
+        tool_schema_tokens=1_000,
+    )
+
+    with pytest.raises(ToolInputError, match="低于 10000"):
+        skill_after_tool(run_id, registry)(
+            InvokedTool("invoke_skill", "Skill", [], result),
+            state,
+            {"role": "assistant", "content": "", "tool_calls": []},
+            {"role": "tool", "tool_call_id": "skill", "content": "{}"},
+            4_000,
+        )
+
+    assert state.active_skill is None
+    assert state.skill_invocation_attempted is True
+    assert "invoke_skill" not in state.tool_allowlist
+    assert any(
+        str(item.get("content") or "").startswith("以下是本次运行已启用 Skill")
+        for item in state.initial_messages
+    )
+    with SessionLocal() as session:
+        stored = session.get(ConversationRun, run_id)
+        assert stored.active_skill_json == "{}"
+        assert stored.active_skill_tokens == 0
+
+
+def test_first_task_tool_releases_unactivated_skill_catalog(tmp_path: Path):
+    project_root = tmp_path / "skill-release-project"
+    _write_skill(project_root / ".claude" / "skills", "review")
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, project_root)
+        conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        run_id = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "读取代码"},
+        ).json()["run"]["id"]
+    registry = ToolRegistry(
+        [
+            *chat_workspace_tools(Workspace.open(str(project_root)), shell_enabled=False),
+            *skill_tools(run_id),
+        ]
+    )
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, run_id)
+        run.status = "running"
+        catalog = SkillCatalogSnapshot.model_validate_json(run.skill_catalog_json)
+        message = catalog_system_message(catalog, context_window=200_000)
+        session.commit()
+    state = ToolLoopState(
+        [
+            {"role": "system", "content": "基础规则"},
+            message,
+            {"role": "user", "content": "读取代码"},
+        ],
+        tool_allowlist=sorted(registry.names - {"read_skill_resource"}),
+        input_limit=180_000,
+        tool_schema_tokens=1_000,
+    )
+
+    skill_after_tool(run_id, registry)(
+        InvokedTool("read_file", "读取文件", [], ToolResult({}, "完成")),
+        state,
+        {"role": "assistant", "content": "", "tool_calls": []},
+        {"role": "tool", "tool_call_id": "read", "content": "{}"},
+        179_000,
+    )
+
+    assert "invoke_skill" not in state.tool_allowlist
+    assert not any(
+        str(item.get("content") or "").startswith("以下是本次运行已启用 Skill")
+        for item in state.initial_messages
+    )
+    with SessionLocal() as session:
+        stored = session.get(ConversationRun, run_id)
+        assert stored.skill_catalog_tokens == 0

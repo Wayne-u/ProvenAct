@@ -53,11 +53,10 @@ async def _invoke_skill(run_id: str, _context: ToolContext, value: BaseModel) ->
         skill = catalog.get(params.skill)
         if not skill or not skill.model_invocable:
             raise ToolInputError("Skill 不存在、已禁用或不允许模型调用")
-    activation = SkillActivation(skill=skill, invocation="model", arguments=params.args)
     return ToolResult(
         {
-            "activation": activation.model_dump(mode="json"),
             "skill": skill.name,
+            "args": params.args,
             "sha256": skill.sha256,
             "source": skill.source,
         },

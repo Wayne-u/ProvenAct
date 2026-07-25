@@ -195,9 +195,14 @@ def get_context_preview(
         )
         if active_run:
             shell_enabled = bool(active_run.shell_policy_json)
-        catalog_message = catalog_system_message(
-            skill_catalog,
-            context_window=profile.context_window or 200_000,
+        catalog_message = (
+            None
+            if active_skill
+            or (active_run is not None and active_run.skill_catalog_tokens == 0)
+            else catalog_system_message(
+                skill_catalog,
+                context_window=profile.context_window or 200_000,
+            )
         )
         extra_tools = [
             *chat_workspace_tools(

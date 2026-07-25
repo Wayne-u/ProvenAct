@@ -65,6 +65,9 @@ class ToolLoopState:
     pending_finish_reason: str = ""
     active_skill: dict[str, Any] | None = None
     tool_allowlist: list[str] | None = None
+    skill_invocation_attempted: bool = False
+    input_limit: int = 0
+    tool_schema_tokens: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -140,7 +143,10 @@ class ToolLoopOutcome:
 
 ToolObserver = Callable[[ToolActivity], Awaitable[None]]
 NarrativeObserver = Callable[[str], Awaitable[None]]
-AfterTool = Callable[[InvokedTool, ToolLoopState], str | None]
+AfterTool = Callable[
+    [InvokedTool, ToolLoopState, dict[str, Any], dict[str, Any], int],
+    str | None,
+]
 StateObserver = Callable[[ToolLoopState, int], Awaitable[None]]
 
 

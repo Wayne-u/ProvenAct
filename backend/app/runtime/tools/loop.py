@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Literal
+from typing import Any
 
 from app.ingestion.chunking import token_count
 from app.runtime.context import stable_prefix_hash
@@ -20,18 +20,22 @@ from app.runtime.tools.planning import (
     plan_tool_call,
     rejected_tool_group,
 )
-from app.runtime.tools.citations import citation_key, merge_citations
-from app.runtime.tools.context import ToolContextBuffer, build_context_buffer
+from app.runtime.tools.citations import citation_key
+from app.runtime.tools.context import (
+    build_context_buffer,
+    state_context_capacity,
+)
 from app.runtime.tools.contracts import (
     ToolContext,
     ToolDecisionClient,
     ToolInputError,
     ToolResultKind,
-    ToolStopReason,
 )
 from app.runtime.tools.memo import RunToolMemo
 from app.runtime.tools.failures import render_failure_payload
 from app.runtime.tools.groups import append_group
+from app.runtime.tools.outcome import ToolPolicy, tool_loop_outcome as _outcome
+from app.runtime.tools.transitions import apply_after_tool
 from app.runtime.tools.policy import (
     advance_call_counts,
     canonical_call_fingerprint,
@@ -50,32 +54,6 @@ from app.runtime.tools.state import (
     observe_finished_durably,
 )
 from app.runtime.usage import add_model_usage
-
-ToolPolicy = Literal["disabled", "auto", "required"]
-
-
-def _outcome(
-    state: ToolLoopState,
-    buffer: ToolContextBuffer,
-    *,
-    content: str = "",
-    finish_reason: str = "",
-    stop_reason: ToolStopReason,
-    stop_detail: str = "",
-    terminated_by_tool: str = "",
-) -> ToolLoopOutcome:
-    state.citations = merge_citations(state.citations)
-    return ToolLoopOutcome(
-        state,
-        content,
-        buffer.messages,
-        finish_reason,
-        terminated_by_tool,
-        stop_reason,
-        stop_detail,
-        buffer.tool_tokens,
-    )
-
 
 async def run_tool_loop(
     client: ToolDecisionClient,
@@ -103,14 +81,14 @@ async def run_tool_loop(
 ) -> ToolLoopOutcome:
     buffer = build_context_buffer(
         state,
-        max_context_tokens=max_context_tokens,
+        max_context_tokens=state_context_capacity(state, max_context_tokens),
         max_tool_tokens=max_tool_result_tokens,
     )
     if state_observer and state.groups:
         await state_observer(state, buffer.tool_tokens)
         buffer = build_context_buffer(
             state,
-            max_context_tokens=max_context_tokens,
+            max_context_tokens=state_context_capacity(state, max_context_tokens),
             max_tool_tokens=max_tool_result_tokens,
         )
     buffer.ensure_within_limits()
@@ -228,7 +206,7 @@ async def run_tool_loop(
                 await state_observer(state, buffer.tool_tokens)
                 buffer = build_context_buffer(
                     state,
-                    max_context_tokens=max_context_tokens,
+                    max_context_tokens=state_context_capacity(state, max_context_tokens),
                     max_tool_tokens=max_tool_result_tokens,
                 )
             buffer.ensure_within_limits()
@@ -267,7 +245,7 @@ async def run_tool_loop(
                 await state_observer(state, buffer.tool_tokens)
                 buffer = build_context_buffer(
                     state,
-                    max_context_tokens=max_context_tokens,
+                    max_context_tokens=state_context_capacity(state, max_context_tokens),
                     max_tool_tokens=max_tool_result_tokens,
                 )
             buffer.ensure_within_limits()
@@ -498,19 +476,6 @@ async def run_tool_loop(
             if invoked.result.context_key:
                 context_keys.add(invoked.result.context_key)
             kind = group_kind(kind, plan.spec.result_kind)
-            if after_tool:
-                policy_detail = policy_detail or (after_tool(invoked, state) or "")
-            await observe_finished_durably(
-                observer,
-                ToolActivity(
-                    "finished",
-                    plan.call_id,
-                    plan.name,
-                    plan.arguments,
-                    invoked=invoked,
-                    cached=cache_hit,
-                ),
-            )
             pending_tokens = sum(
                 token_count(str(message.get("content") or "")) for message in tool_messages
             )
@@ -538,17 +503,42 @@ async def run_tool_loop(
                     **visible_payload,
                     "execution_id": tool_execution_id(context.run_id, plan.call_id),
                 }
-            tool_messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": plan.call_id,
-                    "content": render_tool_payload(
-                        visible_payload,
-                        summary=invoked.result.summary,
-                        artifact_path=invoked.result.artifact_path,
-                        max_tokens=result_tokens,
-                    ),
-                }
+            tool_message = {
+                "role": "tool",
+                "tool_call_id": plan.call_id,
+                "content": render_tool_payload(
+                    visible_payload,
+                    summary=invoked.result.summary,
+                    artifact_path=invoked.result.artifact_path,
+                    max_tokens=result_tokens,
+                ),
+            }
+            transition_detail, tool_message, transition_failed = await apply_after_tool(
+                after_tool,
+                invoked,
+                state,
+                assistant_message,
+                tool_message,
+                max_context_tokens,
+                observer,
+                call_id=plan.call_id,
+                tool_name=plan.name,
+                arguments=plan.arguments,
+            )
+            policy_detail = policy_detail or transition_detail
+            tool_messages.append(tool_message)
+            if transition_failed:
+                continue
+            await observe_finished_durably(
+                observer,
+                ToolActivity(
+                    "finished",
+                    plan.call_id,
+                    plan.name,
+                    plan.arguments,
+                    invoked=invoked,
+                    cached=cache_hit,
+                ),
             )
             if invoked.result.terminal:
                 terminal_content = invoked.result.terminal_content
@@ -565,11 +555,11 @@ async def run_tool_loop(
         )
         if state_observer:
             await state_observer(state, buffer.tool_tokens)
-            buffer = build_context_buffer(
-                state,
-                max_context_tokens=max_context_tokens,
-                max_tool_tokens=max_tool_result_tokens,
-            )
+        buffer = build_context_buffer(
+            state,
+            max_context_tokens=state_context_capacity(state, max_context_tokens),
+            max_tool_tokens=max_tool_result_tokens,
+        )
         buffer.ensure_within_limits()
         state.round_index += 1
         if terminal_content:

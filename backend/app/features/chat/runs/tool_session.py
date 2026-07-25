@@ -18,7 +18,7 @@ from app.runtime.tools.state import ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
 from app.features.tools.workspace_tools import chat_workspace_tools
-from app.features.chat.context.budget import prepare_chat_context, tool_schema_tokens
+from app.features.chat.context.budget import prepare_chat_context
 from app.features.chat.context.memory import RunHandoff
 from app.features.chat.context.models import ModelCallUsage
 from app.features.chat.context.tail import (
@@ -103,71 +103,6 @@ def _checkpoint_registry(checkpoint: _Checkpoint, candidates: list[ToolSpec]) ->
     if missing:
         raise RuntimeError(f"审批检查点工具不可恢复：{', '.join(sorted(missing))}")
     return ToolRegistry([by_name[name] for name in checkpoint.tool_names])
-
-
-def skill_after_tool(run_id: str, registry: ToolRegistry):
-    def activate(invoked, state: ToolLoopState) -> str | None:
-        if invoked.name != "invoke_skill":
-            return None
-        if state.active_skill is not None:
-            raise RuntimeError("本次运行已经激活 Skill")
-        activation = SkillActivation.model_validate(invoked.result.data["activation"])
-        with SessionLocal() as session:
-            content = load_skill_content(session, activation.skill.sha256)
-        message = activation_system_message(activation, content)
-        system_end = 0
-        while (
-            system_end < len(state.initial_messages)
-            and state.initial_messages[system_end].get("role") == "system"
-        ):
-            system_end += 1
-        before_tokens = serialized_tokens(state.initial_messages)
-        state.initial_messages.insert(system_end, message)
-        state.active_skill = activation.model_dump(mode="json")
-        catalog = SkillCatalogSnapshot.model_validate_json(
-            _run_skill_catalog(run_id)
-        )
-        state.tool_allowlist = skill_tool_allowlist(
-            registry.names,
-            activation,
-            catalog,
-        )
-        state.round_index = -1
-        tokens = serialized_tokens(state.initial_messages) - before_tokens
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            if not run or run.status in {"canceling", "canceled", "failed"}:
-                raise RuntimeError("Skill 激活时运行状态已变化")
-            if run.active_skill_json != "{}":
-                raise RuntimeError("运行已持久化另一个 Skill")
-            run.active_skill_json = activation.model_dump_json()
-            run.active_skill_tokens = tokens
-            run.tool_schema_tokens = tool_schema_tokens(
-                registry,
-                set(state.tool_allowlist),
-            )
-            add_event(
-                session,
-                run_id,
-                "skill_activated",
-                activation.skill.name,
-                fields=[
-                    {"label": "来源", "value": activation.skill.source},
-                    {"label": "调用方式", "value": activation.invocation},
-                ],
-            )
-            session.commit()
-        return f"Skill {activation.skill.name} 已激活"
-
-    return activate
-
-
-def _run_skill_catalog(run_id: str) -> str:
-    with SessionLocal() as session:
-        run = session.get(ConversationRun, run_id)
-        if not run:
-            raise RuntimeError("Skill 运行不存在")
-        return run.skill_catalog_json
 
 
 def set_loop_usage(run: ConversationRun, state: ToolLoopState) -> None:
@@ -471,9 +406,13 @@ def prepare_chat_tool_session(
             True,
         )
 
-    catalog_message = catalog_system_message(
-        catalog,
-        context_window=profile.context_window or 200_000,
+    catalog_message = (
+        None
+        if active_skill or run.skill_catalog_tokens == 0
+        else catalog_system_message(
+            catalog,
+            context_window=profile.context_window or 200_000,
+        )
     )
     tool_allowlist = frozenset(
         skill_tool_allowlist(
@@ -517,6 +456,9 @@ def prepare_chat_tool_session(
         group_seq=handoff.source_group_seq,
         active_skill=(active_skill.model_dump(mode="json") if active_skill else None),
         tool_allowlist=list(tool_allowlist),
+        skill_invocation_attempted=active_skill is not None,
+        input_limit=prepared.limits.input_tokens,
+        tool_schema_tokens=prepared.tool_schema_tokens,
     )
     max_context_tokens = prepared.limits.input_tokens - prepared.tool_schema_tokens
     max_tool_result_tokens = max(
