@@ -21,7 +21,6 @@ from app.features.chat.runs.models import ConversationRun
 from app.features.chat.context.history import (
     run_handoff_message,
     run_history_turn,
-    select_recent_history,
 )
 from app.features.chat.context.compaction_commit import (
     CompactionResult,
@@ -126,26 +125,25 @@ def _active_turns(
 
 def _protected_turns(turns: list[CompactionTurn], pressure: ContextPressure) -> int:
     settings = get_settings()
-    tail_budget = max(
-        0,
-        round(pressure.input_budget * settings.context_compact_target_ratio)
-        - (pressure.fixed_tokens - pressure.semantic_tokens)
-        - MIN_COMPACTION_OUTPUT_TOKENS
-        - COMPACTION_SERIALIZATION_RESERVE_TOKENS,
+    hot_budget = min(
+        settings.context_hot_tail_max_tokens,
+        max(
+            0,
+            pressure.input_budget
+            - pressure.fixed_tokens
+            - settings.context_compact_reserve_tokens,
+        ),
     )
-    selected, selected_tokens = select_recent_history(
-        [
-            turn.context_messages(include_handoff=index == len(turns) - 1)
-            for index, turn in enumerate(turns)
-        ]
-    )
-    protected = len(selected)
-    minimum = min(2, len(turns))
-    while protected > minimum and selected_tokens > tail_budget:
-        selected = selected[1:]
-        protected -= 1
-        selected_tokens = serialized_tokens([message for turn in selected for message in turn])
-    return protected
+    protected = 0
+    used = 0
+    for index in range(len(turns) - 1, -1, -1):
+        messages = turns[index].context_messages(include_handoff=index == len(turns) - 1)
+        tokens = serialized_tokens(messages)
+        if protected >= 6 or used + tokens > hot_budget:
+            break
+        protected += 1
+        used += tokens
+    return min(protected, max(0, len(turns) - 1))
 
 
 def _compaction_messages(
@@ -288,7 +286,11 @@ async def maintain_context(
         generation = session.get(ContextGeneration, conversation.current_generation_id)
         if not generation:
             raise ContextCompactionError("会话上下文 generation 无效")
-        if pressure.ratio < settings.context_compact_ratio:
+        trigger_tokens = max(
+            0,
+            pressure.input_budget - settings.context_compact_reserve_tokens,
+        )
+        if not force and pressure.input_tokens < trigger_tokens:
             return CompactionResult(
                 "not_needed", pressure.ratio, pressure.ratio, generation.generation
             )
@@ -297,8 +299,8 @@ async def maintain_context(
         eligible = turns[:-protected] if protected else turns
         tail = turns[-protected:] if protected else []
         if not eligible:
-            if pressure.ratio >= settings.context_hard_ratio:
-                raise ContextCompactionError("上下文已达硬水位且没有可压缩的旧轮次")
+            if pressure.input_tokens > pressure.input_budget:
+                raise ContextCompactionError("上下文超过输入上限且没有可压缩的已完成轮次")
             return CompactionResult(
                 "not_needed", pressure.ratio, pressure.ratio, generation.generation
             )
@@ -335,11 +337,25 @@ async def maintain_context(
                 for message in turn.context_messages(include_handoff=index == len(tail) - 1)
             ]
         )
+        fixed_without_semantic = pressure.fixed_tokens - pressure.semantic_tokens
+        minimum_after_tokens = (
+            fixed_without_semantic
+            + tail_tokens
+            + MIN_COMPACTION_OUTPUT_TOKENS
+            + COMPACTION_SERIALIZATION_RESERVE_TOKENS
+        )
+        if minimum_after_tokens > pressure.input_budget:
+            raise ContextCompactionError("固定上下文和最近原始轮次无法容纳最小压缩结果")
+        target_input_tokens = max(
+            trigger_tokens,
+            minimum_after_tokens,
+        )
         target_output_tokens = max(
             MIN_COMPACTION_OUTPUT_TOKENS,
-            round(pressure.input_budget * settings.context_compact_target_ratio)
-            - (pressure.fixed_tokens - pressure.semantic_tokens)
-            - tail_tokens,
+            target_input_tokens
+            - fixed_without_semantic
+            - tail_tokens
+            - COMPACTION_SERIALIZATION_RESERVE_TOKENS,
         )
 
     tool = _compaction_tool()
@@ -380,6 +396,7 @@ async def maintain_context(
         output=output,
         profile=detached_profile,
         pressure=pressure,
+        target_input_tokens=target_input_tokens,
         reason="manual" if force else "pressure",
         usage=usage,
         prefix_hash=stable_prefix_hash(messages, [tool]),

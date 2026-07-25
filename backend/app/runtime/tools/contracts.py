@@ -90,13 +90,16 @@ class ToolSpec:
     budget_cost: int = 1
     cache_scope: ToolCacheScope = "none"
     cache_resolver: Callable[[BaseModel, InvokedTool, BaseModel], InvokedTool | None] | None = None
+    cache_aggregator: (
+        Callable[[list[tuple[BaseModel, InvokedTool]], BaseModel], InvokedTool | None] | None
+    ) = None
 
     def __post_init__(self) -> None:
         if self.budget_cost < 0:
             raise ValueError("工具预算成本不能为负数")
         if self.effect == "mutating" and self.cache_scope != "none":
             raise ValueError("修改型工具不能启用运行内缓存")
-        if self.cache_resolver and self.cache_scope != "run":
+        if (self.cache_resolver or self.cache_aggregator) and self.cache_scope != "run":
             raise ValueError("缓存投影只适用于运行内缓存工具")
 
     def definition(self) -> dict[str, Any]:

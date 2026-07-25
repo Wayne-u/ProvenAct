@@ -9,14 +9,14 @@ from app.features.chat.context.history import run_history_turns
 from app.features.chat.context.memory import (
     ContextTail,
     RunHandoff,
-    SessionMemoryError,
+    RunHandoffDraft,
     TailGroup,
 )
 from app.features.chat.context.tail import tail_token_count
 from app.features.chat.context.models import ModelCallUsage
 from app.features.chat.api.schemas import RunCreate
 from app.features.chat.runs.lifecycle import create_conversation_run
-from app.features.chat.runs.memory import SessionMemoryConflict, synchronize_run_memory
+from app.features.chat.runs.memory import synchronize_run_memory
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
 from app.features.chat.runs.tool_session import prepare_chat_tool_session
 from app.features.chat.scope import RunScopeSnapshot
@@ -31,14 +31,20 @@ from app.runtime.workspace.paths import Workspace
 from tests.context_test_utils import activate_conversation, message_pair
 
 
-def _group(seq: int, size: int = 500) -> TailGroup:
+def _group(
+    seq: int,
+    size: int = 500,
+    *,
+    kind: str = "evidence",
+    tool_name: str = "read_file",
+) -> TailGroup:
     assistant = {
         "role": "assistant",
         "content": "",
         "tool_calls": [
             {
                 "id": f"call-{seq}",
-                "function": {"name": "read_file", "arguments": "{}"},
+                "function": {"name": tool_name, "arguments": "{}"},
             }
         ],
     }
@@ -53,8 +59,8 @@ def _group(seq: int, size: int = 500) -> TailGroup:
         seq=seq,
         assistant=assistant,
         results=results,
-        kind="evidence",
-        tool_names=["read_file"],
+        kind=kind,
+        tool_names=[tool_name],
         token_count=serialized_tokens([assistant, *results]),
     )
 
@@ -149,7 +155,7 @@ def _cleanup(ids):
 
 
 @pytest.mark.asyncio
-async def test_session_memory_commits_with_cas_and_keeps_recent_five(tmp_path):
+async def test_session_memory_commit_preserves_full_tail(tmp_path):
     groups = [_group(seq) for seq in range(1, 8)]
     ids = _run(tmp_path, groups)
 
@@ -167,9 +173,9 @@ async def test_session_memory_commits_with_cas_and_keeps_recent_five(tmp_path):
             }
             assert tools[0]["function"]["name"] == "commit_session_memory"
             schema = tools[0]["function"]["parameters"]
-            assert schema == RunHandoff.model_json_schema()
+            assert schema == RunHandoffDraft.model_json_schema()
             assert kwargs["tool_choice"] == "required"
-            assert kwargs["max_tokens"] == 8_000
+            assert kwargs["max_tokens"] == 4_500
             return _memory_decision(
                 RunHandoff(
                     current_objective="实现框架",
@@ -191,7 +197,6 @@ async def test_session_memory_commits_with_cas_and_keeps_recent_five(tmp_path):
         user_goal="实现框架",
         final_answer="已完成本轮。",
         force=True,
-        clear_covered_groups=True,
     )
 
     with SessionLocal() as session:
@@ -199,7 +204,7 @@ async def test_session_memory_commits_with_cas_and_keeps_recent_five(tmp_path):
         handoff = RunHandoff.model_validate_json(run.context_handoff_json)
         tail = ContextTail.model_validate_json(run.context_tail_json)
         assert handoff.source_group_seq == 7
-        assert [group.seq for group in tail.groups] == [3, 4, 5, 6, 7]
+        assert [group.seq for group in tail.groups] == list(range(1, 8))
         assert retained_tokens == run.context_tail_tokens == tail_token_count(tail)
         assert state.model_calls == 1
         assert state.call_usages[-1]["purpose"] == "session_memory"
@@ -208,13 +213,21 @@ async def test_session_memory_commits_with_cas_and_keeps_recent_five(tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("count", "size"), [(1, 120_000), (8, 20)])
-async def test_session_memory_triggers_after_token_or_event_threshold(
+@pytest.mark.parametrize(
+    "groups",
+    [
+        [_group(1, 300_000)],
+        [
+            _group(1, kind="file_change", tool_name="edit_file"),
+            _group(2, kind="execution", tool_name="shell"),
+        ],
+    ],
+)
+async def test_session_memory_triggers_after_token_or_verified_edit_milestone(
     tmp_path,
-    count,
-    size,
+    groups,
 ):
-    groups = [_group(seq, size=size) for seq in range(1, count + 1)]
+    count = len(groups)
     ids = _run(tmp_path, groups)
     model_calls = 0
 
@@ -336,7 +349,7 @@ async def test_session_memory_failure_preserves_previous_handoff_and_raw_tail(tm
         groups=[groups[0].model_dump(mode="json")],
         group_seq=1,
     )
-    with pytest.raises(SessionMemoryError):
+    assert (
         await synchronize_run_memory(
             ids[0],
             InvalidClient(),
@@ -344,11 +357,42 @@ async def test_session_memory_failure_preserves_previous_handoff_and_raw_tail(tm
             user_goal="实现框架",
             force=True,
         )
+        is None
+    )
 
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids[0])
         assert run.context_handoff_json == RunHandoff().model_dump_json()
         assert run.context_tail_json == original_tail
+        assert state.model_calls == 1
+        event = session.scalar(
+            select(RunEvent).where(
+                RunEvent.run_id == ids[0],
+                RunEvent.event_type == "session_memory_rejected",
+            )
+        )
+        assert event and event.status == "error"
+    assert (
+        await synchronize_run_memory(
+            ids[0],
+            InvalidClient(),
+            state,
+            user_goal="实现框架",
+            force=True,
+        )
+        is None
+    )
+    with SessionLocal() as session:
+        assert len(
+            list(
+                session.scalars(
+                    select(RunEvent).where(
+                        RunEvent.run_id == ids[0],
+                        RunEvent.event_type == "session_memory_rejected",
+                    )
+                )
+            )
+        ) == 1
         assert state.model_calls == 1
     _cleanup(ids)
 
@@ -385,7 +429,7 @@ async def test_session_memory_rejects_invalid_boundary_and_artifacts(
         groups=[groups[0].model_dump(mode="json")],
         group_seq=1,
     )
-    with pytest.raises(SessionMemoryError):
+    assert (
         await synchronize_run_memory(
             ids[0],
             InvalidClient(),
@@ -393,6 +437,8 @@ async def test_session_memory_rejects_invalid_boundary_and_artifacts(
             user_goal="实现框架",
             force=True,
         )
+        is None
+    )
 
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids[0])
@@ -455,7 +501,7 @@ async def test_session_memory_cas_rejects_concurrent_handoff_change(tmp_path):
         groups=[groups[0].model_dump(mode="json")],
         group_seq=1,
     )
-    with pytest.raises(SessionMemoryConflict):
+    assert (
         await synchronize_run_memory(
             ids[0],
             RacingClient(),
@@ -463,6 +509,8 @@ async def test_session_memory_cas_rejects_concurrent_handoff_change(tmp_path):
             user_goal="实现框架",
             force=True,
         )
+        is None
+    )
 
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids[0])
@@ -474,7 +522,7 @@ async def test_session_memory_cas_rejects_concurrent_handoff_change(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_history_keeps_latest_five_tail_pairs_handoff_and_final_answer(tmp_path):
+async def test_history_keeps_full_tail_handoff_and_final_answer(tmp_path):
     groups = [_group(seq) for seq in range(1, 56)]
     ids = _run(tmp_path, groups)
     handoff = RunHandoff(current_objective="继续框架", source_group_seq=55)
@@ -495,12 +543,12 @@ async def test_history_keeps_latest_five_tail_pairs_handoff_and_final_answer(tmp
         turn = run_history_turns(session, conversation, messages)[0]
         assert [message["role"] for message in turn] == [
             "user",
-            *(["assistant", "tool"] * 5),
+            *(["assistant", "tool"] * 55),
             "system",
             "assistant",
         ]
-        assert [turn[index]["tool_calls"][0]["id"] for index in range(1, 11, 2)] == [
-            f"call-{seq}" for seq in range(51, 56)
+        assert [turn[index]["tool_calls"][0]["id"] for index in range(1, 111, 2)] == [
+            f"call-{seq}" for seq in range(1, 56)
         ]
         assert "继续框架" in turn[-2]["content"]
         assert turn[-1]["content"] == "已完成本轮。"

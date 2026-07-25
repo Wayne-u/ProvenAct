@@ -13,6 +13,7 @@ from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.runtime.tools.contracts import ToolRegistry, ToolSpec
+from app.runtime.tools.context import ToolContextExhausted
 from app.runtime.tools.state import ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
@@ -216,9 +217,11 @@ def loop_state_observer(
         settings = get_settings()
         fixed_tokens = serialized_tokens(state.initial_messages)
         input_limit = max(0, max_context_tokens - 64)
-        soft_limit = round(input_limit * settings.chat_tool_compact_soft_ratio)
-        target_limit = round(input_limit * settings.chat_tool_compact_target_ratio)
-        mandatory_limit = round(input_limit * settings.chat_tool_compact_mandatory_ratio)
+        trigger_tokens = max(
+            0,
+            input_limit - settings.context_compact_reserve_tokens,
+        )
+        high_water = fixed_tokens + tokens >= trigger_tokens
         memory_tokens = await synchronize_run_memory(
             run_id,
             client,
@@ -227,17 +230,79 @@ def loop_state_observer(
         )
         if memory_tokens is not None:
             persist_loop_metrics(run_id, state)
-        compacted = compact_tail(
-            tail,
-            fixed_tokens=fixed_tokens,
-            soft_limit=soft_limit,
-            target_limit=target_limit,
-            mandatory_limit=mandatory_limit,
-            hard_limit=input_limit,
-            recent_protected_groups=settings.chat_tool_compact_protected_groups,
-            minimum_savings_ratio=settings.chat_tool_compact_min_savings_ratio,
+
+        def project_tail(covered_through: int):
+            return compact_tail(
+                tail,
+                fixed_tokens=fixed_tokens,
+                input_limit=input_limit,
+                reserve_tokens=settings.context_compact_reserve_tokens,
+                hot_tail_min_tokens=settings.context_hot_tail_min_tokens,
+                hot_tail_max_tokens=settings.context_hot_tail_max_tokens,
+                covered_through=covered_through,
+            )
+
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, run_id)
+            covered_through = run.context_handoff_group_seq if run else 0
+        compaction_error: ToolContextExhausted | None = None
+        try:
+            compacted = project_tail(covered_through)
+        except ToolContextExhausted as exc:
+            compaction_error = exc
+            compacted = None
+        uncovered = any(
+            group.state == "raw" and group.seq > covered_through for group in tail.groups
         )
+        compaction_started = False
+        if high_water and uncovered and (compacted is None or not compacted.changed):
+            with SessionLocal() as session:
+                run = session.get(ConversationRun, run_id)
+                if not run or run.status in {"canceling", "canceled"}:
+                    return
+                run.current_activity = "正在压缩上下文"
+                add_event(
+                    session,
+                    run.id,
+                    "context_compaction_started",
+                    "正在压缩上下文",
+                    status="running",
+                    detail=(
+                        f"当前输入 {fixed_tokens + tokens} tokens，"
+                        f"触发线 {trigger_tokens} tokens；正在更新语义快照。"
+                    ),
+                )
+                session.commit()
+                compaction_started = True
+            memory_tokens = await synchronize_run_memory(
+                run_id,
+                client,
+                state,
+                user_goal=user_goal,
+                force=True,
+            )
+            if memory_tokens is not None:
+                persist_loop_metrics(run_id, state)
+            with SessionLocal() as session:
+                run = session.get(ConversationRun, run_id)
+                covered_through = run.context_handoff_group_seq if run else 0
+            compacted = project_tail(covered_through)
+        elif compaction_error:
+            raise compaction_error
         if not compacted.changed:
+            if compaction_started:
+                with SessionLocal() as session:
+                    run = session.get(ConversationRun, run_id)
+                    if run and run.status not in {"canceling", "canceled"}:
+                        run.current_activity = "模型正在判断是否需要工具"
+                        add_event(
+                            session,
+                            run.id,
+                            "context_compaction_finished",
+                            "上下文压缩检查完成",
+                            detail="最近原始上下文仍在热区，本次没有可压缩的旧工具记录。",
+                        )
+                        session.commit()
             return
         apply_tail_to_state(compacted.tail, state.groups)
         with SessionLocal() as session:
@@ -246,17 +311,18 @@ def loop_state_observer(
                 return
             run.context_tail_json = compacted.tail.model_dump_json()
             run.context_tail_tokens = compacted.after_tokens
+            run.current_activity = "模型正在判断是否需要工具"
             add_event(
                 session,
                 run.id,
                 "context_compaction",
-                "工具上下文已按压力压缩",
+                "上下文压缩完成",
                 detail=(
                     f"原因 {compacted.reason}；总输入 "
                     f"{fixed_tokens + compacted.before_tokens} -> "
                     f"{fixed_tokens + compacted.after_tokens} tokens；"
-                    f"阈值 soft={soft_limit}，mandatory={mandatory_limit}，"
-                    f"target={target_limit}，hard={input_limit}；"
+                    f"触发线={trigger_tokens}，"
+                    f"输入上限={input_limit}，Handoff 覆盖至组 {covered_through}；"
                     f"压缩 {compacted.compacted_groups} 组，"
                     f"保护 {compacted.protected_groups} 组。"
                 ),
@@ -272,8 +338,10 @@ def loop_state_observer(
                     {
                         "label": "阈值 token",
                         "value": (
-                            f"soft={soft_limit}, mandatory={mandatory_limit}, "
-                            f"target={target_limit}, hard={input_limit}"
+                            f"trigger="
+                            f"{trigger_tokens}, "
+                            f"reserve={settings.context_compact_reserve_tokens}, "
+                            f"limit={input_limit}"
                         ),
                     },
                 ],

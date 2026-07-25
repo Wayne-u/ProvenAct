@@ -16,10 +16,12 @@ const preview: ContextBudget = {
   system_tokens: 1200,
   semantic_tokens: 800,
   conversation_context_tokens: 4000,
+  dialogue_tokens: 1000,
+  session_memory_tokens: 1200,
+  historical_tool_context_tokens: 1800,
   tool_schema_tokens: 1000,
   active_tool_context_tokens: 0,
   tool_min_tokens: 2000,
-  tool_soft_tokens: 32000,
   output_tokens: 16000,
   safety_tokens: 4000,
   total_input_tokens: 10000,
@@ -48,10 +50,12 @@ describe('ContextPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '查看上下文' }))
     expect(await screen.findByRole('dialog', { name: '上下文预算' })).toHaveTextContent('100K 剩余')
-    expect(screen.getByRole('button', { name: '查看上下文' }).querySelector('.context-ring-value')).not.toBeNull()
+    expect(screen.getByRole('button', { name: '查看上下文' }).querySelector('.context-ring-value')).toHaveStyle({ strokeDashoffset: 94 })
     expect(screen.queryByRole('button', { name: '详情' })).not.toBeInTheDocument()
-    expect(screen.getByText('长期语义状态')).toBeInTheDocument()
-    expect(screen.getByText('当前上下文对话')).toBeInTheDocument()
+    expect(screen.getByText('运行记忆')).toBeInTheDocument()
+    expect(screen.getByText('跨轮压缩状态')).toBeInTheDocument()
+    expect(screen.getByText('最近工具记录')).toBeInTheDocument()
+    expect(screen.getByText('用户与回答')).toBeInTheDocument()
     expect(screen.getByText('当前工具过程')).toBeInTheDocument()
     expect(screen.getByText('主 Agent 缓存命中率')).toBeInTheDocument()
     expect(screen.getByText('95%')).toBeInTheDocument()

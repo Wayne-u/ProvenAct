@@ -34,7 +34,7 @@ async def test_patch_replaces_and_creates_files_atomically(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_patch_accepts_exact_crlf_content_returned_by_reader(tmp_path: Path):
+async def test_patch_matches_lf_text_and_preserves_crlf_file(tmp_path: Path):
     source = tmp_path / "main.py"
     source.write_bytes(b"one\r\ntwo\r\nthree\r\n")
     workspace = Workspace.open(str(tmp_path))
@@ -46,14 +46,35 @@ async def test_patch_accepts_exact_crlf_content_returned_by_reader(tmp_path: Pat
             PatchOperation(
                 "replace",
                 "main.py",
-                read["content"].replace("two", "changed"),
-                read["content"],
+                "one\nchanged\nthree",
+                "one\ntwo\nthree",
                 read["content_hash"],
             )
         ],
     )
 
     assert source.read_bytes() == b"one\r\nchanged\r\nthree\r\n"
+
+
+@pytest.mark.asyncio
+async def test_patch_preserves_unmatched_mixed_line_endings_and_utf8_bom(tmp_path: Path):
+    source = tmp_path / "main.py"
+    source.write_bytes(b"\xef\xbb\xbfone\r\ntwo\nthree\r\n")
+
+    await apply_workspace_patch(
+        Workspace.open(str(tmp_path)),
+        [
+            PatchOperation(
+                "replace",
+                "main.py",
+                "changed\nvalue",
+                "two\nthree",
+                sha256(source),
+            )
+        ],
+    )
+
+    assert source.read_bytes() == b"\xef\xbb\xbfone\r\nchanged\nvalue\r\n"
 
 
 @pytest.mark.asyncio

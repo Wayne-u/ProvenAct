@@ -64,6 +64,38 @@ async def test_read_file_cache_projects_a_covered_subrange(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_read_file_cache_combines_adjacent_ranges_with_the_same_hash(tmp_path: Path):
+    target = tmp_path / "main.py"
+    target.write_text("".join(f"line {index}\n" for index in range(1, 31)), encoding="utf-8")
+    registry = ToolRegistry(code_read_tools(Workspace.open(str(tmp_path))))
+    runtime = ToolRuntime(registry)
+    spec = registry.get("read_file")
+    candidates = []
+    for start in (1, 11):
+        prepared = runtime.prepare(
+            "read_file",
+            {"path": "main.py", "start_line": start, "line_count": 10},
+        )
+        invoked = await runtime.invoke(
+            ToolContext("run"),
+            prepared,
+            artifact_call_id=f"range-{start}",
+        )
+        candidates.append((prepared.parameters, invoked))
+    requested = runtime.prepare(
+        "read_file",
+        {"path": "main.py", "start_line": 8, "line_count": 8},
+    )
+
+    projected = spec.cache_aggregator(candidates, requested.parameters)
+
+    assert projected.result.data["content"].splitlines() == [
+        f"line {index}" for index in range(8, 16)
+    ]
+    assert projected.result.citations[0]["locator"] == "L8-L15"
+
+
+@pytest.mark.asyncio
 async def test_workspace_tool_bindings_do_not_cross_roots(tmp_path: Path):
     first_root = tmp_path / "first"
     second_root = tmp_path / "second"

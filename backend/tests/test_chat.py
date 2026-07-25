@@ -629,8 +629,11 @@ async def test_hard_context_failure_keeps_raw_tail_for_audit(tmp_path):
     )
 
     class MemoryClient:
+        calls = 0
+
         @staticmethod
         async def tool_decision_with_usage(_messages, _tools, **_kwargs):
+            MemoryClient.calls += 1
             return _memory_decision(1, "读取大型结果"), {
                 "input_tokens": 4,
                 "output_tokens": 2,
@@ -649,6 +652,17 @@ async def test_hard_context_failure_keeps_raw_tail_for_audit(tmp_path):
         tail = ContextTail.model_validate_json(run.context_tail_json)
         assert tail.groups[0].state == "raw"
         assert run.context_tail_tokens == tail_token_count(tail)
+        assert run.context_handoff_group_seq == 1
+        assert MemoryClient.calls == 1
+        compaction = session.scalar(
+            select(RunEvent).where(
+                RunEvent.run_id == run.id,
+                RunEvent.event_type == "context_compaction_started",
+            )
+        )
+        assert compaction is not None
+        assert compaction.status == "running"
+        assert run.current_activity == "正在压缩上下文"
         session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
         session.delete(run)
         session.execute(delete(Message).where(Message.conversation_id == ids[1]))
@@ -723,7 +737,9 @@ async def test_chat_run_rejects_internal_tool_protocol_without_retry(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_session_memory_schema_failure_fails_run_and_keeps_raw_tail(monkeypatch, tmp_path):
+async def test_session_memory_schema_failure_keeps_successful_run_and_raw_tail(
+    monkeypatch, tmp_path
+):
     init_database()
 
     class InvalidMemoryClient:
@@ -783,9 +799,11 @@ async def test_session_memory_schema_failure_fails_run_and_keeps_raw_tail(monkey
 
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids[0])
+        assistant = session.get(Message, run.assistant_message_id)
         tail = ContextTail.model_validate_json(run.context_tail_json)
-        assert run.status == "failed"
-        assert "Session Memory" in run.error
+        assert run.status == "succeeded"
+        assert run.error is None
+        assert assistant.content == "检查完成。"
         assert len(tail.groups) == 1
         assert tail.groups[0].state == "raw"
         assert run.context_handoff_json == RunHandoff().model_dump_json()
@@ -795,6 +813,12 @@ async def test_session_memory_schema_failure_fails_run_and_keeps_raw_tail(monkey
             select(ModelCallUsage).where(
                 ModelCallUsage.run_id == run.id,
                 ModelCallUsage.purpose == "session_memory",
+            )
+        )
+        assert session.scalar(
+            select(RunEvent).where(
+                RunEvent.run_id == run.id,
+                RunEvent.event_type == "session_memory_rejected",
             )
         )
         session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))

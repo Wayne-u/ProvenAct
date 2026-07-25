@@ -1,4 +1,4 @@
-import { ChevronRight, CircleAlert, LoaderCircle } from 'lucide-react'
+import { Archive, ChevronRight, CircleAlert, LoaderCircle } from 'lucide-react'
 import { useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, RunEvent } from '../../shared/types'
@@ -29,8 +29,17 @@ function compactStatus(run: ConversationRun, events: RunEvent[], citationCount: 
 function visibleEvents(events: RunEvent[]) {
   const lastToolEvent = new Map<string, number>()
   events.forEach((event) => { if (event.tool) lastToolEvent.set(event.tool.id, event.id) })
+  let latestCompactionStart = 0
+  let latestCompactionEnd = 0
+  events.forEach((event) => {
+    if (event.event_type === 'context_compaction_started') latestCompactionStart = event.id
+    if (event.event_type === 'context_compaction' || event.event_type === 'context_compaction_finished') latestCompactionEnd = event.id
+  })
   return events.filter((event) => {
     if (event.event_type === 'assistant_note' && event.detail.startsWith(syntheticEmptyNotePrefix)) return false
+    if (event.event_type === 'context_compaction_started') {
+      return event.id === latestCompactionStart && event.id > latestCompactionEnd
+    }
     return !event.tool || lastToolEvent.get(event.tool.id) === event.id
   })
 }
@@ -40,9 +49,10 @@ function EventRow({ event }: { event: RunEvent }) {
   if (event.event_type === 'assistant_note') {
     return <div className="run-note"><MarkdownContent enabled text={event.detail} /></div>
   }
+  const compaction = event.event_type.startsWith('context_compaction')
   return (
-    <div className={`run-event ${event.status}`}>
-      <span className="run-event-marker">{event.status === 'running' ? <LoaderCircle className="spin" size={13} /> : event.status === 'failed' ? <CircleAlert size={13} /> : <i />}</span>
+    <div className={`run-event ${event.status}${compaction ? ' context-compaction-event' : ''}`}>
+      <span className="run-event-marker">{event.status === 'running' ? <LoaderCircle className="spin" size={13} /> : event.status === 'failed' ? <CircleAlert size={13} /> : compaction ? <Archive size={13} /> : <i />}</span>
       <div><strong>{event.title}</strong>{event.detail && <small>{event.detail}</small>}</div>
       <time>{new Date(event.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
     </div>
@@ -63,18 +73,21 @@ function groupedEvents(events: RunEvent[]) {
 
 function ProcessGroup({ note, tools }: { note: RunEvent | null; tools: RunEvent[] }) {
   const [open, setOpen] = useState(false)
+  const runEvents = tools.filter((event) => !event.tool)
+  const toolEvents = tools.filter((event) => event.tool)
   if (!tools.length) return note ? <EventRow event={note} /> : null
   return (
     <section className="run-step">
       {note && <div className="run-step-narrative"><MarkdownContent enabled text={note.detail} /></div>}
-      <details className="run-step-disclosure" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      {runEvents.map((event) => <EventRow key={event.id} event={event} />)}
+      {toolEvents.length > 0 && <details className="run-step-disclosure" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>
           <ChevronRight size={13} />
           <span>工具详情</span>
-          <small>{tools.length} 个工具</small>
+          <small>{toolEvents.length} 个工具</small>
         </summary>
-        <div className="run-step-tools">{tools.map((event) => <EventRow key={event.tool?.id ?? event.id} event={event} />)}</div>
-      </details>
+        <div className="run-step-tools">{toolEvents.map((event) => <EventRow key={event.tool!.id} event={event} />)}</div>
+      </details>}
     </section>
   )
 }
@@ -100,7 +113,11 @@ export function RunDisclosure({
 }) {
   const active = !terminal.has(run.status)
   const [open, setOpen] = useState(active)
-  const displayedEvents = visibleEvents(events).filter((event) => Boolean(event.tool) || event.event_type === 'assistant_note')
+  const displayedEvents = visibleEvents(events).filter((event) => (
+    Boolean(event.tool)
+    || event.event_type === 'assistant_note'
+    || event.event_type.startsWith('context_compaction')
+  ))
   return (
     <details
       className={`run-disclosure ${run.status}`}

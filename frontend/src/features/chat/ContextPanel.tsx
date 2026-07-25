@@ -82,8 +82,10 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
         {error && <p className="context-error">{error}</p>}
         {preview && <div className="context-budget-list">
           <BudgetRow label="固定指令与工具" value={preview.system_tokens + preview.tool_schema_tokens} />
-          <BudgetRow label="长期语义状态" value={preview.semantic_tokens} />
-          <BudgetRow label="当前上下文对话" value={preview.conversation_context_tokens} />
+          <BudgetRow label="运行记忆" value={preview.session_memory_tokens} />
+          <BudgetRow label="跨轮压缩状态" value={preview.semantic_tokens} />
+          <BudgetRow label="最近工具记录" value={preview.historical_tool_context_tokens} />
+          <BudgetRow label="用户与回答" value={preview.dialogue_tokens} />
           <BudgetRow label="当前工具过程" value={preview.active_tool_context_tokens} />
           <BudgetRow label="输出与安全预留" value={preview.output_tokens + preview.safety_tokens} />
           <BudgetRow label="主 Agent 缓存命中率" value={total ? Math.round(cached / total * 100) : 0} percent />

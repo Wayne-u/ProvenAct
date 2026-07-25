@@ -9,7 +9,6 @@ from typing import Callable
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.ingestion.chunking import token_count
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile, uid
@@ -82,6 +81,7 @@ def apply_compaction(
     output: CompactionOutput,
     profile: ModelProfile,
     pressure: ContextPressure,
+    target_input_tokens: int,
     reason: str,
     usage: dict,
     prefix_hash: str,
@@ -148,7 +148,6 @@ def apply_compaction(
             for fact_id, fact in zip(fact_ids, output.facts, strict=True)
             if fact_id not in existing_facts.values()
         ]
-        settings = get_settings()
         stable = json.dumps(
             {
                 "state": output.current_state.model_dump(exclude_none=True),
@@ -202,7 +201,7 @@ def apply_compaction(
             model_profile_id=profile.id,
             before_tokens=pressure.input_tokens,
             after_tokens=0,
-            target_ratio=round(settings.context_compact_target_ratio * 100),
+            target_ratio=round(target_input_tokens / pressure.input_budget * 100),
             actual_ratio=0,
             protected_floor=len(tail),
         )
@@ -218,8 +217,12 @@ def apply_compaction(
         )
         after_pressure = measure_after(session, pending_context, profile)
         after_ratio = after_pressure.ratio
-        if after_ratio > settings.context_compact_target_ratio:
-            raise ContextCompactionError("上下文压缩后的实际请求超过 30% 目标水位")
+        if after_pressure.input_tokens >= pressure.input_tokens:
+            raise ContextCompactionError("上下文压缩没有减少实际请求 token")
+        if after_pressure.input_tokens > target_input_tokens:
+            raise ContextCompactionError(
+                f"上下文压缩后的实际请求超过 {target_input_tokens} token 目标"
+            )
         generation.after_tokens = after_pressure.input_tokens
         generation.actual_ratio = round(after_ratio * 100)
         session.add(

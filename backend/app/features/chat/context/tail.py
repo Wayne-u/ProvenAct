@@ -24,7 +24,7 @@ class ToolCompactionResult:
     after_tokens: int
     compacted_groups: int
     protected_groups: int
-    reason: Literal["none", "soft_pressure", "mandatory_pressure", "hard_limit"]
+    reason: Literal["none", "high_water", "hard_limit"]
 
     @property
     def changed(self) -> bool:
@@ -50,6 +50,15 @@ def tail_from_state(
         seq = int(source.get("seq") or previous_seq + 1)
         previous_seq = seq
         call_ids = [str(call.get("id") or "") for call in assistant.get("tool_calls") or []]
+        execution_ids = [
+            str(value)
+            for value in source.get("execution_ids") or []
+            if isinstance(value, str) and value
+        ] or [
+            execution_refs[call_id].id
+            for call_id in call_ids
+            if call_id in execution_refs
+        ]
         artifact_execution_ids = [
             str(value)
             for value in source.get("artifact_execution_ids") or []
@@ -74,6 +83,7 @@ def tail_from_state(
                 kind=source["kind"],
                 tool_names=tool_names,
                 token_count=serialized_tokens([assistant, *results]),
+                execution_ids=execution_ids,
                 artifact_execution_ids=artifact_execution_ids,
             )
         )
@@ -87,22 +97,6 @@ def apply_tail_to_state(tail: ContextTail, groups: list[dict[str, Any]]) -> None
 def tail_token_count(tail: ContextTail) -> int:
     return serialized_tokens(
         [message for group in tail.groups for message in (group.assistant, *group.results)]
-    )
-
-
-def project_tail_after_handoff(
-    tail: ContextTail,
-    *,
-    covered_through: int,
-    recent_groups: int,
-) -> ContextTail:
-    recent_sequences = {group.seq for group in tail.groups[-recent_groups:]}
-    return ContextTail(
-        groups=[
-            group
-            for group in tail.groups
-            if group.seq > covered_through or group.seq in recent_sequences
-        ]
     )
 
 
@@ -130,7 +124,7 @@ def _receipt_records(group: TailGroup) -> list[dict[str, Any]]:
     return [item for item in payload.get("calls") or [] if isinstance(item, dict)]
 
 
-def _failed(group: TailGroup) -> bool:
+def group_failed(group: TailGroup) -> bool:
     payloads = [_payload(result) for result in group.results]
     payloads.extend(
         record["result"]
@@ -148,57 +142,6 @@ def _failed(group: TailGroup) -> bool:
     return False
 
 
-def _resource_keys(group: TailGroup) -> set[str]:
-    keys = set(group.context_keys)
-    for record in _receipt_records(group):
-        name = str(record.get("tool") or "")
-        path = record.get("path")
-        if name in {"edit_file", "read_file"} and isinstance(path, str) and path:
-            keys.add(f"workspace:file:{path.casefold()}")
-    for call in group.assistant.get("tool_calls") or []:
-        function = call.get("function") or {}
-        name = str(function.get("name") or "")
-        try:
-            arguments = json.loads(str(function.get("arguments") or "{}"))
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(arguments, dict):
-            continue
-        path = arguments.get("path")
-        if name in {"edit_file", "read_file"} and isinstance(path, str) and path:
-            keys.add(f"workspace:file:{path.casefold()}")
-    return keys
-
-
-def _protected_indices(groups: list[TailGroup], recent_count: int) -> set[int]:
-    protected = set(range(max(0, len(groups) - recent_count), len(groups)))
-
-    successful_keys: set[str] = set()
-    for index in range(len(groups) - 1, -1, -1):
-        group = groups[index]
-        keys = _resource_keys(group)
-        if _failed(group):
-            if not keys or not keys <= successful_keys:
-                protected.add(index)
-        else:
-            successful_keys.update(keys)
-
-    latest_verification = max(
-        (
-            index
-            for index, group in enumerate(groups)
-            if group.kind == "execution" and not _failed(group)
-        ),
-        default=-1,
-    )
-    protected.update(
-        index
-        for index, group in enumerate(groups)
-        if group.kind == "file_change" and index > latest_verification
-    )
-    return protected
-
-
 def _call_arguments(call: dict[str, Any]) -> dict[str, Any]:
     function = call.get("function") or {}
     try:
@@ -212,18 +155,22 @@ def _call_receipt(
     call: dict[str, Any],
     result: dict[str, Any],
     execution_id: str,
+    artifact_execution_id: str,
 ) -> dict[str, Any]:
     function = call.get("function") or {}
     arguments = _call_arguments(call)
+    payload = _payload(result)
     record: dict[str, Any] = {
         "tool": str(function.get("name") or ""),
         "result": json.loads(
             render_tool_receipt(
                 str(result.get("content") or ""),
-                execution_id=execution_id,
+                execution_id=artifact_execution_id,
             )
         ),
     }
+    if execution_id:
+        record["execution_id"] = execution_id
     for key in ("operation", "path", "cwd"):
         value = arguments.get(key)
         if isinstance(value, str) and value:
@@ -234,6 +181,53 @@ def _call_receipt(
             record[f"{key}_excerpt"] = value[:500]
             if len(value) > 500:
                 record[f"{key}_chars"] = len(value)
+    for key in (
+        "start_line",
+        "end_line",
+        "sha256",
+        "dependency_hash",
+        "exit_code",
+        "additions",
+        "deletions",
+        "truncated",
+    ):
+        value = payload.get(key)
+        if isinstance(value, (str, int, bool)):
+            record["result"][key] = value
+    matches = payload.get("matches")
+    if isinstance(matches, list):
+        record["result"]["matches"] = [
+            {"path": item.get("path"), "line": item.get("line")}
+            for item in matches[:12]
+            if isinstance(item, dict) and item.get("path") and item.get("line")
+        ]
+    files = payload.get("files")
+    if isinstance(files, list):
+        record["result"]["files"] = [
+            {
+                key: item[key]
+                for key in (
+                    "path",
+                    "operation",
+                    "additions",
+                    "deletions",
+                    "sha256",
+                    "before_sha256",
+                    "after_sha256",
+                )
+                if key in item
+            }
+            for item in files[:12]
+            if isinstance(item, dict)
+        ]
+        if record["tool"] == "edit_file":
+            before_sha256 = arguments.get("sha256")
+            if isinstance(before_sha256, str) and before_sha256:
+                record["result"]["before_sha256"] = before_sha256
+            first = record["result"]["files"][0] if record["result"]["files"] else {}
+            after_sha256 = first.get("after_sha256") or first.get("sha256")
+            if isinstance(after_sha256, str) and after_sha256:
+                record["result"]["after_sha256"] = after_sha256
     return record
 
 
@@ -241,6 +235,7 @@ def _receipt(group: TailGroup) -> TailGroup:
     calls = group.assistant.get("tool_calls") or []
     if group.state == "receipt" and not calls:
         return group
+    execution_ids = iter(group.execution_ids)
     artifact_execution_ids = iter(group.artifact_execution_ids)
     results_by_call_id = {str(result.get("tool_call_id") or ""): result for result in group.results}
     receipts = []
@@ -251,11 +246,10 @@ def _receipt(group: TailGroup) -> TailGroup:
             _call_receipt(
                 call,
                 result,
-                (
-                    next(artifact_execution_ids, "")
-                    if payload.get("artifact_id") or payload.get("artifact_path")
-                    else ""
-                ),
+                next(execution_ids, ""),
+                next(artifact_execution_ids, "")
+                if payload.get("artifact_id") or payload.get("artifact_path")
+                else "",
             )
         )
     content: dict[str, Any] = {
@@ -285,60 +279,59 @@ def compact_tail(
     tail: ContextTail,
     *,
     fixed_tokens: int,
-    soft_limit: int,
-    target_limit: int,
-    mandatory_limit: int,
-    hard_limit: int,
-    recent_protected_groups: int,
-    minimum_savings_ratio: float,
+    input_limit: int,
+    reserve_tokens: int,
+    hot_tail_min_tokens: int,
+    hot_tail_max_tokens: int,
+    covered_through: int,
 ) -> ToolCompactionResult:
     original = tail.model_copy(deep=True)
     groups = [group.model_copy(deep=True) for group in tail.groups]
     before = tail_token_count(original)
     before_input = fixed_tokens + before
-    protected = _protected_indices(groups, recent_protected_groups)
-    if before_input > hard_limit:
-        reason = "hard_limit"
-    elif before_input >= mandatory_limit:
-        reason = "mandatory_pressure"
-    elif before_input >= soft_limit:
-        reason = "soft_pressure"
-    else:
-        return ToolCompactionResult(original, before, before, 0, len(protected), "none")
+    trigger = max(0, input_limit - reserve_tokens)
+    if before_input < trigger:
+        return ToolCompactionResult(original, before, before, 0, 0, "none")
+    reason = "hard_limit" if before_input > input_limit else "high_water"
+    available_hot = input_limit - fixed_tokens - reserve_tokens
+    if available_hot < hot_tail_min_tokens:
+        raise ToolContextExhausted(
+            "tool_context_exhausted: 固定上下文未给最近工具语义留下最小空间"
+        )
+    hot_budget = min(hot_tail_max_tokens, available_hot)
+    hot_indices: set[int] = set()
+    hot_tokens = 0
+    for index in range(len(groups) - 1, -1, -1):
+        group = groups[index]
+        if group.state != "raw":
+            continue
+        if hot_indices and hot_tokens + group.token_count > hot_budget:
+            break
+        hot_indices.add(index)
+        hot_tokens += group.token_count
 
-    target_tail_tokens = max(0, target_limit - fixed_tokens)
     compacted = 0
-    current = before
+    for index, group in enumerate(groups):
+        if group.state != "raw" or group.seq > covered_through or index in hot_indices:
+            continue
+        receipt = _receipt(group)
+        if receipt.token_count >= group.token_count:
+            continue
+        groups[index] = receipt
+        compacted += 1
 
-    def compact(indices: list[int]) -> None:
-        nonlocal compacted, current
-        for index in indices:
-            if current <= target_tail_tokens:
-                break
-            receipt = _receipt(groups[index])
-            if receipt.token_count >= groups[index].token_count:
-                continue
-            groups[index] = receipt
-            current = tail_token_count(ContextTail(groups=groups))
-            compacted += 1
-
-    compact([index for index in range(len(groups)) if index not in protected])
-    if reason != "soft_pressure" and current > target_tail_tokens:
-        compact(sorted(protected))
-
-    savings_ratio = (before - current) / before if before else 0
-    if reason == "soft_pressure" and savings_ratio < minimum_savings_ratio:
-        return ToolCompactionResult(original, before, before, 0, len(protected), "none")
-    if fixed_tokens + current > hard_limit:
+    current = tail_token_count(ContextTail(groups=groups))
+    protected = sum(group.state == "raw" for group in groups)
+    if fixed_tokens + current > input_limit:
         raise ToolContextExhausted("tool_context_exhausted: 最小工具投影超过模型输入硬上限")
     if not compacted:
-        return ToolCompactionResult(original, before, before, 0, len(protected), "none")
+        return ToolCompactionResult(original, before, before, 0, protected, "none")
     compacted_tail = ContextTail(groups=groups)
     return ToolCompactionResult(
         compacted_tail,
         before,
         current,
         compacted,
-        len(protected),
+        protected,
         reason,
     )

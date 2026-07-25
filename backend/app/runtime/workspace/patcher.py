@@ -42,6 +42,49 @@ class _PreparedChange:
     mode: int | None
 
 
+def _lf_view(text: str) -> tuple[str, list[int]]:
+    normalized: list[str] = []
+    raw_offsets = [0]
+    index = 0
+    while index < len(text):
+        if text[index] == "\r":
+            index += 2 if index + 1 < len(text) and text[index + 1] == "\n" else 1
+            normalized.append("\n")
+        else:
+            normalized.append(text[index])
+            index += 1
+        raw_offsets.append(index)
+    return "".join(normalized), raw_offsets
+
+
+def _line_ending(text: str) -> str:
+    crlf = text.count("\r\n")
+    lf = text.count("\n") - crlf
+    cr = text.count("\r") - crlf
+    return max((crlf, "\r\n"), (lf, "\n"), (cr, "\r"))[1] if crlf or lf or cr else "\n"
+
+
+def _replace_text(text: str, old_text: str, new_text: str, path: str) -> str:
+    normalized, raw_offsets = _lf_view(text)
+    normalized_old = _lf_view(old_text)[0]
+    matches = normalized.count(normalized_old) if normalized_old else 0
+    if matches != 1:
+        raise WorkspacePathError(
+            f"old_text 必须恰好匹配一次：{path}（实际 {matches} 次）"
+        )
+    start = normalized.index(normalized_old)
+    raw_start = raw_offsets[start]
+    raw_end = raw_offsets[start + len(normalized_old)]
+    matched = text[raw_start:raw_end]
+    ending = _line_ending(matched if any(char in matched for char in "\r\n") else text)
+    replacement = _lf_view(new_text)[0].replace("\n", ending)
+    return text[:raw_start] + replacement + text[raw_end:]
+
+
+def _validated_replacement(before: bytes, text: str) -> bytes:
+    return validate_text_content(("\ufeff" if before.startswith(b"\xef\xbb\xbf") else "") + text)
+
+
 def _target_for_create(workspace: Workspace, relative: str) -> Path:
     normalized = workspace.validate_relative(relative)
     candidate = workspace.root / Path(normalized)
@@ -98,13 +141,11 @@ def _prepare(workspace: Workspace, operation: PatchOperation) -> _PreparedChange
             validate_text_content(operation.new_text),
             stat.S_IMODE(target.stat().st_mode),
         )
-    matches = text.count(operation.old_text)
-    if not operation.old_text or matches != 1:
-        raise WorkspacePathError(
-            f"old_text 必须恰好匹配一次：{operation.path}（实际 {matches} 次）"
-        )
     before = target.read_bytes()
-    after = validate_text_content(text.replace(operation.old_text, operation.new_text, 1))
+    after = _validated_replacement(
+        before,
+        _replace_text(text, operation.old_text, operation.new_text, operation.path),
+    )
     return _PreparedChange(
         "replace",
         workspace.relative(target),

@@ -188,16 +188,25 @@ export interface ContextBudget {
   system_tokens: number
   semantic_tokens: number
   conversation_context_tokens: number
+  dialogue_tokens: number
+  session_memory_tokens: number
+  historical_tool_context_tokens: number
   tool_schema_tokens: number
   active_tool_context_tokens: number
   tool_min_tokens: number
-  tool_soft_tokens: number
   output_tokens: number
   safety_tokens: number
   total_input_tokens: number
   total_cached_input_tokens: number
   agent_input_tokens: number
   agent_cached_input_tokens: number
+}
+
+export interface ContextCompact {
+  status: 'compacted' | 'not_needed'
+  before_ratio: number
+  after_ratio: number
+  generation: number
 }
 
 interface RetrievalHit {

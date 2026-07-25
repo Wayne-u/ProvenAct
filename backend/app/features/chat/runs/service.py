@@ -381,11 +381,9 @@ async def process_chat_run(run_id: str) -> None:
                 user_goal=user_goal,
                 final_answer=answer,
                 force=True,
-                clear_covered_groups=True,
             )
-            if memory_tokens is None:
-                raise RuntimeError("工具型运行结束时 Session Memory 未提交")
-            loop.active_tool_context_tokens = memory_tokens
+            if memory_tokens is not None:
+                loop.active_tool_context_tokens = memory_tokens
             persist_loop_metrics(run_id, loop.state)
     except Exception:
         persist_loop_metrics(

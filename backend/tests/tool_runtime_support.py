@@ -23,6 +23,7 @@ def fake_spec(
             "effect": effect,
             "cache_scope": cache_scope,
             "cache_resolver": None,
+            "cache_aggregator": None,
         },
     )()
 

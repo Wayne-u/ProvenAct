@@ -45,7 +45,6 @@ class ContextLimits:
     input_tokens: int
     evidence_tokens: int
     history_tokens: int
-    tool_tokens: int
     tool_min_tokens: int
 
 
@@ -92,9 +91,6 @@ def context_limits(
     tool_min_tokens = min(settings.chat_tool_min_tokens, usable) if tools_enabled else 0
     shared_tokens = max(0, usable - tool_min_tokens)
     history_tokens = min(settings.chat_history_soft_max_tokens, int(shared_tokens * 0.35))
-    tool_tokens = (
-        round(input_tokens * settings.chat_tool_compact_soft_ratio) if tools_enabled else 0
-    )
     evidence_tokens = (
         min(settings.chat_evidence_budgets[bucket], shared_tokens) if tools_enabled else 0
     )
@@ -105,7 +101,6 @@ def context_limits(
         input_tokens=input_tokens,
         evidence_tokens=evidence_tokens,
         history_tokens=history_tokens,
-        tool_tokens=tool_tokens,
         tool_min_tokens=tool_min_tokens,
     )
 

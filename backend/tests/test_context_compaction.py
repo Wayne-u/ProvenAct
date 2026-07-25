@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.features.chat.context.budget import ContextPressure
-from app.features.chat.context.compaction import _active_turns, _protected_turns, maintain_context
+from app.features.chat.context.compaction import maintain_context
 from app.features.chat.context.compaction_commit import ContextCompactionError
 from app.features.chat.context.models import (
     ContextFact,
@@ -117,42 +117,19 @@ def _valid_compaction_decision(source_message_id: str) -> dict:
     }
 
 
-def test_protected_tail_adapts_to_the_target_budget(tmp_path: Path):
-    conversation_id, _message_ids = _conversation_with_turns(tmp_path)
-    with SessionLocal() as session:
-        conversation = session.get(Conversation, conversation_id)
-        generation = session.get(ContextGeneration, conversation.current_generation_id)
-        turns = _active_turns(session, conversation, generation)
-
-        assert (
-            _protected_turns(
-                turns,
-                ContextPressure(
-                    input_budget=100_000,
-                    input_tokens=85_000,
-                    fixed_tokens=27_000,
-                    semantic_tokens=0,
-                    conversation_context_tokens=58_000,
-                    ratio=0.85,
-                ),
-            )
-            == 2
-        )
-        assert _protected_turns(turns, _pressure(0.85)) == 6
-
-
+@pytest.mark.parametrize("used_ratio", [0.50, 0.60, 0.82])
 @pytest.mark.asyncio
 async def test_auto_cleanup_does_not_summarize_below_compaction_watermark(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, used_ratio: float
 ):
     conversation_id, message_ids = _conversation_with_turns(tmp_path)
     monkeypatch.setattr(
         "app.features.chat.context.compaction._request_context",
-        lambda *_args, **_kwargs: _pressure(0.75),
+        lambda *_args, **_kwargs: _pressure(used_ratio),
     )
 
     async def unexpected_call(*_args, **_kwargs):
-        raise AssertionError("68%-82% must not invoke semantic compaction")
+        raise AssertionError("remaining input above the 13K reserve must not compact")
 
     monkeypatch.setattr(
         "app.features.chat.context.compaction.ModelClient.tool_decision_with_usage",
@@ -203,7 +180,7 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
             )
         )
         session.commit()
-    pressures = iter((_pressure(0.85), _pressure(0.2)))
+    pressures = iter((_pressure(0.90), _pressure(0.2)))
     monkeypatch.setattr(
         "app.features.chat.context.compaction._request_context",
         lambda *_args, **_kwargs: next(pressures),
@@ -310,7 +287,7 @@ async def test_invalid_compaction_output_does_not_change_generation(monkeypatch,
     conversation_id, _message_ids = _conversation_with_turns(tmp_path)
     monkeypatch.setattr(
         "app.features.chat.context.compaction._request_context",
-        lambda *_args, **_kwargs: _pressure(0.85),
+        lambda *_args, **_kwargs: _pressure(0.90),
     )
 
     async def invalid(_self, _messages, _tools, **_kwargs):
@@ -335,11 +312,11 @@ async def test_invalid_compaction_output_does_not_change_generation(monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_compaction_above_thirty_percent_rolls_back_pending_generation(
+async def test_compaction_without_savings_rolls_back_pending_generation(
     monkeypatch, tmp_path: Path
 ):
     conversation_id, message_ids = _conversation_with_turns(tmp_path)
-    pressures = iter((_pressure(0.82), _pressure(0.31)))
+    pressures = iter((_pressure(0.90), _pressure(0.90)))
     monkeypatch.setattr(
         "app.features.chat.context.compaction._request_context",
         lambda *_args, **_kwargs: next(pressures),
@@ -352,7 +329,7 @@ async def test_compaction_above_thirty_percent_rolls_back_pending_generation(
         "app.features.chat.context.compaction.ModelClient.tool_decision_with_usage",
         compact,
     )
-    with pytest.raises(ContextCompactionError, match="超过 30%"):
+    with pytest.raises(ContextCompactionError, match="没有减少"):
         await maintain_context(
             conversation_id,
             current_content="继续",
@@ -380,6 +357,42 @@ async def test_compaction_above_thirty_percent_rolls_back_pending_generation(
             )
             == 0
         )
+
+
+@pytest.mark.asyncio
+async def test_manual_compaction_bypasses_high_water_when_history_exists(
+    monkeypatch, tmp_path: Path
+):
+    conversation_id, message_ids = _conversation_with_turns(tmp_path)
+    pressures = iter((_pressure(0.50), _pressure(0.30)))
+    monkeypatch.setattr(
+        "app.features.chat.context.compaction._request_context",
+        lambda *_args, **_kwargs: next(pressures),
+    )
+
+    async def compact(_self, _messages, _tools, **_kwargs):
+        return _valid_compaction_decision(message_ids[0]), {}
+
+    monkeypatch.setattr(
+        "app.features.chat.context.compaction.ModelClient.tool_decision_with_usage",
+        compact,
+    )
+    result = await maintain_context(
+        conversation_id,
+        current_content="",
+        thinking_effort="off",
+        references=[],
+        force=True,
+    )
+
+    assert result.status == "compacted"
+    assert result.before_ratio == 0.50
+    assert result.after_ratio == 0.30
+    with SessionLocal() as session:
+        conversation = session.get(Conversation, conversation_id)
+        generation = session.get(ContextGeneration, conversation.current_generation_id)
+        assert generation.generation == 2
+        assert generation.reason == "manual"
 
 
 def test_stable_prefix_hash_ignores_appended_dialogue_but_tracks_tools():

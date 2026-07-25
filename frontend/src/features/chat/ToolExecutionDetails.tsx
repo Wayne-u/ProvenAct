@@ -1,4 +1,4 @@
-import { CircleAlert, LoaderCircle, SquareTerminal } from 'lucide-react'
+import { CircleAlert, FilePenLine, FileSearch, LoaderCircle, SquareTerminal, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { getToolOutput } from '../../shared/api'
 import type { DisplayField, ToolExecution } from '../../shared/types'
@@ -34,12 +34,21 @@ function FieldList({ title, fields }: { title: string; fields: DisplayField[] })
   )
 }
 
+function toolPresentation(toolName: string) {
+  if (toolName === 'read_file') return { kind: 'read', Icon: FileSearch }
+  if (toolName === 'edit_file') return { kind: 'edit', Icon: FilePenLine }
+  if (toolName === 'shell') return { kind: 'shell', Icon: SquareTerminal }
+  return { kind: 'other', Icon: Wrench }
+}
+
 export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecution; progress?: string }) {
   const running = tool.status === 'running'
   const planned = tool.status === 'planned'
   const failed = tool.status === 'error' || tool.status === 'canceled'
   const stateLabel = failed ? (tool.status === 'canceled' ? '已取消' : '失败') : running ? '执行中' : planned ? '等待执行' : '完成'
   const shell = tool.tool_name === 'shell'
+  const presentation = toolPresentation(tool.tool_name)
+  const ToolIcon = presentation.Icon
   const command = shell ? String(tool.parameters.find((field) => field.label === '命令')?.value || '') : ''
   const [output, setOutput] = useState('')
   const [outputLoading, setOutputLoading] = useState(false)
@@ -55,11 +64,11 @@ export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecut
   }
 
   return (
-    <details className={`tool-execution ${failed ? 'failed' : tool.status}`} onToggle={(event) => { if (event.currentTarget.open) loadOutput() }}>
+    <details className={`tool-execution tool-kind-${presentation.kind} ${failed ? 'failed' : tool.status}`} onToggle={(event) => { if (event.currentTarget.open) loadOutput() }}>
       <summary>
-        {running || planned ? <LoaderCircle className={running ? 'spin' : ''} size={14} /> : failed ? <CircleAlert size={14} /> : <SquareTerminal size={14} />}
+        <ToolIcon size={14} />
         <div className="tool-execution-title"><strong>{tool.display_name}</strong>{tool.summary && <small>{tool.summary}</small>}</div>
-        <span>{stateLabel}{tool.elapsed_ms ? ` · ${(tool.elapsed_ms / 1000).toFixed(1)} 秒` : ''}</span>
+        <span className="tool-execution-state">{failed ? <CircleAlert size={12} /> : (running || planned) ? <LoaderCircle className={running ? 'spin' : ''} size={12} /> : null}{stateLabel}{tool.elapsed_ms ? ` · ${(tool.elapsed_ms / 1000).toFixed(1)} 秒` : ''}</span>
       </summary>
       <div className="tool-execution-body">
         {shell ? <section className="shell-output">

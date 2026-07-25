@@ -46,7 +46,7 @@ def test_recent_history_expands_from_two_to_six_complete_turns():
     assert used > 0
 
 
-def test_oversized_recent_turns_keep_boundaries_and_use_receipts():
+def test_oversized_recent_turns_stay_raw_until_high_water_compaction():
     large = json.dumps({"summary": "large result", "content": "x " * 40_000})
     turns = [_tool_turn(index, large) for index in range(3)]
 
@@ -54,11 +54,8 @@ def test_oversized_recent_turns_keep_boundaries_and_use_receipts():
 
     assert len(selected) == 2
     assert all(turn[0]["role"] == "user" and turn[-1]["role"] == "assistant" for turn in selected)
-    assert all(
-        json.loads(turn[1]["tool_calls"][0]["function"]["arguments"])["compacted"]
-        for turn in selected
-    )
-    assert all(json.loads(turn[2]["content"])["receipt"] for turn in selected)
+    assert all(turn[1]["tool_calls"][0]["function"]["arguments"] == large for turn in selected)
+    assert all(turn[2]["content"] == large for turn in selected)
 
 
 def test_failed_run_history_keeps_goal_and_safe_summary_without_protocol(tmp_path):

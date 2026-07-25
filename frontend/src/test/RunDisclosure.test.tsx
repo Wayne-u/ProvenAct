@@ -63,6 +63,35 @@ describe('RunDisclosure', () => {
     fireEvent.click(group.querySelector('summary')!)
     expect(group.open).toBe(true)
   })
+
+  it('shows active context compaction outside the collapsed tool details', () => {
+    const compaction: RunEvent = {
+      id: 4, event_type: 'context_compaction_started', status: 'running', title: '正在压缩上下文',
+      detail: '正在更新语义快照。', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:03Z',
+    }
+    render(<RunDisclosure run={{ ...run, status: 'running', finished_at: null, current_activity: '正在压缩上下文' }} events={[toolEvent, compaction]} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    expect(screen.getByText(/正在压缩上下文 · 工具/)).toBeInTheDocument()
+    expect(screen.getByText('正在压缩上下文')).toBeInTheDocument()
+    expect(screen.getByText('正在更新语义快照。').closest('.context-compaction-event')).not.toBeNull()
+    expect(screen.getByText('工具详情').closest('details')).not.toContainElement(screen.getByText('正在更新语义快照。'))
+  })
+
+  it('uses distinct icons for file reads, file edits, and shell calls', () => {
+    const toolEvents: RunEvent[] = [
+      { ...toolEvent, id: 5, title: '读取文件', tool: { ...toolEvent.tool!, id: 'read-1', tool_name: 'read_file', display_name: '读取文件' } },
+      { ...toolEvent, id: 6, title: '编辑文件', tool: { ...toolEvent.tool!, id: 'edit-1', tool_name: 'edit_file', display_name: '编辑文件' } },
+      { ...toolEvent, id: 7, title: '调用 Shell', tool: { ...toolEvent.tool!, id: 'shell-1', tool_name: 'shell', display_name: '调用 Shell' } },
+    ]
+    render(<RunDisclosure run={run} events={toolEvents} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    expect(screen.getByText('读取文件').closest('details')).toHaveClass('tool-kind-read')
+    expect(screen.getByText('编辑文件').closest('details')).toHaveClass('tool-kind-edit')
+    expect(screen.getByText('调用 Shell').closest('details')).toHaveClass('tool-kind-shell')
+    expect(screen.getByText('读取文件').closest('summary')!.querySelector('svg')).toHaveClass('lucide-file-search')
+    expect(screen.getByText('编辑文件').closest('summary')!.querySelector('svg')).toHaveClass('lucide-file-pen-line')
+    expect(screen.getByText('调用 Shell').closest('summary')!.querySelector('svg')).toHaveClass('lucide-square-terminal')
+  })
 })
 
 describe('MessageCard', () => {

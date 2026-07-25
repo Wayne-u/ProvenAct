@@ -21,7 +21,7 @@ from app.features.chat.capabilities import ChatCapability, ToolPolicy
 from app.features.chat.context.models import ContextGeneration, ModelCallUsage
 from app.features.chat.context.state import ContextState
 from app.features.chat.prompts import build_chat_system_messages
-from app.features.chat.context.history import run_history_turns
+from app.features.chat.context.history import history_token_breakdown, run_history_turns
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,9 @@ class ContextBudgetPreview:
     system_tokens: int
     semantic_tokens: int
     conversation_context_tokens: int
+    dialogue_tokens: int
+    session_memory_tokens: int
+    historical_tool_context_tokens: int
     tool_schema_tokens: int
     available_tokens: int
     active_tool_context_tokens: int
@@ -328,7 +331,7 @@ def _recent_history(
         previous,
     )
     history = [message for turn in recent_turns for message in turn]
-    return history, serialized_tokens(history)
+    return history, serialized_tokens(history) if history else 0
 
 
 def preview_chat_context(
@@ -363,8 +366,16 @@ def preview_chat_context(
     )
 
     conversation_context_tokens = 0
+    dialogue_tokens = 0
+    session_memory_tokens = 0
+    historical_tool_context_tokens = 0
     if conversation:
-        _, conversation_context_tokens = _recent_history(session, conversation, None)
+        history, _ = _recent_history(session, conversation, None)
+        breakdown = history_token_breakdown(history)
+        conversation_context_tokens = breakdown.total_tokens
+        dialogue_tokens = breakdown.dialogue_tokens
+        session_memory_tokens = breakdown.session_memory_tokens
+        historical_tool_context_tokens = breakdown.tool_context_tokens
 
     active_tool_context_tokens = 0
     total_input_tokens = 0
@@ -385,9 +396,11 @@ def preview_chat_context(
             active_user = session.get(Message, active_run.user_message_id)
             if not active_user:
                 raise RuntimeError("活动运行缺少用户消息")
-            conversation_context_tokens += serialized_tokens(
+            active_user_tokens = serialized_tokens(
                 [{"role": "user", "content": active_user.content}]
             )
+            conversation_context_tokens += active_user_tokens
+            dialogue_tokens += active_user_tokens
         (
             total_input_tokens,
             total_cached_input_tokens,
@@ -419,6 +432,9 @@ def preview_chat_context(
         system_tokens=parts.system_tokens,
         semantic_tokens=parts.semantic_tokens,
         conversation_context_tokens=conversation_context_tokens,
+        dialogue_tokens=dialogue_tokens,
+        session_memory_tokens=session_memory_tokens,
+        historical_tool_context_tokens=historical_tool_context_tokens,
         tool_schema_tokens=parts.tool_schema_tokens,
         available_tokens=max(0, actual_remaining - limits.tool_min_tokens),
         active_tool_context_tokens=active_tool_context_tokens,

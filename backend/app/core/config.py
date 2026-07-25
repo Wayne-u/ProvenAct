@@ -3,7 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field, model_validator
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -80,20 +80,14 @@ class Settings(BaseSettings):
     chat_tool_max_calls_per_round: int = Field(default=8, ge=1, le=16)
     chat_tool_result_max_tokens: TokenBudget = 8_000
     chat_history_soft_max_tokens: TokenBudget = 24_000
-    chat_tool_min_tokens: TokenBudget = 2_000
-    chat_tool_compact_soft_ratio: float = Field(default=0.60, gt=0, lt=1)
-    chat_tool_compact_target_ratio: float = Field(default=0.35, gt=0, lt=1)
-    chat_tool_compact_mandatory_ratio: float = Field(default=0.85, gt=0, lt=1)
-    chat_tool_compact_min_savings_ratio: float = Field(default=0.20, ge=0, le=1)
-    chat_tool_compact_protected_groups: int = Field(default=5, ge=1, le=16)
-    chat_memory_trigger_tokens: TokenBudget = 12_000
-    chat_memory_trigger_calls: int = Field(default=8, ge=1, le=64)
-    chat_memory_max_output_tokens: TokenBudget = 8_000
+    chat_tool_min_tokens: TokenBudget = 10_000
+    context_compact_reserve_tokens: TokenBudget = 13_000
+    context_hot_tail_min_tokens: TokenBudget = 10_000
+    context_hot_tail_max_tokens: TokenBudget = 40_000
+    chat_memory_trigger_tokens: TokenBudget = 32_000
+    chat_memory_max_output_tokens: TokenBudget = 4_500
     context_safety_ratio: float = Field(default=0.03, ge=0.01, le=0.15)
     context_safety_min_tokens: TokenBudget = 2_048
-    context_compact_ratio: float = Field(default=0.82, ge=0.7, le=0.9)
-    context_compact_target_ratio: float = Field(default=0.3, ge=0.25, le=0.6)
-    context_hard_ratio: float = Field(default=0.92, ge=0.85, le=0.98)
     ollama_base_url: str = "http://localhost:11434/v1"
     max_upload_mb: int = 200
     max_import_mb: int = 2048
@@ -103,16 +97,6 @@ class Settings(BaseSettings):
     public_https: bool = False
     origin_token: str = ""
     run_background_worker: bool = True
-
-    @model_validator(mode="after")
-    def validate_tool_compaction_ratios(self) -> "Settings":
-        if not (
-            self.chat_tool_compact_target_ratio
-            < self.chat_tool_compact_soft_ratio
-            < self.chat_tool_compact_mandatory_ratio
-        ):
-            raise ValueError("工具压缩比例必须满足 target < soft < mandatory")
-        return self
 
     @property
     def database_url(self) -> str:

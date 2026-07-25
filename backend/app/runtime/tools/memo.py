@@ -46,14 +46,24 @@ class RunToolMemo:
         entry = self.entries.get(key) if key else None
         if entry:
             return copy.deepcopy(entry.invoked)
+        candidates = [
+            (
+                candidate.parameters.model_copy(deep=True),
+                copy.deepcopy(candidate.invoked),
+            )
+            for candidate in self.entries.values()
+            if candidate.spec_name == spec.name
+        ]
+        if spec.cache_aggregator and (
+            projected := spec.cache_aggregator(candidates, parameters)
+        ):
+            return projected
         if not spec.cache_resolver:
             return None
-        for candidate in reversed(self.entries.values()):
-            if candidate.spec_name != spec.name:
-                continue
+        for cached, invoked in reversed(candidates):
             projected = spec.cache_resolver(
-                candidate.parameters,
-                copy.deepcopy(candidate.invoked),
+                cached,
+                invoked,
                 parameters,
             )
             if projected:

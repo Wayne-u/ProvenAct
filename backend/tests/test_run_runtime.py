@@ -85,9 +85,7 @@ def test_context_limits_scale_hard_tool_space_with_large_context_profiles():
     assert limits_128k.output_tokens == limits_200k.output_tokens == 16_000
     assert limits_128k.evidence_tokens == limits_200k.evidence_tokens == 64_000
     assert limits_128k.history_tokens == limits_200k.history_tokens == 24_000
-    assert limits_128k.tool_tokens == round(limits_128k.input_tokens * 0.6)
-    assert limits_200k.tool_tokens == round(limits_200k.input_tokens * 0.6)
-    assert limits_128k.tool_min_tokens == limits_200k.tool_min_tokens == 2_000
+    assert limits_128k.tool_min_tokens == limits_200k.tool_min_tokens == 10_000
     assert context_limits(profile(128_000, 16_000), "deep").output_tokens == 8_000
     no_rag = context_limits(
         profile(128_000, 16_000),
@@ -95,7 +93,6 @@ def test_context_limits_scale_hard_tool_space_with_large_context_profiles():
         "high",
         tools_enabled=False,
     )
-    assert no_rag.tool_tokens == 0
     assert no_rag.tool_min_tokens == 0
     assert no_rag.evidence_tokens == 0
 

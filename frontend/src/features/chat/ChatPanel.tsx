@@ -7,6 +7,7 @@ import { api, createRun, getRun, getRunEvents, streamRun } from '../../shared/ap
 import type {
   Conversation,
   ConversationRun,
+  ContextCompact,
   DocumentFolder,
   KnowledgeBase,
   Message,
@@ -203,6 +204,24 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         const prior = current[activeRunId] || []
         return prior.some((item) => item.id === event.id) ? current : { ...current, [activeRunId]: [...prior, event] }
       })
+      if (event.event_type === 'context_compaction') {
+        setContextRefreshVersion((value) => value + 1)
+      }
+      if (event.event_type === 'context_compaction_started' || event.event_type === 'context_compaction_finished' || event.event_type === 'context_compaction') {
+        setRuns((current) => {
+          const run = current[activeRunId]
+          if (!run) return current
+          return {
+            ...current,
+            [activeRunId]: {
+              ...run,
+              current_activity: event.event_type === 'context_compaction_started'
+                ? '正在压缩上下文'
+                : '模型正在判断是否需要工具',
+            },
+          }
+        })
+      }
       if (event.event_type.startsWith('tool_')) {
         if (event.event_type === 'tool_started') {
           setRuns((current) => {
@@ -346,13 +365,15 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       if (slash.name === '/compact') {
         if (!conversation) throw new Error('当前没有可压缩的会话')
         setInput(''); setMentionTokens([])
-        let result: { status: string; before_ratio: number; after_ratio: number; generation: number } | undefined
+        let result: ContextCompact | undefined
         const succeeded = await performChatAction('compact', '压缩上下文', async () => {
-          result = await api(`/conversations/${conversation.id}/compact`, { method: 'POST' })
+          result = await api<ContextCompact>(`/conversations/${conversation.id}/compact`, { method: 'POST' })
         })
         if (succeeded && result) {
           setContextRefreshVersion((value) => value + 1)
-          setCommandFeedback(result.status === 'compacted' ? `上下文已压缩至第 ${result.generation} 代。` : '当前上下文低于手动压缩水位，无需压缩。')
+          const before = Math.round(result.before_ratio * 100)
+          const after = Math.round(result.after_ratio * 100)
+          setCommandFeedback(result.status === 'compacted' ? `上下文已压缩至第 ${result.generation} 代（${before}% → ${after}%）。` : '当前没有可压缩的已完成上下文。')
         }
         return
       }

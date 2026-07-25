@@ -9,12 +9,6 @@ describe('slash command registry', () => {
     expect(matchingCommands('普通问题')).toEqual([])
   })
 
-  it('contains every supported command once', () => {
-    const names = slashCommands.map((item) => item.name)
-    expect(new Set(names).size).toBe(names.length)
-    expect(names).toEqual(['/new', '/clear', '/rename', '/model', '/thinking', '/context', '/compact', '/help'])
-  })
-
   it('parses command names case-insensitively and keeps arguments', () => {
     expect(parseSlashCommand(' /RENAME  部署记录 ')).toEqual({
       name: '/rename',

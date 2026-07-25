@@ -6,6 +6,7 @@ from app.features.chat.context.memory import (
     HANDOFF_MAX_TOKENS,
     ContextTail,
     RunHandoff,
+    RunHandoffDraft,
     TailGroup,
     context_digest,
 )
@@ -66,6 +67,26 @@ def test_handoff_rejects_unknown_fields_and_duplicate_artifacts():
         RunHandoff(artifact_execution_ids=["execution", "execution"])
     with pytest.raises(ValidationError, match=f"超过 {HANDOFF_MAX_TOKENS}"):
         RunHandoff(current_objective="x" * 60_000)
+
+
+def test_memory_draft_is_bounded_without_invalidating_existing_handoffs():
+    legacy = RunHandoff(
+        current_objective="legacy",
+        completed=[f"item-{index}" for index in range(25)],
+    )
+    assert len(legacy.completed) == 25
+    with pytest.raises(ValidationError):
+        RunHandoffDraft(
+            current_objective="current",
+            completed=[f"item-{index}" for index in range(25)],
+            source_group_seq=1,
+        )
+    with pytest.raises(ValidationError):
+        RunHandoffDraft(
+            current_objective="current",
+            constraints=["x" * 801],
+            source_group_seq=1,
+        )
 
 
 def test_context_digest_is_canonical_and_sensitive_to_boundary():

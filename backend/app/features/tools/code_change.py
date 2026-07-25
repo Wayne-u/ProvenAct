@@ -30,7 +30,7 @@ class EditFileInput(BaseModel):
     old_text: str = Field(
         default="",
         max_length=2_000_000,
-        description="replace 时为必须恰好匹配一次的原文；其他操作省略",
+        description="replace 时为忽略 CRLF/LF 差异后必须恰好匹配一次的原文；其他操作省略",
     )
     new_text: str = Field(
         max_length=2_000_000,
@@ -133,7 +133,7 @@ def edit_file_tool(workspace: Workspace) -> ToolSpec:
         (
             "创建、完整覆盖或精确替换一个 UTF-8 文本文件。顶层直接传字段，不使用 operations 数组。"
             "replace 使用最近一次 read_file 或成功 edit_file 返回的当前 sha256，old_text "
-            "必须恰好匹配一次；overwrite 使用当前 sha256；create 不传 old_text 和"
+            "统一 CRLF/LF 后必须恰好匹配一次，写回保留原换行；overwrite 使用当前 sha256；create 不传 old_text 和"
             "sha256。create 会自动创建缺失的父目录。"
             "项目外绝对路径会"
             "暂停等待用户按路径批准，同一次调用不能混合项目内与外部路径。"

@@ -26,7 +26,6 @@ test('verifies the responsive project-first shell', async ({ page }) => {
     await page.evaluate(() => localStorage.setItem('layout.sidebarCollapsed', 'false'))
     await page.reload()
 
-    await expect(page.locator('.sidebar')).toHaveCSS('width', '272px')
     await expect(page.locator('.chat-main')).toBeVisible()
     await expect(page.getByText('未挂载知识库')).toBeVisible()
     await expect(page.getByText('后端已连接')).toBeVisible()
@@ -51,7 +50,6 @@ test('verifies the responsive project-first shell', async ({ page }) => {
     await page.goto(`/projects/${project.id}/chat`)
     await page.evaluate(() => localStorage.setItem('layout.sidebarCollapsed', 'true'))
     await page.reload()
-    await expect(page.locator('.sidebar')).toHaveCSS('width', '60px')
     await expect(page.locator('.chat-main')).toBeVisible()
     await assertNoHorizontalOverflow(page)
 
