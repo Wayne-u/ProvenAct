@@ -17,6 +17,7 @@ from .context_runtime import (
 
 SHELL_TOOL_CUTOVER = "20260716_shell_tool_cutover_v1"
 SHELL_PREFLIGHT_CUTOVER = "20260717_shell_preflight_v2"
+SKILL_SNAPSHOT_CUTOVER = "20260725_skill_snapshot_v2"
 OBSOLETE_EXECUTION_TOOLS = {"run_python", "run_tests", "execute_command"}
 
 settings = get_settings()
@@ -272,7 +273,7 @@ def migrate_database() -> None:
             "shell_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
             "tool_schema_tokens": "INTEGER NOT NULL DEFAULT 0",
             "skill_catalog_json": (
-                "TEXT NOT NULL DEFAULT '{\"version\":1,\"skills\":[]}'"
+                "TEXT NOT NULL DEFAULT '{\"version\":2,\"skills\":[]}'"
             ),
             "skill_catalog_tokens": "INTEGER NOT NULL DEFAULT 0",
             "active_skill_json": "TEXT NOT NULL DEFAULT '{}'",
@@ -382,6 +383,33 @@ def migrate_database() -> None:
         migrate_context_runtime(connection)
         migrate_checkpoint_digests(connection)
         migrate_tool_arguments(connection)
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (SKILL_SNAPSHOT_CUTOVER,),
+        ).first()
+        if not migrated:
+            rows = connection.exec_driver_sql(
+                "SELECT id, assistant_message_id, tool_checkpoint_json "
+                "FROM conversation_runs WHERE status IN "
+                "('queued', 'running', 'canceling', 'awaiting_approval') "
+                "AND (skill_catalog_json LIKE '%\"version\":1%' "
+                "OR active_skill_json != '{}')"
+            ).mappings()
+            _cancel_cutover_runs(
+                connection,
+                rows,
+                "运行使用旧版 Skill 快照，已取消；请重新发送任务",
+            )
+            connection.exec_driver_sql(
+                "UPDATE conversation_runs SET "
+                "skill_catalog_json = '{\"version\":2,\"skills\":[]}', "
+                "skill_catalog_tokens = 0, active_skill_json = '{}', "
+                "active_skill_tokens = 0"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (SKILL_SNAPSHOT_CUTOVER,),
+            )
         connection.exec_driver_sql(
             "UPDATE conversation_runs SET generation_id = ("
             "SELECT current_generation_id FROM conversations "

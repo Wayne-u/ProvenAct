@@ -35,6 +35,7 @@ from app.features.skills.runtime import (
     activation_system_message,
     catalog_system_message,
 )
+from app.features.skills.storage import load_skill_content
 from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.tools import skill_tools
 from app.features.chat.runs.models import ConversationRun
@@ -111,7 +112,9 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
         if state.active_skill is not None:
             raise RuntimeError("本次运行已经激活 Skill")
         activation = SkillActivation.model_validate(invoked.result.data["activation"])
-        message = activation_system_message(activation)
+        with SessionLocal() as session:
+            content = load_skill_content(session, activation.skill.sha256)
+        message = activation_system_message(activation, content)
         system_end = 0
         while (
             system_end < len(state.initial_messages)
@@ -493,7 +496,12 @@ def prepare_chat_tool_session(
         extra_tools=tuple([*workspace_specs, *skill_specs]),
         skill_catalog_message=catalog_message["content"] if catalog_message else "",
         active_skill_message=(
-            activation_system_message(active_skill)["content"] if active_skill else ""
+            activation_system_message(
+                active_skill,
+                load_skill_content(session, active_skill.skill.sha256),
+            )["content"]
+            if active_skill
+            else ""
         ),
         tool_allowlist=tool_allowlist,
     )

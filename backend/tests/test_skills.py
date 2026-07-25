@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 
 from app.core.config import get_settings
 from app.features.skills.loader import BUILTIN_SKILLS_ROOT, load_effective_skills
@@ -14,6 +16,8 @@ from app.features.skills.runtime import (
     SkillSnapshot,
     catalog_system_message,
 )
+from app.features.skills.storage import SkillContentBlob
+from app.ingestion.chunking import token_count
 from app.features.skills.tools import skill_tools
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.runs.tool_session import skill_after_tool
@@ -193,7 +197,13 @@ def test_builtin_skills_are_valid_and_bounded(tmp_path: Path):
     assert "edit_file" in records["skill-creator"].allowed_tools
     assert "shell" in records["skill-installer"].allowed_tools
     catalog = SkillCatalogSnapshot(
-        skills=tuple(SkillSnapshot.from_record(record) for record in records.values())
+        skills=tuple(
+            SkillSnapshot.from_record(
+                record,
+                content_tokens=token_count(record.content or ""),
+            )
+            for record in records.values()
+        )
     )
     message = catalog_system_message(catalog, context_window=200_000)
     assert message is not None
@@ -201,6 +211,46 @@ def test_builtin_skills_are_valid_and_bounded(tmp_path: Path):
     assert "不得搜索工作区" in message["content"]
     assert "skill-creator" in message["content"]
     assert "skill-installer" in message["content"]
+
+
+def test_skill_catalog_compacts_without_loading_manual_only_bodies():
+    skills = []
+    for index in range(30):
+        skills.append(
+            SkillSnapshot(
+                name=f"auto-{index:02d}",
+                description="自动工作流说明" * 30,
+                model_invocable=True,
+                source="project",
+                root="D:/skills",
+                relative_path=f"skills/auto-{index:02d}/SKILL.md",
+                sha256=f"{index:064x}",
+                content_tokens=2_000,
+            )
+        )
+    skills.append(
+        SkillSnapshot(
+            name="manual-only",
+            description="只允许显式调用",
+            model_invocable=False,
+            source="user",
+            root="D:/skills",
+            relative_path="skills/manual-only/SKILL.md",
+            sha256="f" * 64,
+            content_tokens=100,
+        )
+    )
+
+    message = catalog_system_message(
+        SkillCatalogSnapshot(skills=tuple(skills)),
+        context_window=25_600,
+    )
+
+    assert message is not None
+    assert token_count(message["content"]) <= 256
+    assert "manual-only" not in message["content"]
+    assert "auto-00" in message["content"]
+    assert "未披露" in message["content"]
 
 
 def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
@@ -255,9 +305,18 @@ def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
         )
         with SessionLocal() as session:
             stored = session.get(ConversationRun, run["id"])
-            assert "按顺序检查当前代码" in stored.active_skill_json
-            assert "运行创建后的新内容" not in stored.active_skill_json
+            active = json.loads(stored.active_skill_json)
+            assert "content" not in active["skill"]
+            blob = session.get(SkillContentBlob, active["skill"]["sha256"])
+            assert blob.content == "按顺序检查当前代码。"
             assert '"skills":[{' in stored.skill_catalog_json
+            assert "content" not in json.loads(stored.skill_catalog_json)["skills"][0]
+            count = session.scalar(
+                select(func.count())
+                .select_from(SkillContentBlob)
+                .where(SkillContentBlob.sha256 == active["skill"]["sha256"])
+            )
+            assert count == 1
 
 
 @pytest.mark.asyncio

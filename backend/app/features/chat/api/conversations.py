@@ -43,6 +43,7 @@ from app.features.skills.runtime import (
     catalog_system_message,
     snapshot_project_skills,
 )
+from app.features.skills.storage import load_skill_content
 from app.features.skills.tools import skill_tools
 from app.features.chat.api.schemas import (
     ConversationCreate,
@@ -227,7 +228,10 @@ def get_context_preview(
             extra_tools=tuple(extra_tools),
             skill_catalog_message=catalog_message["content"] if catalog_message else "",
             active_skill_message=(
-                activation_system_message(active_skill)["content"]
+                activation_system_message(
+                    active_skill,
+                    load_skill_content(session, active_skill.skill.sha256),
+                )["content"]
                 if active_skill
                 else ""
             ),

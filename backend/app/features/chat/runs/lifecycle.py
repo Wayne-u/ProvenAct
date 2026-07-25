@@ -33,6 +33,7 @@ from app.features.skills.runtime import (
     snapshot_project_skills,
 )
 from app.features.skills.tools import skill_tools
+from app.features.skills.storage import load_skill_content
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile, utcnow
 from app.runtime.tools.artifacts import delete_run_artifacts
@@ -151,7 +152,12 @@ def create_conversation_run(
         ),
         skill_catalog_message=catalog_message["content"] if catalog_message else "",
         active_skill_message=(
-            activation_system_message(active_skill)["content"] if active_skill else ""
+            activation_system_message(
+                active_skill,
+                load_skill_content(session, active_skill.skill.sha256),
+            )["content"]
+            if active_skill
+            else ""
         ),
         tool_allowlist=tool_allowlist,
     )

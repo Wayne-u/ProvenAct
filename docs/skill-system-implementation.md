@@ -199,3 +199,26 @@
 - 后端全量：391 项通过；Ruff 与 Vulture 通过。
 - 前端全量：23 个测试文件、88 项通过；构建、Lint 与 dead-code 通过。
 - E2E：7 项通过。
+
+## 渐进式披露改进：元数据目录与正文快照
+
+状态：已完成。
+
+完成内容：
+
+- 将运行目录升级为 v2 元数据快照，目录只保存名称、调用能力、来源、路径、SHA 和正文 token，不再保存正文。
+- 新增按完整 `SKILL.md` SHA 去重的正文 Blob；运行创建时在同一事务中固化正文，后续磁盘修改不影响已有运行。
+- 删除固定 6000 token 活动正文限制，继续保留 64 KB 文件校验，实际准入交给运行上下文预算。
+- 目录仍限制为输入窗口的 1% 且不超过 2K token；超限时依次省略手动专用项、压短说明、降为名称目录并稳定截断。
+- 增加 v1 快照切换迁移：历史消息保留，旧 Skill 快照清空，含旧快照的非终态运行取消。
+
+删除与取舍：
+
+- 删除正文型 `SkillSnapshot` 和旧 6000 token 校验。
+- 不保留 v1 解析器、字段别名或正文复制路径。
+- 设置详情仍按需读取当前磁盘正文；运行时正文只读取不可变 Blob。
+
+验证：
+
+- `pytest backend/tests/test_skills.py backend/tests/test_skill_snapshot_migration.py backend/tests/test_project_chat_migration.py backend/tests/test_chat.py -q`：33 项通过。
+- Skill、Chat、持久化与新增测试 Ruff 检查：通过。
