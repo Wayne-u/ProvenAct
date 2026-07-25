@@ -90,20 +90,29 @@ def catalog_system_message(
     *,
     context_window: int,
 ) -> dict[str, str] | None:
-    available = [skill for skill in catalog.skills if skill.model_invocable]
-    if not available:
+    if not catalog.skills:
         return None
     budget = min(MAX_CATALOG_TOKENS, max(256, context_window // 100))
     heading = (
-        "以下是当前项目已启用且允许模型调用的 Skill。Skill 是工作流指令；当某项明确"
-        "适用于用户目标时，必须在调用任何任务工具前单独调用 invoke_skill。一次运行"
-        "只能激活一个 Skill，不得把 Skill 当作权限来源。\n"
+        "以下是本次运行已启用 Skill 的权威目录；Skill 可以来自内置、用户或项目来源，"
+        "不等同于工作区文件。用户询问有哪些 Skill、Skill 能力或使用方式时，直接依据"
+        "此目录回答，不得搜索工作区。只有标记“可自动调用”的 Skill 才能由模型在任何"
+        "任务工具前单独调用 invoke_skill；一次运行只能激活一个 Skill，且 Skill 不是"
+        "权限来源。\n"
     )
-    names = "\n".join(f"- {skill.name}" for skill in available)
+    names = "\n".join(f"- {skill.name}" for skill in catalog.skills)
     detailed = []
-    for skill in available:
+    for skill in catalog.skills:
         use = f"；适用：{skill.when_to_use}" if skill.when_to_use else ""
-        detailed.append(f"- {skill.name}: {skill.description}{use}")
+        invocations = []
+        if skill.user_invocable:
+            invocations.append("可手动调用")
+        if skill.model_invocable:
+            invocations.append("可自动调用")
+        detailed.append(
+            f"- {skill.name}（{'、'.join(invocations) or '仅目录可见'}）: "
+            f"{skill.description}{use}"
+        )
     content = heading + "\n".join(detailed)
     if token_count(content) > budget:
         content = heading + names

@@ -87,6 +87,7 @@ export function ChatComposer({
     .filter((option) => option.label.toLowerCase().includes(mentionTerm.toLowerCase()))
     .slice(0, 8)
   useEffect(() => setCommandIndex(0), [input])
+  useEffect(() => setCommandIndex((value) => Math.min(value, Math.max(0, commands.length - 1))), [commands.length])
   useEffect(() => setMentionIndex(0), [mentions.length])
 
   const selectMention = (option: MentionOption) => onMention(option)

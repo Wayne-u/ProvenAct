@@ -167,7 +167,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   useEffect(() => {
     if (mentionError) setCommandFeedback(`浏览项目目录失败：${mentionError}`)
   }, [mentionError])
-  useEffect(() => { if (followLatest.current) bottom.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages, events])
+  useEffect(() => { if (followLatest.current) bottom.current?.scrollIntoView({ behavior: 'auto' }) }, [messages, events])
 
   const runByMessage = useMemo(() => Object.fromEntries(Object.values(runs).map((run) => [run.assistant_message_id, run])), [runs])
   const commandOptions = useMemo(

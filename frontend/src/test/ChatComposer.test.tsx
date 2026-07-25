@@ -84,4 +84,20 @@ describe('ChatComposer', () => {
     fireEvent.click(screen.getByRole('button', { name: '停止回答' }))
     expect(onStop).toHaveBeenCalledOnce()
   })
+
+  it('keeps keyboard command selection visible in a long menu', () => {
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView')
+    const commands = Array.from({ length: 12 }, (_, index) => ({
+      name: `/command-${index}`,
+      usage: `/command-${index}`,
+      description: `命令 ${index}`,
+    }))
+    renderComposer({ input: '/', slashCommandOptions: commands })
+
+    const input = screen.getByPlaceholderText(/输入问题/)
+    for (let index = 0; index < 9; index += 1) fireEvent.keyDown(input, { key: 'ArrowDown' })
+
+    expect(screen.getAllByRole('option')[9]).toHaveAttribute('aria-selected', 'true')
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest' })
+  })
 })

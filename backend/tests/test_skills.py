@@ -9,6 +9,11 @@ from fastapi.testclient import TestClient
 from app.core.config import get_settings
 from app.features.skills.loader import BUILTIN_SKILLS_ROOT, load_effective_skills
 from app.features.skills.policy import SkillToolGuard
+from app.features.skills.runtime import (
+    SkillCatalogSnapshot,
+    SkillSnapshot,
+    catalog_system_message,
+)
 from app.features.skills.tools import skill_tools
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.runs.tool_session import skill_after_tool
@@ -187,6 +192,15 @@ def test_builtin_skills_are_valid_and_bounded(tmp_path: Path):
     assert all(record.valid and record.content for record in records.values())
     assert "edit_file" in records["skill-creator"].allowed_tools
     assert "shell" in records["skill-installer"].allowed_tools
+    catalog = SkillCatalogSnapshot(
+        skills=tuple(SkillSnapshot.from_record(record) for record in records.values())
+    )
+    message = catalog_system_message(catalog, context_window=200_000)
+    assert message is not None
+    assert "权威目录" in message["content"]
+    assert "不得搜索工作区" in message["content"]
+    assert "skill-creator" in message["content"]
+    assert "skill-installer" in message["content"]
 
 
 def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):

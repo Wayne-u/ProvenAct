@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { MessageCard } from '../features/chat/MessageCard'
 import { RunDisclosure } from '../features/chat/RunDisclosure'
@@ -92,6 +92,17 @@ describe('RunDisclosure', () => {
     expect(screen.getByText('读取文件').closest('summary')!.querySelector('svg')).toHaveClass('lucide-file-search')
     expect(screen.getByText('编辑文件').closest('summary')!.querySelector('svg')).toHaveClass('lucide-file-pen-line')
     expect(screen.getByText('调用 Shell').closest('summary')!.querySelector('svg')).toHaveClass('lucide-square-terminal')
+  })
+
+  it('collapses the live process when the run finishes', async () => {
+    const running = { ...run, status: 'running' as const, finished_at: null }
+    const view = render(<RunDisclosure run={running} events={[toolEvent]} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    const details = view.container.querySelector('.run-disclosure') as HTMLDetailsElement
+    expect(details.open).toBe(true)
+
+    view.rerender(<RunDisclosure run={run} events={[toolEvent]} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    await waitFor(() => expect(details.open).toBe(false))
   })
 })
 

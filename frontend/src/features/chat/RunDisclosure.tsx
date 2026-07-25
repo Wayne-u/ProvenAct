@@ -1,5 +1,5 @@
 import { Archive, ChevronRight, CircleAlert, LoaderCircle } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, RunEvent } from '../../shared/types'
 import { ToolExecutionDetails } from './ToolExecutionDetails'
@@ -113,6 +113,9 @@ export function RunDisclosure({
 }) {
   const active = !terminal.has(run.status)
   const [open, setOpen] = useState(active)
+  useEffect(() => {
+    if (!active) setOpen(false)
+  }, [active])
   const displayedEvents = visibleEvents(events).filter((event) => (
     Boolean(event.tool)
     || event.event_type === 'assistant_note'
