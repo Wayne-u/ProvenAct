@@ -31,6 +31,7 @@ from app.runtime.tools.contracts import (
 )
 from app.runtime.tools.memo import RunToolMemo
 from app.runtime.tools.failures import render_failure_payload
+from app.runtime.tools.groups import append_group
 from app.runtime.tools.policy import (
     advance_call_counts,
     canonical_call_fingerprint,
@@ -128,7 +129,17 @@ async def run_tool_loop(
                 tool_policy == "required" and runtime.registry.has_budget_exempt_tools
             ),
         )
-        definitions = [] if current_limit else runtime.definitions()
+        definitions = (
+            []
+            if current_limit
+            else runtime.definitions(
+                allowed_names=(
+                    set(state.tool_allowlist)
+                    if state.tool_allowlist is not None
+                    else None
+                )
+            )
+        )
         if state.round_index == 0 and required_first_tool_names:
             definitions = [
                 definition
@@ -210,16 +221,8 @@ async def run_tool_loop(
                 observer,
                 error,
             )
-            buffer.add_group(assistant, results, context_keys=set(), kind="text")
-            state.group_seq += 1
-            state.groups.append(
-                {
-                    "seq": state.group_seq,
-                    "assistant": assistant,
-                    "results": results,
-                    "context_keys": [],
-                    "kind": "text",
-                }
+            append_group(
+                state, buffer, assistant, results, context_keys=set(), kind="text"
             )
             if state_observer:
                 await state_observer(state, buffer.tool_tokens)
@@ -246,6 +249,29 @@ async def run_tool_loop(
             calls = calls[:max_calls_per_round]
         plans = [plan_tool_call(call, runtime, context, memo) for call in calls]
         overflow_plans = [plan_tool_call(call, runtime, context, memo) for call in overflow_calls]
+        exclusive = [plan for plan in plans if plan.spec and plan.spec.exclusive_round]
+        if exclusive and len(plans) != 1:
+            assistant, results = await rejected_tool_group(
+                decision,
+                calls,
+                runtime,
+                context,
+                memo,
+                observer,
+                "该控制工具必须单独调用，请在下一批只调用它",
+            )
+            append_group(
+                state, buffer, assistant, results, context_keys=set(), kind="control"
+            )
+            if state_observer:
+                await state_observer(state, buffer.tool_tokens)
+                buffer = build_context_buffer(
+                    state,
+                    max_context_tokens=max_context_tokens,
+                    max_tool_tokens=max_tool_result_tokens,
+                )
+            buffer.ensure_within_limits()
+            continue
         if narrative is not None and not resuming_pending_batch:
             narrative_text = (decision.get("content") or "").strip()
             if narrative_text:
@@ -529,21 +555,13 @@ async def run_tool_loop(
                 terminal_tool = invoked.name
 
         state.invalid_call_fingerprints = sorted(round_invalid)
-        buffer.add_group(
+        append_group(
+            state,
+            buffer,
             assistant_message,
             tool_messages,
             context_keys=context_keys,
             kind=kind,
-        )
-        state.group_seq += 1
-        state.groups.append(
-            {
-                "seq": state.group_seq,
-                "assistant": assistant_message,
-                "results": tool_messages,
-                "context_keys": sorted(context_keys),
-                "kind": kind,
-            }
         )
         if state_observer:
             await state_observer(state, buffer.tool_tokens)

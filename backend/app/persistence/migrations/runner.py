@@ -270,6 +270,12 @@ def migrate_database() -> None:
             "retry_of_run_id": ("VARCHAR(36) REFERENCES conversation_runs(id) ON DELETE SET NULL"),
             "shell_policy_json": "TEXT NOT NULL DEFAULT ''",
             "shell_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
+            "skill_catalog_json": (
+                "TEXT NOT NULL DEFAULT '{\"version\":1,\"skills\":[]}'"
+            ),
+            "skill_catalog_tokens": "INTEGER NOT NULL DEFAULT 0",
+            "active_skill_json": "TEXT NOT NULL DEFAULT '{}'",
+            "active_skill_tokens": "INTEGER NOT NULL DEFAULT 0",
             "reverted_at": "DATETIME",
             "code_validation_stale": "BOOLEAN NOT NULL DEFAULT 0",
         },

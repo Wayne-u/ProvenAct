@@ -63,6 +63,8 @@ class ToolLoopState:
     pending_occurrences: dict[str, int] = field(default_factory=dict)
     pending_preflights: dict[str, PendingPreflight] = field(default_factory=dict)
     pending_finish_reason: str = ""
+    active_skill: dict[str, Any] | None = None
+    tool_allowlist: list[str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

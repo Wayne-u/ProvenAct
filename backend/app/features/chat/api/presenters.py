@@ -120,6 +120,16 @@ def approval_read(approval: ToolApproval) -> ToolApprovalRead:
 
 
 def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
+    active_skill = json_value(run.active_skill_json, None)
+    if active_skill:
+        skill = active_skill.get("skill") or {}
+        active_skill = {
+            "name": skill.get("name", ""),
+            "version": skill.get("version", ""),
+            "source": skill.get("source", ""),
+            "sha256": skill.get("sha256", ""),
+            "invocation": active_skill.get("invocation", ""),
+        }
     tool_execution_count = (
         session.scalar(select(func.count(ToolExecution.id)).where(ToolExecution.run_id == run.id))
         or 0
@@ -168,6 +178,9 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         cached_input_tokens=run.cached_input_tokens,
         model_calls=run.model_calls,
         peak_input_tokens=run.peak_input_tokens,
+        active_skill=active_skill,
+        active_skill_tokens=run.active_skill_tokens,
+        context_tail_tokens=run.context_tail_tokens,
         error=run.error,
         pending_approvals=[approval_read(item) for item in pending_approvals],
         created_at=run.created_at,

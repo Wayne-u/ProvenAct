@@ -89,6 +89,7 @@ class ToolSpec:
     concurrency: ToolConcurrency = "parallel"
     budget_cost: int = 1
     cache_scope: ToolCacheScope = "none"
+    exclusive_round: bool = False
     cache_resolver: Callable[[BaseModel, InvokedTool, BaseModel], InvokedTool | None] | None = None
     cache_aggregator: (
         Callable[[list[tuple[BaseModel, InvokedTool]], BaseModel], InvokedTool | None] | None
@@ -138,11 +139,16 @@ class ToolRegistry:
             )
         return spec
 
-    def definitions(self, remaining_budget: int | None = None) -> list[dict[str, Any]]:
+    def definitions(
+        self,
+        remaining_budget: int | None = None,
+        allowed_names: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
         return [
             spec.definition()
             for spec in sorted(self._specs.values(), key=lambda item: item.name)
-            if remaining_budget is None or spec.budget_cost <= remaining_budget
+            if (remaining_budget is None or spec.budget_cost <= remaining_budget)
+            and (allowed_names is None or spec.name in allowed_names)
         ]
 
     @property

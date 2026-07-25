@@ -3,11 +3,21 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.features.skills.loader import load_effective_skills
+from app.features.skills.policy import SkillToolGuard
+from app.features.skills.tools import skill_tools
+from app.features.chat.runs.models import ConversationRun
+from app.features.chat.runs.tool_session import skill_after_tool
 from app.main import app
+from app.persistence.database import SessionLocal
+from app.runtime.tools.contracts import InvokedTool, ToolContext, ToolRegistry
+from app.runtime.tools.state import ToolLoopState
+from app.runtime.workspace.paths import Workspace
+from app.features.tools.workspace_tools import chat_workspace_tools
 from tests.api_client import authenticate, create_project
 
 
@@ -150,3 +160,98 @@ def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
     finally:
         user_skill.unlink(missing_ok=True)
         user_skill.parent.rmdir()
+
+
+def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
+    project_root = tmp_path / "manual-skill-project"
+    _write_skill(
+        project_root / ".claude" / "skills",
+        "review",
+        extra="allowed-tools: [read_file]\n",
+    )
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, project_root)
+        conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        accepted = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={
+                "content": "/review backend",
+                "requested_skill": "review",
+                "skill_arguments": "backend",
+            },
+        )
+        assert accepted.status_code == 202
+        run = accepted.json()["run"]
+        assert run["active_skill"] == {
+            "name": "review",
+            "version": "",
+            "source": "project",
+            "sha256": run["active_skill"]["sha256"],
+            "invocation": "manual",
+        }
+        assert run["active_skill_tokens"] > 0
+        with SessionLocal() as session:
+            stored = session.get(ConversationRun, run["id"])
+            assert "按顺序检查当前代码" in stored.active_skill_json
+            assert '"skills":[{' in stored.skill_catalog_json
+
+
+@pytest.mark.asyncio
+async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path: Path):
+    project_root = tmp_path / "automatic-skill-project"
+    skill_file = _write_skill(
+        project_root / ".claude" / "skills",
+        "review",
+        extra="allowed-tools: [read_file]\n",
+    )
+    (skill_file.parent / "reference.md").write_text("第一行\n第二行\n", encoding="utf-8")
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, project_root)
+        conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        accepted = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "检查代码"},
+        ).json()
+        run_id = accepted["run"]["id"]
+
+    registry = ToolRegistry(
+        [
+            *chat_workspace_tools(Workspace.open(str(project_root)), shell_enabled=False),
+            *skill_tools(run_id),
+        ]
+    )
+    spec = registry.get("invoke_skill")
+    parameters = spec.validate({"skill": "review"})
+    result = await spec.handler(ToolContext(run_id), parameters)
+    state = ToolLoopState(
+        [{"role": "system", "content": "基础规则"}, {"role": "user", "content": "检查"}],
+        tool_allowlist=sorted(registry.names - {"read_skill_resource"}),
+    )
+    skill_after_tool(run_id, registry)(
+        InvokedTool("invoke_skill", "Skill", [], result),
+        state,
+    )
+
+    assert state.active_skill["skill"]["name"] == "review"
+    assert state.tool_allowlist == ["read_file", "read_skill_resource"]
+    assert any("按顺序检查当前代码" in item["content"] for item in state.initial_messages)
+    denied = await SkillToolGuard(state).evaluate(
+        ToolContext(run_id),
+        "edit_file",
+        {},
+        "fingerprint",
+        1,
+    )
+    assert denied.action == "deny"
+    with SessionLocal() as session:
+        stored = session.get(ConversationRun, run_id)
+        assert stored.active_skill_tokens > 0
+        assert '"invocation":"model"' in stored.active_skill_json

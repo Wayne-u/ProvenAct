@@ -137,6 +137,7 @@ def _context_parts(
     knowledge_required: bool,
     workspace_paths: tuple[str, ...] = (),
     extra_tools: tuple[ToolSpec, ...] = (),
+    additional_system_messages: tuple[str, ...] = (),
 ) -> _ChatContextParts:
     knowledge_policy: ToolPolicy = (
         "required"
@@ -308,6 +309,11 @@ def _context_parts(
                 ),
             }
         )
+    system_messages.extend(
+        {"role": "system", "content": content}
+        for content in additional_system_messages
+        if content
+    )
     return _ChatContextParts(
         registry=registry,
         tool_policy=tool_policy,
@@ -512,6 +518,7 @@ def prepare_chat_context(
     workspace_paths: tuple[str, ...] = (),
     current_message_id: str | None = None,
     extra_tools: tuple[ToolSpec, ...] = (),
+    additional_system_messages: tuple[str, ...] = (),
 ) -> PreparedChatContext:
     parts = _context_parts(
         session,
@@ -522,6 +529,7 @@ def prepare_chat_context(
         knowledge_required=knowledge_required,
         workspace_paths=workspace_paths,
         extra_tools=extra_tools,
+        additional_system_messages=additional_system_messages,
     )
     user_message = {"role": "user", "content": current_content}
     bare_limits = context_limits(

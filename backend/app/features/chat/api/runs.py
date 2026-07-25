@@ -49,6 +49,7 @@ from app.features.chat.scope import (
 )
 from app.features.chat.runs.events import add_event
 from app.features.chat.runs.lifecycle import claim_run_project_write
+from app.features.skills.runtime import SkillActivation
 
 router = APIRouter(tags=["conversation-runs"])
 
@@ -257,6 +258,11 @@ async def restart_run(run_id: str, session: Session = Depends(get_session)):
     except ValueError as exc:
         raise HTTPException(409, "运行作用域快照无效") from exc
     try:
+        prior_skill = (
+            SkillActivation.model_validate_json(run.active_skill_json)
+            if run.active_skill_json != "{}"
+            else None
+        )
         new_run = create_conversation_run(
             session,
             conversation,
@@ -265,6 +271,16 @@ async def restart_run(run_id: str, session: Session = Depends(get_session)):
                 chat_profile_id=run.model_profile_id,
                 thinking_effort=run.thinking_effort,
                 references=snapshot_references(snapshot),
+                requested_skill=(
+                    prior_skill.skill.name
+                    if prior_skill and prior_skill.invocation == "manual"
+                    else None
+                ),
+                skill_arguments=(
+                    prior_skill.arguments
+                    if prior_skill and prior_skill.invocation == "manual"
+                    else ""
+                ),
             ),
         )
     except ScopeError as exc:

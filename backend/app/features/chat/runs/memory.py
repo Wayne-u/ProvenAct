@@ -18,6 +18,8 @@ from app.features.models.client import ModelClient
 from app.ingestion.chunking import token_count
 from app.persistence.database import SessionLocal
 from app.runtime.tools.state import ToolLoopState
+from app.features.skills.runtime import SkillActivation
+from app.features.chat.context.memory import HandoffSkill
 
 from .events import add_event
 from .models import ConversationRun, RunEvent
@@ -133,6 +135,20 @@ async def synchronize_run_memory(
     except (SessionMemoryError, APIError, httpx.HTTPError) as exc:
         _record_rejection(run_id, source_group_seq, exc)
         return None
+    if state.active_skill:
+        activation = SkillActivation.model_validate(state.active_skill)
+        handoff = handoff.model_copy(
+            update={
+                "skills_used": [
+                    HandoffSkill(
+                        name=activation.skill.name,
+                        version=activation.skill.version,
+                        sha256=activation.skill.sha256,
+                        invocation=activation.invocation,
+                    )
+                ]
+            }
+        )
     handoff_json = handoff.model_dump_json()
     with SessionLocal() as session:
         updated = session.execute(

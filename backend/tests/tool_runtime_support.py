@@ -24,6 +24,7 @@ def fake_spec(
             "cache_scope": cache_scope,
             "cache_resolver": None,
             "cache_aggregator": None,
+            "exclusive_round": False,
         },
     )()
 
@@ -33,8 +34,15 @@ class FakeRuntime:
         self.invoker = invoker
         self.registry = invoker.registry
 
-    def definitions(self, remaining_budget=None):
-        return self.registry.definitions(remaining_budget=remaining_budget)
+    def definitions(self, remaining_budget=None, allowed_names=None):
+        definitions = self.registry.definitions(remaining_budget=remaining_budget)
+        if allowed_names is None:
+            return definitions
+        return [
+            definition
+            for definition in definitions
+            if definition["function"]["name"] in allowed_names
+        ]
 
     def prepare(self, name, arguments):
         spec = self.registry.get(name)

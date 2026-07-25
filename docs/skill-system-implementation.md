@@ -38,3 +38,28 @@
 - 项目设置与动态命令 UI。
 - 上下文预算 UI 精简。
 - 全量测试和死代码清理。
+
+## 第二步：运行时激活、权限与上下文
+
+状态：已完成。
+
+完成内容：
+
+- 运行创建时保存有界 Skill 目录快照；显式 Skill 在第一次模型调用前形成活动快照。
+- 增加稳定的 `invoke_skill` 和受当前 Skill 根目录约束的 `read_skill_resource`。
+- 自动 Skill 必须在任务工具前独占一批调用；运行内只允许一个 Skill。
+- Skill 正文作为受基础系统规则约束的系统工作流消息注入，工具结果只保留激活收据。
+- `allowed-tools` 在工具定义和执行守卫两层收紧，不能扩大原有 Shell 或写权限。
+- 活动 Skill、工具白名单和正文进入 ToolLoop checkpoint；Fork 会复制相同快照。
+- Handoff 只增加名称、版本、SHA 和调用方式，不保存正文。
+- Run API 暴露精简的活动 Skill 摘要及活动 Skill、工具 Tail token。
+
+删除与取舍：
+
+- 没有加入信任确认、多 Skill、fork Agent、脚本自动执行或旧 checkpoint 分支。
+- 重新运行只复用显式选择的 Skill 名称，并重新扫描当前目录；模型自动选择不被强制复用。
+
+验证：
+
+- Skill、工具循环、运行时、Session Memory 和压缩相关测试：62 项通过。
+- Skill、Chat、Tool Runtime 相关 Ruff 检查：通过。

@@ -15,6 +15,15 @@ from app.runtime.usage import add_model_usage
 HANDOFF_MAX_TOKENS = 6_000
 
 
+class HandoffSkill(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+    version: str = Field(default="", max_length=64)
+    sha256: str = Field(min_length=64, max_length=64)
+    invocation: Literal["manual", "model"]
+
+
 class TailGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -96,6 +105,7 @@ class RunHandoff(BaseModel):
     open_issues: list[str] = Field(default_factory=list)
     next_actions: list[str] = Field(default_factory=list)
     artifact_execution_ids: list[str] = Field(default_factory=list)
+    skills_used: list[HandoffSkill] = Field(default_factory=list, max_length=8)
     source_group_seq: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
@@ -127,6 +137,7 @@ class RunHandoffDraft(BaseModel):
     open_issues: list[MemoryItem] = Field(default_factory=list, max_length=16)
     next_actions: list[MemoryItem] = Field(default_factory=list, max_length=12)
     artifact_execution_ids: list[MemoryExecutionId] = Field(default_factory=list, max_length=32)
+    skills_used: list[HandoffSkill] = Field(default_factory=list, max_length=8)
     source_group_seq: int = Field(ge=0)
 
     def to_handoff(self) -> RunHandoff:

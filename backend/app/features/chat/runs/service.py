@@ -18,6 +18,7 @@ from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.usage import add_model_usage
 from app.features.models.client import ModelClient
 from app.features.projects.shell_policy import ShellPolicyDocument
+from app.features.skills.policy import SkillToolGuard
 from app.features.tools.shell_permission import ShellPermissionPolicy, group_conversation_grants
 from app.features.chat.citations import used_citations
 from app.features.chat.workspace.ledger import build_execution_ledger
@@ -41,6 +42,7 @@ from app.features.chat.runs.tool_session import (
     persist_loop_metrics,
     prepare_chat_tool_session,
     set_loop_usage,
+    skill_after_tool,
     store_call_usages,
 )
 
@@ -237,14 +239,15 @@ async def process_chat_run(run_id: str) -> None:
             if policy_document
             else None
         ),
-        call_guard=(
+        call_guard=SkillToolGuard(
+            tool_session.state,
             DoomLoopGuard(
                 policy_document.permission.doom_loop,
                 grant_patterns.get("doom_loop", ()),
                 run.shell_policy_hash,
             )
             if policy_document
-            else None
+            else None,
         ),
         mutation_recorder=WorkspaceMutationRecorder(workspace),
     )
@@ -266,6 +269,7 @@ async def process_chat_run(run_id: str) -> None:
             required_first_tool_names=tool_session.required_first_tool_names,
             max_calls_per_round=get_settings().chat_tool_max_calls_per_round,
             max_single_tool_result_tokens=get_settings().chat_tool_result_max_tokens,
+            after_tool=skill_after_tool(run_id, registry),
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
             state_observer=loop_state_observer(

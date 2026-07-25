@@ -152,6 +152,12 @@ class RunCreate(BaseModel):
     chat_profile_id: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
     references: list[RunReference] = Field(default_factory=list, max_length=100)
+    requested_skill: str | None = Field(
+        default=None,
+        max_length=64,
+        pattern=r"^[a-z0-9][a-z0-9-]{0,63}$",
+    )
+    skill_arguments: str = Field(default="", max_length=10_000)
 
 
 class DisplayFieldRead(BaseModel):
@@ -234,6 +240,9 @@ class ConversationRunRead(BaseModel):
     cached_input_tokens: int
     model_calls: int
     peak_input_tokens: int
+    active_skill: dict[str, Any] | None = None
+    active_skill_tokens: int = 0
+    context_tail_tokens: int = 0
     error: str | None
     pending_approvals: list[ToolApprovalRead] = Field(default_factory=list)
     created_at: datetime

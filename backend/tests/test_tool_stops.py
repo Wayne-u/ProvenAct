@@ -268,6 +268,7 @@ async def test_disallowed_new_call_after_cached_reads_reports_budget_exhausted()
         cache_scope = "run"
         cache_resolver = None
         cache_aggregator = None
+        exclusive_round = False
 
         @staticmethod
         def validate(arguments):

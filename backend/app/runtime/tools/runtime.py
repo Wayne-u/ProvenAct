@@ -54,8 +54,12 @@ class ToolRuntime:
         self.call_guard = call_guard
         self.mutation_recorder = mutation_recorder
 
-    def definitions(self, remaining_budget: int | None = None) -> list[dict[str, Any]]:
-        return self.registry.definitions(remaining_budget)
+    def definitions(
+        self,
+        remaining_budget: int | None = None,
+        allowed_names: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        return self.registry.definitions(remaining_budget, allowed_names)
 
     def prepare(self, name: str, arguments: dict[str, Any]) -> PreparedToolCall:
         spec = self.registry.get(name)
