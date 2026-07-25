@@ -167,8 +167,7 @@ async def test_session_memory_commits_with_cas_and_keeps_recent_five(tmp_path):
             }
             assert tools[0]["function"]["name"] == "commit_session_memory"
             schema = tools[0]["function"]["parameters"]
-            assert schema["properties"]["source_group_seq"]["const"] == 7
-            assert schema["properties"]["artifact_execution_ids"]["maxItems"] == 0
+            assert schema == RunHandoff.model_json_schema()
             assert kwargs["tool_choice"] == "required"
             assert kwargs["max_tokens"] == 8_000
             return _memory_decision(
@@ -209,19 +208,24 @@ async def test_session_memory_commits_with_cas_and_keeps_recent_five(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_session_memory_triggers_after_twelve_thousand_tokens_and_eight_calls(
+@pytest.mark.parametrize(("count", "size"), [(1, 120_000), (8, 20)])
+async def test_session_memory_triggers_after_token_or_event_threshold(
     tmp_path,
+    count,
+    size,
 ):
-    groups = [_group(seq, size=16_000) for seq in range(1, 9)]
+    groups = [_group(seq, size=size) for seq in range(1, count + 1)]
     ids = _run(tmp_path, groups)
+    model_calls = 0
 
     class Client:
         @staticmethod
         async def tool_decision_with_usage(_messages, _tools, **_kwargs):
-            return _memory_decision(RunHandoff(current_objective="实现框架", source_group_seq=8)), {
-                "input_tokens": 100,
-                "output_tokens": 20,
-            }
+            nonlocal model_calls
+            model_calls += 1
+            return _memory_decision(
+                RunHandoff(current_objective="实现框架", source_group_seq=count)
+            ), {"input_tokens": 100, "output_tokens": 20}
 
     state = ToolLoopState(
         [{"role": "user", "content": "实现框架"}],
@@ -239,8 +243,18 @@ async def test_session_memory_triggers_after_twelve_thousand_tokens_and_eight_ca
         run = session.get(ConversationRun, ids[0])
         tail = ContextTail.model_validate_json(run.context_tail_json)
         assert tokens == tail_token_count(tail)
-        assert len(tail.groups) == 8
-        assert run.context_handoff_group_seq == 8
+        assert len(tail.groups) == count
+        assert run.context_handoff_group_seq == count
+    assert (
+        await synchronize_run_memory(
+            ids[0],
+            Client(),
+            state,
+            user_goal="实现框架",
+        )
+        is None
+    )
+    assert model_calls == 1
     _cleanup(ids)
 
 
@@ -253,7 +267,7 @@ def test_new_run_inherits_head_handoff_boundary(monkeypatch, tmp_path):
         source_group_seq=1,
     )
     monkeypatch.setattr(
-            "app.features.chat.runs.lifecycle.prepare_chat_context",
+        "app.features.chat.runs.lifecycle.prepare_chat_context",
         lambda *_args, **_kwargs: None,
     )
     with SessionLocal() as session:

@@ -107,6 +107,14 @@ class RunHandoff(BaseModel):
 
 EMPTY_CONTEXT_TAIL = ContextTail().model_dump_json()
 EMPTY_RUN_HANDOFF = RunHandoff().model_dump_json()
+_SESSION_MEMORY_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "commit_session_memory",
+        "description": "直接提交唯一的结构化 Coding Agent Session Memory",
+        "parameters": RunHandoff.model_json_schema(),
+    },
+}
 
 
 def context_digest(
@@ -181,30 +189,6 @@ def _memory_messages(
     ]
 
 
-def _memory_tool(expected_source_seq: int, allowed_artifact_ids: set[str]) -> dict[str, Any]:
-    schema = RunHandoff.model_json_schema()
-    schema["properties"]["source_group_seq"] = {
-        **schema["properties"]["source_group_seq"],
-        "const": expected_source_seq,
-    }
-    artifact_schema = schema["properties"]["artifact_execution_ids"]
-    if allowed_artifact_ids:
-        artifact_schema["items"] = {
-            "type": "string",
-            "enum": sorted(allowed_artifact_ids),
-        }
-    else:
-        artifact_schema["maxItems"] = 0
-    return {
-        "type": "function",
-        "function": {
-            "name": "commit_session_memory",
-            "description": "直接提交唯一的结构化 Coding Agent Session Memory",
-            "parameters": schema,
-        },
-    }
-
-
 def _parse_memory_decision(
     decision: dict[str, Any],
     *,
@@ -258,10 +242,9 @@ async def generate_session_memory(
         expected_source_seq=expected_source_seq,
         allowed_artifact_ids=allowed_artifact_ids,
     )
-    tool = _memory_tool(expected_source_seq, allowed_artifact_ids)
     decision, usage = await client.tool_decision_with_usage(
         messages,
-        [tool],
+        [_SESSION_MEMORY_TOOL],
         max_tokens=max_tokens,
         thinking_effort="off",
         tool_choice="required",
@@ -271,7 +254,7 @@ async def generate_session_memory(
         {
             **usage,
             "purpose": "session_memory",
-            "prefix_hash": stable_prefix_hash(messages, [tool]),
+            "prefix_hash": stable_prefix_hash(messages, [_SESSION_MEMORY_TOOL]),
         }
     )
     return _parse_memory_decision(

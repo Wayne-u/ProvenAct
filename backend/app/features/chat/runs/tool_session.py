@@ -24,7 +24,6 @@ from app.features.chat.context.tail import (
     ExecutionRef,
     apply_tail_to_state,
     microcompact_tail,
-    microcompaction_triggered,
     tail_from_state,
     tail_token_count,
 )
@@ -221,27 +220,12 @@ def loop_state_observer(
         hard_limit = min(tool_hard_limit, context_tail_limit)
         trigger_tokens = min(settings.chat_tool_soft_max_tokens, hard_limit)
         target_tokens = min(settings.chat_tool_compact_target_tokens, hard_limit)
-        needs_l1 = microcompaction_triggered(
-            tail,
-            trigger_tokens=trigger_tokens,
-            trigger_calls=settings.chat_tool_compact_trigger_calls,
-            recent_protected_groups=settings.chat_tool_compact_protected_groups,
-            hard_limit=hard_limit,
-        )
         memory_tokens = await synchronize_run_memory(
             run_id,
             client,
             state,
             user_goal=user_goal,
         )
-        if needs_l1 and memory_tokens is None:
-            memory_tokens = await synchronize_run_memory(
-                run_id,
-                client,
-                state,
-                user_goal=user_goal,
-                force=True,
-            )
         if memory_tokens is not None:
             persist_loop_metrics(run_id, state)
         compacted = microcompact_tail(

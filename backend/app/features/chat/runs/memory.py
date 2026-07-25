@@ -67,7 +67,7 @@ async def synchronize_run_memory(
     calls = sum(len(group.tool_names) for group in groups)
     should_sync = force or (
         _increment_tokens(groups) >= settings.chat_memory_trigger_tokens
-        and calls >= settings.chat_memory_trigger_calls
+        or calls >= settings.chat_memory_trigger_calls
     )
     if not should_sync or (not groups and not final_answer):
         return None
@@ -82,18 +82,13 @@ async def synchronize_run_memory(
         max_tokens=settings.chat_memory_max_output_tokens,
     )
     handoff_json = handoff.model_dump_json()
-    retained = (
-        _retained_tail(tail, handoff.source_group_seq)
-        if clear_covered_groups
-        else tail
-    )
+    retained = _retained_tail(tail, handoff.source_group_seq) if clear_covered_groups else tail
     with SessionLocal() as session:
         updated = session.execute(
             update(ConversationRun)
             .where(
                 ConversationRun.id == run_id,
-                ConversationRun.context_handoff_group_seq
-                == previous.source_group_seq,
+                ConversationRun.context_handoff_group_seq == previous.source_group_seq,
                 ConversationRun.context_handoff_json == previous_json,
                 ConversationRun.status.not_in({"canceling", "canceled", "failed"}),
             )

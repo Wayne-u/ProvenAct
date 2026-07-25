@@ -29,3 +29,26 @@
 - 前端定向测试：10 项通过。
 - Ruff、Ruff format check、Vulture、ESLint、Knip 和 `git diff --check` 通过。
 - 前端生产构建通过；仅保留项目原有的大 chunk 提示。
+
+## 步骤 2：低频 Session Memory
+
+提交标题：`fix: stop redundant session memory refreshes`
+
+完成内容：
+
+- 自然同步在新增工具上下文达到 12K token 或 8 个工具事件时触发。
+- 任务结束仍执行一次包含最终回答的强制同步。
+- Memory 工具改用静态 schema；Handoff 边界和 Artifact 外键由服务端校验。
+- Handoff 边界使同一批工具组后续同步直接跳过，不再重复调用模型。
+
+删除内容：
+
+- 删除 L1 压缩触发后再次强制调用 Session Memory 的分支。
+- 删除动态写入 `const`、`enum` 和 `maxItems` 的 schema 生成逻辑。
+- 删除不再使用的微压缩触发函数导入。
+
+验证结果：
+
+- Session Memory 与聊天集成测试：29 项通过。
+- Ruff、Ruff format check、Vulture 和 `git diff --check` 通过。
+- 已确认 `needs_l1`、动态 Memory schema 生成函数及对应约束注入无残留。
