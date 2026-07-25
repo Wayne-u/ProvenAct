@@ -393,8 +393,18 @@ def test_stable_prefix_hash_ignores_appended_dialogue_but_tracks_tools():
         [{"name": "read"}],
     )
     changed_tools = stable_prefix_hash(base, [{"name": "write"}])
+    dynamic_system = stable_prefix_hash(
+        [*base, {"role": "system", "content": "dynamic handoff"}],
+        [{"name": "read"}],
+    )
+    changed_base = stable_prefix_hash(
+        [{"role": "system", "content": "changed rules"}],
+        [{"name": "read"}],
+    )
 
     assert first == appended
+    assert first == dynamic_system
+    assert first != changed_base
     assert first != changed_tools
 
 
@@ -435,3 +445,42 @@ def test_model_call_usage_persists_provider_cache_metrics_once(tmp_path: Path):
         assert usages[0].purpose == "tool_decision"
         assert usages[0].cold_start_reason == "first_observed_call"
         assert usages[0].prefix_hash == "a" * 64
+
+
+def test_model_call_usage_compares_cache_prefix_with_same_purpose(tmp_path: Path):
+    conversation_id, _message_ids = _conversation_with_turns(tmp_path, count=1)
+    with SessionLocal() as session:
+        run = session.scalar(
+            select(ConversationRun).where(ConversationRun.conversation_id == conversation_id)
+        )
+        session.add(
+            ModelCallUsage(
+                conversation_id=conversation_id,
+                run_id="memory-run",
+                generation_id=run.generation_id,
+                call_index=1,
+                provider="test",
+                model="test",
+                purpose="session_memory",
+                prefix_hash="b" * 64,
+            )
+        )
+        state = ToolLoopState(
+            [{"role": "user", "content": "current"}],
+            call_usages=[
+                {
+                    "purpose": "tool_decision",
+                    "prefix_hash": "a" * 64,
+                }
+            ],
+        )
+        store_call_usages(session, run, state)
+        session.commit()
+
+        usage = session.scalar(
+            select(ModelCallUsage).where(
+                ModelCallUsage.run_id == run.id,
+                ModelCallUsage.purpose == "tool_decision",
+            )
+        )
+        assert usage.cold_start_reason == "first_observed_call"

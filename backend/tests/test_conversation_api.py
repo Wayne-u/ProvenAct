@@ -127,6 +127,8 @@ def test_conversation_management(tmp_path: Path):
         assert budget["semantic_tokens"] == 0
         assert budget["total_input_tokens"] == 0
         assert budget["total_cached_input_tokens"] == 0
+        assert budget["agent_input_tokens"] == 0
+        assert budget["agent_cached_input_tokens"] == 0
         assert "goals" not in budget
         with SessionLocal() as session:
             current = session.get(Conversation, conversation["id"])
@@ -141,6 +143,7 @@ def test_conversation_management(tmp_path: Path):
                         model="test",
                         input_tokens=100,
                         cached_input_tokens=50,
+                        purpose="tool_decision",
                     ),
                     ModelCallUsage(
                         conversation_id=current.id,
@@ -151,6 +154,7 @@ def test_conversation_management(tmp_path: Path):
                         model="test",
                         input_tokens=200,
                         cached_input_tokens=150,
+                        purpose="session_memory",
                     ),
                 ]
             )
@@ -165,6 +169,8 @@ def test_conversation_management(tmp_path: Path):
         ).json()
         assert total_budget["total_input_tokens"] == 300
         assert total_budget["total_cached_input_tokens"] == 200
+        assert total_budget["agent_input_tokens"] == 100
+        assert total_budget["agent_cached_input_tokens"] == 50
         invalid_scope = client.post(
             f"/api/projects/{project['id']}/context-preview",
             json={

@@ -101,6 +101,8 @@ class ContextBudgetRead(BaseModel):
     safety_tokens: int
     total_input_tokens: int
     total_cached_input_tokens: int
+    agent_input_tokens: int
+    agent_cached_input_tokens: int
     scope: dict[str, Any] = Field(default_factory=dict)
 
 

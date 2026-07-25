@@ -27,7 +27,7 @@ def stable_prefix_hash(
     messages: list[dict[str, object]],
     tool_definitions: list[dict],
 ) -> str:
-    system = [message for message in messages if message.get("role") == "system"]
+    system = messages[0] if messages and messages[0].get("role") == "system" else None
     payload = json.dumps(
         {"system": system, "tools": tool_definitions},
         ensure_ascii=False,

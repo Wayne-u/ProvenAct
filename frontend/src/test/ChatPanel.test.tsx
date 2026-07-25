@@ -14,6 +14,7 @@ vi.mock('../shared/api', () => ({
     active_tool_context_tokens: 0, tool_min_tokens: 0, tool_soft_tokens: 0,
     output_tokens: 16000, safety_tokens: 4000,
     total_input_tokens: 0, total_cached_input_tokens: 0,
+    agent_input_tokens: 0, agent_cached_input_tokens: 0,
   })),
   browseProject: vi.fn(),
   createRun: vi.fn(),

@@ -46,6 +46,8 @@ class ContextBudgetPreview:
     active_tool_context_tokens: int
     total_input_tokens: int
     total_cached_input_tokens: int
+    agent_input_tokens: int
+    agent_cached_input_tokens: int
 
 
 @dataclass(frozen=True)
@@ -365,6 +367,8 @@ def preview_chat_context(
     active_tool_context_tokens = 0
     total_input_tokens = 0
     total_cached_input_tokens = 0
+    agent_input_tokens = 0
+    agent_cached_input_tokens = 0
     if conversation:
         from app.features.chat.runs.models import ACTIVE_RUN_STATUSES, ConversationRun
 
@@ -382,10 +386,27 @@ def preview_chat_context(
             conversation_context_tokens += serialized_tokens(
                 [{"role": "user", "content": active_user.content}]
             )
-        total_input_tokens, total_cached_input_tokens = session.execute(
+        (
+            total_input_tokens,
+            total_cached_input_tokens,
+            agent_input_tokens,
+            agent_cached_input_tokens,
+        ) = session.execute(
             select(
                 func.coalesce(func.sum(ModelCallUsage.input_tokens), 0),
                 func.coalesce(func.sum(ModelCallUsage.cached_input_tokens), 0),
+                func.coalesce(
+                    func.sum(ModelCallUsage.input_tokens).filter(
+                        ModelCallUsage.purpose == "tool_decision"
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(ModelCallUsage.cached_input_tokens).filter(
+                        ModelCallUsage.purpose == "tool_decision"
+                    ),
+                    0,
+                ),
             ).where(ModelCallUsage.conversation_id == conversation.id)
         ).one()
     used_tokens = fixed_tokens + conversation_context_tokens + active_tool_context_tokens
@@ -401,6 +422,8 @@ def preview_chat_context(
         active_tool_context_tokens=active_tool_context_tokens,
         total_input_tokens=int(total_input_tokens),
         total_cached_input_tokens=int(total_cached_input_tokens),
+        agent_input_tokens=int(agent_input_tokens),
+        agent_cached_input_tokens=int(agent_cached_input_tokens),
     )
 
 

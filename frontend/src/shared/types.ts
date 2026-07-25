@@ -196,6 +196,8 @@ export interface ContextBudget {
   safety_tokens: number
   total_input_tokens: number
   total_cached_input_tokens: number
+  agent_input_tokens: number
+  agent_cached_input_tokens: number
 }
 
 interface RetrievalHit {

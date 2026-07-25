@@ -114,19 +114,24 @@ def store_call_usages(session, run: ConversationRun, state: ToolLoopState) -> No
     profile = session.get(ModelProfile, run.model_profile_id)
     if not profile:
         return
-    previous = session.scalar(
-        select(ModelCallUsage)
-        .where(
-            ModelCallUsage.conversation_id == run.conversation_id,
-            ModelCallUsage.provider == profile.provider,
-            ModelCallUsage.model == profile.model,
-        )
-        .order_by(ModelCallUsage.created_at.desc(), ModelCallUsage.call_index.desc())
-    )
+    previous_by_purpose: dict[str, ModelCallUsage | None] = {}
     additions = []
     for index, usage in enumerate(state.call_usages, 1):
         if index in existing:
             continue
+        purpose = str(usage.get("purpose") or "tool_decision")
+        if purpose not in previous_by_purpose:
+            previous_by_purpose[purpose] = session.scalar(
+                select(ModelCallUsage)
+                .where(
+                    ModelCallUsage.conversation_id == run.conversation_id,
+                    ModelCallUsage.provider == profile.provider,
+                    ModelCallUsage.model == profile.model,
+                    ModelCallUsage.purpose == purpose,
+                )
+                .order_by(ModelCallUsage.created_at.desc(), ModelCallUsage.call_index.desc())
+            )
+        previous = previous_by_purpose[purpose]
         prefix_hash = str(usage.get("prefix_hash") or state.prefix_hash)
         cold_start_reason = (
             "first_observed_call"
@@ -142,7 +147,7 @@ def store_call_usages(session, run: ConversationRun, state: ToolLoopState) -> No
             call_index=index,
             provider=profile.provider,
             model=profile.model,
-            purpose=str(usage.get("purpose") or "tool_decision"),
+            purpose=purpose,
             input_tokens=max(0, int(usage.get("input_tokens", 0) or 0)),
             cached_input_tokens=max(0, int(usage.get("cached_input_tokens", 0) or 0)),
             output_tokens=max(0, int(usage.get("output_tokens", 0) or 0)),
@@ -151,7 +156,7 @@ def store_call_usages(session, run: ConversationRun, state: ToolLoopState) -> No
             cold_start_reason=cold_start_reason,
         )
         additions.append(item)
-        previous = item
+        previous_by_purpose[purpose] = item
     session.add_all(additions)
 
 

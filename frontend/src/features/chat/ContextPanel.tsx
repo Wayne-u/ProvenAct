@@ -64,8 +64,8 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
 
   const used = preview?.used_tokens ?? 0
   const usedPercent = preview ? Math.max(0, Math.min(100, Math.round(used / preview.input_limit * 100))) : 0
-  const cached = preview?.total_cached_input_tokens ?? 0
-  const total = preview?.total_input_tokens ?? 0
+  const cached = preview?.agent_cached_input_tokens ?? 0
+  const total = preview?.agent_input_tokens ?? 0
   return (
     <div className="context-control" ref={root}>
       <button type="button" className="context-trigger" aria-label="查看上下文" title={profileId ? `上下文已使用 ${usedPercent}%` : '请先选择模型'} onClick={() => onOpen(!open)} disabled={!profileId}>
@@ -86,7 +86,7 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
           <BudgetRow label="当前上下文对话" value={preview.conversation_context_tokens} />
           <BudgetRow label="当前工具过程" value={preview.active_tool_context_tokens} />
           <BudgetRow label="输出与安全预留" value={preview.output_tokens + preview.safety_tokens} />
-          <BudgetRow label="总缓存命中率" value={total ? Math.round(cached / total * 100) : 0} percent />
+          <BudgetRow label="主 Agent 缓存命中率" value={total ? Math.round(cached / total * 100) : 0} percent />
         </div>}
         {active && <small className="context-note">工具运行结束后刷新实际数据。</small>}
       </div>}

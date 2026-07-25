@@ -24,6 +24,8 @@ const preview: ContextBudget = {
   safety_tokens: 4000,
   total_input_tokens: 10000,
   total_cached_input_tokens: 7500,
+  agent_input_tokens: 8000,
+  agent_cached_input_tokens: 7600,
 }
 
 function Harness({ references, projectId = 'project-1', profileId = 'profile-1' }: { references: RunReference[]; projectId?: string; profileId?: string }) {
@@ -51,8 +53,8 @@ describe('ContextPanel', () => {
     expect(screen.getByText('长期语义状态')).toBeInTheDocument()
     expect(screen.getByText('当前上下文对话')).toBeInTheDocument()
     expect(screen.getByText('当前工具过程')).toBeInTheDocument()
-    expect(screen.getByText('总缓存命中率')).toBeInTheDocument()
-    expect(screen.getByText('75%')).toBeInTheDocument()
+    expect(screen.getByText('主 Agent 缓存命中率')).toBeInTheDocument()
+    expect(screen.getByText('95%')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '刷新上下文预算' }))
 
     await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(2))
