@@ -180,7 +180,7 @@ def _context_parts(
         capability,
         folder_names=folder_names,
     )
-    system_messages = build_chat_system_messages(
+    prompt_messages = build_chat_system_messages(
         capability,
         current_state=state,
         rollup=rollup,
@@ -188,8 +188,9 @@ def _context_parts(
     )
     semantic_tokens = max(
         0,
-        serialized_tokens(system_messages) - serialized_tokens(base_system_messages),
+        serialized_tokens(prompt_messages) - serialized_tokens(base_system_messages),
     )
+    system_messages = [prompt_messages[0]]
     if registry.names:
         settings = get_settings()
         system_messages.append(
@@ -276,6 +277,7 @@ def _context_parts(
                 ),
             }
         )
+    system_messages.extend(prompt_messages[1:])
     if workspace_paths:
         system_messages.append(
             {

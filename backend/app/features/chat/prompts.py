@@ -33,9 +33,7 @@ def build_chat_system_messages(
             "明确说明当前无法检索，不得声称已经搜索资料。"
         )
     elif capability.tool_policy == "required":
-        scope = "、".join(
-            [*knowledge_labels, *(folder_names or capability.folder_ids)]
-        )
+        scope = "、".join([*knowledge_labels, *(folder_names or capability.folder_ids)])
         tool_policy = (
             "本轮显式限定了知识范围，第一步必须调用知识工具，不能先直接回答。"
             f"服务端限定的当前范围为：{scope or '指定知识范围'}。"
@@ -53,6 +51,7 @@ def build_chat_system_messages(
             )
 
     messages = [{"role": "system", "content": f"{BASE_PROMPT}\n\n{EVIDENCE_PROMPT}"}]
+    messages.append({"role": "system", "content": tool_policy})
     if current_state.strip():
         messages.append(
             {
@@ -75,5 +74,4 @@ def build_chat_system_messages(
                 ),
             }
         )
-    messages.append({"role": "system", "content": tool_policy})
     return messages

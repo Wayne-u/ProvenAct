@@ -286,7 +286,8 @@ def test_chat_prompt_separates_current_state_from_knowledge_evidence():
     assert "不要输出 frontmatter、init、style、classDef 或 linkStyle" in prompt
     assert "仅用于保持对话连续性，不是知识库证据" in prompt
     assert messages[0]["content"].startswith("你是项目工作区中的通用智能助手")
-    assert "current_state" in messages[1]["content"]
+    assert "只有问题确实依赖知识库" in messages[1]["content"]
+    assert "current_state" in messages[2]["content"]
 
 
 def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch, tmp_path):

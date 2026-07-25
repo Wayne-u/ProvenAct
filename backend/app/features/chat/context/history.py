@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.persistence.models import Conversation, Message
 from app.runtime.context import serialized_tokens
 from app.runtime.internal_protocol import contains_internal_tool_protocol
@@ -14,6 +15,7 @@ from app.runtime.tools.artifacts import render_tool_receipt
 
 from .memory import ContextTail, RunHandoff
 from .models import ContextGeneration
+from .tail import project_tail_after_handoff
 from ..runs.models import ConversationRun, ToolExecution
 
 
@@ -131,21 +133,44 @@ def assistant_history_content(
     return assistant.content
 
 
-def run_handoff_message(run: ConversationRun) -> dict[str, str] | None:
+def _run_handoff(run: ConversationRun) -> RunHandoff:
     handoff = RunHandoff.model_validate_json(run.context_handoff_json)
-    if handoff == RunHandoff():
-        return None
     if handoff.source_group_seq != run.context_handoff_group_seq:
         raise RuntimeError("历史 Run 的 Handoff 边界不一致")
+    return handoff
+
+
+def _handoff_message(handoff: RunHandoff) -> dict[str, str] | None:
+    if handoff == RunHandoff():
+        return None
     return {
         "role": "system",
         "content": SESSION_MEMORY_PREFIX + "\n" + handoff.model_dump_json(exclude_none=True),
     }
 
 
-def _tail_messages(run: ConversationRun) -> list[dict[str, Any]]:
+def run_handoff_message(run: ConversationRun) -> dict[str, str] | None:
+    return _handoff_message(_run_handoff(run))
+
+
+def _run_memory_messages(
+    run: ConversationRun,
+    *,
+    include_handoff: bool,
+) -> list[dict[str, Any]]:
+    handoff = _run_handoff(run)
     tail = ContextTail.model_validate_json(run.context_tail_json)
-    return [dict(message) for group in tail.groups for message in (group.assistant, *group.results)]
+    projected = project_tail_after_handoff(
+        tail,
+        covered_through=handoff.source_group_seq,
+        recent_groups=get_settings().chat_tool_compact_protected_groups,
+    )
+    messages = [
+        dict(message) for group in projected.groups for message in (group.assistant, *group.results)
+    ]
+    if include_handoff and (message := _handoff_message(handoff)):
+        messages.append(message)
+    return messages
 
 
 def run_history_turn(
@@ -158,10 +183,8 @@ def run_history_turn(
 ) -> list[dict[str, Any]]:
     turn: list[dict[str, Any]] = [
         {"role": "user", "content": user.content, "status": "succeeded"},
-        *_tail_messages(run),
+        *_run_memory_messages(run, include_handoff=include_handoff),
     ]
-    if include_handoff and (handoff := run_handoff_message(run)):
-        turn.append(handoff)
     turn.append(
         {
             "role": "assistant",
@@ -262,7 +285,8 @@ def run_history_turns(
     projected = {turn.run_id: turn.messages for turn in projection.turns}
     turns = []
     for index, (run, user, assistant) in enumerate(candidates):
-        if run.id in projected:
+        is_latest = index == len(candidates) - 1
+        if run.id in projected and not is_latest:
             turns.append(projected[run.id])
             continue
         turns.append(
@@ -271,7 +295,7 @@ def run_history_turns(
                 run,
                 user,
                 assistant,
-                include_handoff=index == len(candidates) - 1,
+                include_handoff=is_latest,
             )
         )
     return turns

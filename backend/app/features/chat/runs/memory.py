@@ -8,7 +8,11 @@ from app.features.chat.context.memory import (
     RunHandoff,
     generate_session_memory,
 )
-from app.features.chat.context.tail import apply_tail_to_state, tail_token_count
+from app.features.chat.context.tail import (
+    apply_tail_to_state,
+    project_tail_after_handoff,
+    tail_token_count,
+)
 from app.features.models.client import ModelClient
 from app.ingestion.chunking import token_count
 from app.persistence.database import SessionLocal
@@ -28,18 +32,6 @@ def _incremental_groups(tail: ContextTail, source_group_seq: int):
 
 def _increment_tokens(groups) -> int:
     return tail_token_count(ContextTail(groups=groups)) if groups else 0
-
-
-def _retained_tail(tail: ContextTail, source_group_seq: int) -> ContextTail:
-    protected_count = get_settings().chat_tool_compact_protected_groups
-    protected_sequences = {group.seq for group in tail.groups[-protected_count:]}
-    return ContextTail(
-        groups=[
-            group
-            for group in tail.groups
-            if group.seq > source_group_seq or group.seq in protected_sequences
-        ]
-    )
 
 
 async def synchronize_run_memory(
@@ -82,7 +74,15 @@ async def synchronize_run_memory(
         max_tokens=settings.chat_memory_max_output_tokens,
     )
     handoff_json = handoff.model_dump_json()
-    retained = _retained_tail(tail, handoff.source_group_seq) if clear_covered_groups else tail
+    retained = (
+        project_tail_after_handoff(
+            tail,
+            covered_through=handoff.source_group_seq,
+            recent_groups=settings.chat_tool_compact_protected_groups,
+        )
+        if clear_covered_groups
+        else tail
+    )
     with SessionLocal() as session:
         updated = session.execute(
             update(ConversationRun)

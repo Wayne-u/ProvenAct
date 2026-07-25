@@ -52,3 +52,27 @@
 - Session Memory 与聊天集成测试：29 项通过。
 - Ruff、Ruff format check、Vulture 和 `git diff --check` 通过。
 - 已确认 `needs_l1`、动态 Memory schema 生成函数及对应约束注入无残留。
+
+## 步骤 3：跨轮工具上下文投影
+
+提交标题：`fix: avoid replaying covered tool context`
+
+完成内容：
+
+- 历史 Tail 只保留 Handoff 边界之后的组和最近 5 组。
+- 最新历史轮始终依据当前 Run 的 Handoff/Tail 重建，不复用可能过期的 generation projection。
+- Memory 提交清理和历史读取共用同一个 Tail 投影函数。
+- 系统消息固定为基础与工具规则在前，状态、rollup 和本轮范围在后。
+
+删除内容：
+
+- 删除 Memory 模块内重复的 Tail 保留实现。
+- 删除历史模块直接展开完整 Tail 的路径。
+- 删除历史轮中分别拼接 Tail 和 Handoff 的重复流程。
+
+验证结果：
+
+- 历史、Memory、聊天、分代压缩与 Tail 测试：58 项通过。
+- 55 个已被 Handoff 覆盖的 Tail 组只投影最近 5 组。
+- Ruff、Ruff format check、Vulture 和 `git diff --check` 通过。
+- 已确认完整 Tail 展开和重复 Tail 保留函数无残留。

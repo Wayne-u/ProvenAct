@@ -474,16 +474,16 @@ async def test_session_memory_cas_rejects_concurrent_handoff_change(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_history_keeps_tail_pairs_latest_handoff_and_final_answer(tmp_path):
-    groups = [_group(1)]
+async def test_history_keeps_latest_five_tail_pairs_handoff_and_final_answer(tmp_path):
+    groups = [_group(seq) for seq in range(1, 56)]
     ids = _run(tmp_path, groups)
-    handoff = RunHandoff(current_objective="继续框架", source_group_seq=1)
+    handoff = RunHandoff(current_objective="继续框架", source_group_seq=55)
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids[0])
         run.status = "succeeded"
         run.context_handoff_json = handoff.model_dump_json()
         run.context_handoff_tokens = token_count(run.context_handoff_json)
-        run.context_handoff_group_seq = 1
+        run.context_handoff_group_seq = 55
         session.commit()
 
         conversation = session.get(Conversation, ids[1])
@@ -495,12 +495,13 @@ async def test_history_keeps_tail_pairs_latest_handoff_and_final_answer(tmp_path
         turn = run_history_turns(session, conversation, messages)[0]
         assert [message["role"] for message in turn] == [
             "user",
-            "assistant",
-            "tool",
+            *(["assistant", "tool"] * 5),
             "system",
             "assistant",
         ]
-        assert turn[1]["tool_calls"][0]["id"] == turn[2]["tool_call_id"]
-        assert "继续框架" in turn[3]["content"]
+        assert [turn[index]["tool_calls"][0]["id"] for index in range(1, 11, 2)] == [
+            f"call-{seq}" for seq in range(51, 56)
+        ]
+        assert "继续框架" in turn[-2]["content"]
         assert turn[-1]["content"] == "已完成本轮。"
     _cleanup(ids)

@@ -89,6 +89,22 @@ def tail_token_count(tail: ContextTail) -> int:
     )
 
 
+def project_tail_after_handoff(
+    tail: ContextTail,
+    *,
+    covered_through: int,
+    recent_groups: int,
+) -> ContextTail:
+    recent_sequences = {group.seq for group in tail.groups[-recent_groups:]}
+    return ContextTail(
+        groups=[
+            group
+            for group in tail.groups
+            if group.seq > covered_through or group.seq in recent_sequences
+        ]
+    )
+
+
 def _payload(result: dict[str, Any]) -> dict[str, Any]:
     content = result.get("content")
     if not isinstance(content, str):
