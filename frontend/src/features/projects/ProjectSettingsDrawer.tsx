@@ -1,4 +1,4 @@
-import { Database, Search, Shell, Sparkles } from 'lucide-react'
+import { Database, Search, Sparkles, SquareTerminal } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Modal } from '../../app/AppPrimitives'
 import { MarkdownContent } from '../../shared/MarkdownContent'
@@ -104,7 +104,7 @@ function SkillPanel({ projectId, skills, onSkills }: {
       <div className="skill-filters">{(['all', 'enabled', 'disabled', 'invalid'] as Filter[]).map((value) => <button type="button" aria-pressed={filter === value} key={value} onClick={() => setFilter(value)}>{{ all: '全部', enabled: '启用', disabled: '禁用', invalid: '无效' }[value]}</button>)}</div>
       <div className="skill-list">{filtered.map((skill) => <button type="button" className={skill.name === selected ? 'selected' : ''} key={skill.name} onClick={() => setSelected(skill.name)}>
         <span><strong>{skill.name}</strong><small>{skill.description || skill.errors[0]}</small></span>
-        <span>{skill.valid ? skill.enabled ? '启用' : '禁用' : '无效'}</span>
+        <span className={`skill-state ${skill.valid ? skill.enabled ? 'enabled' : 'disabled' : 'invalid'}`}>{skill.valid ? skill.enabled ? '启用' : '禁用' : '无效'}</span>
       </button>)}{!filtered.length && <p>没有符合条件的 Skill。</p>}</div>
     </div>
     <div className="skill-detail">
@@ -130,10 +130,10 @@ export function ProjectSettingsDrawer({ project, skills, skillError, onSkills, o
   const tabs = [
     { id: 'skills' as const, label: 'Skills', icon: Sparkles },
     { id: 'knowledge' as const, label: '知识库', icon: Database },
-    { id: 'shell' as const, label: 'Shell', icon: Shell },
+    { id: 'shell' as const, label: 'Shell', icon: SquareTerminal },
   ]
   return <Modal className="project-settings-drawer" title="项目设置" onClose={onClose}>
-    <div className="project-settings-tabs">{tabs.map((item) => <button type="button" aria-pressed={tab === item.id} key={item.id} onClick={() => setTab(item.id)}><item.icon size={14} />{item.label}</button>)}</div>
+    <div className="project-settings-tabs">{tabs.map((item) => <button type="button" data-tab={item.id} aria-pressed={tab === item.id} key={item.id} onClick={() => setTab(item.id)}><item.icon size={16} />{item.label}</button>)}</div>
     <div className="project-settings-content">
       {tab === 'skills' && <>
         {skillError && <p className="tool-error" role="alert">{skillError}</p>}

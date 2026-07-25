@@ -42,7 +42,7 @@ describe('ProjectSettingsDrawer', () => {
     expect(onSkills).toHaveBeenCalledWith([{ ...skill, enabled: false }])
   })
 
-  it('filters invalid Skills without using status colors', async () => {
+  it('filters invalid Skills while keeping the result selectable', async () => {
     const invalid = { ...skill, name: 'broken', valid: false, enabled: true, errors: ['YAML 无效'] }
     vi.mocked(api).mockResolvedValue({ ...invalid, content: '' })
     render(<ProjectSettingsDrawer project={project} skills={[skill, invalid]} skillError="" onSkills={vi.fn()} onClose={vi.fn()} />)
