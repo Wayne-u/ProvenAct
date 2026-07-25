@@ -123,6 +123,10 @@ class Settings(BaseSettings):
         return self.context_artifact_dir / "runs"
 
     @property
+    def user_skills_dir(self) -> Path:
+        return self.private_state_dir / "skills"
+
+    @property
     def log_dir(self) -> Path:
         return PROJECT_ROOT / "logs"
 
@@ -136,6 +140,7 @@ class Settings(BaseSettings):
             self.private_state_dir,
             self.context_artifact_dir,
             self.run_artifact_dir,
+            self.user_skills_dir,
             self.log_dir,
             self.jieba_cache_dir,
         ):

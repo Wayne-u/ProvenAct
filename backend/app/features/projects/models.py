@@ -28,3 +28,13 @@ class ProjectKnowledgeBase(Base):
     knowledge_base_id: Mapped[str] = mapped_column(
         ForeignKey("knowledge_bases.id", ondelete="CASCADE"), primary_key=True
     )
+
+
+class ProjectDisabledSkill(Base):
+    __tablename__ = "project_disabled_skills"
+
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    skill_name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    disabled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
