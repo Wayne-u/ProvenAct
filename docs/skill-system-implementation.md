@@ -300,3 +300,24 @@
 - 真实 OpenCode Go `deepseek-v4-flash`：自动激活用户级 `pdf` 成功，目录 0 token、活动正文 714 token；显式探针成功且只执行 1 次 `read_file`，返回 `LOCALRAG_RESOURCE_OK`。
 - 最终通过 Artifact：`data/acceptance/skill-live-505eb4a655/result.json`。
 - DeepSeek 官方配置因余额不足返回 402，失败记录保留在 `data/acceptance/skill-live-b5341cefd4/result.json`；没有对同一配置做重试。
+
+## 渐进式披露改进：最终清理与全量验收
+
+状态：已完成。
+
+清理内容：
+
+- 删除独立 Skill resource 工具后残留的测试白名单、提示和文档引用。
+- 保留公开行为、安全边界、原子激活、预算和真实运行覆盖，没有新增私有辅助函数或静态调用顺序测试。
+- 清理被中断的隔离 E2E 状态目录和被最终验收取代的中间真实模型 Artifact。
+- 最终工作区无未提交文件，新增 Python、TypeScript 文件均低于 600 行。
+
+最终验证：
+
+- `.\.venv\Scripts\python.exe -m pytest backend\tests -q`：396 项通过，只有 1 条既存 Starlette/httpx 第三方弃用警告。
+- `.\.venv\Scripts\python.exe -m ruff check backend scripts`：通过。
+- `.\.venv\Scripts\python.exe -m vulture backend\app --min-confidence 80`：通过，无报告。
+- `npm test -- --run`：23 个测试文件、89 项通过。
+- `npm run build`：通过，仅保留既存的大分块体积警告。
+- `npm run lint`、`npm run lint:dead-code`：通过。
+- `.\.venv\Scripts\python.exe scripts\run_frontend_e2e.py`：7 项通过。
