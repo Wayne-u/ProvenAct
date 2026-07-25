@@ -12,6 +12,11 @@ $ast = [System.Management.Automation.Language.Parser]::ParseInput(
     [ref]$tokens,
     [ref]$parseErrors
 )
+$staticVariables = @{}
+$ambiguousVariables = [System.Collections.Generic.HashSet[string]]::new(
+    [System.StringComparer]::OrdinalIgnoreCase
+)
+$currentCommandStart = [int]::MaxValue
 
 function Convert-Element($element) {
     $value = $null
@@ -35,6 +40,13 @@ function Convert-Element($element) {
         $name = $element.VariablePath.UserPath.ToLowerInvariant()
         if ($name -in @('null', 'true', 'false')) {
             $value = '$' + $name
+            $static = $true
+        }
+        elseif (
+            $staticVariables.ContainsKey($name) -and
+            $staticVariables[$name].start -lt $currentCommandStart
+        ) {
+            $value = $staticVariables[$name].value
             $static = $true
         }
     }
@@ -66,10 +78,63 @@ function Convert-Element($element) {
     }
 }
 
+function Convert-AssignmentValue($right) {
+    if ($right -is [System.Management.Automation.Language.CommandExpressionAst]) {
+        return Convert-Element $right.Expression
+    }
+    if (
+        $right -is [System.Management.Automation.Language.PipelineAst] -and
+        $right.PipelineElements.Count -eq 1 -and
+        $right.PipelineElements[0] -is [System.Management.Automation.Language.CommandExpressionAst]
+    ) {
+        return Convert-Element $right.PipelineElements[0].Expression
+    }
+    return Convert-Element $right
+}
+
+$assignments = @(
+    $ast.FindAll(
+        { param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] },
+        $true
+    ) | Sort-Object { $_.Extent.StartOffset }
+)
+foreach ($assignment in $assignments) {
+    if ($assignment.Left -isnot [System.Management.Automation.Language.VariableExpressionAst]) {
+        continue
+    }
+    $name = $assignment.Left.VariablePath.UserPath.ToLowerInvariant()
+    $topLevel = (
+        $assignment.Parent -is [System.Management.Automation.Language.NamedBlockAst] -and
+        $assignment.Parent.Parent -is [System.Management.Automation.Language.ScriptBlockAst] -and
+        $null -eq $assignment.Parent.Parent.Parent
+    )
+    if (
+        -not $topLevel -or
+        $ambiguousVariables.Contains($name) -or
+        $staticVariables.ContainsKey($name)
+    ) {
+        $staticVariables.Remove($name)
+        [void]$ambiguousVariables.Add($name)
+        continue
+    }
+    $currentCommandStart = $assignment.Extent.StartOffset
+    $converted = Convert-AssignmentValue $assignment.Right
+    if ($converted.static) {
+        $staticVariables[$name] = [pscustomobject]@{
+            value = $converted.value
+            start = $assignment.Extent.StartOffset
+        }
+    }
+    else {
+        [void]$ambiguousVariables.Add($name)
+    }
+}
+
 $commands = @(
     $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) |
         ForEach-Object {
             $command = $_
+            $currentCommandStart = $command.Extent.StartOffset
             $ancestors = @()
             $parent = $command.Parent
             while ($null -ne $parent -and $ancestors.Count -lt 24) {

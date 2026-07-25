@@ -106,7 +106,7 @@ def shell_tool(workspace: Workspace) -> ToolSpec:
             "ls -la 或 /workspace。返回真实退出码和输出尾部，完整输出保存为日志。退出码 0 只表示"
             "进程成功，仍须根据用户目标核对输出的业务正确性。源码修改必须使用 edit_file，"
             "不得通过本工具写文件。工作区外访问、"
-            "不透明命令和重复循环可能暂停等待用户批准。"
+            "自动审核无法证明安全的不透明命令和重复循环可能暂停等待用户批准。"
         ),
         ShellInput,
         partial(run_shell, workspace),

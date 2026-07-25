@@ -104,6 +104,39 @@ async def test_powershell_analyzer_marks_dynamic_and_rejects_invalid_syntax(tmp_
 
 
 @pytest.mark.asyncio
+async def test_powershell_analyzer_auto_reviews_static_control_flow_and_constants(
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+    reviewed = await PowerShellAnalyzer().analyze(
+        workspace,
+        "$pattern = 'cache'; if (Test-Path backend) { rg -n $pattern backend }",
+    )
+    conditional_assignment = await PowerShellAnalyzer().analyze(
+        workspace,
+        "if ($true) { $pattern = 'cache' }; rg -n $pattern backend",
+    )
+    late_assignment = await PowerShellAnalyzer().analyze(
+        workspace,
+        "rg -n $pattern backend; $pattern = 'cache'",
+    )
+
+    assert reviewed.commands[-1].arguments == ["-n", "cache", "backend"]
+    assert all(command.auto_reviewed for command in reviewed.commands)
+    assert all(command.review_reasons == ["control_flow"] for command in reviewed.commands)
+    assert reviewed.opaque is False
+    assert conditional_assignment.commands[-1].opaque is True
+    assert conditional_assignment.commands[-1].review_reasons == ["dynamic_argument"]
+    assert late_assignment.commands[0].opaque is True
+    assert late_assignment.commands[0].arguments[1] == "$pattern"
+    legacy_payload = reviewed.model_dump(mode="json")
+    for command in legacy_payload["commands"]:
+        command.pop("review_reasons")
+    restored = type(reviewed).model_validate(legacy_payload)
+    assert verify_shell_plan(restored)
+
+
+@pytest.mark.asyncio
 async def test_powershell_analyzer_records_pipeline_and_rejects_background(tmp_path: Path):
     workspace = Workspace.open(str(tmp_path))
     plan = await PowerShellAnalyzer().analyze(

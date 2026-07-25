@@ -116,6 +116,7 @@ CONTROL_ANCESTORS = {
 }
 OPAQUE_COMMANDS = {"iex", "invoke-expression"}
 ENCODED_FLAGS = {"-e", "-ec", "-enc", "-encodedcommand"}
+AUTO_REVIEWABLE_REASONS = {"control_flow"}
 _SAFE_SELECT_CALCULATED_PROPERTY = re.compile(
     r"(?is)^(?:[a-z_][a-z0-9_]*\s*,\s*)*@\{\s*"
     r"(?:n|name)\s*=\s*(['\"])[^'\"\r\n]{1,80}\1\s*;\s*"
@@ -349,9 +350,20 @@ def _always_pattern(name: str, arguments: list[str], opaque: bool) -> str:
     return f"{name} {first} *" if first else f"{name} *"
 
 
+def _automatic_review(reasons: list[str]) -> bool:
+    return bool(reasons) and set(reasons) <= AUTO_REVIEWABLE_REASONS
+
+
 def plan_hash(payload: dict[str, Any]) -> str:
+    hashed_payload = {
+        **payload,
+        "commands": [
+            {key: value for key, value in command.items() if key != "review_reasons"}
+            for command in payload["commands"]
+        ],
+    }
     encoded = json.dumps(
-        payload,
+        hashed_payload,
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -444,14 +456,19 @@ class PowerShellAnalyzer:
                 argument.casefold() in OPAQUE_INTERPRETER_FLAGS.get(lowered, set())
                 for argument in arguments
             )
-            opaque = (
-                not name
-                or element_opaque
-                or control_opaque
-                or lowered in OPAQUE_COMMANDS
-                or encoded
-                or interpreter
-            )
+            review_reasons: list[str] = []
+            if not name:
+                review_reasons.append("dynamic_command")
+            if element_opaque:
+                review_reasons.append("dynamic_argument")
+            if control_opaque:
+                review_reasons.append("control_flow")
+            if lowered in OPAQUE_COMMANDS:
+                review_reasons.append("expression_execution")
+            if encoded:
+                review_reasons.append("encoded_command")
+            if interpreter:
+                review_reasons.append("inline_interpreter")
             paths: list[ShellPathAccess] = []
             for raw_path, write in _argument_paths(name, elements, current_cwd):
                 access = path_access(workspace, current_cwd, raw_path, write=write)
@@ -474,7 +491,10 @@ class PowerShellAnalyzer:
                     paths.append(access)
                     all_paths[(access.resolved.casefold(), True)] = access
                 else:
-                    opaque = True
+                    review_reasons.append("dynamic_redirection")
+            review_reasons = list(dict.fromkeys(review_reasons))
+            auto_reviewed = _automatic_review(review_reasons)
+            opaque = bool(review_reasons) and not auto_reviewed
             command_plan = ShellCommandPlan(
                 text=text,
                 name=name,
@@ -484,6 +504,7 @@ class PowerShellAnalyzer:
                 arguments=arguments,
                 cwd=_display_cwd(workspace, current_cwd),
                 opaque=opaque,
+                review_reasons=review_reasons,
                 ancestor_kinds=ancestors,
                 redirections=redirections,
                 paths=paths,

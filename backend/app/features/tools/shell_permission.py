@@ -130,12 +130,12 @@ class ShellPermissionPolicy:
                     denied.append(f"Shell 规则拒绝子命令：{command.text}")
                     continue
                 must_ask = command.opaque or action != "allow"
-                if not must_ask or (
-                    not command.opaque and self._granted("shell", command.text)
-                ):
+                if not must_ask or (not command.opaque and self._granted("shell", command.text)):
                     continue
-                always = () if command.opaque else tuple(
-                    dict.fromkeys((command.text, command.always_pattern))
+                always = (
+                    ()
+                    if command.opaque
+                    else tuple(dict.fromkeys((command.text, command.always_pattern)))
                 )
                 requests.append(
                     self._request(
@@ -149,6 +149,7 @@ class ShellPermissionPolicy:
                             "cwd": command.cwd,
                             "matched_rule": matched,
                             "opaque": command.opaque,
+                            "review_reasons": command.review_reasons,
                         },
                     )
                 )
@@ -161,13 +162,9 @@ class ShellPermissionPolicy:
         if hard_denial:
             return PolicyEvaluation("deny", hard_denial, execution_context=execution_context)
 
-        external_paths = {
-            (path.resolved, path.write): path for path in paths if path.external
-        }
+        external_paths = {(path.resolved, path.write): path for path in paths if path.external}
         for (resolved, write), path in external_paths.items():
-            permission = (
-                "external_directory_write" if write else "external_directory_read"
-            )
+            permission = "external_directory_write" if write else "external_directory_read"
             action, matched = matching_action(
                 getattr(self.policy.permission, permission),
                 resolved,

@@ -98,6 +98,60 @@ async def test_inline_interpreter_source_only_requests_opaque_execution(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_static_control_flow_is_auto_reviewed_without_bypassing_ask_rule(
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+    command = "if (Test-Path generated.txt) { Remove-Item generated.txt }"
+    allowed = await _decision(_runtime(workspace, default_shell_policy()), command)
+    ask_policy = ShellPolicyDocument.model_validate(
+        {
+            "version": 2,
+            "permission": {
+                "shell": [
+                    {"pattern": "*", "action": "allow"},
+                    {"pattern": "Remove-Item *", "action": "ask"},
+                ],
+                "external_directory_read": [{"pattern": "*", "action": "ask"}],
+                "external_directory_write": [{"pattern": "*", "action": "ask"}],
+                "doom_loop": "ask",
+            },
+        }
+    )
+    pending = await _decision(_runtime(workspace, ask_policy), command)
+
+    assert allowed.action == "allow"
+    assert all(
+        item["review_reasons"] == ["control_flow"] and item["opaque"] is False
+        for item in allowed.execution_context["shell_plan"]["commands"]
+    )
+    assert pending.action == "approval"
+    request = pending.requests[0]
+    assert request.risk_types == ("shell_rule",)
+    assert request.details["review_reasons"] == ["control_flow"]
+
+
+@pytest.mark.asyncio
+async def test_auto_review_keeps_external_path_approval(tmp_path: Path):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside", encoding="utf-8")
+    runtime = _runtime(Workspace.open(str(root)), default_shell_policy())
+
+    decision = await _decision(
+        runtime,
+        "$target = '..\\outside.txt'; if (Test-Path $target) { Get-Content $target }",
+    )
+
+    assert decision.action == "approval"
+    assert {request.permission for request in decision.requests} == {"external_directory_read"}
+    commands = decision.execution_context["shell_plan"]["commands"]
+    assert all(command["review_reasons"] == ["control_flow"] for command in commands)
+    assert all(command["opaque"] is False for command in commands)
+
+
+@pytest.mark.asyncio
 async def test_windows_dialect_error_is_a_correctable_denial(tmp_path: Path):
     runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
 
