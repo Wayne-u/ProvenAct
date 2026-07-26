@@ -200,7 +200,7 @@ function App() {
               <Route path="retrieval" element={<RetrievalPage />} />
               <Route path="evaluations" element={<EvaluationPage />} />
             </Route>
-            <Route path="/projects/archived" element={<ArchivedProjectsPage onProjectsChanged={() => Promise.all([refreshProjects(), refreshConversations()]).then(() => undefined)} />} />
+            <Route path="/projects/archived" element={<ArchivedProjectsPage activeProjects={projects} onProjectsChanged={() => Promise.all([refreshProjects(), refreshConversations()]).then(() => undefined)} />} />
             <Route path="/projects/:projectId/chat" element={<ProjectChatPage />} />
             <Route path="/projects/:projectId/chat/:conversationId" element={<ProjectChatPage />} />
             <Route path="/settings" element={<ModelSettingsPage profiles={modelProfiles} refreshModelProfiles={refreshModelProfiles} health={health} />} />

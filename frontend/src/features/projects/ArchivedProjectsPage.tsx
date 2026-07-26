@@ -1,17 +1,19 @@
-import { ArchiveRestore, FolderArchive, LoaderCircle, Trash2 } from 'lucide-react'
+import { ArchiveRestore, FolderArchive, LoaderCircle, MessageSquareText, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { ErrorNote, Modal, PageHeader } from '../../app/AppPrimitives'
 import { api } from '../../shared/api'
-import type { Project } from '../../shared/types'
+import type { Conversation, Project } from '../../shared/types'
 
 export interface ArchivedProjectsPageProps {
+  activeProjects: Project[]
   onProjectsChanged: () => void | Promise<void>
 }
 
-export function ArchivedProjectsPage({ onProjectsChanged }: ArchivedProjectsPageProps) {
+export function ArchivedProjectsPage({ activeProjects, onProjectsChanged }: ArchivedProjectsPageProps) {
   const location = useLocation()
   const [projects, setProjects] = useState<Project[]>([])
+  const [conversations, setConversations] = useState<Conversation[]>([])
   const [loading, setLoading] = useState(true)
   const [busyAction, setBusyAction] = useState('')
   const [error, setError] = useState('')
@@ -19,8 +21,15 @@ export function ArchivedProjectsPage({ onProjectsChanged }: ArchivedProjectsPage
 
   useEffect(() => {
     let active = true
-    api<Project[]>('/projects?archived=true')
-      .then((items) => { if (active) setProjects(items) })
+    Promise.all([
+      api<Project[]>('/projects?archived=true'),
+      api<Conversation[]>('/conversations?archived=true'),
+    ])
+      .then(([projectItems, conversationItems]) => {
+        if (!active) return
+        setProjects(projectItems)
+        setConversations(conversationItems)
+      })
       .catch((reason: Error) => { if (active) setError(reason.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
@@ -43,6 +52,23 @@ export function ArchivedProjectsPage({ onProjectsChanged }: ArchivedProjectsPage
       await api<Project>(`/projects/${project.id}/restore`, { method: 'POST' })
       setProjects((current) => current.filter((item) => item.id !== project.id))
       await refreshAfterMutation('项目已恢复')
+      setConversations(await api<Conversation[]>('/conversations?archived=true'))
+    } catch (reason) {
+      setError((reason as Error).message)
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  const restoreConversation = async (conversation: Conversation) => {
+    if (busyAction) return
+    const action = `restore-conversation:${conversation.id}`
+    setBusyAction(action)
+    setError('')
+    try {
+      await api<Conversation>(`/conversations/${conversation.id}/restore`, { method: 'POST' })
+      setConversations((current) => current.filter((item) => item.id !== conversation.id))
+      await refreshAfterMutation('会话已恢复')
     } catch (reason) {
       setError((reason as Error).message)
     } finally {
@@ -71,40 +97,77 @@ export function ArchivedProjectsPage({ onProjectsChanged }: ArchivedProjectsPage
   return (
     <div className="page">
       <PageHeader
-        eyebrow="ARCHIVED PROJECTS"
-        title="归档项目"
-        description="恢复仍需使用的项目，或永久删除已归档项目的聊天和运行记录。项目文件夹不会被删除。"
+        eyebrow="ARCHIVE"
+        title="归档"
+        description="查看和恢复归档会话；归档项目还可以永久删除，但不会删除本地文件夹。"
       />
       {error && !deleteTarget && <ErrorNote>{error}</ErrorNote>}
       {loading ? (
-        <div className="blank-canvas compact"><LoaderCircle className="spin" /><p>正在加载归档项目…</p></div>
-      ) : error && !projects.length ? null : projects.length ? (
-        <div className="archived-project-list profile-list" aria-label="归档项目列表">
-          {projects.map((project) => {
-            const restoring = busyAction === `restore:${project.id}`
-            return (
-              <article className="archived-project-card profile-card" key={project.id}>
-                <span className="archived-project-icon profile-icon"><FolderArchive size={19} /></span>
-                <div className="archived-project-details profile-details">
-                  <strong>{project.name}</strong><em>已归档</em>
-                  <p title={project.root_path}>{project.root_path}</p>
-                  <small>{project.archived_at ? `归档于 ${new Date(project.archived_at).toLocaleString()}` : '已归档'}</small>
-                </div>
-                <div className="archived-project-actions profile-actions">
-                  <button type="button" disabled={Boolean(busyAction)} onClick={() => void restore(project)}>
-                    {restoring ? <LoaderCircle className="spin" size={14} /> : <ArchiveRestore size={14} />}
-                    {restoring ? '正在恢复…' : '恢复'}
-                  </button>
-                  <button className="danger" type="button" disabled={Boolean(busyAction)} onClick={() => { setError(''); setDeleteTarget(project) }}>
-                    <Trash2 size={14} />永久删除
-                  </button>
-                </div>
-              </article>
-            )
-          })}
+        <div className="blank-canvas compact"><LoaderCircle className="spin" /><p>正在加载归档内容…</p></div>
+      ) : error && !projects.length && !conversations.length ? null : (
+        <div className="archive-sections">
+          <section className="archive-section" aria-labelledby="archived-conversations-title">
+            <div className="archive-section-head">
+              <h2 id="archived-conversations-title">归档会话</h2>
+              <span>{conversations.length}</span>
+            </div>
+            {conversations.length ? (
+              <div className="profile-list" aria-label="归档会话列表">
+                {conversations.map((conversation) => {
+                  const restoring = busyAction === `restore-conversation:${conversation.id}`
+                  const projectName = activeProjects.find((item) => item.id === conversation.project_id)?.name || '未知项目'
+                  return (
+                    <article className="profile-card" key={conversation.id}>
+                      <span className="profile-icon"><MessageSquareText size={18} /></span>
+                      <div className="profile-details">
+                        <strong>{conversation.title}</strong><em>{projectName}</em>
+                        <small>{conversation.archived_at ? `归档于 ${new Date(conversation.archived_at).toLocaleString()}` : '已归档'}</small>
+                      </div>
+                      <div className="profile-actions">
+                        <button type="button" disabled={Boolean(busyAction)} onClick={() => void restoreConversation(conversation)}>
+                          {restoring ? <LoaderCircle className="spin" size={14} /> : <ArchiveRestore size={14} />}
+                          {restoring ? '正在恢复…' : '恢复'}
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            ) : <p className="archive-empty">没有归档会话。</p>}
+          </section>
+          <section className="archive-section" aria-labelledby="archived-projects-title">
+            <div className="archive-section-head">
+              <h2 id="archived-projects-title">归档项目</h2>
+              <span>{projects.length}</span>
+            </div>
+            {projects.length ? (
+              <div className="archived-project-list profile-list" aria-label="归档项目列表">
+                {projects.map((project) => {
+                  const restoring = busyAction === `restore:${project.id}`
+                  return (
+                    <article className="archived-project-card profile-card" key={project.id}>
+                      <span className="archived-project-icon profile-icon"><FolderArchive size={19} /></span>
+                      <div className="archived-project-details profile-details">
+                        <strong>{project.name}</strong><em>已归档</em>
+                        <p title={project.root_path}>{project.root_path}</p>
+                        <small>{project.archived_at ? `归档于 ${new Date(project.archived_at).toLocaleString()}` : '已归档'}</small>
+                      </div>
+                      <div className="archived-project-actions profile-actions">
+                        <button type="button" disabled={Boolean(busyAction)} onClick={() => void restore(project)}>
+                          {restoring ? <LoaderCircle className="spin" size={14} /> : <ArchiveRestore size={14} />}
+                          {restoring ? '正在恢复…' : '恢复'}
+                        </button>
+                        <button className="danger" type="button" disabled={Boolean(busyAction)} onClick={() => { setError(''); setDeleteTarget(project) }}>
+                          <Trash2 size={14} />永久删除
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            ) : <p className="archive-empty">没有归档项目。</p>}
+          </section>
         </div>
-      ) : (
-        <div className="blank-canvas compact"><FolderArchive size={32} /><h3>没有归档项目</h3><p>归档的项目会显示在这里。</p></div>
       )}
       {deleteTarget && (
         <Modal title="永久删除项目" onClose={() => { if (!busyAction) setDeleteTarget(null) }}>
