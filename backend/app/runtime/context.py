@@ -10,7 +10,7 @@ from ..core.config import get_settings
 from ..ingestion.chunking import token_count
 from ..persistence.models import ModelProfile
 
-INTENT_BUCKETS = {
+EVIDENCE_INTENT_BUCKETS = {
     "fact": "fact",
     "standard": "standard",
     "deep": "deep",
@@ -19,7 +19,6 @@ INTENT_BUCKETS = {
     "code": "standard",
     "comparison": "deep",
     "exploratory": "deep",
-    "agent": "agent",
 }
 
 
@@ -44,21 +43,12 @@ class ContextLimits:
     output_tokens: int
     input_tokens: int
     evidence_tokens: int
-    history_tokens: int
     tool_min_tokens: int
-
-
-@dataclass(frozen=True)
-class PackedContext:
-    messages: list[dict[str, Any]]
-    token_count: int
-    dropped_groups: int
 
 
 def context_limits(
     profile: ModelProfile,
-    intent: str = "fact",
-    thinking_effort: str = "off",
+    intent: str | None = None,
     fixed_tokens: int = 0,
     *,
     tools_enabled: bool = True,
@@ -67,15 +57,7 @@ def context_limits(
     if not profile.context_window or not profile.max_output_tokens:
         raise ValueError("Chat 模型必须配置 context_window 和 max_output_tokens")
     context_window = profile.context_window
-    bucket = INTENT_BUCKETS.get(intent, "standard")
-    requested_output = settings.chat_output_budgets[
-        bucket if thinking_effort == "off" else thinking_effort
-    ]
-    output_tokens = min(
-        requested_output,
-        profile.max_output_tokens,
-        max(1_000, context_window // 3),
-    )
+    output_tokens = profile.max_output_tokens
     safety_tokens = max(
         settings.context_safety_min_tokens,
         math.ceil(context_window * settings.context_safety_ratio),
@@ -90,9 +72,15 @@ def context_limits(
     usable = input_tokens - fixed_tokens
     tool_min_tokens = min(settings.chat_tool_min_tokens, usable) if tools_enabled else 0
     shared_tokens = max(0, usable - tool_min_tokens)
-    history_tokens = min(settings.chat_history_soft_max_tokens, int(shared_tokens * 0.35))
     evidence_tokens = (
-        min(settings.chat_evidence_budgets[bucket], shared_tokens) if tools_enabled else 0
+        min(
+            settings.chat_evidence_budgets[
+                EVIDENCE_INTENT_BUCKETS.get(intent, "standard")
+            ],
+            shared_tokens,
+        )
+        if tools_enabled and intent is not None
+        else 0
     )
     return ContextLimits(
         context_window=context_window,
@@ -100,43 +88,9 @@ def context_limits(
         output_tokens=output_tokens,
         input_tokens=input_tokens,
         evidence_tokens=evidence_tokens,
-        history_tokens=history_tokens,
         tool_min_tokens=tool_min_tokens,
     )
 
 
 def serialized_tokens(messages: list[dict[str, Any]]) -> int:
     return token_count(json.dumps(messages, ensure_ascii=False, separators=(",", ":")))
-
-
-def _conversation_groups(messages: list[Any]) -> list[list[dict[str, str]]]:
-    groups: list[list[dict[str, str]]] = []
-    user_message: dict[str, str] | None = None
-    for item in messages:
-        role = item.get("role") if isinstance(item, dict) else item.role
-        content = item.get("content") if isinstance(item, dict) else item.content
-        status = item.get("status", "succeeded") if isinstance(item, dict) else item.status
-        if status != "succeeded" or not content or role not in {"user", "assistant"}:
-            continue
-        message = {"role": role, "content": content}
-        if role == "user":
-            user_message = message
-        elif user_message:
-            groups.append([user_message, message])
-            user_message = None
-    return groups
-
-
-def pack_history(messages: list[Any], limit: int) -> PackedContext:
-    groups = _conversation_groups(messages)
-    selected: list[list[dict[str, str]]] = []
-    used = 0
-    for group in reversed(groups):
-        size = serialized_tokens(group)
-        if used + size > limit:
-            break
-        selected.append(group)
-        used += size
-    selected.reverse()
-    flat = [message for group in selected for message in group]
-    return PackedContext(flat, used, len(groups) - len(selected))

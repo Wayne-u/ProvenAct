@@ -77,7 +77,6 @@ async def create_run(
         await maintain_context(
             conversation_id,
             current_content=body.content,
-            thinking_effort=body.thinking_effort,
             references=body.references,
             profile_id=body.chat_profile_id,
         )

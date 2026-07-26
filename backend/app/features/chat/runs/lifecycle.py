@@ -152,7 +152,6 @@ def create_conversation_run(
         conversation=conversation,
         profile=profile,
         current_content=body.content,
-        thinking_effort=body.thinking_effort,
         folder_ids=[
             folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
         ],

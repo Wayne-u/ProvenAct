@@ -100,7 +100,11 @@ async def answer_from_trace(
     if not profile or not profile.is_enabled:
         raise ValueError("尚未配置默认对话模型")
     messages = build_grounded_messages(question, citations)
-    budget = context_limits(profile, trace.intent, "off", serialized_tokens(messages))
+    budget = context_limits(
+        profile,
+        trace.intent,
+        fixed_tokens=serialized_tokens(messages),
+    )
     answer, usage = await ModelClient(profile).complete_with_usage(
         messages,
         max_tokens=budget.output_tokens,
@@ -111,7 +115,6 @@ async def answer_from_trace(
         {
             "budget_type": f"chat_{trace.intent}",
             "evidence_limit": budget.evidence_tokens,
-            "history_limit": budget.history_tokens,
             "output_limit": budget.output_tokens,
         }
     )

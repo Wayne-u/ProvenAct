@@ -9,7 +9,7 @@ from app.persistence.models import Conversation, ModelProfile
 from app.runtime.context import context_limits, serialized_tokens
 from app.runtime.tools.contracts import ToolSpec
 
-from .budget import _chat_budget_intent, _context_parts, _previous_messages
+from .budget import _context_parts, _previous_messages
 from .history import run_history_turns
 
 
@@ -30,7 +30,6 @@ def measure_chat_context_pressure(
     conversation: Conversation,
     profile: ModelProfile,
     current_content: str,
-    thinking_effort: str,
     folder_ids: list[str],
     knowledge_required: bool = False,
     workspace_paths: tuple[str, ...] = (),
@@ -49,8 +48,6 @@ def measure_chat_context_pressure(
     current = {"role": "user", "content": current_content}
     bare_limits = context_limits(
         profile,
-        _chat_budget_intent(parts.registry),
-        thinking_effort,
         tools_enabled=bool(parts.registry.names),
     )
     if serialized_tokens([current]) > bare_limits.input_tokens:
@@ -58,9 +55,7 @@ def measure_chat_context_pressure(
     fixed_tokens = serialized_tokens([*parts.system_messages, current]) + parts.tool_schema_tokens
     limits = context_limits(
         profile,
-        _chat_budget_intent(parts.registry),
-        thinking_effort,
-        fixed_tokens,
+        fixed_tokens=fixed_tokens,
         tools_enabled=bool(parts.registry.names),
     )
     previous = _previous_messages(session, conversation, None)

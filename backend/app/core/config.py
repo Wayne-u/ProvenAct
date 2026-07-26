@@ -63,23 +63,11 @@ class Settings(BaseSettings):
         "fact": 12_000,
         "standard": 32_000,
         "deep": 64_000,
-        "agent": 64_000,
-    }
-    chat_output_budgets: dict[str, int] = {
-        "fact": 3_000,
-        "standard": 6_000,
-        "deep": 8_000,
-        "agent": 16_000,
-        "low": 4_000,
-        "medium": 6_000,
-        "high": 16_000,
-        "xhigh": 16_000,
     }
     chat_tool_max_rounds: int = Field(default=64, ge=1, le=64)
     chat_tool_max_calls: int = Field(default=64, ge=1, le=64)
     chat_tool_max_calls_per_round: int = Field(default=8, ge=1, le=16)
     chat_tool_result_max_tokens: TokenBudget = 8_000
-    chat_history_soft_max_tokens: TokenBudget = 24_000
     chat_tool_min_tokens: TokenBudget = 10_000
     context_compact_reserve_tokens: TokenBudget = 13_000
     context_hot_tail_min_tokens: TokenBudget = 10_000

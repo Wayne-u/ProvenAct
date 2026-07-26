@@ -14,7 +14,7 @@ from app.core.config import get_settings
 from app.features.projects.models import ProjectDisabledSkill
 from app.runtime.workspace.paths import Workspace, is_link_or_junction
 
-from .loader import load_skill_directory
+from .loader import BUNDLED_SKILL_NAMES, load_skill_directory
 from .models import SkillRecord
 
 
@@ -96,6 +96,8 @@ def install_skill_from_directory(
     source_record = load_skill_directory(source, source.parent.resolve(), scope)
     if not source_record.valid:
         raise SkillInstallError("；".join(source_record.errors))
+    if source_record.name in BUNDLED_SKILL_NAMES:
+        raise SkillInstallError(f"Skill {source_record.name} 是应用内置 Skill，不能安装同名副本")
 
     target_root = (
         get_settings().user_skills_dir

@@ -437,7 +437,6 @@ def prepare_chat_tool_session(
         profile=profile,
         current_content=user_message.content,
         current_message_id=user_message.id,
-        thinking_effort=run.thinking_effort,
         folder_ids=folder_ids,
         knowledge_required=knowledge_required,
         workspace_paths=workspace_paths,

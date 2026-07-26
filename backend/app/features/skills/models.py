@@ -87,3 +87,7 @@ class SkillRecord:
 
     def with_shadowed(self, source: SkillSource | None) -> "SkillRecord":
         return replace(self, shadowed_source=source)
+
+    @property
+    def removable(self) -> bool:
+        return self.source in {"project", "user"}

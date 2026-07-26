@@ -144,7 +144,6 @@ class ContextPreviewCreate(BaseModel):
 
     profile_id: str
     conversation_id: str | None = None
-    thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
     references: list[RunReference] = Field(default_factory=list, max_length=100)
 
 

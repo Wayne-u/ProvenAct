@@ -53,7 +53,7 @@ function Harness({ references, projectId = 'project-1', profileId = 'profile-1',
   run?: ConversationRun
 }) {
   const [open, setOpen] = useState(false)
-  return <ContextPanel projectId={projectId} conversationId="chat-1" profileId={profileId} thinking="off" references={references} open={open} onOpen={setOpen} refreshVersion={0} activeRun={run} />
+  return <ContextPanel projectId={projectId} conversationId="chat-1" profileId={profileId} references={references} open={open} onOpen={setOpen} refreshVersion={0} activeRun={run} />
 }
 
 describe('ContextPanel', () => {
@@ -77,6 +77,8 @@ describe('ContextPanel', () => {
     expect(screen.getByText('系统指令')).not.toBeVisible()
     fireEvent.click(screen.getByText('详情'))
     expect(screen.getByText('系统指令')).toBeVisible()
+    expect(screen.getByText('模型输出上限').closest('.context-budget-row')).toHaveTextContent('16K')
+    expect(screen.getByText('工具启动最低余量').closest('.context-budget-row')).toHaveTextContent('10K')
     expect(screen.getByText('Skill 目录')).toBeInTheDocument()
     expect(screen.getByText('Session Memory')).toBeInTheDocument()
     expect(screen.getByText('主 Agent 缓存命中率')).toBeInTheDocument()

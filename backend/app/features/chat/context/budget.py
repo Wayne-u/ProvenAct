@@ -123,10 +123,6 @@ def tool_schema_tokens(
     return token_count(json.dumps(definitions, ensure_ascii=False, separators=(",", ":")))
 
 
-def _chat_budget_intent(registry: ToolRegistry) -> str:
-    return "agent" if any(spec.effect == "mutating" for spec in registry.specs) else "fact"
-
-
 def _context_parts(
     session: Session,
     knowledge_scopes: tuple[KnowledgeScope, ...],
@@ -373,7 +369,6 @@ def preview_chat_context(
     *,
     knowledge_scopes: tuple[KnowledgeScope, ...],
     profile: ModelProfile,
-    thinking_effort: str,
     folder_ids: list[str],
     knowledge_required: bool = False,
     workspace_paths: tuple[str, ...] = (),
@@ -405,9 +400,7 @@ def preview_chat_context(
     fixed_tokens = serialized_tokens(parts.system_messages) + current_tool_schema_tokens
     limits = context_limits(
         profile,
-        _chat_budget_intent(parts.registry),
-        thinking_effort,
-        fixed_tokens,
+        fixed_tokens=fixed_tokens,
         tools_enabled=bool(parts.registry.names),
     )
 
@@ -515,7 +508,6 @@ def prepare_chat_context(
     conversation: Conversation,
     profile: ModelProfile,
     current_content: str,
-    thinking_effort: str,
     folder_ids: list[str],
     knowledge_required: bool = False,
     workspace_paths: tuple[str, ...] = (),
@@ -541,8 +533,6 @@ def prepare_chat_context(
     user_message = {"role": "user", "content": current_content}
     bare_limits = context_limits(
         profile,
-        _chat_budget_intent(parts.registry),
-        thinking_effort,
         tools_enabled=bool(parts.registry.names),
     )
     if serialized_tokens([user_message]) > bare_limits.input_tokens:
@@ -552,9 +542,7 @@ def prepare_chat_context(
     )
     limits = context_limits(
         profile,
-        _chat_budget_intent(parts.registry),
-        thinking_effort,
-        fixed_tokens,
+        fixed_tokens=fixed_tokens,
         tools_enabled=bool(parts.registry.names),
     )
     settings = get_settings()

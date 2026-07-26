@@ -69,7 +69,6 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
         preview_body = {
             "profile_id": conversation["chat_profile_id"],
             "conversation_id": conversation["id"],
-            "thinking_effort": "off",
         }
         active = client.post(preview_url, json=preview_body).json()
         assert active["active_tool_context_tokens"] == active_tokens
@@ -120,7 +119,6 @@ def test_conversation_management(tmp_path: Path):
             json={
                 "profile_id": conversation["chat_profile_id"],
                 "conversation_id": conversation["id"],
-                "thinking_effort": "off",
             },
         )
         assert preview.status_code == 200
@@ -181,7 +179,6 @@ def test_conversation_management(tmp_path: Path):
             json={
                 "profile_id": conversation["chat_profile_id"],
                 "conversation_id": conversation["id"],
-                "thinking_effort": "off",
             },
         ).json()
         assert total_budget["total_input_tokens"] == 300

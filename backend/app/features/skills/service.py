@@ -17,7 +17,6 @@ from app.runtime.workspace.paths import (
 from app.features.projects.models import Project, ProjectDisabledSkill
 from app.features.projects.service import require_project
 
-from .bundled import skill_is_removable
 from .loader import load_effective_skills
 from .models import SkillRecord
 
@@ -110,7 +109,7 @@ def uninstall_skill(
     if project.archived_at is not None:
         raise SkillError(409, "project_archived", "项目已归档，请先恢复")
     record = require_skill(session, project_id, name)
-    if not skill_is_removable(record):
+    if not record.removable:
         raise SkillError(409, "skill_managed", "应用管理 Skill 不能卸载")
     if record.sha256 != expected_sha256:
         raise SkillError(409, "skill_changed", "Skill 已被修改，请刷新")

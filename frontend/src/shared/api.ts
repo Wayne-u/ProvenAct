@@ -81,7 +81,6 @@ export async function getToolOutput(executionId: string): Promise<string> {
 export function previewProjectContext(projectId: string, input: {
   profile_id: string
   conversation_id?: string
-  thinking_effort: RunCreateInput['thinking_effort']
   references: RunReference[]
 }): Promise<ContextBudget> {
   return api(`/projects/${projectId}/context-preview`, {

@@ -11,7 +11,8 @@ from .models import SkillFrontmatter, SkillRecord, SkillSource
 
 SKILL_FILE = "SKILL.md"
 MAX_SKILL_BYTES = 64 * 1024
-BUNDLED_USER_SKILLS_ROOT = Path(__file__).resolve().parent / "bundled"
+BUNDLED_SKILLS_ROOT = Path(__file__).resolve().parent / "bundled"
+BUNDLED_SKILL_NAMES = frozenset({"skill-creator", "skill-installer"})
 
 
 def _relative_skill_path(source: SkillSource, name: str) -> str:
@@ -155,14 +156,31 @@ def load_skill_root(root: Path, source: SkillSource) -> dict[str, SkillRecord]:
     return records
 
 
+def load_bundled_skills() -> dict[str, SkillRecord]:
+    records = load_skill_root(BUNDLED_SKILLS_ROOT, "system")
+    if set(records) != BUNDLED_SKILL_NAMES:
+        raise RuntimeError("内置 Skill 清单不完整")
+    invalid = [record for record in records.values() if not record.valid]
+    if invalid:
+        details = "；".join(
+            f"{record.name}: {'；'.join(record.errors)}" for record in invalid
+        )
+        raise RuntimeError(f"内置 Skill 格式无效：{details}")
+    return records
+
+
 def load_effective_skills(
     project_root: Path,
     user_root: Path,
 ) -> dict[str, SkillRecord]:
     user = load_skill_root(user_root, "user")
     project = load_skill_root(project_root / ".claude" / "skills", "project")
+    bundled = load_bundled_skills()
     effective = dict(user)
     for name, record in project.items():
         shadowed = "user" if name in user else None
+        effective[name] = record.with_shadowed(shadowed)
+    for name, record in bundled.items():
+        shadowed = effective[name].source if name in effective else None
         effective[name] = record.with_shadowed(shadowed)
     return effective

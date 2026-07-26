@@ -44,7 +44,6 @@ def _request_context(
     profile: ModelProfile,
     *,
     current_content: str,
-    thinking_effort: str,
     references: list[RunReference],
 ) -> ContextPressure:
     resolved = resolve_run_scope(session, conversation.project_id, references)
@@ -66,7 +65,6 @@ def _request_context(
         conversation=conversation,
         profile=profile,
         current_content=current_content,
-        thinking_effort=thinking_effort,
         folder_ids=[
             folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
         ],
@@ -264,7 +262,6 @@ async def maintain_context(
     conversation_id: str,
     *,
     current_content: str,
-    thinking_effort: str,
     references: list[RunReference],
     profile_id: str | None = None,
     force: bool = False,
@@ -285,7 +282,6 @@ async def maintain_context(
             conversation,
             profile,
             current_content=current_content,
-            thinking_effort=thinking_effort,
             references=references,
         )
         generation = session.get(ContextGeneration, conversation.current_generation_id)
@@ -388,7 +384,6 @@ async def maintain_context(
             conversation,
             measured_profile,
             current_content=current_content,
-            thinking_effort=thinking_effort,
             references=references,
         )
 

@@ -3,8 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { previewProjectContext } from '../../shared/api'
 import type { ContextBudget, ConversationRun, RunReference } from '../../shared/types'
 
-type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
-
 function tokenLabel(value: number) {
   return value < 1000 ? `${value}` : `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)}K`
 }
@@ -35,11 +33,10 @@ function liveBudget(preview: ContextBudget | null, run?: ConversationRun): Conte
   }
 }
 
-export function ContextPanel({ projectId, conversationId, profileId, thinking, references, open, onOpen, refreshVersion, activeRun }: {
+export function ContextPanel({ projectId, conversationId, profileId, references, open, onOpen, refreshVersion, activeRun }: {
   projectId: string
   conversationId?: string
   profileId: string
-  thinking: ThinkingEffort
   references: RunReference[]
   open: boolean
   onOpen: (open: boolean) => void
@@ -62,7 +59,6 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
       const result = await previewProjectContext(projectId, {
         profile_id: profileId,
         ...(conversationId ? { conversation_id: conversationId } : {}),
-        thinking_effort: thinking,
         references: scope.current,
       })
       if (currentRequest === requestId.current) setPreview(result)
@@ -71,7 +67,7 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
     } finally {
       if (currentRequest === requestId.current) setLoading(false)
     }
-  }, [conversationId, profileId, projectId, thinking])
+  }, [conversationId, profileId, projectId])
 
   useEffect(() => { scope.current = references }, [references])
   useEffect(() => { void loadPreview() }, [loadPreview, refreshVersion])
@@ -110,7 +106,6 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
               <BudgetRow label="固定指令与 Skill" value={budget.system_tokens + budget.tool_schema_tokens + budget.skill_catalog_tokens + budget.active_skill_tokens} />
               <BudgetRow label="会话上下文" value={budget.semantic_tokens + budget.session_memory_tokens + budget.dialogue_tokens} />
               <BudgetRow label="工具上下文" value={budget.historical_tool_context_tokens + budget.active_tool_context_tokens} />
-              <BudgetRow label="输出、安全与工具启动预留" value={budget.output_tokens + budget.safety_tokens + budget.tool_min_tokens} />
             </div>
             <details className="context-budget-details">
               <summary>详情</summary>
@@ -124,6 +119,10 @@ export function ContextPanel({ projectId, conversationId, profileId, thinking, r
                 <BudgetRow label="对话" value={budget.dialogue_tokens} />
                 <BudgetRow label="历史工具" value={budget.historical_tool_context_tokens} />
                 <BudgetRow label="当前工具" value={budget.active_tool_context_tokens} />
+                <BudgetRow label="输入上限" value={budget.input_limit} />
+                <BudgetRow label="模型输出上限" value={budget.output_tokens} />
+                <BudgetRow label="安全预留" value={budget.safety_tokens} />
+                <BudgetRow label="工具启动最低余量" value={budget.tool_min_tokens} />
                 <BudgetRow label="Generation" value={budget.generation} />
                 <BudgetRow label="自动压缩剩余阈值" value={budget.auto_compact_reserve_tokens} />
                 <BudgetRow label="主 Agent 缓存命中率" value={total ? Math.round(cached / total * 100) : 0} percent />

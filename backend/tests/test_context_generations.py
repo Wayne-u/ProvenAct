@@ -97,7 +97,6 @@ def test_context_builder_has_no_fixed_recent_turn_limit(tmp_path: Path):
             conversation=conversation,
             profile=profile,
             current_content="继续",
-            thinking_effort="off",
             folder_ids=[],
         )
 

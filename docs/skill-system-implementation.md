@@ -414,3 +414,32 @@
 - 删除测试、Ruff、TypeScript、Playwright 和 Python 字节码缓存；不删除 `.venv`、`node_modules`、模型缓存、数据目录或当前构建所需依赖。
 - 清理 55 个旧日志文件；保留当前 Uvicorn 的 `backend.log`、`backend.error.log`、PID 元数据和模型租约。
 - 这些日志、缓存和旧截图为直接删除，不可从工作区恢复；源码删除受 Git 历史保护。
+
+## 内置管理 Skill 与上下文预算精简
+
+状态：已完成。
+
+完成内容：
+
+- `skill-creator` 与 `skill-installer` 改为应用包内的 `system` 来源，直接参与 Skill 目录合并；项目和用户目录中的同名 Skill 不再遮蔽内置版本。
+- 内置 Skill 继续通过与普通 Skill 相同的 `SKILL.md` 严格校验、目录展示、显式调用和自动激活链路，但不再复制到用户目录，也不能安装同名副本或卸载。
+- 删除旧的用户目录同步模块；本机私有状态目录中的两个历史复制目录已经移除。
+- 上下文输出上限固定使用当前模型 Profile 的 `max_output_tokens`，Thinking 只控制供应商推理行为，不再改变输入上限、输出预留或环形统计。
+- 删除无运行时消费者的 History soft budget、`PackedContext` 和 `pack_history`，并移除按意图/Thinking 划分输出预算的环境配置。
+- RAG Evidence 预算只保留 `fact`、`standard`、`deep` 三类；项目 Agent 不再借用虚假的 `agent` Evidence 桶。
+- Context Preview 不再接收 `thinking_effort`。前端默认三项明细严格相加为 `used_tokens`；模型输出、安全和工具启动阈值移入折叠详情，避免把不属于当前输入占用的预留量混入已用分类。
+
+删除内容：
+
+- `backend/app/features/skills/bundled.py` 用户目录复制和特殊名称卸载判断。
+- `RAG_CHAT_OUTPUT_BUDGETS`、`RAG_CHAT_HISTORY_SOFT_MAX_TOKENS` 及 Evidence 的 `agent` 桶。
+- 只覆盖已废弃 `pack_history` 私有实现的三项测试。
+
+验证记录：
+
+- 后端全量：427 项通过、3 项跳过；Ruff 与 vulture 通过。
+- 前端全量：23 个测试文件、93 项通过；生产构建、ESLint 与 dead-code 检查通过。
+- Context Panel 与 Chat Panel 阶段回归：13 项通过。
+- 隔离浏览器 E2E：8 项通过，包含 Skill 查看、切换、显式调用与联网设置回归。
+- `.env` 与 `.env.example` 均为 42 个同序字段；剩余字段均映射到当前 Settings 行为。
+- 生产构建仅保留既存的大分块体积警告。

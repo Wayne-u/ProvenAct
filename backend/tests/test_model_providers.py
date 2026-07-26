@@ -2,7 +2,6 @@ import json
 
 import pytest
 
-from app.core.config import get_settings
 from app.features.models.providers import provider_adapter
 from app.ingestion.parsing import _html_blocks
 from app.persistence.models import ModelProfile
@@ -135,37 +134,21 @@ def _profile(context_window: int) -> ModelProfile:
 def test_reference_model_budgets_match_intent_and_context():
     limits = context_limits(_profile(200_000), "comparison")
     assert limits.evidence_tokens == 64_000
-    assert limits.history_tokens == 24_000
-    assert limits.output_tokens == 8_000
-    large_context_thinking = context_limits(_profile(128_000), "comparison", "high")
+    assert limits.output_tokens == 16_000
+    large_context = context_limits(_profile(128_000), "comparison")
     assert (
-        large_context_thinking.input_tokens
-        + large_context_thinking.output_tokens
-        + large_context_thinking.safety_tokens
+        large_context.input_tokens
+        + large_context.output_tokens
+        + large_context.safety_tokens
         == 128_000
     )
 
 
-def test_thinking_budget_is_shared_and_configurable(monkeypatch):
-    monkeypatch.setenv(
-        "RAG_CHAT_OUTPUT_BUDGETS",
-        json.dumps(
-            {
-                "fact": 3000,
-                "standard": 6000,
-                "deep": 8000,
-                "low": 4000,
-                "medium": 6000,
-                "high": 9000,
-                "xhigh": 16000,
-            }
-        ),
-    )
-    get_settings.cache_clear()
-    try:
-        assert context_limits(_profile(200_000), "fact", "high").output_tokens == 9000
-    finally:
-        get_settings.cache_clear()
+def test_output_budget_uses_the_model_profile_limit():
+    profile = _profile(200_000)
+    profile.max_output_tokens = 9_000
+
+    assert context_limits(profile, "fact").output_tokens == 9_000
 
 
 def test_modelscope_embedded_readme_is_extracted_from_dynamic_html():

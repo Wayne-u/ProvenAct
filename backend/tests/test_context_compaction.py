@@ -138,7 +138,6 @@ async def test_auto_cleanup_does_not_summarize_below_compaction_watermark(
     result = await maintain_context(
         conversation_id,
         current_content="继续",
-        thinking_effort="off",
         references=[],
     )
 
@@ -236,7 +235,6 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
     result = await maintain_context(
         conversation_id,
         current_content="继续",
-        thinking_effort="off",
         references=[],
     )
 
@@ -301,7 +299,6 @@ async def test_invalid_compaction_output_does_not_change_generation(monkeypatch,
         await maintain_context(
             conversation_id,
             current_content="继续",
-            thinking_effort="off",
             references=[],
         )
 
@@ -333,7 +330,6 @@ async def test_compaction_without_savings_rolls_back_pending_generation(
         await maintain_context(
             conversation_id,
             current_content="继续",
-            thinking_effort="off",
             references=[],
         )
 
@@ -380,7 +376,6 @@ async def test_manual_compaction_bypasses_high_water_when_history_exists(
     result = await maintain_context(
         conversation_id,
         current_content="",
-        thinking_effort="off",
         references=[],
         force=True,
     )

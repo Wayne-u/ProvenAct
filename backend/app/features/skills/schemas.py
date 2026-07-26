@@ -4,7 +4,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .bundled import skill_is_removable
 from .models import SkillRecord
 
 
@@ -42,7 +41,7 @@ class SkillSummaryRead(BaseModel):
             sha256=record.sha256,
             enabled=record.enabled,
             valid=record.valid,
-            removable=skill_is_removable(record),
+            removable=record.removable,
             errors=list(record.errors),
             shadowed_source=record.shadowed_source,
         )

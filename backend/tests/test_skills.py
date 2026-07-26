@@ -11,12 +11,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from app.core.config import get_settings
-from app.features.skills.bundled import (
-    BUNDLED_USER_SKILL_NAMES,
-    install_bundled_user_skills,
+from app.features.skills.install import (
+    SkillInstallError,
+    install_skill_from_workspace,
 )
-from app.features.skills.install import install_skill_from_workspace
 from app.features.skills.loader import (
+    BUNDLED_SKILL_NAMES,
+    load_bundled_skills,
     load_effective_skills,
     load_skill_root,
 )
@@ -88,11 +89,12 @@ def test_skill_loader_uses_project_over_user_without_fallback(tmp_path: Path):
 
     records = load_effective_skills(project_root, user_root)
 
-    assert set(records) == {"review", "shared"}
+    assert set(records) == {"review", "shared", *BUNDLED_SKILL_NAMES}
     assert records["review"].source == "project"
     assert records["review"].description == "项目版本"
     assert records["review"].shadowed_source == "user"
     assert records["shared"].source == "user"
+    assert all(records[name].source == "system" for name in BUNDLED_SKILL_NAMES)
 
     project_path.write_text("---\nname: wrong\n---\nbody\n", encoding="utf-8")
     records = load_effective_skills(project_root, user_root)
@@ -155,8 +157,8 @@ def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
             assert items["review"]["source"] == "project"
             assert items["review"]["allowed_tools"] == ["read_file"]
             assert items["shared"]["source"] == "user"
-            assert items["skill-creator"]["source"] == "user"
-            assert items["skill-installer"]["source"] == "user"
+            assert items["skill-creator"]["source"] == "system"
+            assert items["skill-installer"]["source"] == "system"
             assert items["skill-creator"]["removable"] is False
             assert items["skill-installer"]["removable"] is False
             assert "content" not in items["review"]
@@ -215,22 +217,13 @@ def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
         user_skill.parent.rmdir()
 
 
-def test_bundled_management_skills_are_valid_user_skills(tmp_path: Path):
-    user_root = tmp_path / "user-skills"
-    install_bundled_user_skills(user_root)
-    records = load_skill_root(user_root, "user")
+def test_bundled_management_skills_are_valid_system_skills():
+    records = load_bundled_skills()
 
-    assert set(records) == BUNDLED_USER_SKILL_NAMES
-    assert all(record.source == "user" for record in records.values())
+    assert set(records) == BUNDLED_SKILL_NAMES
+    assert all(record.source == "system" for record in records.values())
     assert all(record.valid and record.content for record in records.values())
     assert all(record.allowed_tools == () for record in records.values())
-    (user_root / "skill-creator" / "SKILL.md").write_text(
-        "用户修改",
-        encoding="utf-8",
-    )
-    install_bundled_user_skills(user_root)
-    records = load_skill_root(user_root, "user")
-    assert records["skill-creator"].valid is True
     catalog = SkillCatalogSnapshot(
         skills=tuple(
             SkillSnapshot.from_record(
@@ -286,6 +279,35 @@ def test_bundled_management_skills_are_valid_user_skills(tmp_path: Path):
         )
         == creator
     )
+
+
+def test_bundled_skill_cannot_be_shadowed_or_installed(tmp_path: Path, monkeypatch):
+    project_root = tmp_path / "project"
+    user_root = tmp_path / "user-skills"
+    _write_skill(user_root, "skill-creator", description="用户副本")
+    _write_skill(
+        project_root / ".claude" / "skills",
+        "skill-creator",
+        description="项目副本",
+    )
+
+    records = load_effective_skills(project_root, user_root)
+
+    assert records["skill-creator"].source == "system"
+    assert records["skill-creator"].shadowed_source == "project"
+    monkeypatch.setattr(
+        "app.features.skills.install.get_settings",
+        lambda: SimpleNamespace(user_skills_dir=user_root),
+    )
+    with SessionLocal() as session:
+        with pytest.raises(SkillInstallError, match="应用内置"):
+            install_skill_from_workspace(
+                session,
+                project_id="unused",
+                workspace=Workspace.open(str(project_root)),
+                source_path=".claude/skills/skill-creator",
+                scope="user",
+            )
 
 
 def test_loader_accepts_claude_code_and_codex_frontmatter(tmp_path: Path):
@@ -502,11 +524,10 @@ def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
         assert {"label": "调用方式", "value": "manual"} in skill_event["fields"]
         budget = client.post(
             f"/api/projects/{project['id']}/context-preview",
-            json={
-                "profile_id": conversation["chat_profile_id"],
-                "conversation_id": conversation["id"],
-                "thinking_effort": "off",
-            },
+                json={
+                    "profile_id": conversation["chat_profile_id"],
+                    "conversation_id": conversation["id"],
+                },
         ).json()
         assert budget["skill_catalog_tokens"] == 0
         assert budget["active_skill_tokens"] == run["active_skill_tokens"]

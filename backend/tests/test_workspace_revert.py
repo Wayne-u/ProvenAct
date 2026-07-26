@@ -600,7 +600,6 @@ async def test_single_axis_rollback_records_workspace_context_divergence(
                 conversation=conversation,
                 profile=profile,
                 current_content="继续",
-                thinking_effort="off",
                 folder_ids=[],
                 extra_tools=tuple(chat_workspace_tools(workspace, shell_enabled=False)),
             )

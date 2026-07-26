@@ -26,7 +26,7 @@ from .features.network.router import router as network_router
 from .features.projects.router import router as project_router
 from .features.rag.router import router as rag_router
 from .features.skills.router import router as skill_router
-from .features.skills.bundled import install_bundled_user_skills
+from .features.skills.loader import load_bundled_skills
 from .persistence.database import init_database
 from .runtime.rag_runtime import rag_runtime
 from .runtime.workspace.router import router as workspace_router
@@ -46,7 +46,7 @@ def _error(message: str, status: int, code: str, request_id: str | None = None) 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_database()
-    install_bundled_user_skills(settings.user_skills_dir)
+    load_bundled_skills()
     if settings.run_background_worker:
         await worker.start()
     if settings.rag_auto_start:

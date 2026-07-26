@@ -238,7 +238,6 @@ def get_context_preview(
             knowledge_scopes=knowledge_scopes,
             conversation=conversation,
             profile=profile,
-            thinking_effort=body.thinking_effort,
             folder_ids=folder_ids,
             knowledge_required=resolved.snapshot.knowledge_explicit,
             workspace_paths=tuple(resolved.snapshot.workspace_paths),
@@ -324,9 +323,6 @@ async def compact_conversation(
         result = await maintain_context(
             conversation.id,
             current_content="",
-            thinking_effort=(
-                conversation.thinking_effort if conversation.thinking_enabled else "off"
-            ),
             references=[],
             force=True,
         )

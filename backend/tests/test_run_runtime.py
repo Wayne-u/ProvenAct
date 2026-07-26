@@ -6,7 +6,6 @@ from app.persistence.migrations.runner import migrate_database
 from app.persistence.models import ModelProfile
 from app.runtime.context import (
     context_limits,
-    pack_history,
     serialized_tokens,
 )
 from app.runtime.tools.context import ToolContextBuffer, ToolContextExhausted
@@ -79,67 +78,28 @@ def test_migration_drops_multiple_obsolete_columns_in_one_transaction():
 
 
 def test_context_limits_scale_hard_tool_space_with_large_context_profiles():
-    limits_128k = context_limits(profile(128_000, 16_000), "comparison", "high", 1_000)
-    limits_200k = context_limits(profile(200_000, 16_000), "comparison", "high", 2_000)
+    limits_128k = context_limits(
+        profile(128_000, 16_000),
+        "comparison",
+        fixed_tokens=1_000,
+    )
+    limits_200k = context_limits(
+        profile(200_000, 16_000),
+        "comparison",
+        fixed_tokens=2_000,
+    )
 
     assert limits_128k.output_tokens == limits_200k.output_tokens == 16_000
     assert limits_128k.evidence_tokens == limits_200k.evidence_tokens == 64_000
-    assert limits_128k.history_tokens == limits_200k.history_tokens == 24_000
     assert limits_128k.tool_min_tokens == limits_200k.tool_min_tokens == 10_000
-    assert context_limits(profile(128_000, 16_000), "deep").output_tokens == 8_000
+    assert context_limits(profile(128_000, 8_000), "deep").output_tokens == 8_000
     no_rag = context_limits(
         profile(128_000, 16_000),
         "comparison",
-        "high",
         tools_enabled=False,
     )
     assert no_rag.tool_min_tokens == 0
     assert no_rag.evidence_tokens == 0
-
-
-def test_history_packing_keeps_complete_turns():
-    messages = [
-        {"role": "user", "content": "one", "status": "succeeded"},
-        {"role": "assistant", "content": "answer one", "status": "succeeded"},
-        {"role": "user", "content": "two", "status": "succeeded"},
-        {"role": "assistant", "content": "answer two", "status": "succeeded"},
-    ]
-    packed = pack_history(messages, 100)
-
-    assert [item["role"] for item in packed.messages] == [
-        "user",
-        "assistant",
-        "user",
-        "assistant",
-    ]
-
-
-def test_history_packing_drops_a_turn_instead_of_truncating_it():
-    messages = [
-        {"role": "user", "content": "旧问题", "status": "succeeded"},
-        {"role": "assistant", "content": "旧回答", "status": "succeeded"},
-        {"role": "user", "content": "新问题" * 500, "status": "succeeded"},
-        {"role": "assistant", "content": "新回答" * 500, "status": "succeeded"},
-    ]
-
-    packed = pack_history(messages, 300)
-
-    assert packed.messages == []
-    assert packed.dropped_groups == 2
-
-
-def test_history_packing_ignores_incomplete_and_failed_turns():
-    messages = [
-        {"role": "user", "content": "kept", "status": "succeeded"},
-        {"role": "assistant", "content": "answer", "status": "succeeded"},
-        {"role": "user", "content": "failed", "status": "succeeded"},
-        {"role": "assistant", "content": "error", "status": "failed"},
-        {"role": "user", "content": "pending", "status": "succeeded"},
-    ]
-
-    packed = pack_history(messages, 1_000)
-
-    assert [item["content"] for item in packed.messages] == ["kept", "answer"]
 
 
 def _tool_group(call_id: str, content: str):

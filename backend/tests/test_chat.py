@@ -306,7 +306,6 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
             conversation=conversation,
             profile=profile,
             current_content="检查项目",
-            thinking_effort="off",
             folder_ids=[],
             extra_tools=tuple(
                 chat_workspace_tools(
@@ -393,7 +392,6 @@ def test_explicit_knowledge_scope_does_not_conflict_with_workspace_tool_order(tm
             conversation=conversation,
             profile=profile,
             current_content="核对资料与代码",
-            thinking_effort="off",
             folder_ids=[],
             knowledge_required=True,
             extra_tools=tuple(
