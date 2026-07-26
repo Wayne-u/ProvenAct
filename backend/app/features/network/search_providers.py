@@ -152,8 +152,11 @@ class TavilySearchProvider:
             "include_answer": False,
             "include_raw_content": False,
             "include_images": False,
-            "safe_search": request.safe_search != "off",
         }
+        if request.safe_search == "strict":
+            body["safe_search"] = True
+        elif request.safe_search == "off":
+            body["safe_search"] = False
         if request.freshness != "none":
             body["time_range"] = request.freshness
         if request.include_domains:

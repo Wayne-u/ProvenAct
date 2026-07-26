@@ -131,6 +131,37 @@ async def test_search_provider_surfaces_http_errors_without_fallback(status: int
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("safe_search", "expected"),
+    [
+        ("moderate", None),
+        ("off", False),
+        ("strict", True),
+    ],
+)
+async def test_tavily_maps_safe_search_without_requiring_enterprise_by_default(
+    safe_search: str,
+    expected: bool | None,
+):
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content))
+        return httpx.Response(200, json={"results": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await TavilySearchProvider(client).search(
+            SearchRequest(query="test", safe_search=safe_search),
+            "secret-value",
+        )
+
+    if expected is None:
+        assert "safe_search" not in captured
+    else:
+        assert captured["safe_search"] is expected
+
+
+@pytest.mark.asyncio
 async def test_web_search_rejects_secrets_and_filters_project_domains(monkeypatch):
     class Provider:
         async def search(self, _request, _api_key):
