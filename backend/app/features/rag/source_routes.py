@@ -36,7 +36,7 @@ from ..files.zotero import (
 )
 from .capabilities import require_rag
 from .document_ingestion import create_document_job, upload_target_folder
-from .web_sources import download_public_page
+from ..network.downloader import WebAccessError, download_public_url
 
 settings = get_settings()
 router = APIRouter(tags=["documents"])
@@ -50,7 +50,19 @@ async def import_web_source(
     if not kb:
         raise HTTPException(404, "知识库不存在")
     await require_rag(session, kb)
-    content, final_url, mime_type = await download_public_page(body.url)
+    try:
+        download = await download_public_url(
+            body.url,
+            accepted_mime_types=frozenset(
+                {"text/html", "application/xhtml+xml", "text/plain"}
+            ),
+            max_bytes=settings.max_upload_mb * 1024 * 1024,
+        )
+    except WebAccessError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    content = download.content
+    final_url = download.final_url
+    mime_type = download.mime_type
     soup = BeautifulSoup(content, "html.parser")
     title = (
         soup.title.string.strip()

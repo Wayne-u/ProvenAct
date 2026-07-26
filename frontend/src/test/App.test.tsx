@@ -176,7 +176,7 @@ describe('App', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '搜索项目和对话' }))
     expect(screen.getByPlaceholderText('搜索项目或对话')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('link', { name: '模型设置' }))
+    fireEvent.click(screen.getByRole('link', { name: '供应商设置' }))
     await waitFor(() => expect(screen.queryByPlaceholderText('搜索项目或对话')).not.toBeInTheDocument())
   })
 

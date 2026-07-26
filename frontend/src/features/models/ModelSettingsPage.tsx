@@ -4,6 +4,7 @@ import { ConfirmDialog } from '../../shared/Dialog'
 import { api } from '../../shared/api'
 import type { Health, ModelProfile, RagRuntime } from '../../shared/types'
 import { PageHeader } from '../../app/AppPrimitives'
+import { NetworkProviderPanel } from '../network/NetworkProviderPanel'
 
 const openCodeGoModels = [
   'glm-5.2',
@@ -27,6 +28,7 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles, health }: { 
   const [refreshingLocalModels, setRefreshingLocalModels] = useState(false)
   const [busyAction, setBusyAction] = useState('')
   const [ragRuntime, setRagRuntime] = useState<RagRuntime | null>(null)
+  const [settingsTab, setSettingsTab] = useState<'models' | 'network'>('models')
   const editRequest = useRef(0)
   const busyActionRef = useRef('')
   const providerUrls: Record<string, string> = { ollama: 'http://localhost:11434/v1', openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com', siliconflow: 'https://api.siliconflow.cn/v1', opencode_go: 'https://opencode.ai/zen/go/v1', openai_compatible: '' }
@@ -104,7 +106,12 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles, health }: { 
   const lockedBaseUrl = ['deepseek', 'opencode_go'].includes(form.provider)
   return (
     <div className="page">
-      <PageHeader eyebrow="MODEL PROFILES" title="模型设置" description="统一管理本地 Ollama 与 OpenAI 兼容供应商；API Key 会保存在本机密钥存储中。" />
+      <PageHeader eyebrow="PROVIDERS" title="供应商设置" description="统一管理模型与联网搜索供应商；API Key 会保存在本机密钥存储中。" />
+      <div className="provider-settings-tabs">
+        <button type="button" aria-pressed={settingsTab === 'models'} onClick={() => setSettingsTab('models')}>模型</button>
+        <button type="button" aria-pressed={settingsTab === 'network'} onClick={() => setSettingsTab('network')}>联网</button>
+      </div>
+      {settingsTab === 'models' ? <>
       <section className="runtime-card">
         <span className="profile-icon"><Power size={20} /></span>
         <div><strong>RAG 检索增强</strong><p>{ragStateLabel[ragRuntime?.state || 'disabled'] || ragRuntime?.state}</p><small>{ragRuntime?.auto_start ? '服务启动时自动启用' : '服务启动时保持关闭'}{ragRuntime?.error ? ` · ${ragRuntime.error}` : ''}</small></div>
@@ -141,6 +148,7 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles, health }: { 
         </aside>
       </div>
       {deleteProfile && <ConfirmDialog title="删除模型配置" description={`确定删除“${deleteProfile.name}”？`} busy={busyAction === `delete:${deleteProfile.id}`} error={message} onClose={() => { if (!busyAction) setDeleteProfile(null) }} onConfirm={() => void remove(deleteProfile)} />}
+      </> : <NetworkProviderPanel />}
     </div>
   )
 }

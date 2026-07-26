@@ -1,0 +1,138 @@
+import asyncio
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.features.network import downloader
+from app.features.network.domains import DomainPolicyError, host_is_blocked, normalize_domains
+from app.features.network.models import NetworkProviderConfig
+from app.main import app
+from app.persistence.database import SessionLocal
+from tests.api_client import authenticate, create_project
+
+
+def test_domain_policy_normalizes_idna_and_blocks_subdomains():
+    assert normalize_domains(["例子.测试", "Example.COM"]) == [
+        "example.com",
+        "xn--fsqu00a.xn--0zwm56d",
+    ]
+    assert host_is_blocked("api.example.com", ["example.com"])
+    with pytest.raises(DomainPolicyError):
+        normalize_domains(["https://example.com"])
+    with pytest.raises(DomainPolicyError):
+        normalize_domains(["*.example.com"])
+    with pytest.raises(DomainPolicyError):
+        normalize_domains(["example.com", "EXAMPLE.COM"])
+    with pytest.raises(DomainPolicyError):
+        normalize_domains(["127.0.0.1"])
+
+
+def test_network_configuration_never_returns_secret(tmp_path: Path, monkeypatch):
+    secrets: dict[str, str] = {}
+    monkeypatch.setattr(
+        "app.features.network.service.save_secret",
+        lambda reference, value: secrets.__setitem__(reference, value),
+    )
+    monkeypatch.setattr(
+        "app.features.network.service.read_secret",
+        lambda reference: secrets.get(reference or "", ""),
+    )
+    monkeypatch.setattr(
+        "app.features.network.service.delete_secret",
+        lambda reference: secrets.pop(reference or "", None),
+    )
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, tmp_path / "network-project")
+        providers = client.get("/api/network/providers")
+        assert providers.status_code == 200
+        assert [item["provider"] for item in providers.json()] == ["tavily", "brave"]
+        saved = client.put(
+            "/api/network/providers/tavily",
+            json={"enabled": True, "api_key": "tvly-secret", "clear_api_key": False},
+        )
+        assert saved.status_code == 200
+        assert saved.json()["configured"] is True
+        assert "tvly-secret" not in saved.text
+
+        initial = client.get(f"/api/projects/{project['id']}/network").json()
+        assert initial["enabled"] is False
+        assert initial["provider_configured"] is True
+        updated = client.put(
+            f"/api/projects/{project['id']}/network",
+            json={
+                "enabled": True,
+                "search_enabled": True,
+                "fetch_enabled": True,
+                "search_provider": "tavily",
+                "search_mode": "deep",
+                "safe_search": "strict",
+                "blocked_domains": ["Example.com"],
+                "expected_sha256": initial["sha256"],
+            },
+        )
+        assert updated.status_code == 200
+        assert updated.json()["blocked_domains"] == ["example.com"]
+        assert updated.json()["search_available"] is True
+        conflict = client.put(
+            f"/api/projects/{project['id']}/network",
+            json={
+                "enabled": False,
+                "search_enabled": True,
+                "fetch_enabled": True,
+                "search_provider": "tavily",
+                "search_mode": "balanced",
+                "safe_search": "moderate",
+                "blocked_domains": [],
+                "expected_sha256": initial["sha256"],
+            },
+        )
+        assert conflict.status_code == 409
+
+        cleared = client.put(
+            "/api/network/providers/tavily",
+            json={"enabled": False, "clear_api_key": True},
+        )
+        assert cleared.json()["configured"] is False
+
+    with SessionLocal() as session:
+        config = session.get(NetworkProviderConfig, "tavily")
+        if config:
+            session.delete(config)
+            session.commit()
+
+
+def test_public_downloader_rechecks_redirect_and_bounds_response(monkeypatch):
+    async def public_host(_host: str, _port: int):
+        return (downloader.ipaddress.ip_address("93.184.216.34"),)
+
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"location": "https://example.org/final"})
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/plain", "content-length": "5"},
+            content=b"hello",
+        )
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(downloader, "resolve_host", public_host)
+    monkeypatch.setattr(
+        downloader.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    result = asyncio.run(
+        downloader.download_public_url(
+            "https://example.com/start",
+            accepted_mime_types=frozenset({"text/plain"}),
+        )
+    )
+    assert result.content == b"hello"
+    assert result.final_url == "https://example.org/final"
+    assert calls == ["https://example.com/start", "https://example.org/final"]

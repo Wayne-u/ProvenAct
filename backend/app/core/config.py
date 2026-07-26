@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434/v1"
     max_upload_mb: int = 200
     max_import_mb: int = 2048
+    web_fetch_connect_timeout_seconds: float = Field(default=10, ge=1, le=60)
+    web_fetch_timeout_seconds: float = Field(default=30, ge=5, le=120)
+    web_fetch_max_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
+    web_fetch_max_redirects: int = Field(default=5, ge=0, le=10)
     session_hours: int = 24
     secure_cookies: bool = False
     allowed_hosts: str = "localhost,127.0.0.1,10.61.64.60,testserver"

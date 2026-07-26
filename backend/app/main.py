@@ -22,6 +22,7 @@ from .features.auth.service import (
 )
 from .features.chat.api.router import router as chat_router
 from .features.files.router import router as files_router
+from .features.network.router import router as network_router
 from .features.projects.router import router as project_router
 from .features.rag.router import router as rag_router
 from .features.skills.router import router as skill_router
@@ -143,6 +144,7 @@ app.include_router(auth_router, prefix=settings.api_prefix)
 app.include_router(rag_router, prefix=settings.api_prefix)
 app.include_router(chat_router, prefix=settings.api_prefix)
 app.include_router(files_router, prefix=settings.api_prefix)
+app.include_router(network_router, prefix=settings.api_prefix)
 app.include_router(workspace_router, prefix=settings.api_prefix)
 app.include_router(project_router, prefix=settings.api_prefix)
 app.include_router(skill_router, prefix=settings.api_prefix)

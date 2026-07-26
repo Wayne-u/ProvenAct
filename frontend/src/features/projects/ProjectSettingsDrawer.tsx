@@ -1,4 +1,4 @@
-import { Database, Search, Sparkles, SquareTerminal } from 'lucide-react'
+import { Database, Globe2, Search, Sparkles, SquareTerminal } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Modal } from '../../app/AppPrimitives'
 import { MarkdownContent } from '../../shared/MarkdownContent'
@@ -6,8 +6,9 @@ import { api } from '../../shared/api'
 import type { KnowledgeBase, Project, SkillDetail, SkillSummary } from '../../shared/types'
 import { useApp } from '../../app/AppContext'
 import { ShellPolicyPanel } from './ShellPolicyPanel'
+import { NetworkSettingsPanel } from './NetworkSettingsPanel'
 
-type Tab = 'skills' | 'knowledge' | 'shell'
+type Tab = 'skills' | 'knowledge' | 'network' | 'shell'
 type Filter = 'all' | 'enabled' | 'disabled' | 'invalid'
 const skillSourceLabels = { project: '项目', user: '用户', system: '内置' } as const
 
@@ -131,6 +132,7 @@ export function ProjectSettingsDrawer({ project, skills, skillError, onSkills, o
   const tabs = [
     { id: 'skills' as const, label: 'Skills', icon: Sparkles },
     { id: 'knowledge' as const, label: '知识库', icon: Database },
+    { id: 'network' as const, label: '联网', icon: Globe2 },
     { id: 'shell' as const, label: 'Shell', icon: SquareTerminal },
   ]
   return <Modal className="project-settings-drawer" title="项目设置" onClose={onClose}>
@@ -141,6 +143,7 @@ export function ProjectSettingsDrawer({ project, skills, skillError, onSkills, o
         <SkillPanel projectId={project.id} skills={skills} onSkills={onSkills} />
       </>}
       {tab === 'knowledge' && <KnowledgePanel project={project} />}
+      {tab === 'network' && <NetworkSettingsPanel projectId={project.id} />}
       {tab === 'shell' && <ShellPolicyPanel projectId={project.id} />}
     </div>
   </Modal>

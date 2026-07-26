@@ -483,6 +483,30 @@ export interface ProjectShellPolicy {
   errors: string[]
 }
 
+export interface NetworkProviderConfig {
+  provider: 'tavily' | 'brave'
+  display_name: string
+  enabled: boolean
+  configured: boolean
+  updated_at: string | null
+}
+
+export interface ProjectNetworkSettings {
+  enabled: boolean
+  search_enabled: boolean
+  fetch_enabled: boolean
+  search_provider: 'tavily' | 'brave'
+  search_mode: 'balanced' | 'deep'
+  safe_search: 'strict' | 'moderate' | 'off'
+  blocked_domains: string[]
+  sha256: string
+  provider_configured: boolean
+  provider_enabled: boolean
+  search_available: boolean
+  fetch_available: boolean
+  updated_at: string | null
+}
+
 export interface SkillSummary {
   name: string
   description: string

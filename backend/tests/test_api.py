@@ -2,9 +2,9 @@ import json
 from pathlib import Path
 
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from app.features.network.downloader import WebAccessError
 from app.features.models.client import ModelClient
 from app.features.rag.router import _assert_public_web_url
 from app.main import app
@@ -19,7 +19,7 @@ def test_web_url_allows_proxy_fake_dns_but_not_literal_fake_ip(monkeypatch):
     import asyncio
 
     asyncio.run(_assert_public_web_url("https://example.com"))
-    with pytest.raises(HTTPException):
+    with pytest.raises(WebAccessError):
         asyncio.run(_assert_public_web_url("https://198.18.0.93"))
 
 

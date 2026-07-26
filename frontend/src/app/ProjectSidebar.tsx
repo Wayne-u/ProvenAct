@@ -63,7 +63,7 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
   const navigation = [
     { to: '/knowledge-bases', label: '知识库', icon: Database },
     { to: '/projects/archived', label: '归档项目', icon: Archive },
-    { to: '/settings', label: '模型设置', icon: Settings },
+    { to: '/settings', label: '供应商设置', icon: Settings },
   ]
 
   useEffect(() => {

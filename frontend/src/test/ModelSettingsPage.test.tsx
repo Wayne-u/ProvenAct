@@ -62,4 +62,20 @@ describe('ModelSettingsPage', () => {
     expect(await screen.findByText('模型正在被运行使用')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: '禁用' })).toBeEnabled())
   })
+
+  it('loads sanitized network provider state from the network tab', async () => {
+    const providers = [{ provider: 'tavily', display_name: 'Tavily', enabled: false, configured: true, updated_at: null }]
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(providers), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ModelSettingsPage profiles={[]} refreshModelProfiles={vi.fn()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '联网' }))
+
+    expect(await screen.findByText('API Key 已安全保存')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/network/providers', expect.anything())
+    expect(screen.getByPlaceholderText('输入新 Key 以替换')).toHaveValue('')
+  })
 })

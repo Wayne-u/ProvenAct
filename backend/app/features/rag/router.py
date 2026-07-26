@@ -5,7 +5,7 @@ from .evaluation_routes import router as evaluation_router
 from .knowledge_routes import router as knowledge_router
 from .model_routes import router as model_router
 from .source_routes import router as source_router
-from .web_sources import assert_public_web_url as _assert_public_web_url
+from ..network.downloader import assert_public_web_url as _assert_public_web_url
 
 router = APIRouter()
 router.include_router(model_router)

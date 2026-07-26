@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { ProjectSettingsDrawer } from '../features/projects/ProjectSettingsDrawer'
 import { api } from '../shared/api'
@@ -60,5 +61,39 @@ describe('ProjectSettingsDrawer', () => {
     render(<ProjectSettingsDrawer project={project} skills={[bundled]} skillError="" onSkills={vi.fn()} onClose={vi.fn()} />)
 
     expect(await screen.findByText('内置')).toBeInTheDocument()
+  })
+
+  it('loads and saves project network settings with optimistic conflict hash', async () => {
+    const network = {
+      enabled: false, search_enabled: true, fetch_enabled: true,
+      search_provider: 'tavily' as const, search_mode: 'balanced' as const,
+      safe_search: 'moderate' as const, blocked_domains: [], sha256: 'b'.repeat(64),
+      provider_configured: false, provider_enabled: false,
+      search_available: false, fetch_available: false, updated_at: null,
+    }
+    vi.mocked(api)
+      .mockResolvedValueOnce(detail)
+      .mockResolvedValueOnce(network)
+      .mockResolvedValueOnce({ ...network, enabled: true, fetch_available: true })
+    render(<MemoryRouter><ProjectSettingsDrawer project={project} skills={[skill]} skillError="" onSkills={vi.fn()} onClose={vi.fn()} /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: /联网/ }))
+    await screen.findByText('当前搜索供应商尚未配置 Key。')
+    fireEvent.click(screen.getByRole('switch', { name: '项目联网' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存联网设置' }))
+
+    await waitFor(() => expect(api).toHaveBeenLastCalledWith('/projects/project-1/network', {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: true,
+        search_enabled: true,
+        fetch_enabled: true,
+        search_provider: 'tavily',
+        search_mode: 'balanced',
+        safe_search: 'moderate',
+        blocked_domains: [],
+        expected_sha256: network.sha256,
+      }),
+    }))
   })
 })

@@ -34,6 +34,7 @@ def init_database() -> None:
     from ..features.chat.context import models as context_models  # noqa: F401
     from ..features.chat.runs import models as chat_models  # noqa: F401
     from ..features.projects import models as project_models  # noqa: F401
+    from ..features.network import models as network_models  # noqa: F401
     from ..features.skills import storage as skill_storage  # noqa: F401
     from . import models  # noqa: F401
     from .bootstrap import initialize_application_data
