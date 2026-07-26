@@ -29,6 +29,7 @@ Stop-ManagedProcess -Name "backend-public"
 Stop-ManagedProcess -Name "reranker-worker"
 Stop-ManagedProcess -Name "cloudflared"
 Stop-ManagedProcess -Name "frontend-dev"
+Stop-StaleLocalBackend
 Assert-PortAvailable -Port 8000
 
 Push-Location (Join-Path $Root "frontend")

@@ -150,6 +150,39 @@ sys.stderr.write("中文错误日志\n")
         }
     }
 
+    It "recovers the exact managed service after its metadata is lost" {
+        $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $probe.Start()
+        $port = ([System.Net.IPEndPoint]$probe.LocalEndpoint).Port
+        $probe.Stop()
+        $name = "orphaned-http-test"
+        $arguments = @("-m", "http.server", "$port", "--bind", "127.0.0.1")
+        $first = Start-ManagedService `
+            -Name $name `
+            -FilePath $Python `
+            -ArgumentList $arguments `
+            -WorkingDirectory $TestDrive `
+            -MetadataDirectory $script:TestLogDir `
+            -Port $port
+        Remove-Item -LiteralPath (
+            Get-ManagedProcessFile $name -MetadataDirectory $script:TestLogDir
+        ) -Force
+        try {
+            $second = Start-ManagedService `
+                -Name $name `
+                -FilePath $Python `
+                -ArgumentList $arguments `
+                -WorkingDirectory $TestDrive `
+                -MetadataDirectory $script:TestLogDir `
+                -Port $port
+            (Get-Process -Id $first.Id -ErrorAction SilentlyContinue) | Should BeNullOrEmpty
+            (Get-Process -Id $second.Id -ErrorAction SilentlyContinue) | Should Not BeNullOrEmpty
+        }
+        finally {
+            Stop-ManagedProcess -Name $name -MetadataDirectory $script:TestLogDir
+        }
+    }
+
     It "uses the recorded creation time when metadata persistence fails" {
         $script:FailedMetadataStartTime = [DateTime]::UtcNow
         $expectedCreation = $script:FailedMetadataStartTime.ToFileTimeUtc().ToString()

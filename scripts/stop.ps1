@@ -11,6 +11,7 @@ Invoke-CleanupSteps -Steps @(
     @{ Label = "backend"; Action = { Stop-ManagedProcess -Name "backend" } }
     @{ Label = "backend-public"; Action = { Stop-ManagedProcess -Name "backend-public" } }
     @{ Label = "reranker-worker"; Action = { Stop-ManagedProcess -Name "reranker-worker" } }
+    @{ Label = "遗留 backend"; Action = { Stop-StaleLocalBackend } }
     @{ Label = "Ollama"; Action = { Release-LocalModelLeases } }
     @{ Label = "端口 5173"; Action = { Assert-PortAvailable -Port 5173 } }
     @{ Label = "端口 8000"; Action = { Assert-PortAvailable -Port 8000 } }

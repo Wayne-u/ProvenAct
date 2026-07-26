@@ -11,6 +11,7 @@ Stop-ManagedProcess -Name "cloudflared"
 Stop-ManagedProcess -Name "backend-dev"
 Stop-ManagedProcess -Name "reranker-worker"
 Stop-ManagedProcess -Name "frontend-dev"
+Stop-StaleLocalBackend
 Assert-PortAvailable -Port 8000
 Assert-PortAvailable -Port 5173
 

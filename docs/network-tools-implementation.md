@@ -146,3 +146,11 @@ $env:BRAVE_API_KEY = "..."
 - 不执行 JavaScript 页面渲染，不抓取需要登录、Cookie 或自定义 Header 的页面。
 - 扫描 PDF 不在工具调用内执行 OCR，只保存可下载 Artifact 并提示导入知识库。
 - 不提供供应商 fallback、隐式重试、MCP、浏览器控制或通用 HTTP 请求工具。
+
+## 验收后生命周期修复
+
+- 修复 `logs/backend.pid` 丢失后，本项目遗留 Uvicorn 仍占用 8000、但启动脚本无法安全重启的问题。
+- 仅当监听进程的祖先进程同时匹配本项目 `.venv` 可执行文件和完整命令哈希时才回收；普通端口占用仍保持拒绝，不按端口杀进程。
+- `start.ps1`、`dev.ps1`、`start-public.ps1` 和 `stop.ps1` 共用同一身份校验路径。
+- 现场重放确认旧父子进程树完整退出、新 PID 元数据写回、健康检查通过，并加载当前 Skill Snapshot Schema。
+- PowerShell 生命周期测试：13 项通过，其中包含元数据丢失恢复和无关监听进程保护。

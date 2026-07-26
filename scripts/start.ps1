@@ -11,6 +11,7 @@ Stop-ManagedProcess -Name "backend-dev"
 Stop-ManagedProcess -Name "backend"
 Stop-ManagedProcess -Name "backend-public"
 Stop-ManagedProcess -Name "reranker-worker"
+Stop-StaleLocalBackend
 Assert-PortAvailable -Port 5173
 Assert-PortAvailable -Port 8000
 

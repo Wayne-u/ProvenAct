@@ -233,6 +233,101 @@ function Assert-PortAvailable {
     }
 }
 
+function Find-ExpectedPortProcessRoot {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string[]]$ArgumentList,
+        [Parameter(Mandatory = $true)][int]$Port
+    )
+    if ($ArgumentList | Where-Object { $_ -match '[\s"]' }) { return $null }
+    $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+    if (-not $listeners.Count) { return $null }
+    $expectedExecutable = [System.IO.Path]::GetFullPath($FilePath)
+    $expectedCommandLine = "`"$expectedExecutable`" $($ArgumentList -join ' ')"
+    $expectedCommandHash = Get-StringSha256 $expectedCommandLine
+    $processes = @(Get-CimInstance Win32_Process)
+    $byId = @{}
+    foreach ($process in $processes) {
+        $byId[[int]$process.ProcessId] = $process
+    }
+    $roots = [System.Collections.Generic.HashSet[int]]::new()
+    foreach ($ownerId in @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)) {
+        $cursorId = [int]$ownerId
+        $visited = [System.Collections.Generic.HashSet[int]]::new()
+        $matchedRoot = $null
+        while ($cursorId -gt 0 -and $visited.Add($cursorId)) {
+            $candidate = $byId[$cursorId]
+            if (-not $candidate) { break }
+            $identity = Get-ProcessIdentity -ProcessId $cursorId
+            if ($identity) {
+                $sameExecutable = [StringComparer]::OrdinalIgnoreCase.Equals(
+                    $expectedExecutable,
+                    [string]$identity.executable
+                )
+                if (
+                    $sameExecutable `
+                    -and [string]$identity.command_sha256 -ceq $expectedCommandHash
+                ) {
+                    $matchedRoot = $identity
+                    break
+                }
+            }
+            $cursorId = [int]$candidate.ParentProcessId
+        }
+        if (-not $matchedRoot) { return $null }
+        [void]$roots.Add([int]$matchedRoot.pid)
+    }
+    if ($roots.Count -ne 1) { return $null }
+    $rootId = [int]@($roots)[0]
+    $treeIds = @(Get-ProcessTreeIds -RootProcessId $rootId -Processes $processes)
+    if ($listeners | Where-Object { $_.OwningProcess -notin $treeIds }) { return $null }
+    return Get-ProcessIdentity -ProcessId $rootId
+}
+
+function Stop-ExpectedPortProcess {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string[]]$ArgumentList,
+        [Parameter(Mandatory = $true)][int]$Port
+    )
+    $root = Find-ExpectedPortProcessRoot `
+        -FilePath $FilePath `
+        -ArgumentList $ArgumentList `
+        -Port $Port
+    if (-not $root) { return $false }
+    Stop-ProcessTree `
+        -RootProcessId ([int]$root.pid) `
+        -ExpectedRootCreationFiletime ([string]$root.creation_filetime)
+    return $true
+}
+
+function Stop-StaleLocalBackend {
+    $variants = @(
+        [pscustomobject]@{
+            arguments = @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000")
+        },
+        [pscustomobject]@{
+            arguments = @("-m", "uvicorn", "app.main:app", "--reload", "--host", "127.0.0.1", "--port", "8000")
+        },
+        [pscustomobject]@{
+            arguments = @(
+                "-m", "uvicorn", "app.main:app",
+                "--host", "127.0.0.1",
+                "--port", "8000",
+                "--proxy-headers",
+                "--forwarded-allow-ips", "127.0.0.1"
+            )
+        }
+    )
+    foreach ($variant in $variants) {
+        $stopped = Stop-ExpectedPortProcess `
+            -FilePath $Python `
+            -ArgumentList ([string[]]$variant.arguments) `
+            -Port 8000
+        if ($stopped) { return }
+    }
+}
+
 function Start-ManagedProcess {
     param(
         [Parameter(Mandatory = $true)][string]$Name,
@@ -290,6 +385,10 @@ function Start-ManagedService {
         [int]$StartupTimeoutSeconds = 15
     )
     Stop-ManagedProcess -Name $Name -MetadataDirectory $MetadataDirectory
+    $null = Stop-ExpectedPortProcess `
+        -FilePath $FilePath `
+        -ArgumentList $ArgumentList `
+        -Port $Port
     Assert-PortAvailable -Port $Port
     $process = Start-ManagedProcess `
         -Name $Name `
