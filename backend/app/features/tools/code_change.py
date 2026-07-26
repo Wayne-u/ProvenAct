@@ -133,8 +133,10 @@ def edit_file_tool(workspace: Workspace) -> ToolSpec:
         (
             "创建、完整覆盖或精确替换一个 UTF-8 文本文件。顶层直接传字段，不使用 operations 数组。"
             "replace 使用最近一次 read_file 或成功 edit_file 返回的当前 sha256，old_text "
-            "统一 CRLF/LF 后必须恰好匹配一次，写回保留原换行；overwrite 使用当前 sha256；create 不传 old_text 和"
-            "sha256。create 会自动创建缺失的父目录。"
+            "必须直接复制自该次工具结果，并只包含能唯一定位的最小片段；不要提交跨越大段注释或"
+            "已修改区域的旧文本。统一 CRLF/LF 后必须恰好匹配一次，写回保留原换行；"
+            "Shell 读取不返回可用于编辑的 sha256。overwrite 使用当前 sha256；create 不传 "
+            "old_text 和 sha256。create 会自动创建缺失的父目录。"
             "项目外绝对路径会"
             "暂停等待用户按路径批准，同一次调用不能混合项目内与外部路径。"
         ),

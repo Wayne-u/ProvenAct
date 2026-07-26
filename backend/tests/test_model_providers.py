@@ -4,6 +4,7 @@ import pytest
 
 from app.features.models.providers import provider_adapter
 from app.ingestion.parsing import _html_blocks
+from app.persistence.migrations import runner as migrations
 from app.persistence.models import ModelProfile
 from app.runtime.context import context_limits
 
@@ -18,6 +19,7 @@ def test_deepseek_adapter_uses_official_api_and_thinking_contract():
     assert enabled["reasoning_effort"] == "max"
     assert enabled["extra_body"]["thinking"]["type"] == "enabled"
     assert adapter.rejects_tool_choice_with_thinking is True
+    assert adapter.default_max_output_tokens("deepseek-v4-flash") == 64_000
 
 
 def test_opencode_go_adapter_uses_go_openai_endpoint():
@@ -32,6 +34,52 @@ def test_opencode_go_adapter_uses_go_openai_endpoint():
     )
     assert deepseek_thinking["reasoning_effort"] == "max"
     assert deepseek_thinking["extra_body"]["thinking"]["type"] == "enabled"
+    assert adapter.default_max_output_tokens("deepseek-v4-flash") == 64_000
+    assert adapter.default_max_output_tokens("mimo-v2.5") == 16_000
+
+
+def test_deepseek_v4_output_migration_only_updates_the_legacy_default(
+    isolated_migration_database,
+):
+    test_db = isolated_migration_database
+    with test_db.session_factory() as session:
+        legacy = ModelProfile(
+            name="Legacy DeepSeek",
+            kind="chat",
+            provider="opencode_go",
+            base_url="https://opencode.ai/zen/go/v1",
+            model="deepseek-v4-flash",
+            context_window=200_000,
+            max_output_tokens=16_000,
+        )
+        customized = ModelProfile(
+            name="Customized DeepSeek",
+            kind="chat",
+            provider="deepseek",
+            base_url="https://api.deepseek.com",
+            model="deepseek-v4-pro",
+            context_window=200_000,
+            max_output_tokens=32_000,
+        )
+        other_model = ModelProfile(
+            name="MiMo",
+            kind="chat",
+            provider="opencode_go",
+            base_url="https://opencode.ai/zen/go/v1",
+            model="mimo-v2.5",
+            context_window=200_000,
+            max_output_tokens=16_000,
+        )
+        session.add_all([legacy, customized, other_model])
+        session.commit()
+        ids = legacy.id, customized.id, other_model.id
+
+    migrations.migrate_database()
+
+    with test_db.session_factory() as session:
+        assert session.get(ModelProfile, ids[0]).max_output_tokens == 64_000
+        assert session.get(ModelProfile, ids[1]).max_output_tokens == 32_000
+        assert session.get(ModelProfile, ids[2]).max_output_tokens == 16_000
 
 
 def test_opencode_go_normalizes_deepseek_dsml_tool_calls():

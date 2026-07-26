@@ -211,6 +211,7 @@ def test_model_profile_can_be_edited_and_keeps_provider_contract(tmp_path: Path)
         assert go.status_code == 201
         assert go.json()["base_url"] == "https://opencode.ai/zen/go/v1"
         assert go.json()["context_window"] == 200000
+        assert go.json()["max_output_tokens"] == 64000
         assert client.delete(f"/api/model-profiles/{go.json()['id']}").status_code == 204
 
         local = client.post(

@@ -347,10 +347,13 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
     assert "本轮只交付最小、可构建、可测试的垂直里程碑" in prompt
     assert "用户继续后基于已有文件和 Handoff 扩展" in prompt
     assert "严格按返回顺序串行执行，每批最多 8 个" in prompt
+    assert "必须在单次输出预算耗尽前产出工具调用或正文" in prompt
     assert "content 必须同时给出 1 至 3 句用户可见的过程说明" in prompt
     assert "过程说明、状态概括和最终回答" in prompt
     assert "过程说明必须使用当前用户消息的主要语言" in prompt
     assert "旧 read_file 哈希立即失效" in prompt
+    assert "只取能唯一定位的最小片段" in prompt
+    assert "匹配失败后先重新 read_file" in prompt
     assert "本轮可使用知识工具" not in prompt
 
 

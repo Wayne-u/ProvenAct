@@ -18,6 +18,7 @@ from .context_runtime import (
 SHELL_TOOL_CUTOVER = "20260716_shell_tool_cutover_v1"
 SHELL_PREFLIGHT_CUTOVER = "20260717_shell_preflight_v2"
 SKILL_SNAPSHOT_CUTOVER = "20260725_skill_snapshot_v2"
+DEEPSEEK_V4_OUTPUT_BUDGET = "20260726_deepseek_v4_output_budget_v1"
 OBSOLETE_EXECUTION_TOOLS = {"run_python", "run_tests", "execute_command"}
 
 settings = get_settings()
@@ -556,6 +557,20 @@ def migrate_database() -> None:
             "UPDATE model_profiles SET max_output_tokens = "
             "16000 WHERE kind = 'chat' AND max_output_tokens IS NULL"
         )
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (DEEPSEEK_V4_OUTPUT_BUDGET,),
+        ).first()
+        if not migrated:
+            connection.exec_driver_sql(
+                "UPDATE model_profiles SET max_output_tokens = 64000 "
+                "WHERE kind = 'chat' AND provider IN ('deepseek', 'opencode_go') "
+                "AND lower(model) LIKE 'deepseek-v4%' AND max_output_tokens = 16000"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (version) VALUES (?)",
+                (DEEPSEEK_V4_OUTPUT_BUDGET,),
+            )
         connection.exec_driver_sql(
             "UPDATE model_profiles SET model = 'qwen3-embedding:0.6b-rag' "
             "WHERE kind = 'embedding' AND model = 'qwen3-embedding:0.6b' "

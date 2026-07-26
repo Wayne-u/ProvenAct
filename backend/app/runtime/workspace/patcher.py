@@ -70,7 +70,8 @@ def _replace_text(text: str, old_text: str, new_text: str, path: str) -> str:
     matches = normalized.count(normalized_old) if normalized_old else 0
     if matches != 1:
         raise WorkspacePathError(
-            f"old_text 必须恰好匹配一次：{path}（实际 {matches} 次）"
+            f"old_text 必须恰好匹配一次：{path}（实际 {matches} 次）；"
+            "请重新 read_file 目标范围，并从最新内容复制最小唯一片段"
         )
     start = normalized.index(normalized_old)
     raw_start = raw_offsets[start]
@@ -131,7 +132,10 @@ def _prepare(workspace: Workspace, operation: PatchOperation) -> _PreparedChange
     target = workspace.resolve(operation.path, require_file=True)
     text, current_hash = read_text_file(target)
     if not operation.expected_sha256 or current_hash != operation.expected_sha256:
-        raise WorkspacePathError(f"文件哈希已变化：{operation.path}")
+        raise WorkspacePathError(
+            f"文件哈希已变化：{operation.path}；"
+            "请重新 read_file 并使用新返回的 sha256，不要重试旧哈希"
+        )
     if operation.operation == "write":
         return _PreparedChange(
             "write",

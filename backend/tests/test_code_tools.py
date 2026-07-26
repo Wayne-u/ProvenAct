@@ -366,7 +366,7 @@ async def test_replace_failure_keeps_original_file(tmp_path: Path):
         },
     )
 
-    with pytest.raises(ToolInputError, match="实际 0 次"):
+    with pytest.raises(ToolInputError, match="重新 read_file.*最小唯一片段"):
         await runtime.invoke(ToolContext("run"), prepared, artifact_call_id="failed-replace")
     assert target.read_text(encoding="utf-8") == source
 

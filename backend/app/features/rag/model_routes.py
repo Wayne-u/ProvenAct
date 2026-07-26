@@ -115,11 +115,11 @@ async def create_profile(body: ModelProfileCreate, session: Session = Depends(ge
     if body.kind == "embedding" and not body.dimensions:
         raise HTTPException(422, "Embedding 配置必须指定向量维度")
     values = body.model_dump(exclude={"api_key"})
+    adapter = provider_adapter(body.provider, body.base_url)
     if body.kind == "chat" and not values.get("context_window"):
         values["context_window"] = 200000
     if body.kind == "chat" and not values.get("max_output_tokens"):
-        values["max_output_tokens"] = 16000
-    adapter = provider_adapter(body.provider, body.base_url)
+        values["max_output_tokens"] = adapter.default_max_output_tokens(body.model)
     values["base_url"] = adapter.normalize_base_url(body.base_url)
     if "is_enabled" not in body.model_fields_set and adapter.is_local:
         values["is_enabled"] = (
