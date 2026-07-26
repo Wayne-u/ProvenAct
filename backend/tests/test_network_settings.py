@@ -72,6 +72,7 @@ def test_network_configuration_lists_safely_and_reveals_key_explicitly(
         )
         assert saved.status_code == 200
         assert saved.json()["configured"] is True
+        assert saved.json()["api_key_length"] == len("tvly-secret")
         assert "tvly-secret" not in saved.text
         revealed = client.get("/api/network/providers/tavily/api-key")
         assert revealed.status_code == 200

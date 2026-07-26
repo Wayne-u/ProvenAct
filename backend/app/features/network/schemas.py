@@ -31,6 +31,7 @@ class NetworkProviderRead(BaseModel):
     display_name: str
     enabled: bool
     configured: bool
+    api_key_length: int = Field(ge=0, le=4096)
     updated_at: datetime | None
 
 

@@ -496,6 +496,7 @@ export interface NetworkProviderConfig {
   display_name: string
   enabled: boolean
   configured: boolean
+  api_key_length: number
   updated_at: string | null
 }
 

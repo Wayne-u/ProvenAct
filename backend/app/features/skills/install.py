@@ -71,8 +71,25 @@ def install_skill_from_workspace(
         source = workspace.resolve(source_path)
     except ValueError as exc:
         raise SkillInstallError(str(exc)) from exc
+    return install_skill_from_directory(
+        session,
+        project_id=project_id,
+        workspace=workspace,
+        source=source,
+        scope=scope,
+    )
+
+
+def install_skill_from_directory(
+    session: Session,
+    *,
+    project_id: str,
+    workspace: Workspace,
+    source: Path,
+    scope: InstallScope,
+) -> InstalledSkill:
     if not source.is_dir():
-        raise SkillInstallError("Skill 来源必须是工作区内目录")
+        raise SkillInstallError("Skill 来源目录不存在")
     if is_link_or_junction(source):
         raise SkillInstallError("Skill 来源目录不能是符号链接或目录联接")
     files = _validate_source_tree(source)

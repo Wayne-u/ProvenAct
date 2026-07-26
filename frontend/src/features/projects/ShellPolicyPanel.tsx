@@ -50,7 +50,7 @@ export function ShellPolicyPanel({ projectId }: { projectId: string }) {
   }
 
   return (
-    <section className="project-settings-panel">
+    <section className="project-settings-panel shell-policy-panel">
       {!snapshot && !error && <p className="dialog-description">正在读取项目策略…</p>}
       {snapshot && <>
         <div className="shell-policy-status">

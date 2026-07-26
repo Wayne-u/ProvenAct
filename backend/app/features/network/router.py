@@ -22,7 +22,6 @@ from .service import (
     ProjectNetworkSnapshot,
     load_project_network,
     provider_config,
-    provider_is_configured,
     update_project_network,
     update_provider_config,
 )
@@ -36,11 +35,13 @@ def _raise_http(exc: NetworkSettingsError) -> None:
 
 def _provider_read(session: Session, provider: str) -> NetworkProviderRead:
     config = provider_config(session, provider)
+    api_key = read_secret(config.credential_ref if config else None)
     return NetworkProviderRead(
         provider=provider,
         display_name=PROVIDERS[provider],
         enabled=bool(config and config.enabled),
-        configured=provider_is_configured(config),
+        configured=bool(api_key),
+        api_key_length=len(api_key),
         updated_at=config.updated_at if config else None,
     )
 

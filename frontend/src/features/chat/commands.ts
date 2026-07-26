@@ -19,8 +19,6 @@ interface CommandSkill {
   user_invocable: boolean
 }
 
-const managementSkills = new Set(['skill-creator', 'skill-installer'])
-
 export const slashCommands: SlashCommand[] = [
   { name: '/new', usage: '/new [名称]', description: '新建会话' },
   { name: '/clear', usage: '/clear', description: '清空当前会话' },
@@ -45,12 +43,7 @@ export function skillCommands(skills: CommandSkill[]): SlashCommand[] {
 }
 
 export function projectCommands(skills: CommandSkill[]): SlashCommand[] {
-  const dynamic = skillCommands(skills)
-  return [
-    ...dynamic.filter((command) => managementSkills.has(command.skill || '')),
-    ...slashCommands,
-    ...dynamic.filter((command) => !managementSkills.has(command.skill || '')),
-  ]
+  return [...slashCommands, ...skillCommands(skills)]
 }
 
 export function matchingCommands(input: string, commands = slashCommands): SlashCommand[] {

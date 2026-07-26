@@ -17,16 +17,15 @@ metadata:
 
 ## 工作流
 
-1. 确认来源、Skill 目录和目标名称。GitHub URL 必须明确到仓库内的 Skill 目录；仓库目录列表请求可以先用于选择。
-2. 使用 `web_fetch` 检查公开来源；多文件 Skill 使用一次浅克隆或现有 Git 凭据把明确目录准备到当前工作区临时目录。不要反复抓取每个网页目录。
-3. 检查来源目录，拒绝符号链接、路径穿越、敏感文件和超过 64 KB 的 `SKILL.md`。
-4. 验证 `SKILL.md`：
+1. 确认来源和安装范围。GitHub 来源使用仓库 URL 或明确的 `tree` 目录 URL；工作区来源使用相对目录。
+2. 直接调用一次 `install_skill`。传入 `source`；未指定范围时省略 `scope`，默认安装到用户级。不要先克隆、复制或逐个安装仓库中的 Skill。
+3. `install_skill` 会在项目外的私有临时目录下载 GitHub 仓库、发现其中的 Skill，并执行以下校验：
    - 目录名与 frontmatter `name` 一致；
    - 包含非空 `description` 和正文；
    - Claude Code/Agent Skills 的 `license`、`compatibility` 和 `metadata` 可以保留；
+   - 拒绝符号链接、路径穿越、敏感文件和超过 64 KB 的 `SKILL.md`；
    - 不执行正文中的 Shell、插值或脚本。
-5. 调用 `install_skill` 原子复制整个目录。未指定范围时省略 `scope`，使用默认用户级安装；项目级安装显式传入 `scope: project`。
-6. 删除工作区中的临时克隆，只报告安装名称、范围和来源。新 Skill 会在下次打开项目设置或创建运行时被重新扫描。
+4. 报告已安装、已存在和无效的 Skill。新 Skill 会在下次打开项目设置或创建运行时被重新扫描。
 
 ## 更新规则
 

@@ -1,4 +1,4 @@
-import { ArrowRight, Bot, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, Bot, X } from 'lucide-react'
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../../shared/Dialog'
@@ -33,6 +33,7 @@ import {
   type MentionOption,
   type MentionToken,
 } from './mentions'
+import { useChatScroll } from './useChatScroll'
 import { useChatAction } from './useChatAction'
 import { useMentionOptions } from './useMentionOptions'
 
@@ -73,9 +74,14 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   const loadedRunEvents = useRef(new Set<string>())
   const refreshedTerminalRuns = useRef(new Set<string>())
   const refreshingTerminalRuns = useRef(new Map<string, Promise<void>>())
-  const bottom = useRef<HTMLDivElement>(null)
-  const chatScroll = useRef<HTMLDivElement>(null)
-  const followLatest = useRef(true)
+  const {
+    viewport: chatViewport,
+    content: chatContent,
+    showJump: showJumpToLatest,
+    pinLatest,
+    followContent,
+    handleScroll,
+  } = useChatScroll()
   const navigate = useNavigate()
   const { options: mentionOptions, error: mentionError } = useMentionOptions(project, knowledgeBases, folders, input)
   const { busy: actionBusy, isBusy: isActionBusy, run: performChatAction } = useChatAction((key, message) => {
@@ -122,7 +128,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     refreshingTerminalRuns.current.clear()
     setMessages([]); setRuns({}); setEvents({}); setInput(''); setMentionTokens([]); setHistoryLoading(false); setHistoryFailed(false)
     if (!indexedConversationId) { setConversation(null); return }
-    followLatest.current = true
+    pinLatest()
     let active = true
     setHistoryLoading(true)
     void loadMessages(indexedConversationId)
@@ -130,7 +136,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       .catch((reason) => { if (active) { setHistoryFailed(true); setCommandFeedback(`加载对话失败：${(reason as Error).message}`) } })
       .finally(() => { if (active) setHistoryLoading(false) })
     return () => { active = false; requestSequence.current += 1 }
-  }, [indexedConversationId, loadMessages, project.id])
+  }, [indexedConversationId, loadMessages, pinLatest, project.id])
 
   const retryHistory = async () => {
     if (!indexedConversationId || historyLoading) return
@@ -167,7 +173,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   useEffect(() => {
     if (mentionError) setCommandFeedback(`浏览项目目录失败：${mentionError}`)
   }, [mentionError])
-  useEffect(() => { if (followLatest.current) bottom.current?.scrollIntoView({ behavior: 'auto' }) }, [messages, events])
+  useEffect(() => { followContent() }, [events, followContent, messages])
 
   const runByMessage = useMemo(() => Object.fromEntries(Object.values(runs).map((run) => [run.assistant_message_id, run])), [runs])
   const commandOptions = useMemo(
@@ -313,7 +319,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     if (!profileId) { setCommandFeedback('请先在模型设置中启用对话模型。'); return }
     if (!content.trim()) { setCommandFeedback('请输入研究目标或实际问题。'); return }
     submitLock.current = true
-    followLatest.current = true
+    pinLatest()
     setSubmitting(true); setCommandFeedback('')
     try {
       const target = await ensureConversation()
@@ -513,16 +519,18 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     <div className="chat-layout">
       <section className="chat-main">
         {commandFeedback && <div className="command-feedback"><MarkdownContent enabled text={commandFeedback} /><button type="button" aria-label="关闭命令提示" onClick={() => setCommandFeedback('')}><X size={14} /></button></div>}
-        <div className="chat-scroll" ref={chatScroll} onScroll={() => { const element = chatScroll.current; if (element) followLatest.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80 }}>
-          {historyLoading && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>正在读取对话</h2><p>历史消息和运行状态加载完成后即可继续。</p></div>}
-          {historyFailed && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>对话加载失败</h2><p>当前没有把失败误判为空会话；可在服务恢复后重试。</p><button type="button" onClick={() => void retryHistory()}>重新加载对话</button></div>}
-          {!historyLoading && !historyFailed && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>开始处理这个项目</h2><p>助手始终可以检查和修改项目；挂载知识库后会按需增加资料检索。</p><div className="prompt-suggestions">{['检查项目结构并说明如何运行', '查找当前项目中最需要关注的代码', '运行测试并分析失败原因'].map((text) => <button key={text} onClick={() => updateInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
-          {messages.map((message, index) => {
-            const run = message.id ? runByMessage[message.id] : undefined
-            return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} actionBusy={Boolean(actionBusy)} onRestart={() => run && void restartRun(run)} onRevert={() => run && void revertRun(run)} onRollback={(mode) => run && void rollbackRun(run, mode)} onFork={() => run && void forkRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} />
-          })}
-          <div ref={bottom} />
+        <div className="chat-scroll" ref={chatViewport} onScroll={handleScroll}>
+          <div className="chat-content" ref={chatContent}>
+            {historyLoading && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>正在读取对话</h2><p>历史消息和运行状态加载完成后即可继续。</p></div>}
+            {historyFailed && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>对话加载失败</h2><p>当前没有把失败误判为空会话；可在服务恢复后重试。</p><button type="button" onClick={() => void retryHistory()}>重新加载对话</button></div>}
+            {!historyLoading && !historyFailed && !messages.length && <div className="chat-welcome"><span><Bot size={30} /></span><h2>开始处理这个项目</h2><p>助手始终可以检查和修改项目；挂载知识库后会按需增加资料检索。</p><div className="prompt-suggestions">{['检查项目结构并说明如何运行', '查找当前项目中最需要关注的代码', '运行测试并分析失败原因'].map((text) => <button key={text} onClick={() => updateInput(text)}>{text}<ArrowRight size={14} /></button>)}</div></div>}
+            {messages.map((message, index) => {
+              const run = message.id ? runByMessage[message.id] : undefined
+              return <MessageCard key={message.id || `${message.role}-${index}`} message={message} run={run} events={run ? events[run.id] || [] : []} actionBusy={Boolean(actionBusy)} onRestart={() => run && void restartRun(run)} onRevert={() => run && void revertRun(run)} onRollback={(mode) => run && void rollbackRun(run, mode)} onFork={() => run && void forkRun(run)} onLoadEvents={() => run && void loadRunEvents(run.id)} />
+            })}
+          </div>
         </div>
+        {showJumpToLatest && <button type="button" className="chat-jump-latest" onClick={pinLatest}><ArrowDown size={14} />回到底部</button>}
         {activeRun?.pending_approvals.length ? (
           <ApprovalPopover
             approvals={activeRun.pending_approvals}

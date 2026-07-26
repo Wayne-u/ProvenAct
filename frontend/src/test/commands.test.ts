@@ -34,17 +34,17 @@ describe('slash command registry', () => {
     expect(matchingCommands('/r', [...slashCommands, ...commands]).map((item) => item.name)).toEqual(['/rename', '/review'])
   })
 
-  it('pins visible Skill management commands before built-in commands', () => {
+  it('lists Skill commands after built-in commands without special management order', () => {
     const commands = projectCommands([
       { name: 'review', description: '检查代码', argument_hint: '', enabled: true, valid: true, user_invocable: true },
       { name: 'skill-installer', description: '安装 Skill', argument_hint: '', enabled: true, valid: true, user_invocable: true },
       { name: 'skill-creator', description: '创建 Skill', argument_hint: '', enabled: true, valid: true, user_invocable: true },
     ])
 
-    expect(commands.slice(0, 3).map((item) => item.name)).toEqual([
+    expect(commands.slice(-3).map((item) => item.name)).toEqual([
+      '/review',
       '/skill-creator',
       '/skill-installer',
-      '/new',
     ])
   })
 })

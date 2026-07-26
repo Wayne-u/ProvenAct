@@ -21,4 +21,15 @@ Object.defineProperty(Element.prototype, 'scrollIntoView', {
   value: () => undefined,
 })
 
+class TestResizeObserver {
+  observe() {}
+  disconnect() {}
+  unobserve() {}
+}
+
+Object.defineProperty(globalThis, 'ResizeObserver', {
+  writable: true,
+  value: TestResizeObserver,
+})
+
 afterEach(cleanup)

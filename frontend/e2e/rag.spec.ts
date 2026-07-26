@@ -210,8 +210,9 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
     const composer = page.getByPlaceholder(/输入问题/)
     await composer.fill('/')
     const commandOptions = page.locator('.command-menu').getByRole('option')
-    await expect(commandOptions.nth(0)).toContainText('/skill-creator')
-    await expect(commandOptions.nth(1)).toContainText('/skill-installer')
+    await expect(commandOptions.nth(0)).toContainText('/new')
+    await expect(page.locator('.command-menu').getByText('/skill-creator')).toBeVisible()
+    await expect(page.locator('.command-menu').getByText('/skill-installer')).toBeVisible()
     await expect(page.locator('.command-menu').getByText('/review [范围]')).toHaveCount(0)
 
     await page.getByRole('button', { name: '项目设置' }).click()
@@ -269,6 +270,26 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
     await automaticDisclosure.locator(':scope > summary').click()
     await expect(automaticDisclosure.getByText('Skill · review')).toBeVisible()
     await expect(automaticDisclosure.getByText('自动加载')).toBeVisible()
+    await page.setViewportSize({ width: 1280, height: 360 })
+    const chatScroll = page.locator('.chat-scroll')
+    await expect.poll(() => chatScroll.evaluate(
+      (element) => element.scrollHeight - element.clientHeight,
+    )).toBeGreaterThan(100)
+    await chatScroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
+    await chatScroll.hover()
+    await page.mouse.wheel(0, -20_000)
+    await expect.poll(() => chatScroll.evaluate(
+      (element) => element.scrollTop,
+    )).toBeLessThan(await chatScroll.evaluate(
+      (element) => element.scrollHeight - element.clientHeight,
+    ))
+    const jumpToLatest = page.getByRole('button', { name: '回到底部' })
+    await expect(jumpToLatest).toBeVisible()
+    await jumpToLatest.click()
+    await expect.poll(() => chatScroll.evaluate(
+      (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
+    )).toBeLessThan(2)
+    await page.setViewportSize({ width: 1280, height: 720 })
 
     const manualConversationResponse = await page.request.post(
       `/api/projects/${project.id}/conversations`,
@@ -332,11 +353,14 @@ test('configures a search provider and project network policy', async ({ page })
     expect(secondCard!.x).toBeGreaterThan(firstCard!.x)
     await expect(provider.getByText('尚未配置 API Key')).toBeVisible()
     const keyInput = provider.getByLabel('Tavily API Key')
+    await provider.getByRole('button', { name: '设置 Key' }).click()
     await keyInput.fill('e2e-tavily-key')
     await provider.getByRole('button', { name: '保存 Key' }).click()
     await expect(provider.getByText('API Key 已安全保存')).toBeVisible()
     await expect(keyInput).toHaveAttribute('type', 'password')
-    await expect(keyInput).toHaveValue('••••••••••••')
+    await expect(keyInput).toHaveValue('••••••••••••••')
+    await keyInput.click()
+    await expect(keyInput).toHaveValue('••••••••••••••')
     const eye = provider.getByRole('button', { name: '显示 API Key' })
     const inputBox = await keyInput.boundingBox()
     const eyeBox = await eye.boundingBox()
@@ -349,6 +373,7 @@ test('configures a search provider and project network policy', async ({ page })
     await expect(keyInput).toHaveValue('e2e-tavily-key')
     await provider.getByRole('button', { name: '隐藏 API Key' }).click()
     await expect(keyInput).toHaveAttribute('type', 'password')
+    await expect(keyInput).toHaveValue('••••••••••••••')
     await provider.getByRole('switch', { name: '启用 Tavily' }).click()
     await expect(provider.getByRole('switch', { name: '禁用 Tavily' })).toBeVisible()
 

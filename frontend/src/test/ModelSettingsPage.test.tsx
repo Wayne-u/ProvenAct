@@ -64,7 +64,7 @@ describe('ModelSettingsPage', () => {
   })
 
   it('loads sanitized network provider state from the network tab', async () => {
-    const providers = [{ provider: 'tavily', display_name: 'Tavily', enabled: false, configured: true, updated_at: null }]
+    const providers = [{ provider: 'tavily', display_name: 'Tavily', enabled: false, configured: true, api_key_length: 11, updated_at: null }]
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(providers), {
         status: 200,
@@ -83,10 +83,15 @@ describe('ModelSettingsPage', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/network/providers', expect.anything())
     const keyInput = screen.getByLabelText('Tavily API Key')
     expect(keyInput).toHaveAttribute('type', 'password')
-    expect(keyInput).toHaveValue('••••••••••••')
+    expect(keyInput).toHaveValue('•••••••••••')
+    fireEvent.click(keyInput)
+    expect(keyInput).toHaveValue('•••••••••••')
     fireEvent.click(screen.getByRole('button', { name: '显示 API Key' }))
     await waitFor(() => expect(keyInput).toHaveValue('tvly-secret'))
     expect(keyInput).toHaveAttribute('type', 'text')
+    fireEvent.click(screen.getByRole('button', { name: '隐藏 API Key' }))
+    expect(keyInput).toHaveValue('•••••••••••')
+    expect(keyInput).toHaveAttribute('type', 'password')
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
       ok: true, provider: 'tavily', latency_ms: 42, result_count: 1,
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }))

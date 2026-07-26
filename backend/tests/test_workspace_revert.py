@@ -49,6 +49,7 @@ from app.features.tools.tool_output import ReadToolOutputInput, read_tool_output
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.chat.workspace.revert import (
     WorkspaceRevertConflict,
+    aggregate_workspace_patches,
     prepare_workspace_reversion,
 )
 from app.features.projects.models import Project
@@ -74,6 +75,33 @@ def test_revert_reread_paths_exclude_generated_metadata():
     ]
 
     assert _context_reconciliation_paths(patches) == ["src/tensor.cpp"]
+
+
+def test_workspace_patch_aggregation_omits_created_then_deleted_paths():
+    patches = [
+        WorkspacePatch(
+            path="temp-skills/demo/SKILL.md",
+            content_kind="text",
+            before_size=None,
+            before_sha256="",
+            before_mode=None,
+            after_size=42,
+            after_sha256="created",
+            after_mode=0o644,
+        ),
+        WorkspacePatch(
+            path="temp-skills/demo/SKILL.md",
+            content_kind="text",
+            before_size=42,
+            before_sha256="created",
+            before_mode=0o644,
+            after_size=None,
+            after_sha256="",
+            after_mode=None,
+        ),
+    ]
+
+    assert aggregate_workspace_patches(patches) == []
 
 
 class ChangeInput(BaseModel):

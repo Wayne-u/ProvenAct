@@ -49,6 +49,31 @@ class AggregatedChange:
     def is_text(self) -> bool:
         return all(patch.content_kind == "text" for patch in self.patches)
 
+    @property
+    def net_changed(self) -> bool:
+        before = self.first
+        after = self.last
+        if before.before_size is None or after.after_size is None:
+            return before.before_size is not after.after_size
+        identity_before = (
+            before.before_size,
+            before.before_sha256,
+            before.before_mode,
+        )
+        identity_after = (
+            after.after_size,
+            after.after_sha256,
+            after.after_mode,
+        )
+        if identity_before != identity_after:
+            return True
+        return (
+            not self.is_text
+            and not before.before_sha256
+            and not after.after_sha256
+            and before.before_mtime_ns != after.after_mtime_ns
+        )
+
 
 def aggregate_workspace_patches(
     patches: list[WorkspacePatch],
@@ -56,10 +81,11 @@ def aggregate_workspace_patches(
     grouped: dict[str, list[WorkspacePatch]] = {}
     for patch in patches:
         grouped.setdefault(patch.path.casefold(), []).append(patch)
-    return [
+    changes = [
         AggregatedChange(items[0].path, tuple(items))
         for items in grouped.values()
     ]
+    return [change for change in changes if change.net_changed]
 
 
 def revertable_change_count(patches: list[WorkspacePatch]) -> int:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -331,7 +332,7 @@ def test_user_skill_install_is_atomic_and_reenables_current_project(
         "app.features.skills.install.get_settings",
         lambda: SimpleNamespace(user_skills_dir=user_root),
     )
-    assert InstallSkillInput(source_path="downloaded/portable").scope == "user"
+    assert InstallSkillInput(source="downloaded/portable").scope == "user"
     with TestClient(app) as client:
         authenticate(client)
         project = create_project(client, project_root)
@@ -363,6 +364,60 @@ def test_user_skill_install_is_atomic_and_reenables_current_project(
     assert (user_root / "portable" / "reference.md").read_text(
         encoding="utf-8"
     ) == "参考内容"
+
+
+@pytest.mark.asyncio
+async def test_installer_accepts_github_repository_without_workspace_copy(
+    tmp_path: Path,
+    monkeypatch,
+):
+    project_root = tmp_path / "github-install-project"
+    project_root.mkdir()
+    remote_root = tmp_path / "prepared-github"
+    _write_skill(remote_root, "review", description="直接安装的 Skill")
+    user_root = tmp_path / "user-skills"
+    monkeypatch.setattr(
+        "app.features.skills.install.get_settings",
+        lambda: SimpleNamespace(user_skills_dir=user_root),
+    )
+
+    @asynccontextmanager
+    async def prepared_sources(url: str, *, blocked_domains):
+        assert url == "https://github.com/owner/repo"
+        assert blocked_domains == ()
+        yield (remote_root / "review",)
+
+    monkeypatch.setattr(
+        "app.features.skills.tools.github_skill_directories",
+        prepared_sources,
+    )
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, project_root)
+        conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        run_id = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={
+                "content": "/skill-installer 从 GitHub 安装一个 Skill",
+                "requested_skill": "skill-installer",
+                "skill_arguments": "从 GitHub 安装一个 Skill",
+            },
+        ).json()["run"]["id"]
+
+    workspace = Workspace.open(str(project_root))
+    spec = ToolRegistry(skill_tools(run_id, workspace)).get("install_skill")
+    result = await spec.handler(
+        ToolContext(run_id),
+        spec.validate({"source": "https://github.com/owner/repo"}),
+    )
+
+    assert result.model_payload["installed"] == ["review"]
+    assert result.workspace_changes == ()
+    assert (user_root / "review" / "SKILL.md").is_file()
+    assert not (project_root / "temp-skills").exists()
 
 
 def test_skill_catalog_compacts_without_loading_manual_only_bodies():

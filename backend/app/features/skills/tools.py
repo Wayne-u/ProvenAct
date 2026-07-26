@@ -15,10 +15,22 @@ from app.runtime.tools.contracts import (
     ToolResult,
     ToolSpec,
 )
+from app.features.network.downloader import WebAccessError
+from app.features.network.runtime import parse_run_network_snapshot
 from app.features.chat.runs.models import ConversationRun
 from app.runtime.workspace.paths import Workspace, WorkspacePathError
 
-from .install import SkillInstallError, install_skill_from_workspace
+from .github_source import (
+    GitHubSkillSourceError,
+    github_skill_directories,
+    parse_github_skill_url,
+)
+from .install import (
+    InstalledSkill,
+    SkillInstallError,
+    install_skill_from_directory,
+    install_skill_from_workspace,
+)
 from .runtime import SkillActivation, SkillCatalogSnapshot, safe_skill_resource
 
 
@@ -36,7 +48,11 @@ class InvokeSkillInput(BaseModel):
 class InstallSkillInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    source_path: str = Field(min_length=1, max_length=1000)
+    source: str = Field(
+        min_length=1,
+        max_length=2000,
+        description="工作区内相对目录，或 GitHub 仓库/tree 目录 URL",
+    )
     scope: Literal["user", "project"] = "user"
 
 
@@ -96,35 +112,106 @@ async def _install_skill(
         conversation = session.get(Conversation, run.conversation_id)
         if not conversation:
             raise RuntimeError("当前运行的会话不存在")
+        project_id = conversation.project_id
+        network = parse_run_network_snapshot(run.network_snapshot_json)
+
+    installed: list[InstalledSkill] = []
+    rejected: list[dict[str, str]] = []
+
+    def install_sources(sources) -> None:
+        with SessionLocal() as session:
+            for source in sources:
+                try:
+                    installed.append(
+                        install_skill_from_directory(
+                            session,
+                            project_id=project_id,
+                            workspace=workspace,
+                            source=source,
+                            scope=params.scope,
+                        )
+                    )
+                except SkillInstallError as exc:
+                    rejected.append({"skill": source.name, "reason": str(exc)})
+            session.commit()
+
+    try:
+        github_source = parse_github_skill_url(params.source)
+    except GitHubSkillSourceError:
+        github_source = None
+    if github_source:
+        if not network.fetch_available:
+            raise ToolInputError("当前运行未启用网页抓取，不能从 GitHub 安装 Skill")
         try:
-            installed = install_skill_from_workspace(
-                session,
-                project_id=conversation.project_id,
-                workspace=workspace,
-                source_path=params.source_path,
-                scope=params.scope,
-            )
-        except SkillInstallError as exc:
+            async with github_skill_directories(
+                params.source,
+                blocked_domains=network.blocked_domains,
+            ) as sources:
+                install_sources(sources)
+        except (GitHubSkillSourceError, WebAccessError) as exc:
             raise ToolInputError(str(exc)) from exc
-        session.commit()
-    scope_label = "用户" if installed.scope == "user" else "项目"
+    elif "://" in params.source:
+        raise ToolInputError("安装来源只支持 GitHub HTTPS URL 或工作区相对目录")
+    else:
+        with SessionLocal() as session:
+            try:
+                installed.append(
+                    install_skill_from_workspace(
+                        session,
+                        project_id=project_id,
+                        workspace=workspace,
+                        source_path=params.source,
+                        scope=params.scope,
+                    )
+                )
+            except SkillInstallError as exc:
+                raise ToolInputError(str(exc)) from exc
+            session.commit()
+    if not installed:
+        detail = "；".join(
+            f"{item['skill']}：{item['reason']}" for item in rejected[:8]
+        )
+        raise ToolInputError(detail or "没有可安装的 Skill")
+
+    scope_label = "用户" if params.scope == "user" else "项目"
+    installed_names = [item.record.name for item in installed]
+    changed_paths = tuple(
+        path
+        for item in installed
+        for path in item.changed_paths
+    )
     return ToolResult(
         {
-            "skill": installed.record.name,
-            "scope": installed.scope,
-            "sha256": installed.record.sha256,
+            "installed": [
+                {"skill": item.record.name, "sha256": item.record.sha256}
+                for item in installed
+            ],
+            "rejected": rejected,
+            "scope": params.scope,
         },
-        f"已安装{scope_label} Skill {installed.record.name}",
+        (
+            f"已安装 {len(installed)} 个{scope_label} Skill"
+            + (f"，{len(rejected)} 个未安装" if rejected else "")
+        ),
         [
-            DisplayField("Skill", installed.record.name),
+            DisplayField("已安装", installed_names),
+            *(
+                [DisplayField(
+                    "未安装",
+                    [f"{item['skill']}：{item['reason']}" for item in rejected[:20]],
+                )]
+                if rejected
+                else []
+            ),
             DisplayField("范围", scope_label),
         ],
         model_payload={
-            "skill": installed.record.name,
-            "scope": installed.scope,
+            "installed": installed_names,
+            "rejected": rejected[:20],
+            "scope": params.scope,
             "status": "installed",
         },
-        workspace_changes=installed.changed_paths,
+        workspace_changes=changed_paths,
     )
 
 
@@ -159,7 +246,7 @@ def _fields(value: BaseModel) -> list[DisplayField]:
 def _install_fields(value: BaseModel) -> list[DisplayField]:
     params = InstallSkillInput.model_validate(value)
     return [
-        DisplayField("来源目录", params.source_path),
+        DisplayField("来源", params.source),
         DisplayField("范围", "用户" if params.scope == "user" else "项目"),
     ]
 
@@ -190,8 +277,8 @@ def skill_tools(run_id: str, workspace: Workspace) -> list[ToolSpec]:
             name="install_skill",
             display_name="安装 Skill",
             description=(
-                "把工作区内已准备并验证的完整 Skill 目录原子安装到用户或项目范围。"
-                "默认安装到用户范围；只能在 Skill 管理流程激活后调用。"
+                "从 GitHub 仓库/tree 目录或工作区相对目录发现、校验并安装 Skill。"
+                "GitHub 仓库中的多个 Skill 一次完成；默认安装到用户范围。"
             ),
             input_model=InstallSkillInput,
             handler=install,
