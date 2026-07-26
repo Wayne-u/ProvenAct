@@ -9,8 +9,7 @@ from sqlalchemy import delete, inspect, select
 from app.features.chat.capabilities import ChatCapability
 from app.features.chat.context import budget as context_budget
 from app.features.chat.context.budget import prepare_chat_context
-from app.features.chat.context.memory import ContextTail, RunHandoff
-from app.features.chat.context.models import ModelCallUsage
+from app.features.chat.context.tail import ContextTail
 from app.features.chat.context.store import initialize_conversation_context
 from app.features.chat.context.tail import tail_token_count
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolApproval, ToolExecution
@@ -109,27 +108,6 @@ def _project(session, root, name: str = "test-project") -> Project:
     session.add(project)
     session.flush()
     return project
-
-
-def _memory_decision(source_group_seq: int, objective: str = "继续当前任务"):
-    payload = RunHandoff(
-        current_objective=objective,
-        completed=["已处理当前工具结果"],
-        next_actions=["根据当前状态继续"],
-        source_group_seq=source_group_seq,
-    )
-    return {
-        "content": "",
-        "tool_calls": [
-            {
-                "id": f"memory-{source_group_seq}",
-                "function": {
-                    "name": "commit_session_memory",
-                    "arguments": payload.model_dump_json(),
-                },
-            }
-        ],
-    }
 
 
 def _conversation(session, project: Project, profile: ModelProfile) -> Conversation:
@@ -258,9 +236,6 @@ def test_rebuilt_chat_schema_contains_generation_context_and_current_run_scope()
         "peak_input_tokens",
         "context_tail_json",
         "context_tail_tokens",
-        "context_handoff_json",
-        "context_handoff_tokens",
-        "context_handoff_group_seq",
         "tool_schema_tokens",
     } <= run_columns
     assert "tool_current_tokens" not in run_columns
@@ -514,11 +489,6 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
             ]
 
         async def tool_decision_with_usage(self, _messages, tools, **_kwargs):
-            if tools[0]["function"]["name"] == "commit_session_memory":
-                return _memory_decision(1, "检查项目"), {
-                    "input_tokens": 4,
-                    "output_tokens": 2,
-                }
             return self.responses.pop(0), {"input_tokens": 6, "output_tokens": 2}
 
     monkeypatch.setattr("app.features.chat.runs.service.ModelClient", NarrativeClient)
@@ -553,19 +523,10 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
         assert assistant.content == "项目结构已确认，回答完毕。"
         tail = ContextTail.model_validate_json(run.context_tail_json)
         assert len(tail.groups) == 1
-        assert tail.groups[0].state == "raw"
         assert tail.groups[0].tool_names == ["inspect_repository"]
         assert run.context_tail_tokens == tail_token_count(tail)
-        handoff = RunHandoff.model_validate_json(run.context_handoff_json)
-        assert handoff.source_group_seq == 1
-        assert run.model_calls == 3
+        assert run.model_calls == 2
         assert run.tool_calls_used == 1
-        assert session.scalar(
-            select(ModelCallUsage).where(
-                ModelCallUsage.run_id == run.id,
-                ModelCallUsage.purpose == "session_memory",
-            )
-        )
         notes = session.scalars(
             select(RunEvent).where(
                 RunEvent.run_id == ids[0],
@@ -655,7 +616,6 @@ async def test_context_below_l3_watermark_keeps_append_only_raw_tail(tmp_path):
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids[0])
         tail = ContextTail.model_validate_json(run.context_tail_json)
-        assert tail.groups[0].state == "raw"
         assert run.context_tail_tokens == tail_token_count(tail)
         assert run.context_used_tokens == before
         assert run.context_epoch == 0
@@ -737,100 +697,6 @@ async def test_chat_run_rejects_internal_tool_protocol_without_retry(monkeypatch
         session.execute(delete(Message).where(Message.conversation_id == ids[2]))
         session.execute(delete(Conversation).where(Conversation.id == ids[2]))
         session.execute(delete(Project).where(Project.id == ids[3]))
-        session.commit()
-
-
-@pytest.mark.asyncio
-async def test_session_memory_schema_failure_keeps_successful_run_and_raw_tail(
-    monkeypatch, tmp_path
-):
-    init_database()
-
-    class InvalidMemoryClient:
-        memory_calls = 0
-
-        def __init__(self, _profile):
-            self.responses = [
-                {
-                    "content": "检查项目。",
-                    "tool_calls": [
-                        {
-                            "id": "inspect-memory-failure",
-                            "function": {
-                                "name": "inspect_repository",
-                                "arguments": json.dumps({"include_git_status": False}),
-                            },
-                        }
-                    ],
-                },
-                {"content": "检查完成。", "tool_calls": []},
-            ]
-
-        async def tool_decision_with_usage(self, _messages, tools, **_kwargs):
-            if tools[0]["function"]["name"] == "commit_session_memory":
-                type(self).memory_calls += 1
-                return {"content": "invalid", "tool_calls": []}, {
-                    "input_tokens": 5,
-                    "output_tokens": 1,
-                }
-            return self.responses.pop(0), {"input_tokens": 6, "output_tokens": 2}
-
-    monkeypatch.setattr(
-        "app.features.chat.runs.service.ModelClient",
-        InvalidMemoryClient,
-    )
-    with SessionLocal() as session:
-        profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
-        project = _project(session, tmp_path, "memory-failure")
-        conversation = _conversation(session, project, profile)
-        user, assistant = _messages(session, conversation, "检查项目")
-        run = ConversationRun(
-            conversation_id=conversation.id,
-            branch_id=conversation.current_branch_id,
-            generation_id=conversation.current_generation_id,
-            user_message_id=user.id,
-            assistant_message_id=assistant.id,
-            model_profile_id=profile.id,
-            scope_json=resolve_run_scope(session, project.id, []).snapshot.model_dump_json(),
-            workspace_root=project.root_path,
-            max_tool_calls=8,
-        )
-        session.add(run)
-        session.commit()
-        ids = run.id, conversation.id, project.id
-
-    await process_conversation_run(ids[0])
-
-    with SessionLocal() as session:
-        run = session.get(ConversationRun, ids[0])
-        assistant = session.get(Message, run.assistant_message_id)
-        tail = ContextTail.model_validate_json(run.context_tail_json)
-        assert run.status == "succeeded"
-        assert run.error is None
-        assert assistant.content == "检查完成。"
-        assert len(tail.groups) == 1
-        assert tail.groups[0].state == "raw"
-        assert run.context_handoff_json == RunHandoff().model_dump_json()
-        assert run.model_calls == 3
-        assert InvalidMemoryClient.memory_calls == 1
-        assert session.scalar(
-            select(ModelCallUsage).where(
-                ModelCallUsage.run_id == run.id,
-                ModelCallUsage.purpose == "session_memory",
-            )
-        )
-        assert session.scalar(
-            select(RunEvent).where(
-                RunEvent.run_id == run.id,
-                RunEvent.event_type == "session_memory_rejected",
-            )
-        )
-        session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
-        session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
-        session.delete(run)
-        session.execute(delete(Message).where(Message.conversation_id == ids[1]))
-        session.execute(delete(Conversation).where(Conversation.id == ids[1]))
-        session.execute(delete(Project).where(Project.id == ids[2]))
         session.commit()
 
 
@@ -965,11 +831,6 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
         async def tool_decision_with_usage(self, _messages, tools, **_kwargs):
             type(self).calls += 1
             type(self).offered_tools.append({item["function"]["name"] for item in tools})
-            if tools[0]["function"]["name"] == "commit_session_memory":
-                return _memory_decision(1, "执行命令"), {
-                    "input_tokens": 3,
-                    "output_tokens": 2,
-                }
             if type(self).calls == 1:
                 return {
                     "content": "",
@@ -1048,7 +909,7 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
         assert run.tool_checkpoint_json == "{}"
         assert assistant.content == "命令已完成"
         assert marker.read_text() == "done"
-        assert ApprovalClient.calls == 3
+        assert ApprovalClient.calls == 2
         if initial_rag_state == "ready":
             assert "search_knowledge_base" in ApprovalClient.offered_tools[1]
         else:

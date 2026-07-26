@@ -198,7 +198,6 @@ export interface ContextBudget {
   system_tokens: number
   semantic_tokens: number
   dialogue_tokens: number
-  session_memory_tokens: number
   historical_tool_context_tokens: number
   tool_schema_tokens: number
   skill_catalog_tokens: number
@@ -208,7 +207,6 @@ export interface ContextBudget {
   output_tokens: number
   safety_tokens: number
   generation: number
-  auto_compact_reserve_tokens: number
   total_input_tokens: number
   total_cached_input_tokens: number
   agent_input_tokens: number

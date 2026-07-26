@@ -104,7 +104,7 @@ export function ContextPanel({ projectId, conversationId, profileId, references,
           {budget && <>
             <div className="context-budget-list context-budget-summary">
               <BudgetRow label="固定指令与 Skill" value={budget.system_tokens + budget.tool_schema_tokens + budget.skill_catalog_tokens + budget.active_skill_tokens} />
-              <BudgetRow label="会话上下文" value={budget.semantic_tokens + budget.session_memory_tokens + budget.dialogue_tokens} />
+              <BudgetRow label="会话上下文" value={budget.semantic_tokens + budget.dialogue_tokens} />
               <BudgetRow label="工具上下文" value={budget.historical_tool_context_tokens + budget.active_tool_context_tokens} />
             </div>
             <details className="context-budget-details">
@@ -115,7 +115,6 @@ export function ContextPanel({ projectId, conversationId, profileId, references,
                 <BudgetRow label="Skill 目录" value={budget.skill_catalog_tokens} />
                 <BudgetRow label="活动 Skill" value={budget.active_skill_tokens} />
                 <BudgetRow label="语义状态" value={budget.semantic_tokens} />
-                <BudgetRow label="Session Memory" value={budget.session_memory_tokens} />
                 <BudgetRow label="对话" value={budget.dialogue_tokens} />
                 <BudgetRow label="历史工具" value={budget.historical_tool_context_tokens} />
                 <BudgetRow label="当前工具" value={budget.active_tool_context_tokens} />
@@ -124,7 +123,6 @@ export function ContextPanel({ projectId, conversationId, profileId, references,
                 <BudgetRow label="安全预留" value={budget.safety_tokens} />
                 <BudgetRow label="工具启动最低余量" value={budget.tool_min_tokens} />
                 <BudgetRow label="Generation" value={budget.generation} />
-                <BudgetRow label="自动压缩剩余阈值" value={budget.auto_compact_reserve_tokens} />
                 <BudgetRow label="主 Agent 缓存命中率" value={total ? Math.round(cached / total * 100) : 0} percent />
               </div>
             </details>

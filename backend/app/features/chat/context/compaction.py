@@ -28,7 +28,6 @@ from app.features.chat.context.pressure import ContextPressure, measure_chat_con
 from app.features.chat.context.models import ContextFact, ContextGeneration
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.context.history import (
-    run_handoff_message,
     run_history_turn,
 )
 from app.features.chat.context.compaction_commit import (
@@ -186,9 +185,7 @@ def _active_turns(
                 run,
                 by_id[run.user_message_id],
                 by_id[run.assistant_message_id],
-                include_handoff=False,
             ),
-            run_handoff_message(run),
         )
         for run in active_runs
     ]
@@ -207,8 +204,7 @@ def _protected_turns(turns: list[CompactionTurn]) -> int:
     protected = 0
     used = 0
     for index in range(len(turns) - 1, -1, -1):
-        messages = turns[index].context_messages(include_handoff=index == len(turns) - 1)
-        tokens = serialized_tokens(messages)
+        tokens = serialized_tokens(turns[index].messages)
         if protected >= 6 or used + tokens > settings.context_compaction_recent_raw_tokens:
             break
         protected += 1
@@ -300,13 +296,12 @@ async def maintain_context(
             generation,
             eligible,
             active_facts,
-            turns[-1].handoff,
         )
         tail_tokens = serialized_tokens(
             [
                 message
-                for index, turn in enumerate(tail)
-                for message in turn.context_messages(include_handoff=index == len(tail) - 1)
+                for turn in tail
+                for message in turn.messages
             ]
         )
         fixed_without_semantic = pressure.fixed_tokens - pressure.semantic_tokens

@@ -14,8 +14,8 @@ from app.runtime.workspace.paths import Workspace
 from app.runtime.workspace.snapshots import WorkspaceSnapshot, WorkspaceSnapshotStore
 from app.features.projects.models import Project
 from app.features.chat.context.models import ContextGeneration, RunCheckpoint
+from app.features.chat.context.digest import context_digest
 from app.features.chat.context.history import GenerationHistoryProjection
-from app.features.chat.context.memory import context_digest
 from app.features.chat.runs.models import ConversationRun, WorkspacePatch
 
 
@@ -63,7 +63,6 @@ def checkpoint_context_digest(
         message_seq=checkpoint.message_seq,
         generation_context_json=generation_context_json(generation),
         tail_json=run.context_tail_json,
-        handoff_json=run.context_handoff_json,
     )
 
 
@@ -215,7 +214,6 @@ async def create_terminal_checkpoint(run_id: str) -> RunCheckpoint | None:
                 message_seq=assistant.seq,
                 generation_context_json=generation_context_json(generation),
                 tail_json=run.context_tail_json,
-                handoff_json=run.context_handoff_json,
             ),
             workspace_tree_id=snapshot.tree_id,
             workspace_digest=workspace_digest(snapshot),

@@ -85,9 +85,28 @@
   下降、同 Run Generation 切换、Skill 正文保留和新 epoch lineage；Ruff、Vulture
   （90% confidence）和 `git diff --check` 通过。
 
+### 5. L3-only 长期语义状态
+
+- 删除独立 Session Memory 生成器、运行结束/审批前同步和跨 Run Handoff；长期目标、
+  决策、约束与进度只由 L3 `ContextGeneration` 的 current state/rollup 维护，不再
+  周期增加模型调用。
+- `ContextTail` 只允许完整 raw Assistant Tool Calls/Tool Results 组；删除 tail state、
+  L1 compact、历史 receipt 和失败工具组特判。无真实工具调用的旧 receipt 组会被拒绝。
+- 保留 `render_tool_receipt` 作为 L0 Artifact 首次稳定投影的结构化元数据；它不改写
+  已进入模型的历史消息，也不会造成 L3 前水位下降。
+- 删除 Run 的 Handoff 数据库字段、预算/API/UI 分类和旧调参项；检查点摘要改为
+  Generation、消息边界与 raw tail 的组合，不再包含独立 memory/handoff。
+- 新增一次性 L3-only 迁移：取消无法安全续跑的旧 active Run，清理旧 tail state 与
+  receipt 组，保留 ToolExecution/Artifact 审计，并重算检查点摘要。
+- Fork 不再复制 Handoff；同时修复了 Fork 重算 tail token 时遗漏内部 Skill 消息的
+  同域缺陷。
+- 净删除 2,128 行；所有修改生产文件均不超过 600 行。
+- 验证：完整后端测试 449 passed、3 skipped；完整前端 23 个文件、97 个测试通过；
+  TypeScript 构建、ESLint、Knip、Ruff、Vulture（90% confidence）和
+  `git diff --check` 通过。
+
 ## 待完成
 
-1. 移除周期 Session Memory/Handoff 与 receipt。
-2. 权威上下文 API 与前端展示。
-3. 同一 Run 两次自动 L3 的长业务端到端验收。
-4. 最终结构、冗余、测试与文档审计。
+1. 权威上下文 API 与前端展示。
+2. 同一 Run 两次自动 L3 的长业务端到端验收。
+3. 最终结构、冗余、测试与文档审计。

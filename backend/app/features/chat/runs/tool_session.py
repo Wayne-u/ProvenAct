@@ -20,7 +20,6 @@ from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.tools.web_search import network_tools
 from app.features.network.runtime import parse_run_network_snapshot
 from app.features.chat.context.budget import prepare_chat_context
-from app.features.chat.context.memory import RunHandoff
 from app.features.chat.context.models import ModelCallUsage
 from app.features.models.client import ModelClient
 from app.features.skills.runtime import (
@@ -289,16 +288,12 @@ def prepare_chat_tool_session(
         ),
         tool_allowlist=tool_allowlist,
     )
-    handoff = RunHandoff.model_validate_json(run.context_handoff_json)
-    if handoff.source_group_seq != run.context_handoff_group_seq:
-        raise RuntimeError("运行 Handoff 边界不一致")
     state = ToolLoopState(
         prepared.messages,
         prefix_hash=stable_prefix_hash(
             prepared.messages,
             prepared.registry.definitions(),
         ),
-        group_seq=handoff.source_group_seq,
         active_skill=(active_skill.model_dump(mode="json") if active_skill else None),
         tool_allowlist=list(tool_allowlist),
         skill_invocation_attempted=active_skill is not None,

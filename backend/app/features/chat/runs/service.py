@@ -31,7 +31,6 @@ from app.features.chat.runs.models import (
 )
 from app.features.chat.runs.events import add_event, narrative_observer, tool_observer
 from app.features.chat.runs.lifecycle import mark_run_canceled, mark_run_failed
-from app.features.chat.runs.memory import synchronize_run_memory
 from app.features.chat.context.reconciliation import complete_workspace_reread
 from app.features.chat.scope import (
     RunScopeSnapshot,
@@ -296,14 +295,6 @@ async def process_chat_run(run_id: str) -> None:
         context_tail_tokens=loop.active_tool_context_tokens,
     )
     if loop.stop_reason == "approval_required":
-        memory_tokens = await synchronize_run_memory(
-            run_id,
-            client,
-            loop.state,
-            user_goal=user_goal,
-        )
-        if memory_tokens is not None:
-            persist_loop_metrics(run_id, loop.state)
         with SessionLocal() as session:
             run = session.get(ConversationRun, run_id)
             assistant = session.get(Message, run.assistant_message_id) if run else None
@@ -385,18 +376,6 @@ async def process_chat_run(run_id: str) -> None:
         answer, citations = used_citations(loop.content, loop.citations)
         if not answer.strip():
             raise RuntimeError("聊天回答在引用校验后为空")
-        if loop.state.groups:
-            memory_tokens = await synchronize_run_memory(
-                run_id,
-                client,
-                loop.state,
-                user_goal=user_goal,
-                final_answer=answer,
-                force=True,
-            )
-            if memory_tokens is not None:
-                loop.active_tool_context_tokens = memory_tokens
-            persist_loop_metrics(run_id, loop.state)
     except Exception:
         persist_loop_metrics(
             run_id,

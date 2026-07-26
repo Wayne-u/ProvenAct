@@ -2,16 +2,17 @@ import json
 
 from sqlalchemy import inspect, select
 
-from app.features.chat.context.memory import RunHandoff
 from app.features.chat.context.models import ContextArtifact
+from app.features.chat.context.tail import ContextTail
 from app.features.chat.runs.models import ConversationRun, ToolExecution
 from app.features.projects.models import Project
 from app.persistence.migrations import runner as migrations
 from app.persistence.migrations.context_runtime import (
-    MIGRATION_ID,
+    L3_ONLY_MIGRATION_ID,
     TOOL_ARGUMENTS_MIGRATION_ID,
 )
 from app.persistence.models import Conversation, Message, ModelProfile
+from app.runtime.context import serialized_tokens
 from tests.context_test_utils import activate_conversation, message_pair
 
 
@@ -109,23 +110,69 @@ def test_context_runtime_cutover_preserves_audit_and_cancels_active_run(
 
     with test_db.engine.begin() as connection:
         connection.exec_driver_sql(
-            "DELETE FROM schema_migrations WHERE version = ?", (MIGRATION_ID,)
+            "DELETE FROM schema_migrations WHERE version = ?",
+            (L3_ONLY_MIGRATION_ID,),
         )
         connection.exec_driver_sql(
             "DELETE FROM schema_migrations WHERE version = ?",
             (TOOL_ARGUMENTS_MIGRATION_ID,),
         )
+        for definition in (
+            "context_handoff_json TEXT NOT NULL DEFAULT '{}'",
+            "context_handoff_tokens INTEGER NOT NULL DEFAULT 0",
+            "context_handoff_group_seq INTEGER NOT NULL DEFAULT 0",
+        ):
+            connection.exec_driver_sql(
+                f"ALTER TABLE conversation_runs ADD COLUMN {definition}"
+            )
+        assistant_tool = {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": "read",
+                    "function": {"name": "read_file", "arguments": "{}"},
+                }
+            ],
+        }
+        tool_result = {
+            "role": "tool",
+            "tool_call_id": "read",
+            "content": '{"summary":"read source"}',
+        }
+        raw_group = {
+            "seq": 1,
+            "state": "raw",
+            "assistant": assistant_tool,
+            "results": [tool_result],
+            "internal_messages": [],
+            "context_keys": [],
+            "kind": "evidence",
+            "tool_names": ["read_file"],
+            "token_count": serialized_tokens([assistant_tool, tool_result]),
+            "execution_ids": [ids[1]],
+            "artifact_execution_ids": [ids[1]],
+        }
+        receipt = {
+            **raw_group,
+            "seq": 2,
+            "state": "receipt",
+            "assistant": {"role": "assistant", "content": "legacy receipt"},
+            "results": [],
+        }
         connection.exec_driver_sql(
-            "UPDATE conversation_runs SET context_handoff_json = '{}', "
-            "context_handoff_tokens = 0, context_handoff_group_seq = 0"
+            "UPDATE conversation_runs SET context_tail_json = ? WHERE id = ?",
+            (
+                json.dumps({"version": 1, "groups": [raw_group, receipt]}),
+                ids[0],
+            ),
         )
     migrations.migrate_database()
 
     with test_db.session_factory() as session:
         completed = session.get(ConversationRun, ids[0])
-        handoff = RunHandoff.model_validate_json(completed.context_handoff_json)
-        assert handoff.current_objective == "build framework"
-        assert handoff.artifact_execution_ids == [ids[1]]
+        tail = ContextTail.model_validate_json(completed.context_tail_json)
+        assert len(tail.groups) == 1
+        assert tail.groups[0].execution_ids == [ids[1]]
         assert session.get(ToolExecution, ids[1]) is not None
         assert session.get(ContextArtifact, ids[2]) is not None
         assert session.get(ConversationRun, ids[3]).status == "canceled"

@@ -11,12 +11,11 @@ const preview: ContextBudget = {
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
   context_window: 128000,
   input_limit: 108000,
-  used_tokens: 6000,
-  remaining_tokens: 102000,
+  used_tokens: 5100,
+  remaining_tokens: 102900,
   system_tokens: 1200,
   semantic_tokens: 300,
   dialogue_tokens: 1000,
-  session_memory_tokens: 900,
   historical_tool_context_tokens: 1400,
   tool_schema_tokens: 700,
   skill_catalog_tokens: 500,
@@ -26,7 +25,6 @@ const preview: ContextBudget = {
   output_tokens: 16000,
   safety_tokens: 4000,
   generation: 2,
-  auto_compact_reserve_tokens: 13000,
   total_input_tokens: 10000,
   total_cached_input_tokens: 7500,
   agent_input_tokens: 8000,
@@ -70,8 +68,8 @@ describe('ContextPanel', () => {
     view.rerender(<Harness references={[reference]} />)
     fireEvent.click(screen.getByRole('button', { name: '查看上下文' }))
 
-    expect(await screen.findByRole('dialog', { name: '上下文预算' })).toHaveTextContent('102K 剩余')
-    expect(screen.getByRole('button', { name: '查看上下文' }).querySelector('.context-ring-value')).toHaveStyle({ strokeDashoffset: 94 })
+    expect(await screen.findByRole('dialog', { name: '上下文预算' })).toHaveTextContent('103K 剩余')
+    expect(screen.getByRole('button', { name: '查看上下文' }).querySelector('.context-ring-value')).toHaveStyle({ strokeDashoffset: 95 })
     expect(screen.getByText('固定指令与 Skill')).toBeInTheDocument()
     expect(screen.getByText('会话上下文')).toBeInTheDocument()
     expect(screen.getByText('工具上下文')).toBeInTheDocument()
@@ -81,7 +79,7 @@ describe('ContextPanel', () => {
     expect(screen.getByText('模型输出上限').closest('.context-budget-row')).toHaveTextContent('16K')
     expect(screen.getByText('工具启动最低余量').closest('.context-budget-row')).toHaveTextContent('10K')
     expect(screen.getByText('Skill 目录')).toBeInTheDocument()
-    expect(screen.getByText('Session Memory')).toBeInTheDocument()
+    expect(screen.queryByText('Session Memory')).not.toBeInTheDocument()
     expect(screen.getByText('主 Agent 缓存命中率')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '刷新上下文预算' }))
 
@@ -95,8 +93,8 @@ describe('ContextPanel', () => {
     view.rerender(<Harness references={[]} run={activeRun} />)
     fireEvent.click(screen.getByRole('button', { name: '查看上下文' }))
 
-    expect(screen.getByText('8.9K 已用')).toBeInTheDocument()
-    expect(screen.getByText('99K 剩余')).toBeInTheDocument()
+    expect(screen.getByText('8.0K 已用')).toBeInTheDocument()
+    expect(screen.getByText('100K 剩余')).toBeInTheDocument()
     expect(screen.getByText('Skill 目录').closest('.context-budget-row')).toHaveTextContent('0')
     expect(screen.getByText('活动 Skill').closest('.context-budget-row')).toHaveTextContent('900')
     expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1)

@@ -3,8 +3,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.features.chat.context.memory import ContextTail, RunHandoff, TailGroup
-from app.features.chat.context.tail import tail_token_count
+from app.features.chat.context.tail import ContextTail, TailGroup, tail_token_count
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.context.models import ContextGeneration, ModelCallUsage
 from app.features.chat.context.state import ContextState, SourceText
@@ -80,12 +79,8 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
         with SessionLocal() as session:
             run = session.get(ConversationRun, run_id)
             assistant = session.get(Message, run.assistant_message_id)
-            handoff = RunHandoff(current_objective="读取项目", source_group_seq=1)
             run.status = "succeeded"
             run.stage = "done"
-            run.context_handoff_json = handoff.model_dump_json()
-            run.context_handoff_tokens = token_count(run.context_handoff_json)
-            run.context_handoff_group_seq = 1
             assistant.status = "succeeded"
             assistant.content = "读取完成。"
             session.commit()
@@ -96,12 +91,10 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
         assert listed[conversation["id"]]["active_run_status"] is None
         completed = client.post(preview_url, json=preview_body).json()
         assert completed["active_tool_context_tokens"] == 0
-        assert completed["session_memory_tokens"] > 0
         assert completed["historical_tool_context_tokens"] > 0
         assert completed["dialogue_tokens"] > 0
         assert (
-            completed["session_memory_tokens"]
-            + completed["historical_tool_context_tokens"]
+            completed["historical_tool_context_tokens"]
             + completed["dialogue_tokens"]
         ) >= active_tokens
 
@@ -137,7 +130,6 @@ def test_conversation_management(tmp_path: Path):
             budget["system_tokens"]
             + budget["semantic_tokens"]
             + budget["dialogue_tokens"]
-            + budget["session_memory_tokens"]
             + budget["historical_tool_context_tokens"]
             + budget["tool_schema_tokens"]
             + budget["skill_catalog_tokens"]
@@ -147,7 +139,6 @@ def test_conversation_management(tmp_path: Path):
         assert budget["active_tool_context_tokens"] == 0
         assert budget["semantic_tokens"] == 0
         assert budget["generation"] == 1
-        assert budget["auto_compact_reserve_tokens"] == 13_000
         assert budget["total_input_tokens"] == 0
         assert budget["total_cached_input_tokens"] == 0
         assert budget["agent_input_tokens"] == 0
@@ -177,7 +168,7 @@ def test_conversation_management(tmp_path: Path):
                         model="test",
                         input_tokens=200,
                         cached_input_tokens=150,
-                        purpose="session_memory",
+                        purpose="compaction",
                     ),
                 ]
             )

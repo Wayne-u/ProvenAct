@@ -19,10 +19,9 @@ from app.runtime.tools.artifacts import (
 from app.features.chat.context.history import (
     GenerationHistoryProjection,
     ProjectedHistoryTurn,
-    SESSION_MEMORY_PREFIX,
 )
-from app.features.chat.context.memory import ContextTail, RunHandoff
-from app.features.chat.context.tail import tail_token_count
+from app.features.chat.context.digest import context_digest
+from app.features.chat.context.tail import ContextTail, tail_token_count
 from app.features.chat.context.models import (
     ContextArtifact,
     ContextFact,
@@ -32,7 +31,6 @@ from app.features.chat.context.models import (
 )
 from app.features.chat.context.store import initialize_conversation_context
 from app.features.chat.runs.checkpoints import generation_context_json
-from app.features.chat.context.memory import context_digest
 from app.features.chat.runs.models import (
     ConversationRun,
     RunEvent,
@@ -133,12 +131,8 @@ def _remap_message(message: dict, **maps) -> dict:
             }
             for call in calls
         ]
-    content = str(remapped.get("content") or "")
     if remapped.get("role") == "tool":
-        remapped["content"] = _remap_json_text(content, **maps)
-    elif content.startswith(SESSION_MEMORY_PREFIX + "\n"):
-        prefix, payload = content.split("\n", 1)
-        remapped["content"] = prefix + "\n" + _remap_json_text(payload, **maps)
+        remapped["content"] = _remap_json_text(str(remapped.get("content") or ""), **maps)
     return remapped
 
 
@@ -148,30 +142,21 @@ def _remap_tail(raw: str, **maps) -> str:
     for group in tail.groups:
         assistant = _remap_message(group.assistant, **maps)
         results = [_remap_message(result, **maps) for result in group.results]
+        internal = [_remap_message(message, **maps) for message in group.internal_messages]
         groups.append(
             group.model_copy(
                 update={
                     "assistant": assistant,
                     "results": results,
+                    "internal_messages": internal,
                     "artifact_execution_ids": [
                         maps["execution_ids"][item] for item in group.artifact_execution_ids
                     ],
-                    "token_count": serialized_tokens([assistant, *results]),
+                    "token_count": serialized_tokens([assistant, *results, *internal]),
                 }
             )
         )
     return ContextTail(groups=groups).model_dump_json()
-
-
-def _remap_handoff(raw: str, execution_ids: dict[str, str]) -> str:
-    handoff = RunHandoff.model_validate_json(raw)
-    return handoff.model_copy(
-        update={
-            "artifact_execution_ids": [
-                execution_ids[item] for item in handoff.artifact_execution_ids
-            ]
-        }
-    ).model_dump_json()
 
 
 def fork_from_checkpoint(
@@ -292,9 +277,6 @@ def fork_from_checkpoint(
             peak_input_tokens=item.peak_input_tokens,
             context_tail_json=item.context_tail_json,
             context_tail_tokens=item.context_tail_tokens,
-            context_handoff_json=item.context_handoff_json,
-            context_handoff_tokens=item.context_handoff_tokens,
-            context_handoff_group_seq=item.context_handoff_group_seq,
             tool_checkpoint_json=item.tool_checkpoint_json,
             code_validation_stale=not workspace_consistent,
             error=item.error,
@@ -444,11 +426,6 @@ def fork_from_checkpoint(
         copied_run.context_tail_tokens = tail_token_count(
             ContextTail.model_validate_json(copied_run.context_tail_json)
         )
-        copied_run.context_handoff_json = _remap_handoff(
-            source_run.context_handoff_json,
-            execution_ids,
-        )
-        copied_run.context_handoff_tokens = token_count(copied_run.context_handoff_json)
 
     segment_ids: list[str] = []
     source_segment_ids = json.loads(source.segment_ids_json)
@@ -581,7 +558,6 @@ def fork_from_checkpoint(
             message_seq=checkpoint.message_seq,
             generation_context_json=generation_context_json(generation),
             tail_json=copied_head.context_tail_json,
-            handoff_json=copied_head.context_handoff_json,
         ),
         context_revision=conversation.context_revision,
     )

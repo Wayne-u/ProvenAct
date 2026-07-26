@@ -31,7 +31,7 @@ def test_tool_context_only_carries_orchestration_state():
     }
 
 
-def test_tool_context_accepts_non_executable_historical_receipt():
+def test_tool_context_rejects_non_executable_historical_receipt():
     buffer = ToolContextBuffer(
         [{"role": "user", "content": "继续任务"}],
         max_context_tokens=10_000,
@@ -48,9 +48,8 @@ def test_tool_context_accepts_non_executable_historical_receipt():
         ),
     }
 
-    buffer.add_group(receipt, [], context_keys=set(), kind="text")
-
-    assert buffer.messages[-1] == receipt
+    with pytest.raises(ValueError, match="缺少对应结果"):
+        buffer.add_group(receipt, [], context_keys=set(), kind="text")
 
 
 def test_tool_payload_truncation_keeps_valid_complete_entries():

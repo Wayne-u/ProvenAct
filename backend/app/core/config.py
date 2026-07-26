@@ -72,15 +72,10 @@ class Settings(BaseSettings):
     chat_tool_result_batch_max_tokens: TokenBudget = 48_000
     chat_tool_artifact_preview_chars: int = Field(default=2_000, ge=256, le=8_000)
     chat_tool_min_tokens: TokenBudget = 10_000
-    context_compact_reserve_tokens: TokenBudget = 13_000
-    context_hot_tail_min_tokens: TokenBudget = 10_000
-    context_hot_tail_max_tokens: TokenBudget = 40_000
     context_compaction_trigger_ratio: float = Field(default=0.90, ge=0.50, le=0.98)
     context_compaction_target_ratio: float = Field(default=0.35, ge=0.20, le=0.60)
     context_compaction_recent_raw_tokens: TokenBudget = 16_000
     context_compaction_max_output_tokens: TokenBudget = 12_000
-    chat_memory_trigger_tokens: TokenBudget = 32_000
-    chat_memory_max_output_tokens: TokenBudget = 4_500
     context_safety_ratio: float = Field(default=0.03, ge=0.01, le=0.15)
     context_safety_min_tokens: TokenBudget = 2_048
     ollama_base_url: str = "http://localhost:11434/v1"

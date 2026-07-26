@@ -506,12 +506,12 @@ def test_model_call_usage_compares_cache_prefix_with_same_purpose(tmp_path: Path
         session.add(
             ModelCallUsage(
                 conversation_id=conversation_id,
-                run_id="memory-run",
+                run_id="compaction-run",
                 generation_id=run.generation_id,
                 call_index=1,
                 provider="test",
                 model="test",
-                purpose="session_memory",
+                purpose="compaction",
                 prefix_hash="b" * 64,
             )
         )

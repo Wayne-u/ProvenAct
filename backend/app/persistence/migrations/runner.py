@@ -12,6 +12,7 @@ from ..deep_research_removal import rebuild_research_step_tables, remove_deep_re
 from .context_runtime import (
     migrate_checkpoint_digests,
     migrate_context_runtime,
+    migrate_l3_context_runtime,
     migrate_tool_arguments,
 )
 
@@ -264,16 +265,6 @@ def migrate_database() -> None:
             "peak_input_tokens": "INTEGER NOT NULL DEFAULT 0",
             "context_tail_json": ('TEXT NOT NULL DEFAULT \'{"version":1,"groups":[]}\''),
             "context_tail_tokens": "INTEGER NOT NULL DEFAULT 0",
-            "context_handoff_json": (
-                'TEXT NOT NULL DEFAULT \'{"version":1,"current_objective":"",'
-                '"constraints":[],"decisions":[],"completed":[],'
-                '"changed_files":[],"verification":[],'
-                '"errors_and_corrections":[],"open_issues":[],'
-                '"next_actions":[],"artifact_execution_ids":[],'
-                '"source_group_seq":0}\''
-            ),
-            "context_handoff_tokens": "INTEGER NOT NULL DEFAULT 0",
-            "context_handoff_group_seq": "INTEGER NOT NULL DEFAULT 0",
             "workspace_root": "TEXT",
             "tool_checkpoint_json": "TEXT NOT NULL DEFAULT '{}'",
             "retry_of_run_id": ("VARCHAR(36) REFERENCES conversation_runs(id) ON DELETE SET NULL"),
@@ -401,6 +392,7 @@ def migrate_database() -> None:
                     )
         migrate_context_generations(connection)
         migrate_context_runtime(connection)
+        migrate_l3_context_runtime(connection)
         migrate_checkpoint_digests(connection)
         migrate_tool_arguments(connection)
         migrated = connection.exec_driver_sql(
@@ -463,7 +455,12 @@ def migrate_database() -> None:
         remove_deep_research(connection, settings.artifact_dir)
         obsolete_columns = {
             "messages": ("failure_stage", "locally_retryable"),
-            "conversation_runs": ("attempt_revision",),
+            "conversation_runs": (
+                "attempt_revision",
+                "context_handoff_json",
+                "context_handoff_tokens",
+                "context_handoff_group_seq",
+            ),
             "knowledge_bases": (
                 "planner_profile_id",
                 "local_fallback_profile_id",

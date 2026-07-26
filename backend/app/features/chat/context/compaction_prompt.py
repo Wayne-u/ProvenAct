@@ -15,7 +15,6 @@ def compaction_messages_from_dialogue(
     generation: ContextGeneration,
     dialogue: list[dict],
     facts: list[ContextFact],
-    latest_handoff: dict[str, str] | None,
 ) -> list[dict[str, str]]:
     payload = {
         "existing_state": json.loads(generation.current_state_json),
@@ -29,7 +28,6 @@ def compaction_messages_from_dialogue(
             }
             for fact in facts
         ],
-        "latest_handoff": latest_handoff,
         "dialogue": dialogue,
     }
     return [
@@ -57,7 +55,6 @@ def compaction_messages(
     generation: ContextGeneration,
     eligible: list[CompactionTurn],
     facts: list[ContextFact],
-    latest_handoff: dict[str, str] | None,
 ) -> list[dict[str, str]]:
     return compaction_messages_from_dialogue(
         generation,
@@ -71,7 +68,6 @@ def compaction_messages(
             for turn in eligible
         ],
         facts,
-        latest_handoff,
     )
 
 

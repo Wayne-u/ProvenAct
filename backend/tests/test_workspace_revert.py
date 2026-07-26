@@ -34,7 +34,7 @@ from app.features.chat.context.history import (
     GenerationHistoryProjection,
     ProjectedHistoryTurn,
 )
-from app.features.chat.context.memory import ContextTail, RunHandoff, TailGroup
+from app.features.chat.context.tail import ContextTail, TailGroup
 from app.features.chat.context.tail import tail_token_count
 from app.features.chat.context.store import delete_conversation_context
 from app.features.chat.context.rollback import apply_context_rollback
@@ -55,7 +55,6 @@ from app.features.chat.workspace.revert import (
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
-from app.ingestion.chunking import token_count
 from app.runtime.context import serialized_tokens
 from app.runtime.tools.artifacts import (
     artifact_metadata,
@@ -430,16 +429,8 @@ async def test_fork_remaps_and_owns_artifact_context_after_source_deletion(
                 artifact_execution_ids=[execution.id],
             )
             tail = ContextTail(groups=[group])
-            handoff = RunHandoff(
-                current_objective="继续读取大型输出",
-                artifact_execution_ids=[execution.id],
-                source_group_seq=1,
-            )
             run.context_tail_json = tail.model_dump_json()
             run.context_tail_tokens = tail_token_count(tail)
-            run.context_handoff_json = handoff.model_dump_json()
-            run.context_handoff_tokens = token_count(run.context_handoff_json)
-            run.context_handoff_group_seq = 1
             generation = session.get(ContextGeneration, run.generation_id)
             generation.history_projection_json = GenerationHistoryProjection(
                 turns=[
@@ -475,9 +466,7 @@ async def test_fork_remaps_and_owns_artifact_context_after_source_deletion(
             assert copied_result["artifact_path"] != storage_key
             copied_artifact_path = resolve_artifact(copied_result["artifact_path"])
             copied_tail = ContextTail.model_validate_json(copied_run.context_tail_json)
-            copied_handoff = RunHandoff.model_validate_json(copied_run.context_handoff_json)
             assert copied_tail.groups[0].artifact_execution_ids == [copied_execution.id]
-            assert copied_handoff.artifact_execution_ids == [copied_execution.id]
             copied_checkpoint = session.scalar(
                 select(RunCheckpoint).where(RunCheckpoint.run_id == copied_run.id)
             )

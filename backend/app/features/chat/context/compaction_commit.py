@@ -53,12 +53,6 @@ class CompactionTurn:
     user: Message
     assistant: Message
     messages: list[dict[str, object]]
-    handoff: dict[str, str] | None
-
-    def context_messages(self, *, include_handoff: bool) -> list[dict[str, object]]:
-        if not include_handoff or not self.handoff:
-            return self.messages
-        return [*self.messages[:-1], self.handoff, self.messages[-1]]
 
 
 def state_source_ids(value: object) -> set[str]:
@@ -161,10 +155,7 @@ def apply_compaction(
             separators=(",", ":"),
         )
         tail_messages, _tail_tokens = select_recent_history(
-            [
-                turn.context_messages(include_handoff=index == len(tail) - 1)
-                for index, turn in enumerate(tail)
-            ]
+            [turn.messages for turn in tail]
         )
         if len(tail_messages) != len(tail):
             raise ContextCompactionError("上下文压缩未保留计划中的完整最近轮次")

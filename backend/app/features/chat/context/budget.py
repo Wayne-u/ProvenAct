@@ -44,14 +44,12 @@ class ContextBudgetPreview:
     system_tokens: int
     semantic_tokens: int
     dialogue_tokens: int
-    session_memory_tokens: int
     historical_tool_context_tokens: int
     tool_schema_tokens: int
     skill_catalog_tokens: int
     active_skill_tokens: int
     active_tool_context_tokens: int
     generation: int
-    auto_compact_reserve_tokens: int
     total_input_tokens: int
     total_cached_input_tokens: int
     agent_input_tokens: int
@@ -405,13 +403,11 @@ def preview_chat_context(
     )
 
     dialogue_tokens = 0
-    session_memory_tokens = 0
     historical_tool_context_tokens = 0
     if conversation:
         history, _ = _recent_history(session, conversation, None)
         breakdown = history_token_breakdown(history)
         dialogue_tokens = breakdown.dialogue_tokens
-        session_memory_tokens = breakdown.session_memory_tokens
         historical_tool_context_tokens = breakdown.tool_context_tokens
 
     active_tool_context_tokens = 0
@@ -465,7 +461,6 @@ def preview_chat_context(
             parts.system_tokens,
             parts.semantic_tokens,
             dialogue_tokens,
-            session_memory_tokens,
             historical_tool_context_tokens,
             current_tool_schema_tokens,
             parts.skill_catalog_tokens,
@@ -486,14 +481,12 @@ def preview_chat_context(
         system_tokens=parts.system_tokens,
         semantic_tokens=parts.semantic_tokens,
         dialogue_tokens=dialogue_tokens,
-        session_memory_tokens=session_memory_tokens,
         historical_tool_context_tokens=historical_tool_context_tokens,
         tool_schema_tokens=current_tool_schema_tokens,
         skill_catalog_tokens=parts.skill_catalog_tokens,
         active_skill_tokens=parts.active_skill_tokens,
         active_tool_context_tokens=active_tool_context_tokens,
         generation=generation,
-        auto_compact_reserve_tokens=get_settings().context_compact_reserve_tokens,
         total_input_tokens=int(total_input_tokens),
         total_cached_input_tokens=int(total_cached_input_tokens),
         agent_input_tokens=int(agent_input_tokens),

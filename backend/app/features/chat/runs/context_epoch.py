@@ -25,7 +25,6 @@ from app.features.chat.context.compaction_prompt import (
 )
 from app.features.chat.context.history import (
     GenerationHistoryProjection,
-    SESSION_MEMORY_PREFIX,
 )
 from app.features.chat.context.models import (
     ContextFact,
@@ -134,10 +133,7 @@ def _epoch_messages(
     for message in initial[:-1]:
         if is_semantic_context_message(message):
             continue
-        if (
-            message.get("role") == "system"
-            and not str(message.get("content") or "").startswith(SESSION_MEMORY_PREFIX)
-        ):
+        if message.get("role") == "system":
             fixed.append(dict(message))
         else:
             dialogue.append(dict(message))
@@ -530,7 +526,6 @@ async def advance_context_epoch(
             }
         ],
         plan.facts,
-        None,
     )
     try:
         decision, usage = await client.tool_decision_with_usage(

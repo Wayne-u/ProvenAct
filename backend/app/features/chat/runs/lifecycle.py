@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.features.chat.api.schemas import RunCreate
 from app.features.chat.context.budget import prepare_chat_context
-from app.features.chat.context.memory import RunHandoff
 from app.features.chat.context.models import ContextGeneration
 from app.features.chat.scope import (
     ScopeError,
@@ -207,23 +206,6 @@ def create_conversation_run(
     session.add_all([user_message, assistant])
     session.flush()
     settings = get_settings()
-    inherited_memory = {}
-    previous_run = (
-        session.get(ConversationRun, conversation.active_head_run_id)
-        if conversation.active_head_run_id
-        else None
-    )
-    if previous_run:
-        if previous_run.branch_id != branch_id:
-            raise RuntimeError("当前分支 Head Run 与会话分支不一致")
-        previous_handoff = RunHandoff.model_validate_json(previous_run.context_handoff_json)
-        if previous_handoff.source_group_seq != previous_run.context_handoff_group_seq:
-            raise RuntimeError("Head Run 的 Handoff 边界不一致")
-        inherited_memory = {
-            "context_handoff_json": previous_run.context_handoff_json,
-            "context_handoff_tokens": previous_run.context_handoff_tokens,
-            "context_handoff_group_seq": previous_run.context_handoff_group_seq,
-        }
     run = ConversationRun(
         conversation_id=conversation.id,
         branch_id=branch_id,
@@ -254,7 +236,6 @@ def create_conversation_run(
         active_skill_json=active_skill.model_dump_json() if active_skill else "{}",
         active_skill_tokens=prepared_context.active_skill_tokens,
         max_tool_calls=settings.chat_tool_max_calls,
-        **inherited_memory,
     )
     session.add(run)
     session.flush()
