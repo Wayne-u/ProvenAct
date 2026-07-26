@@ -48,24 +48,6 @@ def limit_reason(
     return None
 
 
-def decision_messages(
-    messages: list[dict[str, Any]],
-    *,
-    current_limit: ToolStopReason | None,
-    corrected: bool,
-) -> list[dict[str, Any]]:
-    if not current_limit:
-        return messages
-    instruction = (
-        "上一次收尾请求中的工具调用已被拒绝并写回。现在必须只输出纯文本里程碑总结，"
-        "说明已完成、验证结果、未完成项和下一步；不得请求、描述或输出工具调用协议。"
-        if corrected
-        else "工具阶段已结束。只能根据已有上下文直接给出纯文本里程碑总结；"
-        "不得请求、描述或输出任何工具调用协议。"
-    )
-    return [*messages, {"role": "system", "content": instruction}]
-
-
 @dataclass(frozen=True)
 class ToolCallPlan:
     raw: dict[str, Any]

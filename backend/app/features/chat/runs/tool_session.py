@@ -459,7 +459,7 @@ def prepare_chat_tool_session(
         prepared.messages,
         prefix_hash=stable_prefix_hash(
             prepared.messages,
-            prepared.registry.definitions(allowed_names=set(tool_allowlist)),
+            prepared.registry.definitions(),
         ),
         group_seq=handoff.source_group_seq,
         active_skill=(active_skill.model_dump(mode="json") if active_skill else None),

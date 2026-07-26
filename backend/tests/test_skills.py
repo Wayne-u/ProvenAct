@@ -776,11 +776,13 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
 
     class Client:
         calls = 0
+        schema_names = None
 
         async def tool_decision_with_usage(self, messages, tools, **_kwargs):
             self.calls += 1
             names = {item["function"]["name"] for item in tools}
             if self.calls == 1:
+                self.schema_names = names
                 assert "invoke_skill" in names
                 assert any(
                     str(item.get("content") or "").startswith(
@@ -804,7 +806,7 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
                         }
                     ],
                 }, {}
-            assert names == {"read_file"}
+            assert names == self.schema_names
             assert any(
                 "按顺序检查当前代码" in str(item.get("content") or "")
                 for item in messages
@@ -941,7 +943,15 @@ async def test_model_skill_budget_rejection_does_not_commit_activation(tmp_path:
 
     assert state.active_skill is None
     assert state.skill_invocation_attempted is True
-    assert "invoke_skill" not in state.tool_allowlist
+    assert "invoke_skill" in state.tool_allowlist
+    denied = await SkillToolGuard(state).evaluate(
+        ToolContext(run_id),
+        "invoke_skill",
+        {},
+        "fingerprint",
+        1,
+    )
+    assert denied.action == "deny"
     assert any(
         str(item.get("content") or "").startswith("以下是本次运行已启用 Skill")
         for item in state.initial_messages

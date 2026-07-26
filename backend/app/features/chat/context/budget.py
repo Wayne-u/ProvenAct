@@ -113,11 +113,8 @@ def _folder_names(session: Session, folder_ids: list[str]) -> list[str]:
     )
 
 
-def tool_schema_tokens(
-    registry: ToolRegistry,
-    allowed_names: set[str] | None = None,
-) -> int:
-    definitions = registry.definitions(allowed_names=allowed_names)
+def tool_schema_tokens(registry: ToolRegistry) -> int:
+    definitions = registry.definitions()
     if not definitions:
         return 0
     return token_count(json.dumps(definitions, ensure_ascii=False, separators=(",", ":")))
@@ -346,10 +343,7 @@ def _context_parts(
         system_messages=system_messages,
         system_tokens=base_system_tokens - semantic_tokens,
         semantic_tokens=semantic_tokens,
-        tool_schema_tokens=tool_schema_tokens(
-            registry,
-            set(tool_allowlist) if tool_allowlist is not None else None,
-        ),
+        tool_schema_tokens=tool_schema_tokens(registry),
         skill_catalog_tokens=skill_catalog_tokens,
         active_skill_tokens=active_skill_tokens,
     )

@@ -33,12 +33,26 @@
 - 验证：104 个工具、Artifact、聊天与恢复定向测试通过；Ruff、Vulture
   （90% confidence）和 `git diff --check` 通过。
 
+### 2. 固定 Schema 与追加式 Run 提示词
+
+- 同一 Run 始终发送完整工具 Schema；显式知识首轮与 Skill 权限改由运行时计划过滤和
+  `SkillToolGuard` 执行，不再通过删减 Schema 表达权限。
+- Skill 激活只在工具组末尾追加内部 user 上下文，不再重算 Schema token、稳定前缀或
+  修改既有消息。
+- 达到工具调用/轮次上限后直接退出工具循环，交给隔离的执行账本答复调用收尾，不再在
+  原循环中以空 Schema 或动态 system 消息重试。
+- 新增 `runtime/tools/prompt_lineage.py`：逐请求校验工具 Schema 哈希、旧消息前缀哈希、
+  消息数量和输入水位；L3 之外的上下文下降会明确失败。
+- 删除原循环内收尾指令与相关纠错分支，共减少 90 行以上生产逻辑；所有修改生产文件
+  均不超过 600 行。
+- 验证：完整后端测试 470 passed、3 skipped；Ruff、Vulture（90% confidence）和
+  `git diff --check` 通过。
+
 ## 待完成
 
-1. 固定工具 Schema 与 Run 内追加式提示词。
-2. 统一 L3 Generation 压缩引擎与 90%/35% 水位。
-3. 同一 Run 主动 L3 epoch，移除 L1 尾部压缩。
-4. 移除周期 Session Memory/Handoff 与 receipt。
-5. 权威上下文 API 与前端展示。
-6. 同一 Run 两次自动 L3 的长业务端到端验收。
-7. 最终结构、冗余、测试与文档审计。
+1. 统一 L3 Generation 压缩引擎与 90%/35% 水位。
+2. 同一 Run 主动 L3 epoch，移除 L1 尾部压缩。
+3. 移除周期 Session Memory/Handoff 与 receipt。
+4. 权威上下文 API 与前端展示。
+5. 同一 Run 两次自动 L3 的长业务端到端验收。
+6. 最终结构、冗余、测试与文档审计。

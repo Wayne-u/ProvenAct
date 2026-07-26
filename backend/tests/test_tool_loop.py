@@ -16,6 +16,7 @@ from app.runtime.tools.contracts import (
     ToolSpec,
 )
 from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.prompt_lineage import record_prompt_request
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolLoopState
 from tests.tool_runtime_support import FakeRuntime, fake_spec, tool_context
@@ -254,15 +255,11 @@ async def test_two_consecutive_truncated_tool_calls_stop_the_loop():
 
 
 @pytest.mark.asyncio
-async def test_limit_rejects_a_text_encoded_tool_request_as_a_final_answer():
+async def test_limit_exits_before_requesting_an_in_loop_final_answer():
     class Client:
         @staticmethod
-        async def tool_decision_with_usage(_messages, tools, **_kwargs):
-            assert tools == []
-            return {
-                "content": '<tool_calls><invoke name="edit_file"></invoke></tool_calls>',
-                "tool_calls": [],
-            }, {"finish_reason": "stop"}
+        async def tool_decision_with_usage(*_args, **_kwargs):
+            raise AssertionError("工具上限后的答复必须由隔离收尾调用生成")
 
     async def observe(_activity):
         return None
@@ -286,7 +283,7 @@ async def test_limit_rejects_a_text_encoded_tool_request_as_a_final_answer():
 
     assert result.content == ""
     assert result.stop_reason == "budget_exhausted"
-    assert result.stop_detail == "final_answer_requested_tool"
+    assert result.stop_detail == ""
 
 
 @pytest.mark.asyncio
@@ -376,7 +373,7 @@ def _required_registry() -> ToolRegistry:
 
 
 @pytest.mark.asyncio
-async def test_required_first_tool_rejects_invalid_parameters_and_hides_other_tools():
+async def test_required_first_tool_rejects_invalid_parameters_with_stable_schema():
     offered_names = []
 
     class Client:
@@ -412,7 +409,7 @@ async def test_required_first_tool_rejects_invalid_parameters_and_hides_other_to
             required_first_tool_names=frozenset({"search_knowledge"}),
         )
 
-    assert offered_names == ["search_knowledge"]
+    assert offered_names == ["inspect_repository", "search_knowledge"]
 
 
 @pytest.mark.asyncio
@@ -861,7 +858,7 @@ async def test_tool_round_without_visible_model_content_emits_no_note():
         runtime,
         tool_context(),
         max_rounds=2,
-        max_tool_calls=2,
+        max_tool_calls=3,
         max_output_tokens=1_000,
         max_tool_result_tokens=1_000,
         max_context_tokens=100_000,
@@ -875,7 +872,7 @@ async def test_tool_round_without_visible_model_content_emits_no_note():
 
 
 @pytest.mark.asyncio
-async def test_tool_limit_forces_final_answer_with_existing_evidence():
+async def test_tool_limit_preserves_evidence_for_isolated_finalization():
     class Registry:
         @staticmethod
         def definitions(**_kwargs):
@@ -909,17 +906,8 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
 
     class Client:
         decisions = 0
-        final_messages = []
-
-        async def tool_decision_with_usage(self, messages, tools, **_kwargs):
+        async def tool_decision_with_usage(self, _messages, _tools, **_kwargs):
             self.decisions += 1
-            if self.decisions == 2:
-                self.final_messages = messages
-                assert tools == []
-                return {
-                    "content": "基于已有证据作答 [E1]。",
-                    "tool_calls": [],
-                }, {"input_tokens": 8, "output_tokens": 4}
             return (
                 {
                     "content": "",
@@ -957,17 +945,15 @@ async def test_tool_limit_forces_final_answer_with_existing_evidence():
     )
 
     assert result.tool_calls_used == 1
-    assert result.stop_reason == "completed"
-    assert result.content == "基于已有证据作答 [E1]。"
-    assert result.model_calls == 2
+    assert result.stop_reason == "budget_exhausted"
+    assert result.content == ""
+    assert result.model_calls == 1
     assert activities == ["planned", "started", "finished"]
-    assert "E1" in json.dumps(client.final_messages, ensure_ascii=False)
-    assert client.final_messages[-1]["role"] == "system"
-    assert "工具阶段已结束" in client.final_messages[-1]["content"]
+    assert result.citations[0]["evidence_id"] == "E1"
 
 
 @pytest.mark.asyncio
-async def test_round_limit_allows_one_tool_free_final_answer():
+async def test_round_limit_exits_for_isolated_finalization():
     invoked = 0
 
     async def read(_context, _value):
@@ -983,27 +969,24 @@ async def test_round_limit_allows_one_tool_free_final_answer():
     class Client:
         decisions = 0
 
-        async def tool_decision_with_usage(self, messages, tools, **_kwargs):
+        async def tool_decision_with_usage(self, _messages, _tools, **_kwargs):
             self.decisions += 1
-            if self.decisions == 1:
-                return {
-                    "content": "",
-                    "tool_calls": [
-                        {
-                            "id": "read-1",
-                            "function": {"name": "read", "arguments": "{}"},
-                        }
-                    ],
-                }, {}
-            assert tools == []
-            assert "工具阶段已结束" in messages[-1]["content"]
-            return {"content": "最终回答", "tool_calls": []}, {}
+            return {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "read-1",
+                        "function": {"name": "read", "arguments": "{}"},
+                    }
+                ],
+            }, {}
 
     async def observe(_activity):
         return None
 
+    client = Client()
     result = await run_tool_loop(
-        Client(),
+        client,
         ToolLoopState([{"role": "user", "content": "读取后回答"}]),
         ToolRuntime(registry),
         tool_context(),
@@ -1017,5 +1000,29 @@ async def test_round_limit_allows_one_tool_free_final_answer():
     )
 
     assert invoked == 1
-    assert result.stop_reason == "completed"
-    assert result.content == "最终回答"
+    assert result.stop_reason == "round_limit"
+    assert result.content == ""
+    assert client.decisions == 1
+
+
+def test_prompt_lineage_requires_append_only_messages_and_stable_schema():
+    state = ToolLoopState([{"role": "user", "content": "开始"}])
+    definitions = [{"type": "function", "function": {"name": "read"}}]
+    first = [{"role": "user", "content": "开始"}]
+    second = [*first, {"role": "assistant", "content": "继续"}]
+
+    record_prompt_request(state, first, definitions)
+    record_prompt_request(state, second, definitions)
+
+    with pytest.raises(RuntimeError, match="消息前缀被改写"):
+        record_prompt_request(
+            state,
+            [{"role": "user", "content": "被改写"}, second[-1]],
+            definitions,
+        )
+    with pytest.raises(RuntimeError, match="工具 Schema 发生变化"):
+        record_prompt_request(
+            state,
+            second,
+            [{"type": "function", "function": {"name": "write"}}],
+        )

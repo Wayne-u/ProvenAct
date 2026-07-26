@@ -2,11 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.runtime.context import stable_prefix_hash
-from app.runtime.internal_protocol import contains_internal_tool_protocol
 from app.runtime.tools.planning import (
     assistant_tool_message,
-    decision_messages as build_decision_messages,
     group_kind,
     invalid_stop_detail,
     keep_budgeted_plans,
@@ -38,6 +35,7 @@ from app.runtime.tools.policy import (
     merge_policy_evaluations,
 )
 from app.runtime.tools.projection import project_tool_result, result_token_budget
+from app.runtime.tools.prompt_lineage import record_prompt_request
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import (
     AfterTool,
@@ -93,7 +91,6 @@ async def run_tool_loop(
     buffer.ensure_within_limits()
     memo = RunToolMemo()
     finish_reason = ""
-    finalization_corrected = False
     while True:
         usage: dict[str, Any] = {}
         resuming_pending_batch = bool(state.pending_calls)
@@ -106,23 +103,14 @@ async def run_tool_loop(
                 tool_policy == "required" and runtime.registry.has_budget_exempt_tools
             ),
         )
-        definitions = (
-            []
-            if current_limit
-            else runtime.definitions(
-                allowed_names=(
-                    set(state.tool_allowlist)
-                    if state.tool_allowlist is not None
-                    else None
-                )
+        if current_limit:
+            return _outcome(
+                state,
+                buffer,
+                finish_reason=finish_reason,
+                stop_reason=current_limit,
             )
-        )
-        if state.round_index == 0 and required_first_tool_names:
-            definitions = [
-                definition
-                for definition in definitions
-                if definition["function"]["name"] in required_first_tool_names
-            ]
+        definitions = runtime.definitions()
         if tool_policy == "disabled" and definitions:
             raise RuntimeError("禁用工具的运行不应包含工具定义")
         current_choice = (
@@ -133,11 +121,8 @@ async def run_tool_loop(
             calls = state.pending_calls
             finish_reason = state.pending_finish_reason
         else:
-            request_messages = build_decision_messages(
-                buffer.messages,
-                current_limit=current_limit,
-                corrected=finalization_corrected,
-            )
+            request_messages = buffer.messages
+            record_prompt_request(state, request_messages, definitions)
             decision, usage = await client.tool_decision_with_usage(
                 request_messages,
                 definitions,
@@ -150,7 +135,7 @@ async def run_tool_loop(
                 {
                     **usage,
                     "purpose": "tool_decision",
-                    "prefix_hash": stable_prefix_hash(request_messages, definitions),
+                    "prefix_hash": state.prefix_hash,
                 }
             )
             finish_reason = usage.get("finish_reason", "")
@@ -161,14 +146,6 @@ async def run_tool_loop(
             if not current_limit and tool_policy == "required" and state.round_index == 0:
                 raise RuntimeError("模型未按要求在首轮调用工具")
             content = (decision.get("content") or "").strip()
-            if current_limit and contains_internal_tool_protocol(content):
-                return _outcome(
-                    state,
-                    buffer,
-                    finish_reason=finish_reason,
-                    stop_reason=current_limit,
-                    stop_detail="final_answer_requested_tool",
-                )
             if not content:
                 if finish_reason == "length":
                     output_tokens = max(0, int(usage.get("output_tokens", 0) or 0))
@@ -192,39 +169,6 @@ async def run_tool_loop(
                 finish_reason=finish_reason,
                 stop_reason="completed",
             )
-
-        if current_limit:
-            error = "工具阶段已结束，本次工具请求未执行；请只返回纯文本里程碑总结"
-            assistant, results = await rejected_tool_group(
-                decision,
-                calls,
-                runtime,
-                context,
-                memo,
-                observer,
-                error,
-            )
-            append_group(
-                state, buffer, assistant, results, context_keys=set(), kind="text"
-            )
-            if state_observer:
-                await state_observer(state, buffer.tool_tokens)
-                buffer = build_context_buffer(
-                    state,
-                    max_context_tokens=state_context_capacity(state, max_context_tokens),
-                    max_tool_tokens=max_tool_result_tokens,
-                )
-            buffer.ensure_within_limits()
-            if finalization_corrected:
-                return _outcome(
-                    state,
-                    buffer,
-                    finish_reason=finish_reason,
-                    stop_reason=current_limit,
-                    stop_detail="final_answer_requested_tool",
-                )
-            finalization_corrected = True
-            continue
 
         overflow_calls = []
         if max_calls_per_round is not None:

@@ -12,7 +12,7 @@ from app.features.skills.runtime import (
 )
 from app.features.skills.storage import load_skill_content
 from app.persistence.database import SessionLocal
-from app.runtime.context import serialized_tokens, stable_prefix_hash
+from app.runtime.context import serialized_tokens
 from app.runtime.tools.contracts import ToolInputError, ToolRegistry
 from app.runtime.tools.state import AfterToolTransition, ToolLoopState
 
@@ -37,17 +37,6 @@ def _next_request_messages(
         ]
     ]
     return [*initial, *groups, assistant, result, *internal_messages]
-
-
-def _prefix_hash(
-    messages: list[dict],
-    registry: ToolRegistry,
-    allowlist: list[str],
-) -> str:
-    return stable_prefix_hash(
-        messages,
-        registry.definitions(allowed_names=set(allowlist)),
-    )
 
 
 def skill_after_tool(run_id: str, registry: ToolRegistry):
@@ -86,7 +75,7 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             content = load_skill_content(session, skill.sha256)
             activation_message = activation_context_message(activation, content)
             allowlist = skill_tool_allowlist(registry.names, activation, catalog)
-            schema_tokens = tool_schema_tokens(registry, set(allowlist))
+            schema_tokens = tool_schema_tokens(registry)
             input_limit = (
                 state.input_limit
                 or max_context_tokens + run.tool_schema_tokens
@@ -103,19 +92,6 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             remaining = input_limit - schema_tokens - next_tokens
             minimum = get_settings().chat_tool_min_tokens
             if remaining < minimum:
-                inactive_allowlist = [
-                    name
-                    for name in (state.tool_allowlist or [])
-                    if name != "invoke_skill"
-                ]
-                inactive_schema = tool_schema_tokens(
-                    registry,
-                    set(inactive_allowlist),
-                )
-                run.tool_schema_tokens = inactive_schema
-                session.commit()
-                state.tool_allowlist = inactive_allowlist
-                state.tool_schema_tokens = inactive_schema
                 raise ToolInputError(
                     f"Skill 激活后仅剩 {max(0, remaining)} tokens，"
                     f"低于 {minimum} token 工具上下文要求"
@@ -132,7 +108,6 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
                 .values(
                     active_skill_json=activation.model_dump_json(),
                     active_skill_tokens=active_tokens,
-                    tool_schema_tokens=schema_tokens,
                 )
             )
             if changed.rowcount != 1:
@@ -152,12 +127,6 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
         state.active_skill = activation.model_dump(mode="json")
         state.tool_allowlist = allowlist
         state.input_limit = input_limit
-        state.tool_schema_tokens = schema_tokens
-        state.prefix_hash = _prefix_hash(
-            state.initial_messages,
-            registry,
-            allowlist,
-        )
         state.round_index = -1
         return AfterToolTransition(internal_messages=(activation_message,))
 

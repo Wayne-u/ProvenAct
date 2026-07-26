@@ -244,10 +244,10 @@ async def test_budget_finalization_does_not_force_a_budget_exempt_submit_call():
         observer=observe,
     )
 
-    assert client.decisions == 2
-    assert result.stop_reason == "completed"
+    assert client.decisions == 1
+    assert result.stop_reason == "budget_exhausted"
     assert result.terminated_by_tool == ""
-    assert result.content == "达到预算后的证据摘要"
+    assert result.content == ""
     assert client.finalizations == 0
 
 
@@ -335,16 +335,16 @@ async def test_disallowed_new_call_after_cached_reads_reports_budget_exhausted()
         observer=observe,
     )
 
-    assert client.decisions == 3
+    assert client.decisions == 1
     assert result.stop_reason == "budget_exhausted"
-    assert result.stop_detail == "final_answer_requested_tool"
+    assert result.stop_detail == ""
     assert result.content == ""
     assert result.tool_calls_used == 1
-    assert len(result.state.groups) == 3
+    assert len(result.state.groups) == 1
 
 
 @pytest.mark.asyncio
-async def test_budget_finalization_corrects_one_tool_protocol_violation():
+async def test_budget_finalization_does_not_reenter_the_tool_loop():
     class Registry:
         has_budget_exempt_tools = False
 
@@ -366,21 +366,17 @@ async def test_budget_finalization_corrects_one_tool_protocol_violation():
     class Client:
         calls = 0
 
-        async def tool_decision_with_usage(self, messages, _tools, **_kwargs):
+        async def tool_decision_with_usage(self, _messages, _tools, **_kwargs):
             self.calls += 1
-            if self.calls < 3:
-                return {
-                    "content": "",
-                    "tool_calls": [
-                        {
-                            "id": f"call-{self.calls}",
-                            "function": {"name": "search", "arguments": "{}"},
-                        }
-                    ],
-                }, {}
-            failure = next(message for message in reversed(messages) if message["role"] == "tool")
-            assert "工具阶段已结束" in json.loads(failure["content"])["reason"]
-            return {"content": "已完成阶段目标，下一轮继续。", "tool_calls": []}, {}
+            return {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"call-{self.calls}",
+                        "function": {"name": "search", "arguments": "{}"},
+                    }
+                ],
+            }, {}
 
     activities = []
 
@@ -401,12 +397,11 @@ async def test_budget_finalization_corrects_one_tool_protocol_violation():
         observer=observe,
     )
 
-    assert result.stop_reason == "completed"
-    assert result.content == "已完成阶段目标，下一轮继续。"
+    assert result.stop_reason == "budget_exhausted"
+    assert result.content == ""
     assert result.tool_calls_used == 1
-    rejected = [item for item in activities if item.call_id == "call-2"]
-    assert [item.phase for item in rejected] == ["planned", "failed"]
-    assert rejected[-1].counts_toward_budget is False
+    assert result.state.model_calls == 1
+    assert [item.phase for item in activities] == ["planned", "started", "finished"]
 
 
 @pytest.mark.asyncio

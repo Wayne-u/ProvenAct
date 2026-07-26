@@ -74,6 +74,12 @@ class ToolLoopState:
     skill_invocation_attempted: bool = False
     input_limit: int = 0
     tool_schema_tokens: int = 0
+    tool_schema_hash: str = ""
+    context_epoch: int = 0
+    lineage_epoch: int = 0
+    lineage_message_count: int = 0
+    lineage_prefix_hash: str = ""
+    lineage_input_tokens: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
