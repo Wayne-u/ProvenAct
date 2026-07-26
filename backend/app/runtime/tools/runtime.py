@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from app.runtime.tools.policy import PolicyEvaluation, ToolCallGuard, ToolPolicy
 
 
-ArtifactWriter = Callable[[str, str, dict[str, Any]], str]
+ArtifactWriter = Callable[[str, str, dict[str, Any], int | None], str]
 
 
 @dataclass(frozen=True)
@@ -199,6 +199,7 @@ class ToolRuntime:
                 context.run_id,
                 artifact_call_id,
                 result.data,
+                None,
             )
         return InvokedTool(
             prepared.spec.name,
@@ -206,3 +207,22 @@ class ToolRuntime:
             prepared.spec.format_parameters(prepared.parameters),
             result,
         )
+
+    def persist_result_artifact(
+        self,
+        context: ToolContext,
+        call_id: str,
+        invoked: InvokedTool,
+        *,
+        threshold_tokens: int,
+    ) -> None:
+        if invoked.result.artifact_path or not self.artifact_writer:
+            return
+        invoked.result.artifact_path = self.artifact_writer(
+            context.run_id,
+            call_id,
+            invoked.result.data,
+            threshold_tokens,
+        )
+        if not invoked.result.artifact_path:
+            raise RuntimeError("工具结果超出首次暴露额度，但 Artifact 未持久化")

@@ -13,6 +13,7 @@ from app.runtime.tools.artifacts import (
     resolve_artifact,
 )
 from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tools.projection import project_tool_result, result_token_budget
 from app.runtime.tools.runtime import ToolRuntime
 
 
@@ -115,6 +116,21 @@ def test_renderer_only_exposes_the_payload_selected_by_the_tool():
     assert evidence["summary"] == "检索完成"
 
 
+def test_result_budget_applies_single_and_batch_limits_before_first_exposure():
+    assert (
+        result_token_budget(
+            active_tool_tokens=0,
+            assistant_message={"role": "assistant", "tool_calls": []},
+            pending_messages=[],
+            active_max_tokens=100_000,
+            batch_max_tokens=48_000,
+            single_max_tokens=12_000,
+            remaining_slots=8,
+        )
+        == 6_000
+    )
+
+
 def test_read_projection_exposes_an_exact_continuation_line():
     projection = json.loads(
         render_tool_payload(
@@ -169,7 +185,7 @@ async def test_runtime_persists_full_data_instead_of_model_projection():
             model_payload={"visible": "projection"},
         )
 
-    def write(_run_id, _call_id, payload):
+    def write(_run_id, _call_id, payload, _threshold_tokens):
         persisted.append(payload)
         return "artifacts/result.json"
 
@@ -193,7 +209,7 @@ async def test_artifact_write_failure_fails_the_tool_invocation():
     async def handler(_context, _value):
         return ToolResult({"full": "large result"}, "done")
 
-    def fail_write(_run_id, _call_id, _payload):
+    def fail_write(_run_id, _call_id, _payload, _threshold_tokens):
         raise OSError("artifact storage failed")
 
     runtime = ToolRuntime(
@@ -206,3 +222,54 @@ async def test_artifact_write_failure_fails_the_tool_invocation():
             runtime.prepare("sample", {}),
             artifact_call_id="call",
         )
+
+
+@pytest.mark.asyncio
+async def test_first_exposure_overflow_persists_artifact_and_freezes_projection():
+    writes = []
+    full_content = "marker\n" + (("x" * 100) + "\n") * 100
+
+    async def handler(_context, _value):
+        return ToolResult({"content": full_content}, "large result")
+
+    def write(_run_id, _call_id, payload, threshold_tokens):
+        if threshold_tokens is None:
+            return ""
+        writes.append((payload, threshold_tokens))
+        return "runs/run/tools/call.json"
+
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("sample", "Sample", "", EmptyInput, handler, _fields)]),
+        artifact_writer=write,
+    )
+    context = ToolContext("run")
+    invoked = await runtime.invoke(
+        context,
+        runtime.prepare("sample", {}),
+        artifact_call_id="call",
+    )
+
+    first = project_tool_result(
+        runtime,
+        context,
+        invoked,
+        call_id="call",
+        max_tokens=500,
+        artifact_preview_chars=2_000,
+    )
+    second = project_tool_result(
+        runtime,
+        context,
+        invoked,
+        call_id="call",
+        max_tokens=500,
+        artifact_preview_chars=2_000,
+    )
+
+    projected = json.loads(first)
+    assert writes == [({"content": full_content}, 0)]
+    assert projected["artifact_path"] == "runs/run/tools/call.json"
+    assert projected["execution_id"]
+    assert len(projected["content"]) <= 2_000
+    assert projected["content_truncated"] is True
+    assert first == second

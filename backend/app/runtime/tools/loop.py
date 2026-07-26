@@ -1,13 +1,9 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 
-from app.ingestion.chunking import token_count
 from app.runtime.context import stable_prefix_hash
 from app.runtime.internal_protocol import contains_internal_tool_protocol
-from app.runtime.tools.artifacts import render_tool_payload
-from app.runtime.tools.audit import tool_execution_id
 from app.runtime.tools.planning import (
     assistant_tool_message,
     decision_messages as build_decision_messages,
@@ -41,6 +37,7 @@ from app.runtime.tools.policy import (
     canonical_call_fingerprint,
     merge_policy_evaluations,
 )
+from app.runtime.tools.projection import project_tool_result, result_token_budget
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import (
     AfterTool,
@@ -74,6 +71,8 @@ async def run_tool_loop(
     required_first_tool_names: frozenset[str] = frozenset(),
     max_calls_per_round: int | None = None,
     max_single_tool_result_tokens: int | None = None,
+    max_batch_tool_result_tokens: int | None = None,
+    artifact_preview_chars: int | None = None,
     after_tool: AfterTool | None = None,
     state_observer: StateObserver | None = None,
     approved_call_ids: frozenset[str] = frozenset(),
@@ -483,41 +482,30 @@ async def run_tool_loop(
             if invoked.result.context_key:
                 context_keys.add(invoked.result.context_key)
             kind = group_kind(kind, plan.spec.result_kind)
-            pending_tokens = sum(
-                token_count(str(message.get("content") or "")) for message in tool_messages
+            remaining_slots = (
+                max(1, max_tool_calls - state.tool_calls_used + 1)
+                if max_single_tool_result_tokens is None
+                else max(1, len(allowed) - plan_index)
             )
-            assistant_tokens = token_count(
-                json.dumps(assistant_message, ensure_ascii=False, separators=(",", ":"))
+            result_tokens = result_token_budget(
+                active_tool_tokens=buffer.tool_tokens,
+                assistant_message=assistant_message,
+                pending_messages=tool_messages,
+                active_max_tokens=max_tool_result_tokens,
+                batch_max_tokens=max_batch_tool_result_tokens,
+                single_max_tokens=max_single_tool_result_tokens,
+                remaining_slots=remaining_slots,
             )
-            if max_single_tool_result_tokens is None:
-                remaining_tokens = max(
-                    0,
-                    max_tool_result_tokens - buffer.tool_tokens - assistant_tokens - pending_tokens,
-                )
-                remaining_slots = max(1, max_tool_calls - state.tool_calls_used + 1)
-            else:
-                remaining_tokens = max(
-                    0,
-                    max_tool_result_tokens - buffer.tool_tokens - assistant_tokens - pending_tokens,
-                )
-                remaining_slots = max(1, len(allowed) - plan_index)
-            result_tokens = remaining_tokens // remaining_slots
-            if max_single_tool_result_tokens is not None:
-                result_tokens = min(result_tokens, max_single_tool_result_tokens)
-            visible_payload = invoked.result.visible_payload()
-            if invoked.result.artifact_path:
-                visible_payload = {
-                    **visible_payload,
-                    "execution_id": tool_execution_id(context.run_id, plan.call_id),
-                }
             tool_message = {
                 "role": "tool",
                 "tool_call_id": plan.call_id,
-                "content": render_tool_payload(
-                    visible_payload,
-                    summary=invoked.result.summary,
-                    artifact_path=invoked.result.artifact_path,
+                "content": project_tool_result(
+                    runtime,
+                    context,
+                    invoked,
+                    call_id=plan.call_id,
                     max_tokens=result_tokens,
+                    artifact_preview_chars=artifact_preview_chars,
                 ),
             }
             (

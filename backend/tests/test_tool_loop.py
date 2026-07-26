@@ -698,12 +698,13 @@ async def test_one_model_round_executes_a_bounded_batch_serially_before_next_dec
 ):
     executed = []
     result_budgets = []
+    original_project = tool_loop_module.project_tool_result
 
     def capture_result_budget(*args, **kwargs):
         result_budgets.append(kwargs["max_tokens"])
-        return render_tool_payload(*args, **kwargs)
+        return original_project(*args, **kwargs)
 
-    monkeypatch.setattr(tool_loop_module, "render_tool_payload", capture_result_budget)
+    monkeypatch.setattr(tool_loop_module, "project_tool_result", capture_result_budget)
 
     async def read(_context, value):
         executed.append(value.query)

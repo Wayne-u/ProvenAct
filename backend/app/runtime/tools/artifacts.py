@@ -14,6 +14,19 @@ from app.core.config import get_settings
 from app.ingestion.chunking import token_count
 
 
+_PREVIEW_METADATA_KEYS = {
+    "summary",
+    "status",
+    "code",
+    "path",
+    "operation",
+    "sha256",
+    "artifact_path",
+    "execution_id",
+    "trust",
+}
+
+
 def _safe_segment(value: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_.-]", "_", value).strip("._")
     if cleaned and cleaned == value and len(cleaned) <= 120:
@@ -215,13 +228,24 @@ def clone_artifact(storage_key: str, target_run_id: str) -> str:
     return target_key
 
 
-def artifact_writer(threshold_tokens: int) -> Callable[[str, str, dict[str, Any]], str]:
-    def write(run_id: str, call_id: str, payload: dict[str, Any]) -> str:
+def artifact_writer(
+    threshold_tokens: int,
+) -> Callable[[str, str, dict[str, Any], int | None], str]:
+    def write(
+        run_id: str,
+        call_id: str,
+        payload: dict[str, Any],
+        projection_threshold_tokens: int | None,
+    ) -> str:
         return persist_large_tool_output(
             run_id,
             call_id,
             payload,
-            threshold_tokens=threshold_tokens,
+            threshold_tokens=(
+                threshold_tokens
+                if projection_threshold_tokens is None
+                else min(threshold_tokens, max(0, projection_threshold_tokens))
+            ),
         )
 
     return write
@@ -235,11 +259,32 @@ def delete_run_artifacts(run_ids: list[str]) -> None:
             shutil.rmtree(directory)
 
 
-def _bounded_json(payload: dict[str, Any], max_tokens: int) -> str:
+def _preview_char_count(value: Any, *, key: str = "") -> int:
+    if isinstance(value, str):
+        return 0 if key in _PREVIEW_METADATA_KEYS else len(value)
+    if isinstance(value, dict):
+        return sum(
+            _preview_char_count(item, key=str(item_key))
+            for item_key, item in value.items()
+        )
+    if isinstance(value, list):
+        return sum(_preview_char_count(item, key=key) for item in value)
+    return 0
+
+
+def _bounded_json(
+    payload: dict[str, Any],
+    max_tokens: int,
+    *,
+    max_preview_chars: int | None = None,
+) -> str:
     if max_tokens <= 0:
         return ""
     content = json.dumps(payload, ensure_ascii=False, default=str, separators=(",", ":"))
-    if token_count(content) <= max_tokens:
+    if token_count(content) <= max_tokens and (
+        max_preview_chars is None
+        or _preview_char_count(payload) <= max_preview_chars
+    ):
         return content
 
     scalar_keys = (
@@ -296,6 +341,10 @@ def _bounded_json(payload: dict[str, Any], max_tokens: int) -> str:
                 json.dumps(candidate, ensure_ascii=False, default=str, separators=(",", ":"))
             )
             <= max_tokens
+            and (
+                max_preview_chars is None
+                or _preview_char_count(candidate) <= max_preview_chars
+            )
         )
 
     for key, values in payload.items():
@@ -436,11 +485,16 @@ def render_tool_payload(
     summary: str,
     artifact_path: str,
     max_tokens: int,
+    artifact_preview_chars: int | None = None,
 ) -> str:
     visible = {"summary": summary, **payload, "trust": "untrusted"}
     if artifact_path:
         visible["artifact_path"] = artifact_path
-    return _bounded_json(visible, max_tokens)
+    return _bounded_json(
+        visible,
+        max_tokens,
+        max_preview_chars=artifact_preview_chars if artifact_path else None,
+    )
 
 
 def render_tool_receipt(content: str, *, execution_id: str = "") -> str:
