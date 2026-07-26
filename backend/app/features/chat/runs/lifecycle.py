@@ -30,6 +30,7 @@ from app.features.tools.knowledge import knowledge_tools
 from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.runtime import (
     SkillActivation,
+    automatic_management_skill,
     activation_system_message,
     catalog_system_message,
     snapshot_project_skills,
@@ -103,13 +104,17 @@ def create_conversation_run(
         not requested_skill or not requested_skill.user_invocable
     ):
         raise ValueError("Skill 不存在、已禁用或不允许用户调用")
+    selected_skill = requested_skill or automatic_management_skill(
+        skill_catalog,
+        body.content,
+    )
     active_skill = (
         SkillActivation(
-            skill=requested_skill,
-            invocation="manual",
-            arguments=body.skill_arguments,
+            skill=selected_skill,
+            invocation="manual" if requested_skill else "model",
+            arguments=body.skill_arguments if requested_skill else "",
         )
-        if requested_skill
+        if selected_skill
         else None
     )
     catalog_message = (
@@ -120,7 +125,7 @@ def create_conversation_run(
             context_window=profile.context_window or 200_000,
         )
     )
-    available_skill_tools = skill_tools("")
+    available_skill_tools = skill_tools("", resolved.workspace)
     workspace_tools = chat_workspace_tools(
         resolved.workspace,
         shell_enabled=bool(shell_policy and shell_policy.status == "valid"),

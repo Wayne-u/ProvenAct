@@ -389,7 +389,7 @@ def prepare_chat_tool_session(
         if run.active_skill_json != "{}"
         else None
     )
-    skill_specs = skill_tools(run.id)
+    skill_specs = skill_tools(run.id, workspace)
     candidates = [
         *knowledge_tools(knowledge_scopes),
         *workspace_specs,

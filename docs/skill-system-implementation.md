@@ -321,3 +321,34 @@
 - `npm run build`：通过，仅保留既存的大分块体积警告。
 - `npm run lint`、`npm run lint:dead-code`：通过。
 - `.\.venv\Scripts\python.exe scripts\run_frontend_e2e.py`：7 项通过。
+
+## Claude Code 格式兼容与用户级安装
+
+状态：已完成。
+
+完成内容：
+
+- `SKILL.md` 校验正式接受 Claude Code、Codex 与 Agent Skills 常用的 `license`、`compatibility` 和 `metadata`，description 上限调整为 1536 字符；名称、UTF-8、正文、大小、路径和未知字段仍严格校验。
+- 使用 Anthropic 官方 Skills 仓库中实际安装到 `D:\agent2\.claude\skills` 的 7 个办公 Skill 回归；原先由 `license` 和 250 字符 description 上限造成的无效状态已全部消除。
+- `skill-creator` 与 `skill-installer` 改用 Codex 风格的 `name + description + metadata` frontmatter，并在启动时校验后首次写入用户 Skill 目录；运行时不再扫描隐藏的 system Skill 来源。
+- 新增受 `skill-installer` 活动状态保护的 `install_skill`，从工作区来源目录原子安装完整 Skill，默认写入用户目录，也支持显式项目范围；安装成功会清除当前项目的同名禁用记录。
+- Skill 目录提示改为：用户目标与自动 Skill 的 description 明确匹配时，必须在任何任务工具前先调用 `invoke_skill`。安装器不再排除 `web_search`、`web_fetch` 或 Shell。
+- 对以安装、导入、下载或列出 Skill 为明确动作的请求，在创建运行时确定性激活 `skill-installer`；问题复述和故障描述不会误触发。这样安装器正文与权限快照会在第一次模型调用前生效，不再依赖模型先搜索项目目录。
+- 运行基础提示只公布当前权限快照中实际可见的工具；修复了隐藏的 `install_skill` 名称泄露，以及通用“先检查仓库”规则覆盖 Skill 渐进披露顺序的问题。
+- 打开项目设置时重新请求 Skill 目录；同名 Skill 的 SHA 变化后重新读取详情，避免安装过程中的临时无效状态滞留在 UI。
+
+删除与取舍：
+
+- 删除仓库内作为运行时来源的 `builtin` Skill 扫描路径；随应用发布的两个管理 Skill 仅作为经过校验的用户目录种子。
+- 删除管理 Skill 中 LocalRAG 专用的 version、when_to_use 和本地工具白名单声明；新创建 Skill 默认只生成跨产品通用字段。
+- 安装不提供静默覆盖、网络供应商回退或第二套 Skill 缓存；目标已存在时明确拒绝。
+
+验证：
+
+- Anthropic 办公 Skill 实盘解析：7 项全部有效。
+- 用户目录中的 `skill-creator` 与 `skill-installer` 同时通过 LocalRAG 加载器和 Codex `skill-creator/scripts/quick_validate.py` 校验；Windows 校验进程显式使用 UTF-8，避免官方脚本按系统 GBK 打开中文 Markdown。
+- `pytest backend/tests/test_skills.py backend/tests/test_network_settings.py -q`：19 项通过。
+- 隔离真实模型验收：自然语言安装请求自动激活用户来源的 `skill-installer` 并调用 `install_skill`；安装结果为用户级、有效、启用。`pdf` 自动激活和 `/localrag-skill-probe` 显式激活均通过，探针资源仅执行 1 次 `read_file`。
+- 最终真实验收 Artifact：`data/acceptance/skill-live-8b763dcbf3/result.json`。
+- 后端全量：425 项通过、3 项跳过；Ruff 和 vulture 通过。
+- 前端全量：23 个测试文件、91 项通过；生产构建、ESLint 和 dead-code 检查通过，仅保留既存分块体积警告。

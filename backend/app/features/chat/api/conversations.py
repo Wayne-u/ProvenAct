@@ -221,7 +221,7 @@ def get_context_preview(
                 skill_run_id=active_run.id if active_run else "",
             ),
             *network_tools(network_snapshot),
-            *skill_tools(active_run.id if active_run else ""),
+            *skill_tools(active_run.id if active_run else "", resolved.workspace),
         ]
         tool_allowlist = frozenset(
             skill_tool_allowlist(

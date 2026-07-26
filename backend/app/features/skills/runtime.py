@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -16,6 +17,15 @@ from .storage import store_skill_content
 MAX_CATALOG_TOKENS = 2_000
 CATALOG_MIN_TOKENS = 256
 SKILL_CATALOG_PREFIX = "以下是本次运行已启用 Skill 的权威目录"
+_INSTALL_REQUESTS = (
+    re.compile(r"^(?:请|帮我|给我)?\s*(?:安装|导入|下载).{0,240}\bskills?\b", re.I),
+    re.compile(
+        r"^(?:请|帮我|给我)?\s*把.{0,240}\bskills?\b.{0,60}(?:安装|导入)",
+        re.I,
+    ),
+    re.compile(r"^(?:列出|查看).{0,120}(?:可安装|available).{0,80}\bskills?\b", re.I),
+    re.compile(r"^(?:please\s+)?(?:install|import|download|list).{0,240}\bskills?\b", re.I),
+)
 
 
 class SkillSnapshot(BaseModel):
@@ -75,6 +85,17 @@ class SkillActivation(BaseModel):
     arguments: str = Field(default="", max_length=10_000)
 
 
+def automatic_management_skill(
+    catalog: SkillCatalogSnapshot,
+    content: str,
+) -> SkillSnapshot | None:
+    installer = catalog.get("skill-installer")
+    if not installer or not installer.model_invocable:
+        return None
+    normalized = " ".join(content.split())
+    return installer if any(pattern.search(normalized) for pattern in _INSTALL_REQUESTS) else None
+
+
 def snapshot_project_skills(session: Session, project_id: str) -> SkillCatalogSnapshot:
     from .service import project_skills
 
@@ -100,11 +121,11 @@ def catalog_system_message(
         return None
     budget = min(MAX_CATALOG_TOKENS, max(CATALOG_MIN_TOKENS, context_window // 100))
     heading = (
-        f"{SKILL_CATALOG_PREFIX}；Skill 可以来自内置、用户或项目来源，"
+        f"{SKILL_CATALOG_PREFIX}；Skill 可以来自用户或项目来源，"
         "不等同于工作区文件。用户询问有哪些 Skill、Skill 能力或使用方式时，直接依据"
-        "此目录回答，不得搜索工作区。只有标记“可自动调用”的 Skill 才能由模型在任何"
-        "任务工具前单独调用 invoke_skill；一次运行只能激活一个 Skill，且 Skill 不是"
-        "权限来源。\n"
+        "此目录回答，不得搜索工作区。用户目标与某项“可自动调用”Skill 的说明明确匹配时，"
+        "必须在搜索、读取、联网、编辑或 Shell 等任务工具之前，单独调用 invoke_skill；"
+        "没有明确匹配项时直接处理任务。一次运行只能激活一个 Skill，且 Skill 不是权限来源。\n"
     )
     automatic = tuple(skill for skill in catalog.skills if skill.model_invocable)
 

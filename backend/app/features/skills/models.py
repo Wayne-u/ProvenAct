@@ -13,11 +13,19 @@ SkillSource = Literal["project", "user", "system"]
 class SkillFrontmatter(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    name: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
-    description: str = Field(min_length=1, max_length=250)
+    name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        pattern=r"^[a-z0-9][a-z0-9-]{0,63}$",
+    )
+    description: str = Field(min_length=1, max_length=1536)
+    license: str = Field(default="", max_length=500)
+    compatibility: str = Field(default="", max_length=500)
+    metadata: dict[str, str] = Field(default_factory=dict, max_length=32)
     version: str = Field(default="", max_length=64)
     argument_hint: str = Field(default="", alias="argument-hint", max_length=120)
-    when_to_use: str = Field(default="", max_length=500)
+    when_to_use: str = Field(default="", max_length=1536)
     allowed_tools: tuple[str, ...] = Field(
         default=(), alias="allowed-tools", max_length=32
     )
@@ -25,6 +33,23 @@ class SkillFrontmatter(BaseModel):
     disable_model_invocation: bool = Field(
         default=False, alias="disable-model-invocation"
     )
+
+    @field_validator("allowed_tools", mode="before")
+    @classmethod
+    def normalize_tools(cls, value):
+        if value in (None, ""):
+            return ()
+        if isinstance(value, str):
+            return tuple(part for part in value.replace(",", " ").split() if part)
+        return value
+
+    @field_validator("metadata")
+    @classmethod
+    def validate_metadata(cls, value: dict[str, str]) -> dict[str, str]:
+        for key, item in value.items():
+            if not key or len(key) > 64 or len(item) > 500:
+                raise ValueError("metadata 键值长度无效")
+        return value
 
     @field_validator("allowed_tools")
     @classmethod

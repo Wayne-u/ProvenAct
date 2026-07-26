@@ -1,5 +1,5 @@
 import { Archive, Database, FolderCode, LoaderCircle, Plus, Settings } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '../../app/AppContext'
 import { ConfirmDialog } from '../../shared/Dialog'
@@ -18,6 +18,7 @@ export function ProjectChatPage() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [skills, setSkills] = useState<SkillSummary[]>([])
   const [skillError, setSkillError] = useState('')
+  const skillRequest = useRef(0)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [archiveError, setArchiveError] = useState('')
@@ -29,18 +30,22 @@ export function ProjectChatPage() {
     () => modelProfiles.filter((item) => item.kind === 'chat' && item.is_enabled),
     [modelProfiles],
   )
-  useEffect(() => {
-    let active = true
+  const refreshSkills = useCallback(async () => {
+    const request = ++skillRequest.current
     setSkillError('')
-    void api<SkillSummary[]>(`/projects/${projectId}/skills`)
-      .then((value) => { if (active) setSkills(value) })
-      .catch((reason: Error) => {
-        if (!active) return
-        setSkills([])
-        setSkillError(`Skill 目录加载失败：${reason.message}`)
-      })
-    return () => { active = false }
+    try {
+      const value = await api<SkillSummary[]>(`/projects/${projectId}/skills`)
+      if (request === skillRequest.current) setSkills(value)
+    } catch (reason) {
+      if (request !== skillRequest.current) return
+      setSkills([])
+      setSkillError(`Skill 目录加载失败：${(reason as Error).message}`)
+    }
   }, [projectId])
+  useEffect(() => {
+    void refreshSkills()
+    return () => { skillRequest.current += 1 }
+  }, [refreshSkills])
   if (!project && applicationDataLoadState.status === 'loading') {
     return <div className="blank-canvas"><LoaderCircle className="spin" size={34} /><h3>正在读取项目</h3></div>
   }
@@ -87,7 +92,7 @@ export function ProjectChatPage() {
             {mountedKnowledgeBases.map(({ mounted, knowledgeBase }) => <span className={knowledgeBase?.retrieval_available ? '' : 'unavailable'} key={mounted.id}><Database size={12} />{mounted.name}</span>)}
             {!mountedKnowledgeBases.length && <span>未挂载知识库</span>}
           </div>
-          <button className="button-link" type="button" onClick={() => setSettingsOpen(true)}><Settings size={15} />项目设置</button>
+          <button className="button-link" type="button" onClick={() => { setSettingsOpen(true); void refreshSkills() }}><Settings size={15} />项目设置</button>
           <button className="button-link" type="button" onClick={() => { setArchiveError(''); setArchiveOpen(true) }}><Archive size={15} />归档项目</button>
           <Link className="button-link primary" to={`/projects/${project.id}/chat`}><Plus size={15} />新建任务</Link>
         </div>

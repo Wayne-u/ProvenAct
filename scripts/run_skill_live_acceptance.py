@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -51,6 +52,14 @@ def _orchestrate() -> int:
         }
     output_dir = (ACCEPTANCE_ROOT / f"skill-live-{uuid4().hex[:10]}").resolve()
     output_dir.mkdir(parents=True)
+    private_state = output_dir / "private-state"
+    user_skills = private_state / "skills"
+    user_skills.mkdir(parents=True)
+    for name in ("pdf", "playwright", "localrag-skill-probe"):
+        source = get_settings().user_skills_dir / name
+        if not source.is_dir():
+            raise RuntimeError(f"缺少代表性用户 Skill：{name}")
+        shutil.copytree(source, user_skills / name)
     environment = os.environ.copy()
     environment.update(
         {
@@ -63,7 +72,7 @@ def _orchestrate() -> int:
             "SKILL_ACCEPTANCE_CONTEXT_WINDOW": profile_data["context_window"],
             "SKILL_ACCEPTANCE_MAX_OUTPUT": profile_data["max_output_tokens"],
             "RAG_DATA_DIR": str(output_dir / "state"),
-            "RAG_PRIVATE_STATE_DIR": str(get_settings().private_state_dir),
+            "RAG_PRIVATE_STATE_DIR": str(private_state),
             "RAG_WORKSPACE_SNAPSHOT_DIR": str(output_dir / "workspace-snapshots"),
         }
     )
@@ -119,6 +128,18 @@ def _run_child() -> int:
     artifact = output_dir / "result.json"
     project_root = output_dir / "project"
     project_root.mkdir()
+    install_source = project_root / "downloaded" / "live-installed"
+    install_source.mkdir(parents=True)
+    (install_source / "SKILL.md").write_text(
+        "---\n"
+        "name: live-installed\n"
+        "description: 验证用户级 Skill 安装完成后能被目录重新发现。\n"
+        "license: Test only\n"
+        "---\n\n"
+        "# Live Installed\n\n"
+        "返回 LIVE_INSTALLED_OK。\n",
+        encoding="utf-8",
+    )
     result: dict = {
         "created_at": datetime.now(timezone.utc).isoformat(),
         "status": "failed",
@@ -149,8 +170,6 @@ def _run_child() -> int:
         stderr=subprocess.DEVNULL,
     )
     api = None
-    project = None
-    profile_id = ""
     try:
         _wait_health(port)
         api = AcceptanceApi(f"http://127.0.0.1:{port}/api")
@@ -184,6 +203,41 @@ def _run_child() -> int:
             raise RuntimeError(f"代表性用户 Skill 未全部发现：{sorted(selected)}")
         if any(not item["enabled"] or not item["valid"] for item in selected.values()):
             raise RuntimeError(f"代表性用户 Skill 状态无效：{selected}")
+
+        installer_conversation = api.create_conversation(
+            project["id"],
+            profile_id,
+            "自动安装 Skill 验收",
+        )
+        installer_run = _start(
+            api,
+            installer_conversation["id"],
+            "把当前工作区 downloaded/live-installed 目录中的 Skill 安装到默认范围。",
+        )
+        installer_done, installer_events = api.wait_run(installer_run["id"], timeout=240)
+        _require_succeeded(installer_done)
+        installer_skill = installer_done.get("active_skill") or {}
+        if (
+            installer_skill.get("name") != "skill-installer"
+            or installer_skill.get("invocation") != "model"
+        ):
+            raise RuntimeError(f"skill-installer 未按自动方式激活：{installer_skill}")
+        installer_tools = [
+            event["tool"]["tool_name"]
+            for event in installer_events
+            if event.get("tool")
+        ]
+        if "install_skill" not in installer_tools:
+            raise RuntimeError(f"自动安装未调用 install_skill：{installer_tools}")
+        refreshed = {
+            item["name"]: item
+            for item in api.json("GET", f"/projects/{project['id']}/skills")
+        }
+        installed = refreshed.get("live-installed")
+        if not installed or not installed["valid"] or not installed["enabled"]:
+            raise RuntimeError(f"安装后的用户 Skill 状态无效：{installed}")
+        if installed["source"] != "user":
+            raise RuntimeError(f"默认安装范围不是用户：{installed['source']}")
 
         automatic = api.create_conversation(project["id"], profile_id, "自动 Skill 验收")
         automatic_run = _start(
@@ -228,6 +282,15 @@ def _run_child() -> int:
                 "status": "passed",
                 "profile": {"provider": profile["provider"], "model": profile["model"]},
                 "skills": selected,
+                "installer": {
+                    "active_skill": installer_skill,
+                    "tools": installer_tools,
+                    "installed": {
+                        "source": installed["source"],
+                        "valid": installed["valid"],
+                        "enabled": installed["enabled"],
+                    },
+                },
                 "automatic": {
                     "active_skill": automatic_skill,
                     "skill_catalog_tokens": automatic_done["skill_catalog_tokens"],
@@ -249,11 +312,6 @@ def _run_child() -> int:
         return 1
     finally:
         artifact.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-        if api and project:
-            api.request("POST", f"/projects/{project['id']}/archive")
-            api.request("DELETE", f"/projects/{project['id']}")
-        if api and profile_id:
-            api.request("DELETE", f"/model-profiles/{profile_id}")
         if api:
             api.close()
         server.terminate()

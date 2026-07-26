@@ -59,6 +59,7 @@ function SkillPanel({ projectId, skills, onSkills }: {
   const [filter, setFilter] = useState<Filter>('all')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const selectedSha = skills.find((skill) => skill.name === selected)?.sha256 || ''
   const filtered = useMemo(() => {
     const term = query.trim().toLocaleLowerCase()
     return skills.filter((skill) => {
@@ -84,7 +85,7 @@ function SkillPanel({ projectId, skills, onSkills }: {
       .then((value) => { if (active) setDetail(value) })
       .catch((reason: Error) => { if (active) setError(reason.message) })
     return () => { active = false }
-  }, [projectId, selected])
+  }, [projectId, selected, selectedSha])
 
   const toggle = async (skill: SkillSummary) => {
     if (busy || !skill.valid) return

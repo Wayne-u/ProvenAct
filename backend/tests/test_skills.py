@@ -3,27 +3,39 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from app.core.config import get_settings
-from app.features.skills.loader import BUILTIN_SKILLS_ROOT, load_effective_skills
-from app.features.skills.policy import SkillToolGuard
+from app.features.skills.bundled import (
+    BUNDLED_USER_SKILL_NAMES,
+    install_bundled_user_skills,
+)
+from app.features.skills.install import install_skill_from_workspace
+from app.features.skills.loader import (
+    load_effective_skills,
+    load_skill_root,
+)
+from app.features.skills.policy import SkillToolGuard, skill_tool_allowlist
 from app.features.skills.runtime import (
     SkillActivation,
     SkillCatalogSnapshot,
     SkillSnapshot,
+    automatic_management_skill,
     catalog_system_message,
 )
 from app.features.skills.storage import SkillContentBlob
+from app.features.projects.models import ProjectDisabledSkill
 from app.ingestion.chunking import token_count
-from app.features.skills.tools import skill_tools
+from app.features.skills.tools import InstallSkillInput, skill_tools
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.runs.skill_transition import skill_after_tool
 from app.main import app
 from app.persistence.database import SessionLocal
+from app.persistence.models import utcnow
 from app.runtime.tools.contracts import (
     InvokedTool,
     ToolContext,
@@ -62,12 +74,9 @@ def _write_skill(
     return path
 
 
-def test_skill_loader_uses_three_level_precedence_without_fallback(tmp_path: Path):
-    system_root = tmp_path / "system-skills"
+def test_skill_loader_uses_project_over_user_without_fallback(tmp_path: Path):
     user_root = tmp_path / "user-skills"
     project_root = tmp_path / "project"
-    _write_skill(system_root, "review", description="内置版本")
-    _write_skill(system_root, "system-only", description="仅内置")
     _write_skill(user_root, "review", description="用户版本")
     project_path = _write_skill(
         project_root / ".claude" / "skills",
@@ -76,17 +85,16 @@ def test_skill_loader_uses_three_level_precedence_without_fallback(tmp_path: Pat
     )
     _write_skill(user_root, "shared", description="共享 Skill")
 
-    records = load_effective_skills(project_root, user_root, system_root)
+    records = load_effective_skills(project_root, user_root)
 
-    assert set(records) == {"review", "shared", "system-only"}
+    assert set(records) == {"review", "shared"}
     assert records["review"].source == "project"
     assert records["review"].description == "项目版本"
     assert records["review"].shadowed_source == "user"
     assert records["shared"].source == "user"
-    assert records["system-only"].source == "system"
 
     project_path.write_text("---\nname: wrong\n---\nbody\n", encoding="utf-8")
-    records = load_effective_skills(project_root, user_root, system_root)
+    records = load_effective_skills(project_root, user_root)
     assert records["review"].source == "project"
     assert records["review"].valid is False
     assert records["review"].shadowed_source == "user"
@@ -105,11 +113,7 @@ def test_skill_loader_rejects_invalid_and_oversized_files(tmp_path: Path):
     oversized = _write_skill(skill_root, "oversized")
     oversized.write_bytes(oversized.read_bytes() + b"x" * (64 * 1024))
 
-    records = load_effective_skills(
-        project_root,
-        tmp_path / "missing-user",
-        tmp_path / "missing-system",
-    )
+    records = load_effective_skills(project_root, tmp_path / "missing-user")
 
     assert records["valid"].valid is True
     assert records["valid"].allowed_tools == ("read_file", "search_code")
@@ -148,8 +152,8 @@ def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
             assert items["review"]["source"] == "project"
             assert items["review"]["allowed_tools"] == ["read_file"]
             assert items["shared"]["source"] == "user"
-            assert items["skill-creator"]["source"] == "system"
-            assert items["skill-installer"]["source"] == "system"
+            assert items["skill-creator"]["source"] == "user"
+            assert items["skill-installer"]["source"] == "user"
             assert "content" not in items["review"]
 
             detail = client.get(f"{endpoint}/review")
@@ -193,18 +197,15 @@ def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
         user_skill.parent.rmdir()
 
 
-def test_builtin_skills_are_valid_and_bounded(tmp_path: Path):
-    records = load_effective_skills(
-        tmp_path / "missing-project",
-        tmp_path / "missing-user",
-        BUILTIN_SKILLS_ROOT,
-    )
+def test_bundled_management_skills_are_valid_user_skills(tmp_path: Path):
+    user_root = tmp_path / "user-skills"
+    install_bundled_user_skills(user_root)
+    records = load_skill_root(user_root, "user")
 
-    assert set(records) == {"skill-creator", "skill-installer"}
-    assert all(record.source == "system" for record in records.values())
+    assert set(records) == BUNDLED_USER_SKILL_NAMES
+    assert all(record.source == "user" for record in records.values())
     assert all(record.valid and record.content for record in records.values())
-    assert "edit_file" in records["skill-creator"].allowed_tools
-    assert "shell" in records["skill-installer"].allowed_tools
+    assert all(record.allowed_tools == () for record in records.values())
     catalog = SkillCatalogSnapshot(
         skills=tuple(
             SkillSnapshot.from_record(
@@ -220,6 +221,109 @@ def test_builtin_skills_are_valid_and_bounded(tmp_path: Path):
     assert "不得搜索工作区" in message["content"]
     assert "skill-creator" in message["content"]
     assert "skill-installer" in message["content"]
+    tool_names = {"invoke_skill", "install_skill", "read_file"}
+    assert "install_skill" not in skill_tool_allowlist(tool_names, None, catalog)
+    installer = catalog.get("skill-installer")
+    assert installer is not None
+    activation = SkillActivation(
+        skill=installer,
+        invocation="model",
+    )
+    active_tools = skill_tool_allowlist(tool_names, activation, catalog)
+    assert "install_skill" in active_tools
+    assert "invoke_skill" not in active_tools
+    assert (
+        automatic_management_skill(
+            catalog,
+            "把当前工作区 downloaded/office 中的 Skill 安装到默认范围",
+        )
+        == installer
+    )
+    assert (
+        automatic_management_skill(
+            catalog,
+            "刚刚我试了下用 web_fetch 安装 GitHub 的 Skill，显示无效",
+        )
+        is None
+    )
+
+
+def test_loader_accepts_claude_code_and_codex_frontmatter(tmp_path: Path):
+    root = tmp_path / "skills"
+    long_description = "处理办公文档并保留版式。" * 30
+    _write_skill(
+        root,
+        "office",
+        description=long_description,
+        extra=(
+            "license: Complete terms in LICENSE.txt\n"
+            "compatibility: Requires Python 3.11\n"
+            "metadata:\n"
+            "  short-description: 处理办公文档\n"
+        ),
+    )
+
+    record = load_skill_root(root, "user")["office"]
+
+    assert record.valid is True
+    assert record.description == long_description
+    unnamed = root / "directory-name" / "SKILL.md"
+    unnamed.parent.mkdir()
+    unnamed.write_text(
+        "---\ndescription: 由目录名提供命令名称\n---\n\n# Workflow\n",
+        encoding="utf-8",
+    )
+    assert load_skill_root(root, "user")["directory-name"].valid is True
+
+
+def test_user_skill_install_is_atomic_and_reenables_current_project(
+    tmp_path: Path,
+    monkeypatch,
+):
+    project_root = tmp_path / "skill-install-project"
+    source_root = project_root / "downloaded"
+    _write_skill(source_root, "portable", description="跨项目复用的 Skill")
+    (source_root / "portable" / "reference.md").write_text(
+        "参考内容",
+        encoding="utf-8",
+    )
+    user_root = tmp_path / "user-skills"
+    monkeypatch.setattr(
+        "app.features.skills.install.get_settings",
+        lambda: SimpleNamespace(user_skills_dir=user_root),
+    )
+    assert InstallSkillInput(source_path="downloaded/portable").scope == "user"
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, project_root)
+    with SessionLocal() as session:
+        session.add(
+            ProjectDisabledSkill(
+                project_id=project["id"],
+                skill_name="portable",
+                disabled_at=utcnow(),
+            )
+        )
+        session.commit()
+        installed = install_skill_from_workspace(
+            session,
+            project_id=project["id"],
+            workspace=Workspace.open(str(project_root)),
+            source_path="downloaded/portable",
+            scope="user",
+        )
+        session.commit()
+        assert session.get(
+            ProjectDisabledSkill,
+            (project["id"], "portable"),
+        ) is None
+
+    assert installed.scope == "user"
+    assert installed.record.valid is True
+    assert (user_root / "portable" / "SKILL.md").is_file()
+    assert (user_root / "portable" / "reference.md").read_text(
+        encoding="utf-8"
+    ) == "参考内容"
 
 
 def test_skill_catalog_compacts_without_loading_manual_only_bodies():
@@ -388,14 +492,15 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
         ).json()
         run_id = accepted["run"]["id"]
 
+    workspace = Workspace.open(str(project_root))
     registry = ToolRegistry(
         [
             *chat_workspace_tools(
-                Workspace.open(str(project_root)),
+                workspace,
                 shell_enabled=False,
                 skill_run_id=run_id,
             ),
-            *skill_tools(run_id),
+            *skill_tools(run_id, workspace),
         ]
     )
     with SessionLocal() as session:
@@ -526,10 +631,11 @@ async def test_model_skill_budget_rejection_does_not_commit_activation(tmp_path:
             json={"content": "检查代码"},
         ).json()["run"]["id"]
 
+    workspace = Workspace.open(str(project_root))
     registry = ToolRegistry(
         [
-            *chat_workspace_tools(Workspace.open(str(project_root)), shell_enabled=False),
-            *skill_tools(run_id),
+            *chat_workspace_tools(workspace, shell_enabled=False),
+            *skill_tools(run_id, workspace),
         ]
     )
     spec = registry.get("invoke_skill")
@@ -590,10 +696,11 @@ def test_first_task_tool_releases_unactivated_skill_catalog(tmp_path: Path):
             f"/api/conversations/{conversation['id']}/runs",
             json={"content": "读取代码"},
         ).json()["run"]["id"]
+    workspace = Workspace.open(str(project_root))
     registry = ToolRegistry(
         [
-            *chat_workspace_tools(Workspace.open(str(project_root)), shell_enabled=False),
-            *skill_tools(run_id),
+            *chat_workspace_tools(workspace, shell_enabled=False),
+            *skill_tools(run_id, workspace),
         ]
     )
     with SessionLocal() as session:

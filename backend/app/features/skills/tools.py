@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from functools import partial
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.persistence.database import SessionLocal
+from app.persistence.models import Conversation
 from app.runtime.tools.contracts import (
     DisplayField,
     ToolContext,
@@ -15,6 +18,7 @@ from app.runtime.tools.contracts import (
 from app.features.chat.runs.models import ConversationRun
 from app.runtime.workspace.paths import Workspace, WorkspacePathError
 
+from .install import SkillInstallError, install_skill_from_workspace
 from .runtime import SkillActivation, SkillCatalogSnapshot, safe_skill_resource
 
 
@@ -27,6 +31,13 @@ class InvokeSkillInput(BaseModel):
         pattern=r"^[a-z0-9][a-z0-9-]{0,63}$",
     )
     args: str = Field(default="", max_length=10_000)
+
+
+class InstallSkillInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_path: str = Field(min_length=1, max_length=1000)
+    scope: Literal["user", "project"] = "user"
 
 
 def _run(session: Session, run_id: str) -> ConversationRun:
@@ -68,6 +79,55 @@ async def _invoke_skill(run_id: str, _context: ToolContext, value: BaseModel) ->
     )
 
 
+async def _install_skill(
+    run_id: str,
+    workspace: Workspace,
+    _context: ToolContext,
+    value: BaseModel,
+) -> ToolResult:
+    params = InstallSkillInput.model_validate(value)
+    with SessionLocal() as session:
+        run = _run(session, run_id)
+        if run.active_skill_json == "{}":
+            raise ToolInputError("必须先激活 skill-installer")
+        activation = SkillActivation.model_validate_json(run.active_skill_json)
+        if activation.skill.name != "skill-installer":
+            raise ToolInputError("install_skill 只能由 skill-installer 使用")
+        conversation = session.get(Conversation, run.conversation_id)
+        if not conversation:
+            raise RuntimeError("当前运行的会话不存在")
+        try:
+            installed = install_skill_from_workspace(
+                session,
+                project_id=conversation.project_id,
+                workspace=workspace,
+                source_path=params.source_path,
+                scope=params.scope,
+            )
+        except SkillInstallError as exc:
+            raise ToolInputError(str(exc)) from exc
+        session.commit()
+    scope_label = "用户" if installed.scope == "user" else "项目"
+    return ToolResult(
+        {
+            "skill": installed.record.name,
+            "scope": installed.scope,
+            "sha256": installed.record.sha256,
+        },
+        f"已安装{scope_label} Skill {installed.record.name}",
+        [
+            DisplayField("Skill", installed.record.name),
+            DisplayField("范围", scope_label),
+        ],
+        model_payload={
+            "skill": installed.record.name,
+            "scope": installed.scope,
+            "status": "installed",
+        },
+        workspace_changes=installed.changed_paths,
+    )
+
+
 def _bind_skill_file(run_id: str, path: str) -> tuple[Workspace, str, str]:
     if not run_id:
         raise WorkspacePathError("当前运行没有可读取的 Skill")
@@ -96,9 +156,20 @@ def _fields(value: BaseModel) -> list[DisplayField]:
     return [DisplayField("Skill", params.skill)]
 
 
-def skill_tools(run_id: str) -> list[ToolSpec]:
+def _install_fields(value: BaseModel) -> list[DisplayField]:
+    params = InstallSkillInput.model_validate(value)
+    return [
+        DisplayField("来源目录", params.source_path),
+        DisplayField("范围", "用户" if params.scope == "user" else "项目"),
+    ]
+
+
+def skill_tools(run_id: str, workspace: Workspace) -> list[ToolSpec]:
     async def invoke(context: ToolContext, value: BaseModel) -> ToolResult:
         return await _invoke_skill(run_id, context, value)
+
+    async def install(context: ToolContext, value: BaseModel) -> ToolResult:
+        return await _install_skill(run_id, workspace, context, value)
 
     return [
         ToolSpec(
@@ -114,5 +185,20 @@ def skill_tools(run_id: str) -> list[ToolSpec]:
             result_kind="control",
             budget_cost=0,
             exclusive_round=True,
+        ),
+        ToolSpec(
+            name="install_skill",
+            display_name="安装 Skill",
+            description=(
+                "把工作区内已准备并验证的完整 Skill 目录原子安装到用户或项目范围。"
+                "默认安装到用户范围；只能在 skill-installer 激活后调用。"
+            ),
+            input_model=InstallSkillInput,
+            handler=install,
+            format_parameters=_install_fields,
+            effect="mutating",
+            result_kind="file_change",
+            capabilities=frozenset({"workspace_write"}),
+            concurrency="run",
         ),
     ]

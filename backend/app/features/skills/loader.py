@@ -11,7 +11,7 @@ from .models import SkillFrontmatter, SkillRecord, SkillSource
 
 SKILL_FILE = "SKILL.md"
 MAX_SKILL_BYTES = 64 * 1024
-BUILTIN_SKILLS_ROOT = Path(__file__).resolve().parent / "builtin"
+BUNDLED_USER_SKILLS_ROOT = Path(__file__).resolve().parent / "bundled"
 
 
 def _relative_skill_path(source: SkillSource, name: str) -> str:
@@ -76,7 +76,11 @@ def _parse_frontmatter(text: str) -> tuple[SkillFrontmatter, str]:
     return frontmatter, content
 
 
-def _load_directory(directory: Path, root: Path, source: SkillSource) -> SkillRecord:
+def load_skill_directory(
+    directory: Path,
+    root: Path,
+    source: SkillSource,
+) -> SkillRecord:
     name = directory.name
     if directory.is_symlink():
         return _invalid_record(source, root, name, "Skill 目录不能是符号链接")
@@ -111,7 +115,7 @@ def _load_directory(directory: Path, root: Path, source: SkillSource) -> SkillRe
         frontmatter, content = _parse_frontmatter(text)
     except ValueError as exc:
         return _invalid_record(source, root, name, str(exc), sha256=sha256)
-    if frontmatter.name != name:
+    if frontmatter.name is not None and frontmatter.name != name:
         return _invalid_record(
             source,
             root,
@@ -146,7 +150,7 @@ def load_skill_root(root: Path, source: SkillSource) -> dict[str, SkillRecord]:
     records: dict[str, SkillRecord] = {}
     for directory in sorted(root.iterdir(), key=lambda item: item.name.casefold()):
         if directory.is_dir() or directory.is_symlink():
-            record = _load_directory(directory, resolved_root, source)
+            record = load_skill_directory(directory, resolved_root, source)
             records[record.name] = record
     return records
 
@@ -154,15 +158,11 @@ def load_skill_root(root: Path, source: SkillSource) -> dict[str, SkillRecord]:
 def load_effective_skills(
     project_root: Path,
     user_root: Path,
-    system_root: Path,
 ) -> dict[str, SkillRecord]:
-    system = load_skill_root(system_root, "system")
     user = load_skill_root(user_root, "user")
     project = load_skill_root(project_root / ".claude" / "skills", "project")
-    effective = dict(system)
-    for name, record in user.items():
-        effective[name] = record.with_shadowed("system" if name in system else None)
+    effective = dict(user)
     for name, record in project.items():
-        shadowed = "user" if name in user else "system" if name in system else None
+        shadowed = "user" if name in user else None
         effective[name] = record.with_shadowed(shadowed)
     return effective
