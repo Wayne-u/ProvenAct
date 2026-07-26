@@ -12,7 +12,15 @@ const preview: ContextBudget = {
   context_window: 128000,
   input_limit: 108000,
   used_tokens: 5100,
+  model_visible_tokens: 5100,
   remaining_tokens: 102900,
+  active_run_id: null,
+  generation_id: 'generation-2',
+  context_epoch: 0,
+  compaction_trigger_tokens: 97200,
+  compaction_target_tokens: 37800,
+  compaction_trigger_ratio: 90,
+  compaction_target_ratio: 35,
   system_tokens: 1200,
   semantic_tokens: 300,
   dialogue_tokens: 1000,
@@ -34,13 +42,16 @@ const preview: ContextBudget = {
 const activeRun: ConversationRun = {
   id: 'run-1', conversation_id: 'chat-1', user_message_id: 'user-1', assistant_message_id: 'assistant-1',
   retry_of_run_id: null, workspace_change_count: 0, can_revert: false, reverted_at: null,
-  status: 'running', stage: 'tools', model_profile_id: 'profile-1', thinking_effort: 'off',
+  status: 'running', stage: 'tools', generation_id: 'generation-2',
+  initial_generation_id: 'generation-1', context_epoch: 1, context_used_tokens: 8100,
+  model_profile_id: 'profile-1', thinking_effort: 'off',
   permission_mode: 'auto',
   scope: preview.scope, workspace_root: 'D:\\my-rag', max_tool_calls: 64, tool_calls_used: 2,
   tool_execution_count: 2, current_activity: '正在读取文件', input_tokens: 0, output_tokens: 0,
   reasoning_tokens: 0, cached_input_tokens: 0, model_calls: 1, peak_input_tokens: 0,
   active_skill: { name: 'review', version: '1', source: 'project', sha256: 'a'.repeat(64), invocation: 'manual' },
-  tool_schema_tokens: 700, skill_catalog_tokens: 0, active_skill_tokens: 900, context_tail_tokens: 2500,
+  tool_schema_tokens: 700, tool_schema_hash: 'b'.repeat(64),
+  skill_catalog_tokens: 0, active_skill_tokens: 900, context_tail_tokens: 2500,
   error: null, pending_approvals: [], created_at: '2026-07-14T00:00:00Z',
   updated_at: '2026-07-14T00:00:01Z', started_at: '2026-07-14T00:00:00Z', finished_at: null,
 }
@@ -78,6 +89,10 @@ describe('ContextPanel', () => {
     expect(screen.getByText('系统指令')).toBeVisible()
     expect(screen.getByText('模型输出上限').closest('.context-budget-row')).toHaveTextContent('16K')
     expect(screen.getByText('工具启动最低余量').closest('.context-budget-row')).toHaveTextContent('10K')
+    expect(screen.getByText('当前模型输入').closest('.context-budget-row')).toHaveTextContent('5.1K')
+    expect(screen.getByText('L3 触发水位（90%）').closest('.context-budget-row')).toHaveTextContent('97K')
+    expect(screen.getByText('L3 回落目标（35%）').closest('.context-budget-row')).toHaveTextContent('38K')
+    expect(screen.getByText('Context Epoch').closest('.context-budget-row')).toHaveTextContent('0')
     expect(screen.getByText('Skill 目录')).toBeInTheDocument()
     expect(screen.queryByText('Session Memory')).not.toBeInTheDocument()
     expect(screen.getByText('主 Agent 缓存命中率')).toBeInTheDocument()
@@ -93,10 +108,11 @@ describe('ContextPanel', () => {
     view.rerender(<Harness references={[]} run={activeRun} />)
     fireEvent.click(screen.getByRole('button', { name: '查看上下文' }))
 
-    expect(screen.getByText('8.0K 已用')).toBeInTheDocument()
+    expect(screen.getByText('8.1K 已用')).toBeInTheDocument()
     expect(screen.getByText('100K 剩余')).toBeInTheDocument()
     expect(screen.getByText('Skill 目录').closest('.context-budget-row')).toHaveTextContent('0')
     expect(screen.getByText('活动 Skill').closest('.context-budget-row')).toHaveTextContent('900')
+    expect(screen.getByText('Context Epoch').closest('.context-budget-row')).toHaveTextContent('1')
     expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1)
   })
 

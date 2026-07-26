@@ -40,7 +40,6 @@ class PreparedChatContext:
 class ContextBudgetPreview:
     limits: ContextLimits
     used_tokens: int
-    remaining_tokens: int
     system_tokens: int
     semantic_tokens: int
     dialogue_tokens: int
@@ -477,7 +476,6 @@ def preview_chat_context(
     return ContextBudgetPreview(
         limits=limits,
         used_tokens=used_tokens,
-        remaining_tokens=limits.input_tokens - used_tokens,
         system_tokens=parts.system_tokens,
         semantic_tokens=parts.semantic_tokens,
         dialogue_tokens=dialogue_tokens,

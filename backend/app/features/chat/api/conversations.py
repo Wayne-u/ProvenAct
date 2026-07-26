@@ -26,7 +26,7 @@ from app.features.chat.context.store import (
     reset_conversation_context,
 )
 from app.features.chat.context.state import ContextState
-from app.features.chat.context.compaction import maintain_context
+from app.features.chat.context.compaction import compaction_watermarks, maintain_context
 from app.features.chat.context.compaction_commit import (
     ContextCompactionConflict,
     ContextCompactionError,
@@ -291,11 +291,29 @@ def get_context_preview(
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     limits = preview.limits
+    trigger_tokens, target_tokens = compaction_watermarks(limits.input_tokens)
+    model_visible_tokens = (
+        active_run.context_used_tokens
+        if active_run and active_run.context_used_tokens > 0
+        else preview.used_tokens
+    )
     return ContextBudgetRead(
         context_window=limits.context_window,
         input_limit=limits.input_tokens,
         used_tokens=preview.used_tokens,
-        remaining_tokens=preview.remaining_tokens,
+        model_visible_tokens=model_visible_tokens,
+        remaining_tokens=limits.input_tokens - model_visible_tokens,
+        active_run_id=active_run.id if active_run else None,
+        generation_id=(
+            active_run.generation_id
+            if active_run
+            else (conversation.current_generation_id if conversation else None)
+        ),
+        context_epoch=active_run.context_epoch if active_run else 0,
+        compaction_trigger_tokens=trigger_tokens,
+        compaction_target_tokens=target_tokens,
+        compaction_trigger_ratio=round(trigger_tokens / limits.input_tokens * 100, 2),
+        compaction_target_ratio=round(target_tokens / limits.input_tokens * 100, 2),
         system_tokens=preview.system_tokens,
         semantic_tokens=preview.semantic_tokens,
         dialogue_tokens=preview.dialogue_tokens,
@@ -360,6 +378,8 @@ async def compact_conversation(
         before_ratio=result.before_ratio,
         after_ratio=result.after_ratio,
         generation=result.generation,
+        trigger_tokens=result.trigger_tokens,
+        target_tokens=result.target_tokens,
     )
 
 

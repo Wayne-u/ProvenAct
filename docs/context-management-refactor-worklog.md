@@ -105,8 +105,23 @@
   TypeScript 构建、ESLint、Knip、Ruff、Vulture（90% confidence）和
   `git diff --check` 通过。
 
+### 6. 权威上下文 API 与 Epoch/水位展示
+
+- Run API 暴露当前/初始 Generation ID、`context_epoch`、最近一次实际模型输入 token、
+  固定工具 Schema 哈希；前端流式 Run 快照可直接反映同一 Run 内的 epoch 切换。
+- 预算 API 区分分类估算 `used_tokens` 与活动 Run 的实际 `model_visible_tokens`；顶部
+  水位环和剩余量使用后者，分类明细仍保持互斥且可核对。
+- API 根据当前模型 profile 的真实输入上限返回 L3 触发/目标 token 及实际百分比；手动
+  compact 响应也返回同一对水位，不再由客户端猜测阈值。
+- 上下文详情新增“当前模型输入”“L3 触发水位”“L3 回落目标”和
+  `Context Epoch`；Generation 编号继续保留。
+- 删除预算内部不再使用的旧 `remaining_tokens` 派生字段；剩余量只在 API 边界按权威
+  水位计算，没有增加第二套阈值逻辑。
+- 验证：完整后端测试 449 passed、3 skipped；完整前端 23 个文件、97 个测试通过；
+  TypeScript 构建、ESLint、Knip、Ruff、Vulture（90% confidence）和
+  `git diff --check` 通过。
+
 ## 待完成
 
-1. 权威上下文 API 与前端展示。
-2. 同一 Run 两次自动 L3 的长业务端到端验收。
-3. 最终结构、冗余、测试与文档审计。
+1. 同一 Run 两次自动 L3 的长业务端到端验收。
+2. 最终结构、冗余、测试与文档审计。

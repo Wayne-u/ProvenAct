@@ -194,7 +194,15 @@ export interface ContextBudget {
   context_window: number
   input_limit: number
   used_tokens: number
+  model_visible_tokens: number
   remaining_tokens: number
+  active_run_id: string | null
+  generation_id: string | null
+  context_epoch: number
+  compaction_trigger_tokens: number
+  compaction_target_tokens: number
+  compaction_trigger_ratio: number
+  compaction_target_ratio: number
   system_tokens: number
   semantic_tokens: number
   dialogue_tokens: number
@@ -218,6 +226,8 @@ export interface ContextCompact {
   before_ratio: number
   after_ratio: number
   generation: number
+  trigger_tokens: number
+  target_tokens: number
 }
 
 interface RetrievalHit {
@@ -366,6 +376,10 @@ export interface ConversationRun {
   code_validation_stale?: boolean
   status: RunStatus
   stage: string
+  generation_id: string | null
+  initial_generation_id: string | null
+  context_epoch: number
+  context_used_tokens: number
   model_profile_id: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
   permission_mode: PermissionMode
@@ -383,6 +397,7 @@ export interface ConversationRun {
   peak_input_tokens: number
   active_skill: ActiveSkill | null
   tool_schema_tokens: number
+  tool_schema_hash: string
   skill_catalog_tokens: number
   active_skill_tokens: number
   context_tail_tokens: number

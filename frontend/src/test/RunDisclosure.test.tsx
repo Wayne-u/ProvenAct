@@ -7,12 +7,15 @@ import type { ConversationRun, Message, RunEvent } from '../shared/types'
 const run: ConversationRun = {
   id: 'run-1', conversation_id: 'chat-1', user_message_id: 'user-1', assistant_message_id: 'assistant-1', retry_of_run_id: null,
   workspace_change_count: 1, can_revert: true, reverted_at: null,
-  status: 'succeeded', stage: 'done', model_profile_id: 'profile-1', thinking_effort: 'high',
+  status: 'succeeded', stage: 'done', generation_id: 'generation-1',
+  initial_generation_id: 'generation-1', context_epoch: 0, context_used_tokens: 1200,
+  model_profile_id: 'profile-1', thinking_effort: 'high',
   permission_mode: 'auto',
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
   workspace_root: 'D:\\my-rag', max_tool_calls: 64, tool_calls_used: 1, tool_execution_count: 2, current_activity: '完成',
   input_tokens: 100, output_tokens: 20, reasoning_tokens: 5, cached_input_tokens: 60, model_calls: 2, peak_input_tokens: 80,
-  active_skill: null, tool_schema_tokens: 0, skill_catalog_tokens: 0, active_skill_tokens: 0, context_tail_tokens: 0,
+  active_skill: null, tool_schema_tokens: 0, tool_schema_hash: 'a'.repeat(64),
+  skill_catalog_tokens: 0, active_skill_tokens: 0, context_tail_tokens: 0,
   error: null, pending_approvals: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:02Z',
   started_at: '2026-07-14T00:00:00Z', finished_at: '2026-07-14T00:00:02Z',
 }

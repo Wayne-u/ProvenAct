@@ -13,7 +13,7 @@ function BudgetRow({ label, value, percent = false }: { label: string; value: nu
 
 function liveBudget(preview: ContextBudget | null, run?: ConversationRun): ContextBudget | null {
   if (!preview || !run) return preview
-  const usedTokens = preview.used_tokens
+  const categorizedTokens = preview.used_tokens
     - preview.tool_schema_tokens
     - preview.skill_catalog_tokens
     - preview.active_skill_tokens
@@ -22,10 +22,15 @@ function liveBudget(preview: ContextBudget | null, run?: ConversationRun): Conte
     + run.skill_catalog_tokens
     + run.active_skill_tokens
     + run.context_tail_tokens
+  const modelVisibleTokens = run.context_used_tokens || categorizedTokens
   return {
     ...preview,
-    used_tokens: usedTokens,
-    remaining_tokens: preview.input_limit - usedTokens,
+    used_tokens: categorizedTokens,
+    model_visible_tokens: modelVisibleTokens,
+    remaining_tokens: preview.input_limit - modelVisibleTokens,
+    active_run_id: run.id,
+    generation_id: run.generation_id,
+    context_epoch: run.context_epoch,
     tool_schema_tokens: run.tool_schema_tokens,
     skill_catalog_tokens: run.skill_catalog_tokens,
     active_skill_tokens: run.active_skill_tokens,
@@ -81,7 +86,7 @@ export function ContextPanel({ projectId, conversationId, profileId, references,
   }, [onOpen, open])
 
   const budget = useMemo(() => liveBudget(preview, activeRun), [activeRun, preview])
-  const used = budget?.used_tokens ?? 0
+  const used = budget?.model_visible_tokens ?? 0
   const usedPercent = budget ? Math.max(0, Math.min(100, Math.round(used / budget.input_limit * 100))) : 0
   const cached = budget?.agent_cached_input_tokens ?? 0
   const total = budget?.agent_input_tokens ?? 0
@@ -122,7 +127,11 @@ export function ContextPanel({ projectId, conversationId, profileId, references,
                 <BudgetRow label="模型输出上限" value={budget.output_tokens} />
                 <BudgetRow label="安全预留" value={budget.safety_tokens} />
                 <BudgetRow label="工具启动最低余量" value={budget.tool_min_tokens} />
+                <BudgetRow label="当前模型输入" value={budget.model_visible_tokens} />
+                <BudgetRow label={`L3 触发水位（${budget.compaction_trigger_ratio}%）`} value={budget.compaction_trigger_tokens} />
+                <BudgetRow label={`L3 回落目标（${budget.compaction_target_ratio}%）`} value={budget.compaction_target_tokens} />
                 <BudgetRow label="Generation" value={budget.generation} />
+                <BudgetRow label="Context Epoch" value={budget.context_epoch} />
                 <BudgetRow label="主 Agent 缓存命中率" value={total ? Math.round(cached / total * 100) : 0} percent />
               </div>
             </details>

@@ -70,6 +70,8 @@ class ContextCompactRead(BaseModel):
     before_ratio: float
     after_ratio: float
     generation: int
+    trigger_tokens: int
+    target_tokens: int
 
 
 class RunRollbackCreate(BaseModel):
@@ -95,7 +97,15 @@ class ContextBudgetRead(BaseModel):
     context_window: int
     input_limit: int
     used_tokens: int
+    model_visible_tokens: int
     remaining_tokens: int
+    active_run_id: str | None
+    generation_id: str | None
+    context_epoch: int
+    compaction_trigger_tokens: int
+    compaction_target_tokens: int
+    compaction_trigger_ratio: float
+    compaction_target_ratio: float
     system_tokens: int
     semantic_tokens: int
     dialogue_tokens: int
@@ -236,6 +246,10 @@ class ConversationRunRead(BaseModel):
     code_validation_stale: bool = False
     status: str
     stage: str
+    generation_id: str | None
+    initial_generation_id: str | None
+    context_epoch: int
+    context_used_tokens: int
     model_profile_id: str
     thinking_effort: str
     permission_mode: PermissionMode
@@ -253,6 +267,7 @@ class ConversationRunRead(BaseModel):
     peak_input_tokens: int
     active_skill: dict[str, Any] | None = None
     tool_schema_tokens: int = 0
+    tool_schema_hash: str = ""
     skill_catalog_tokens: int = 0
     active_skill_tokens: int = 0
     context_tail_tokens: int = 0

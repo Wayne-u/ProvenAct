@@ -24,6 +24,14 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
             f"/api/conversations/{conversation['id']}/runs",
             json={"content": "读取项目"},
         ).json()
+        assert accepted["run"]["generation_id"]
+        assert (
+            accepted["run"]["initial_generation_id"]
+            == accepted["run"]["generation_id"]
+        )
+        assert accepted["run"]["context_epoch"] == 0
+        assert accepted["run"]["context_used_tokens"] == 0
+        assert len(accepted["run"]["tool_schema_hash"]) == 64
         run_id = accepted["run"]["id"]
         listed = {
             item["id"]: item for item in client.get("/api/conversations").json()
@@ -66,6 +74,8 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
             run = session.get(ConversationRun, run_id)
             run.context_tail_json = tail.model_dump_json()
             run.context_tail_tokens = active_tokens
+            run.context_epoch = 2
+            run.context_used_tokens = active_tokens + 111
             session.commit()
 
         preview_url = f"/api/projects/{project['id']}/context-preview"
@@ -75,6 +85,12 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
         }
         active = client.post(preview_url, json=preview_body).json()
         assert active["active_tool_context_tokens"] == active_tokens
+        assert active["active_run_id"] == run_id
+        assert active["context_epoch"] == 2
+        assert active["model_visible_tokens"] == active_tokens + 111
+        assert active["remaining_tokens"] == (
+            active["input_limit"] - active["model_visible_tokens"]
+        )
 
         with SessionLocal() as session:
             run = session.get(ConversationRun, run_id)
@@ -126,6 +142,14 @@ def test_conversation_management(tmp_path: Path):
         budget = preview.json()
         assert budget["context_window"] > budget["input_limit"]
         assert budget["remaining_tokens"] == budget["input_limit"] - budget["used_tokens"]
+        assert budget["model_visible_tokens"] == budget["used_tokens"]
+        assert budget["active_run_id"] is None
+        assert budget["generation_id"]
+        assert budget["context_epoch"] == 0
+        assert budget["compaction_trigger_tokens"] == int(budget["input_limit"] * 0.9)
+        assert budget["compaction_target_tokens"] == int(budget["input_limit"] * 0.35)
+        assert budget["compaction_trigger_ratio"] == 90
+        assert budget["compaction_target_ratio"] == 35
         assert budget["used_tokens"] == (
             budget["system_tokens"]
             + budget["semantic_tokens"]
@@ -206,6 +230,8 @@ def test_conversation_management(tmp_path: Path):
         assert compact.status_code == 200
         assert compact.json()["status"] == "not_needed"
         assert compact.json()["generation"] == 1
+        assert compact.json()["trigger_tokens"] == int(budget["input_limit"] * 0.9)
+        assert compact.json()["target_tokens"] == int(budget["input_limit"] * 0.35)
         updated = client.patch(
             f"/api/conversations/{conversation['id']}",
             json={
