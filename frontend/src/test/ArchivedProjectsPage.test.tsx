@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ArchivedProjectsPage } from '../features/projects/ArchivedProjectsPage'
 import { api } from '../shared/api'
@@ -16,13 +17,17 @@ const project: Project = {
   knowledge_bases: [],
 }
 
+const renderPage = (onProjectsChanged = vi.fn()) => render(
+  <MemoryRouter><ArchivedProjectsPage onProjectsChanged={onProjectsChanged} /></MemoryRouter>,
+)
+
 describe('ArchivedProjectsPage', () => {
   beforeEach(() => vi.mocked(api).mockReset())
 
   it('loads archived projects and shows their local path and status', async () => {
     vi.mocked(api).mockResolvedValueOnce([project])
 
-    render(<ArchivedProjectsPage onProjectsChanged={vi.fn()} />)
+    renderPage()
 
     expect(await screen.findByText('旧项目')).toBeInTheDocument()
     expect(screen.getByText('D:\\projects\\legacy')).toBeInTheDocument()
@@ -33,7 +38,7 @@ describe('ArchivedProjectsPage', () => {
   it('restores a project and refreshes the active project list', async () => {
     const onProjectsChanged = vi.fn().mockResolvedValue(undefined)
     vi.mocked(api).mockResolvedValueOnce([project]).mockResolvedValueOnce({ ...project, archived_at: null })
-    render(<ArchivedProjectsPage onProjectsChanged={onProjectsChanged} />)
+    renderPage(onProjectsChanged)
     await screen.findByText('旧项目')
 
     fireEvent.click(screen.getByRole('button', { name: '恢复' }))
@@ -45,7 +50,7 @@ describe('ArchivedProjectsPage', () => {
 
   it('keeps the archived project visible when restore fails', async () => {
     vi.mocked(api).mockResolvedValueOnce([project]).mockRejectedValueOnce(new Error('本地项目目录不存在'))
-    render(<ArchivedProjectsPage onProjectsChanged={vi.fn()} />)
+    renderPage()
     await screen.findByText('旧项目')
 
     fireEvent.click(screen.getByRole('button', { name: '恢复' }))
@@ -57,7 +62,7 @@ describe('ArchivedProjectsPage', () => {
   it('keeps a successful restore when the active project list refresh fails', async () => {
     const onProjectsChanged = vi.fn().mockRejectedValue(new Error('网络中断'))
     vi.mocked(api).mockResolvedValueOnce([project]).mockResolvedValueOnce({ ...project, archived_at: null })
-    render(<ArchivedProjectsPage onProjectsChanged={onProjectsChanged} />)
+    renderPage(onProjectsChanged)
     await screen.findByText('旧项目')
 
     fireEvent.click(screen.getByRole('button', { name: '恢复' }))
@@ -71,7 +76,7 @@ describe('ArchivedProjectsPage', () => {
   it('requires confirmation before permanently deleting a project', async () => {
     const onProjectsChanged = vi.fn().mockResolvedValue(undefined)
     vi.mocked(api).mockResolvedValueOnce([project]).mockResolvedValueOnce(undefined)
-    render(<ArchivedProjectsPage onProjectsChanged={onProjectsChanged} />)
+    renderPage(onProjectsChanged)
     await screen.findByText('旧项目')
 
     fireEvent.click(screen.getByRole('button', { name: '永久删除' }))
@@ -89,7 +94,7 @@ describe('ArchivedProjectsPage', () => {
   it('keeps a successful deletion when the project list refresh fails', async () => {
     const onProjectsChanged = vi.fn().mockRejectedValue(new Error('刷新超时'))
     vi.mocked(api).mockResolvedValueOnce([project]).mockResolvedValueOnce(undefined)
-    render(<ArchivedProjectsPage onProjectsChanged={onProjectsChanged} />)
+    renderPage(onProjectsChanged)
     await screen.findByText('旧项目')
 
     fireEvent.click(screen.getByRole('button', { name: '永久删除' }))

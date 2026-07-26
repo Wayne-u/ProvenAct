@@ -39,10 +39,13 @@ def main() -> int:
             "RAG_DATA_DIR": str(state_root / "data"),
             "RAG_PRIVATE_STATE_DIR": str(state_root / "private-state"),
             "RAG_WORKSPACE_SNAPSHOT_DIR": str(state_root / "workspace-snapshots"),
+            "RAG_KEYRING_SERVICE_NAME": f"local-rag-{state_root.name}",
         }
     )
     from acceptance.api import AcceptanceApi
+    from app.core.credentials import delete_secret
     from app.features.models.credentials import delete_api_key, save_api_key
+    from app.features.network.service import PROVIDERS, credential_reference
     from app.persistence.database import SessionLocal, engine, init_database
     from app.persistence.models import ModelProfile, User
 
@@ -106,6 +109,8 @@ def main() -> int:
             process.wait(timeout=10)
         api.close()
         delete_api_key(default_profile.id)
+        for provider in PROVIDERS:
+            delete_secret(credential_reference(provider))
         engine.dispose()
         if state_root.parent != acceptance_root or not state_root.name.startswith("frontend-e2e-"):
             raise RuntimeError("拒绝清理非 E2E 状态目录")

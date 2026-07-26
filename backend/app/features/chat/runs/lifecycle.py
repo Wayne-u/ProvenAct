@@ -76,6 +76,8 @@ def create_conversation_run(
     conversation: Conversation,
     body: RunCreate,
 ) -> ConversationRun:
+    if conversation.archived_at is not None:
+        raise ScopeError(409, "conversation_archived", "对话已归档，请先恢复")
     project = claim_project_write(session, conversation.project_id)
     if not project:
         raise ScopeError(404, "project_not_found", "项目不存在")

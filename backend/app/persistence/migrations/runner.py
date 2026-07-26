@@ -249,6 +249,9 @@ def migrate_database() -> None:
             "notes": "TEXT NOT NULL DEFAULT ''",
             "status": "VARCHAR(24) NOT NULL DEFAULT 'draft'",
         },
+        "conversations": {
+            "archived_at": "DATETIME",
+        },
         "conversation_runs": {
             "generation_id": "VARCHAR(36)",
             "cached_input_tokens": "INTEGER NOT NULL DEFAULT 0",

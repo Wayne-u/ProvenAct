@@ -1,7 +1,10 @@
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from ...persistence.database import get_session
+from ...runtime.file_manager import reveal_in_file_manager
 from .models import Project
 from .schemas import (
     MountedKnowledgeBaseRead,
@@ -148,6 +151,21 @@ def post_restore_project(
     session.commit()
     session.refresh(project)
     return _project_read(session, project)
+
+
+@router.post("/{project_id}/reveal", status_code=204)
+def reveal_project(
+    project_id: str,
+    session: Session = Depends(get_session),
+) -> Response:
+    try:
+        project = require_project(session, project_id)
+        reveal_in_file_manager(Path(project.root_path))
+    except ProjectError as exc:
+        _raise_http(exc)
+    except OSError as exc:
+        raise HTTPException(409, f"无法打开项目目录：{exc}") from exc
+    return Response(status_code=204)
 
 
 @router.delete("/{project_id}", status_code=204)

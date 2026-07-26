@@ -160,10 +160,10 @@ def test_purge_folder_cleans_canceled_directory_preview():
 
 
 def test_document_source_and_reveal(monkeypatch, tmp_path: Path):
-    opened: list[list[str]] = []
+    opened: list[tuple[Path, bool]] = []
     monkeypatch.setattr(
-        "app.features.rag.source_routes.subprocess.Popen",
-        lambda args: opened.append(args),
+        "app.features.rag.source_routes.reveal_in_file_manager",
+        lambda path, *, select_file=False: opened.append((path, select_file)),
     )
     with TestClient(app) as client:
         authenticate(client)
@@ -177,7 +177,9 @@ def test_document_source_and_reveal(monkeypatch, tmp_path: Path):
         assert source.status_code == 200
         assert source.content == b"# open"
         assert client.post(f"/api/documents/{document['id']}/reveal").status_code == 204
-        assert opened
+        assert len(opened) == 1
+        assert opened[0][0].is_file()
+        assert opened[0][1] is True
         external = tmp_path / "project-secret.md"
         external.write_text("do not expose", encoding="utf-8")
         version_id = client.get(

@@ -129,7 +129,10 @@ def test_skill_loader_rejects_invalid_and_oversized_files(tmp_path: Path):
     assert "64 KB" in records["oversized"].errors[0]
 
 
-def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
+def test_skill_api_lists_details_and_persists_project_disable(
+    monkeypatch,
+    tmp_path: Path,
+):
     project_root = tmp_path / "skill-api-project"
     project_skill = _write_skill(
         project_root / ".claude" / "skills",
@@ -166,6 +169,13 @@ def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
             detail = client.get(f"{endpoint}/review")
             assert detail.status_code == 200
             assert detail.json()["content"] == "按顺序检查当前代码。"
+            revealed: list[Path] = []
+            monkeypatch.setattr(
+                "app.features.skills.router.reveal_in_file_manager",
+                lambda path: revealed.append(path),
+            )
+            assert client.post(f"{endpoint}/review/reveal").status_code == 204
+            assert revealed == [project_skill.parent.resolve()]
 
             stale = client.put(
                 f"{endpoint}/review",

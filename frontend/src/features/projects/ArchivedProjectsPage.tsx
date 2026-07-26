@@ -1,5 +1,6 @@
 import { ArchiveRestore, FolderArchive, LoaderCircle, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { ErrorNote, Modal, PageHeader } from '../../app/AppPrimitives'
 import { api } from '../../shared/api'
 import type { Project } from '../../shared/types'
@@ -9,6 +10,7 @@ export interface ArchivedProjectsPageProps {
 }
 
 export function ArchivedProjectsPage({ onProjectsChanged }: ArchivedProjectsPageProps) {
+  const location = useLocation()
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(true)
   const [busyAction, setBusyAction] = useState('')
@@ -22,7 +24,7 @@ export function ArchivedProjectsPage({ onProjectsChanged }: ArchivedProjectsPage
       .catch((reason: Error) => { if (active) setError(reason.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [])
+  }, [location.key])
 
   const refreshAfterMutation = async (successMessage: string) => {
     try {

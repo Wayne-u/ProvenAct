@@ -1,8 +1,7 @@
-import { Archive, Database, FolderCode, LoaderCircle, Plus, Settings } from 'lucide-react'
+import { Database, FolderCode, LoaderCircle, Plus, Settings } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { useApp } from '../../app/AppContext'
-import { ConfirmDialog } from '../../shared/Dialog'
 import { api } from '../../shared/api'
 import type { SkillSummary } from '../../shared/types'
 import { ChatPanel } from '../chat/ChatPanel'
@@ -12,17 +11,13 @@ export function ProjectChatPage() {
   const { projectId = '', conversationId } = useParams()
   const {
     projects, knowledgeBases, conversations, refreshConversations,
-    upsertConversation, removeProject, modelProfiles,
+    upsertConversation, modelProfiles,
     applicationDataLoadState, refreshApplicationData,
   } = useApp()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [skills, setSkills] = useState<SkillSummary[]>([])
   const [skillError, setSkillError] = useState('')
   const skillRequest = useRef(0)
-  const [archiveOpen, setArchiveOpen] = useState(false)
-  const [archiveBusy, setArchiveBusy] = useState(false)
-  const [archiveError, setArchiveError] = useState('')
-  const navigate = useNavigate()
   const project = projects.find((item) => item.id === projectId)
   const resourceFailed = (resource: 'projects' | 'conversations') => applicationDataLoadState.status === 'error'
     && applicationDataLoadState.errors.some((item) => item.resource === resource)
@@ -68,21 +63,6 @@ export function ProjectChatPage() {
     mounted,
     knowledgeBase: knowledgeBases.find((item) => item.id === mounted.id),
   }))
-  const archiveProject = async () => {
-    if (archiveBusy) return
-    setArchiveBusy(true)
-    setArchiveError('')
-    try {
-      await api(`/projects/${project.id}/archive`, { method: 'POST' })
-      removeProject(project.id)
-      setArchiveOpen(false)
-      navigate('/projects/archived', { replace: true })
-    } catch (reason) {
-      setArchiveError((reason as Error).message)
-    } finally {
-      setArchiveBusy(false)
-    }
-  }
   return (
     <div className="workspace-page">
       <div className="workspace-topbar project-topbar">
@@ -93,13 +73,11 @@ export function ProjectChatPage() {
             {!mountedKnowledgeBases.length && <span>未挂载知识库</span>}
           </div>
           <button className="button-link" type="button" onClick={() => { setSettingsOpen(true); void refreshSkills() }}><Settings size={15} />项目设置</button>
-          <button className="button-link" type="button" onClick={() => { setArchiveError(''); setArchiveOpen(true) }}><Archive size={15} />归档项目</button>
           <Link className="button-link primary" to={`/projects/${project.id}/chat`}><Plus size={15} />新建任务</Link>
         </div>
       </div>
       <ChatPanel project={project} knowledgeBases={knowledgeBases} conversationId={conversationId} conversations={projectConversations} profiles={chatProfiles} skills={skills} refreshConversations={refreshConversations} upsertConversation={upsertConversation} />
       {settingsOpen && <ProjectSettingsDrawer project={project} skills={skills} skillError={skillError} onSkills={setSkills} onClose={() => setSettingsOpen(false)} />}
-      {archiveOpen && <ConfirmDialog title="归档项目" description={`归档“${project.name}”后将暂时隐藏其聊天，但不会修改本地文件。`} confirmLabel="确认归档" busy={archiveBusy} error={archiveError} onClose={() => { if (!archiveBusy) setArchiveOpen(false) }} onConfirm={() => void archiveProject()} />}
     </div>
   )
 }

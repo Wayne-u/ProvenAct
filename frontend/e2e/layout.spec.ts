@@ -60,7 +60,7 @@ test('verifies the responsive project-first shell', async ({ page }) => {
     const mobileSidebar = page.getByRole('complementary', { name: '全局导航' })
     await expect.poll(async () => (await mobileSidebar.boundingBox())?.x).toBe(0)
     expect((await mobileSidebar.boundingBox())!.width).toBeGreaterThanOrEqual(280)
-    await expect(mobileSidebar.getByRole('link', { name: project.name, exact: true })).toBeVisible()
+    await expect(mobileSidebar.getByRole('button', { name: `收起 ${project.name}` })).toBeVisible()
     await assertNoHorizontalOverflow(page)
     await saveScreenshot(page, 'mobile-project-drawer-390x844.png')
 

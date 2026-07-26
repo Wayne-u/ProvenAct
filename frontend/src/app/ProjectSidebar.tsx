@@ -1,20 +1,20 @@
 import {
   Archive,
-  ChevronRight,
   Database,
   Folder,
+  FolderOpen,
   Gauge,
   LogOut,
-  MessageSquarePlus,
   MessageSquareText,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
   Plus,
   Search,
   Settings,
+  SquarePen,
   Sparkles,
-  Trash2,
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -37,7 +37,7 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
   onCollapsed: (value: boolean) => void
 }) {
   const {
-    projects, refreshProjects, upsertProject, conversations, upsertConversation, removeConversation,
+    projects, refreshProjects, upsertProject, removeProject, conversations, upsertConversation, removeConversation,
     applicationDataLoadState, refreshApplicationData, health, user, logout,
   } = useApp()
   const [expandedProjects, setExpandedProjects] = useState<string[]>(storedExpandedProjects)
@@ -46,7 +46,9 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
   const [query, setQuery] = useState('')
   const [renameItem, setRenameItem] = useState<Conversation | null>(null)
   const [renameTitle, setRenameTitle] = useState('')
-  const [deleteItem, setDeleteItem] = useState<Conversation | null>(null)
+  const [archiveConversationItem, setArchiveConversationItem] = useState<Conversation | null>(null)
+  const [archiveProjectItem, setArchiveProjectItem] = useState<Project | null>(null)
+  const [projectMenu, setProjectMenu] = useState('')
   const [creatingProject, setCreatingProject] = useState(false)
   const [busyAction, setBusyAction] = useState('')
   const [error, setError] = useState('')
@@ -72,7 +74,17 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
   }, [activeProjectId])
   useEffect(() => { localStorage.setItem('layout.expandedProjects', JSON.stringify(expandedProjects)) }, [expandedProjects])
   useEffect(() => { if (searching) searchInput.current?.focus() }, [searching])
-  useEffect(() => { setSearching(false); setQuery('') }, [location.pathname])
+  useEffect(() => { setSearching(false); setQuery(''); setProjectMenu('') }, [location.pathname])
+  useEffect(() => {
+    if (!projectMenu) return
+    const close = (event: PointerEvent) => {
+      if (!(event.target as Element).closest(`[data-project-menu="${projectMenu}"]`)) {
+        setProjectMenu('')
+      }
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [projectMenu])
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const visibleProjects = projects.filter((project) => {
@@ -99,15 +111,28 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
       upsertConversation(updated); setRenameItem(null)
     })
   }
-  const deleteConversation = async () => {
-    if (!deleteItem) return
-    await performAction('delete', async () => {
-      await api(`/conversations/${deleteItem.id}`, { method: 'DELETE' })
-      removeConversation(deleteItem.id)
-      if (deleteItem.id === activeConversationId) navigate(`/projects/${deleteItem.project_id}/chat`, { replace: true })
-      setDeleteItem(null)
+  const archiveConversation = async () => {
+    if (!archiveConversationItem) return
+    await performAction('archive-conversation', async () => {
+      await api(`/conversations/${archiveConversationItem.id}/archive`, { method: 'POST' })
+      removeConversation(archiveConversationItem.id)
+      if (archiveConversationItem.id === activeConversationId) navigate(`/projects/${archiveConversationItem.project_id}/chat`, { replace: true })
+      setArchiveConversationItem(null)
     })
   }
+  const archiveProject = async () => {
+    if (!archiveProjectItem) return
+    await performAction('archive-project', async () => {
+      await api(`/projects/${archiveProjectItem.id}/archive`, { method: 'POST' })
+      removeProject(archiveProjectItem.id)
+      navigate('/projects/archived', { replace: true })
+      setArchiveProjectItem(null)
+    })
+  }
+  const revealProject = (project: Project) => performAction(`reveal:${project.id}`, async () => {
+    await api(`/projects/${project.id}/reveal`, { method: 'POST' })
+    setProjectMenu('')
+  })
   const createProject = async (rootPath: string) => {
     const created = await api<Project>('/projects', { method: 'POST', body: JSON.stringify({ root_path: rootPath }) })
     upsertProject(created)
@@ -119,12 +144,6 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
       setError(`项目已创建，但列表刷新失败：${(reason as Error).message}`)
     }
   }
-  const newTask = () => {
-    if (projectsUnavailable) return
-    const target = projects.find((item) => item.id === activeProjectId) || projects[0]
-    if (target) navigate(`/projects/${target.id}/chat`)
-    else setCreatingProject(true)
-  }
   const logoutAccount = () => performAction('logout', logout)
 
   return (
@@ -133,7 +152,6 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
         <Link className="brand" to="/knowledge-bases" title="Local Agent"><span className="brand-mark"><Sparkles size={18} /></span><span><strong>Local Agent</strong><small>Workspace first</small></span></Link>
         <button className="sidebar-icon-button sidebar-collapse" aria-label={collapsed ? '展开侧栏' : '折叠侧栏'} onClick={() => onCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
       </div>
-      <button className="sidebar-search-button sidebar-new-task" disabled={projectsUnavailable} onClick={newTask}><MessageSquarePlus size={18} /><span>新建任务</span></button>
       <button className="sidebar-search-button" aria-label="搜索项目和对话" onClick={() => { if (collapsed) onCollapsed(false); setSearching(true) }}><Search size={18} /><span>搜索</span></button>
       {searching && <div className="sidebar-search"><Search size={15} /><input ref={searchInput} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索项目或对话" /><button aria-label="关闭搜索" onClick={() => { setSearching(false); setQuery('') }}><X size={14} /></button></div>}
       <nav className="primary-nav">
@@ -153,14 +171,20 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
             const visible = expandedAll ? filtered : filtered.slice(0, 5)
             return <div className={`project-item ${activeProjectId === project.id && !activeConversationId ? 'active' : ''}`} key={project.id}>
               <div className="project-row">
-                <button className="project-toggle" aria-label={`${expanded ? '收起' : '展开'} ${project.name}`} aria-expanded={expanded} onClick={() => toggleProject(project.id)}><ChevronRight size={14} /></button>
-                <Link className="project-link" to={`/projects/${project.id}/chat`} title={project.root_path}><Folder size={16} /><span>{project.name}</span></Link>
+                <button className="project-link" type="button" aria-label={`${expanded ? '收起' : '展开'} ${project.name}`} aria-expanded={expanded} title={project.root_path} onClick={() => toggleProject(project.id)}><Folder size={16} /><span>{project.name}</span></button>
+                <div className="project-row-actions" data-project-menu={project.id}>
+                  <button type="button" aria-label={`${project.name} 项目操作`} aria-expanded={projectMenu === project.id} onClick={() => setProjectMenu((current) => current === project.id ? '' : project.id)}><MoreHorizontal size={14} /></button>
+                  <button type="button" aria-label={`在 ${project.name} 新建任务`} onClick={() => navigate(`/projects/${project.id}/chat`)}><SquarePen size={14} /></button>
+                  {projectMenu === project.id && <div className="project-row-menu">
+                    <button type="button" onClick={() => { setProjectMenu(''); setArchiveProjectItem(project) }}><Archive size={14} />归档项目</button>
+                    <button type="button" onClick={() => void revealProject(project)}><FolderOpen size={14} />在资源管理器打开</button>
+                  </div>}
+                </div>
               </div>
               {expanded && <div className="conversation-tree">
-                <NavLink className="start-chat-link" end to={`/projects/${project.id}/chat`}><MessageSquarePlus size={14} /><span>新建任务</span></NavLink>
                 {visible.map((item) => <div className={`conversation-row ${activeConversationId === item.id ? 'active' : ''}`} key={item.id}>
                   <NavLink to={`/projects/${project.id}/chat/${item.id}`} title={item.title}><MessageSquareText size={13} /><span>{item.title}</span></NavLink>
-                  <div className="conversation-actions"><button disabled={Boolean(busyAction)} title="重命名" aria-label={`重命名 ${item.title}`} onClick={() => { setError(''); setRenameItem(item); setRenameTitle(item.title) }}><Pencil size={11} /></button><button disabled={Boolean(busyAction)} title="删除" aria-label={`删除 ${item.title}`} onClick={() => { setError(''); setDeleteItem(item) }}><Trash2 size={11} /></button></div>
+                  <div className="conversation-actions"><button disabled={Boolean(busyAction)} title="重命名" aria-label={`重命名 ${item.title}`} onClick={() => { setError(''); setRenameItem(item); setRenameTitle(item.title) }}><Pencil size={11} /></button><button disabled={Boolean(busyAction)} title="归档" aria-label={`归档 ${item.title}`} onClick={() => { setError(''); setArchiveConversationItem(item) }}><Archive size={11} /></button></div>
                 </div>)}
                 {!filtered.length && <span className="conversation-empty">暂无对话</span>}
                 {!normalizedQuery && filtered.length > 5 && <button className="show-conversations" onClick={() => setShowAll((current) => current.includes(project.id) ? current.filter((id) => id !== project.id) : [...current, project.id])}>{expandedAll ? '收起' : `展开显示（${filtered.length}）`}</button>}
@@ -175,9 +199,10 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
       </div>
       <div className="system-status"><span className={`status-light ${health?.status === 'ok' ? 'online' : ''}`} /><div><strong>{health?.status === 'ok' ? '后端已连接' : '后端未连接'}</strong><small>{health?.status === 'ok' ? '服务运行正常' : '无法访问后端服务'}</small></div></div>
       <div className="sidebar-account"><span className="account-avatar">{user.username.slice(0, 1).toUpperCase()}</span><span className="account-name" title={user.username}>{user.username}</span><button disabled={Boolean(busyAction)} title={`退出 ${user.username}`} aria-label={`退出 ${user.username}`} onClick={() => void logoutAccount()}><LogOut size={15} /></button></div>
-      {error && !renameItem && !deleteItem && <div className="sidebar-error"><span>{error}</span><button aria-label="关闭错误提示" onClick={() => setError('')}><X size={13} /></button></div>}
+      {error && !renameItem && !archiveConversationItem && !archiveProjectItem && <div className="sidebar-error"><span>{error}</span><button aria-label="关闭错误提示" onClick={() => setError('')}><X size={13} /></button></div>}
       {renameItem && <TextInputDialog title="重命名会话" value={renameTitle} busy={busyAction === 'rename'} error={error} onChange={setRenameTitle} onClose={() => setRenameItem(null)} onConfirm={() => void renameConversation()} />}
-      {deleteItem && <ConfirmDialog title="删除会话" description={`确定删除“${deleteItem.title}”及其聊天记录？`} busy={busyAction === 'delete'} error={error} onClose={() => { if (!busyAction) setDeleteItem(null) }} onConfirm={() => void deleteConversation()} />}
+      {archiveConversationItem && <ConfirmDialog title="归档会话" description={`归档“${archiveConversationItem.title}”后将从当前项目列表中隐藏，但聊天记录仍会保留。`} confirmLabel="确认归档" busy={busyAction === 'archive-conversation'} error={error} onClose={() => { if (!busyAction) setArchiveConversationItem(null) }} onConfirm={() => void archiveConversation()} />}
+      {archiveProjectItem && <ConfirmDialog title="归档项目" description={`归档“${archiveProjectItem.name}”后将暂时隐藏其聊天，但不会修改本地文件。`} confirmLabel="确认归档" busy={busyAction === 'archive-project'} error={error} onClose={() => { if (!busyAction) setArchiveProjectItem(null) }} onConfirm={() => void archiveProject()} />}
       {creatingProject && <ProjectDirectoryPicker onClose={() => setCreatingProject(false)} onSelect={createProject} />}
     </aside>
   )

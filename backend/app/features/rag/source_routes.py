@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import subprocess
-import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -15,6 +13,7 @@ from sqlalchemy.orm import Session
 from ...core.config import get_settings
 from ...persistence.database import get_session
 from ...persistence.models import Document, KnowledgeBase
+from ...runtime.file_manager import reveal_in_file_manager
 from ..files.active_operations import (
     begin_zotero_sync,
     end_zotero_sync,
@@ -160,10 +159,5 @@ def reveal_document(document_id: str, session: Session = Depends(get_session)):
     if not document:
         raise HTTPException(404, "文档不存在")
     path = _document_source_path(document).resolve()
-    if sys.platform == "win32":
-        subprocess.Popen(["explorer.exe", f"/select,{path}"])
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", "-R", str(path)])
-    else:
-        subprocess.Popen(["xdg-open", str(path.parent)])
+    reveal_in_file_manager(path, select_file=True)
     return Response(status_code=204)

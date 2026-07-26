@@ -292,6 +292,9 @@ class Conversation(Base, TimestampMixin):
     chat_profile_id: Mapped[str | None] = mapped_column(ForeignKey("model_profiles.id"))
     thinking_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     thinking_effort: Mapped[str] = mapped_column(String(16), default="medium")
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True
+    )
     current_generation_id: Mapped[str | None] = mapped_column(String(36), index=True)
     current_branch_id: Mapped[str | None] = mapped_column(String(36), index=True)
     active_head_run_id: Mapped[str | None] = mapped_column(String(36), index=True)

@@ -270,8 +270,26 @@ def test_conversation_management(tmp_path: Path):
             assert saved.next_message_seq == 1
             assert saved.current_branch_id == generation.branch_id
             assert session.get(ConversationRun, run_id) is None
-        assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 204
+        archived = client.post(f"/api/conversations/{conversation['id']}/archive")
+        assert archived.status_code == 200
+        assert archived.json()["archived_at"] is not None
+        assert all(
+            item["id"] != conversation["id"]
+            for item in client.get("/api/conversations").json()
+        )
+        assert any(
+            item["id"] == conversation["id"]
+            for item in client.get("/api/conversations", params={"archived": True}).json()
+        )
         assert client.get(f"/api/conversations/{conversation['id']}/messages").status_code == 404
+        assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 405
+        assert client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "归档后不能运行", "thinking_effort": "off"},
+        ).status_code == 409
+        restored = client.post(f"/api/conversations/{conversation['id']}/restore")
+        assert restored.status_code == 200
+        assert restored.json()["archived_at"] is None
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
 
 

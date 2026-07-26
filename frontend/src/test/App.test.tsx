@@ -78,7 +78,6 @@ describe('App', () => {
     render(<MemoryRouter initialEntries={['/projects/project-1/chat']}><App /></MemoryRouter>)
 
     expect(await screen.findByRole('heading', { name: '正在读取项目' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '新建任务' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '添加项目' })).toBeDisabled()
     expect(screen.queryByRole('heading', { name: '项目不存在或已归档' })).not.toBeInTheDocument()
     await act(async () => { resolveProjects([project]); await projectsRequest })
@@ -129,7 +128,7 @@ describe('App', () => {
   it('keeps knowledge global and nests conversations under projects', async () => {
     knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', embedding_profile_id: 'embedding-1', evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null, rag_state: 'ready', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     projects = [{ id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null, knowledge_bases: [{ id: 'kb-1', name: '项目资料' }], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
-    conversations = [{ id: 'chat-1', project_id: 'project-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    conversations = [{ id: 'chat-1', project_id: 'project-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', archived_at: null, created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     const { container } = render(<MemoryRouter><App /></MemoryRouter>)
 
     expect(await screen.findByRole('heading', { name: '项目资料' })).toBeInTheDocument()
@@ -165,13 +164,13 @@ describe('App', () => {
   it('keeps chat selection exclusive and closes search after navigation', async () => {
     knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', embedding_profile_id: 'embedding-1', evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null, rag_state: 'ready', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     projects = [{ id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
-    conversations = [{ id: 'chat-1', project_id: 'project-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    conversations = [{ id: 'chat-1', project_id: 'project-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', archived_at: null, created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     render(<MemoryRouter initialEntries={['/projects/project-1/chat/chat-1']}><App /></MemoryRouter>)
 
     const conversationLink = await screen.findByRole('link', { name: '部署步骤' })
     const project = conversationLink.closest('.project-item')
     expect(project).not.toHaveClass('active')
-    expect(project?.querySelector('.start-chat-link')).not.toHaveClass('active')
+    expect(project?.querySelector('.start-chat-link')).not.toBeInTheDocument()
     expect(conversationLink.closest('.conversation-row')).toHaveClass('active')
 
     fireEvent.click(screen.getByRole('button', { name: '搜索项目和对话' }))
@@ -185,7 +184,7 @@ describe('App', () => {
       { id: 'project-1', name: '项目 A', root_path: 'D:\\project-a', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' },
       { id: 'project-2', name: '项目 B', root_path: 'D:\\project-b', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' },
     ]
-    conversations = [{ id: 'chat-1', project_id: 'project-1', title: '项目 A 对话', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    conversations = [{ id: 'chat-1', project_id: 'project-1', title: '项目 A 对话', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', archived_at: null, created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     render(<MemoryRouter initialEntries={['/projects/project-2/chat/chat-1']}><App /></MemoryRouter>)
 
     expect(await screen.findByRole('heading', { name: '对话不属于当前项目' })).toBeInTheDocument()

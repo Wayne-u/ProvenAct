@@ -63,6 +63,8 @@ async def create_run(
     conversation = session.get(Conversation, conversation_id)
     if not conversation:
         raise HTTPException(404, "对话不存在")
+    if conversation.archived_at is not None:
+        raise HTTPException(409, "对话已归档，请先恢复")
     if conversation.active_head_run_id:
         head = session.get(ConversationRun, conversation.active_head_run_id)
         if (
@@ -217,6 +219,8 @@ async def restart_run(run_id: str, session: Session = Depends(get_session)):
     conversation = session.get(Conversation, run.conversation_id)
     if not conversation:
         raise HTTPException(409, "运行所属项目或消息不存在")
+    if conversation.archived_at is not None:
+        raise HTTPException(409, "对话已归档，请先恢复")
     session.refresh(run)
     if run.status not in TERMINAL_STATUSES:
         raise HTTPException(409, "运行中的任务不能重新开始")

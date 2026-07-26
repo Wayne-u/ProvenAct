@@ -34,6 +34,7 @@ const kb: KnowledgeBase = {
 const conversation: Conversation = {
   id: 'chat-1', project_id: 'project-1', title: '部署步骤', chat_profile_id: 'chat-profile',
   thinking_enabled: false, thinking_effort: 'medium',
+  archived_at: null,
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z',
 }
 const project = {

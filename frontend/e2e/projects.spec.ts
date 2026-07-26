@@ -30,6 +30,9 @@ test('archives, restores, and permanently deletes a local project without deleti
     expect(conversationResponse.status()).toBe(201)
     const conversation = await conversationResponse.json()
 
+    const sidebarProject = page.locator('.project-item').filter({ hasText: project.name }).first()
+    await sidebarProject.hover()
+    await page.getByRole('button', { name: `${project.name} 项目操作` }).click()
     await page.getByRole('button', { name: '归档项目' }).click()
     await page.getByRole('dialog', { name: '归档项目' })
       .getByRole('button', { name: '确认归档' }).click()
@@ -46,8 +49,8 @@ test('archives, restores, and permanently deletes a local project without deleti
       `/projects/${project.id}/chat/${conversation.id}`,
     )
 
-    await page.getByRole('link', { name: project.name, exact: true }).click()
-    await expect(page).toHaveURL(`/projects/${project.id}/chat`)
+    await sidebarProject.hover()
+    await page.getByRole('button', { name: `${project.name} 项目操作` }).click()
     await page.getByRole('button', { name: '归档项目' }).click()
     await page.getByRole('dialog', { name: '归档项目' })
       .getByRole('button', { name: '确认归档' }).click()

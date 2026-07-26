@@ -30,7 +30,7 @@ def test_workspace_rejects_broad_security_boundaries(tmp_path: Path):
     assert Workspace.open(str(project)).root == project.resolve()
 
 
-def test_project_lifecycle_preserves_local_directory(tmp_path: Path):
+def test_project_lifecycle_preserves_local_directory(monkeypatch, tmp_path: Path):
     project_root = tmp_path / "source-project"
     project_root.mkdir()
     sentinel = project_root / "keep.txt"
@@ -69,6 +69,13 @@ def test_project_lifecycle_preserves_local_directory(tmp_path: Path):
         assert Path(project["root_path"]) == project_root.resolve()
         assert project["archived_at"] is None
         assert project["knowledge_bases"] == []
+        revealed: list[Path] = []
+        monkeypatch.setattr(
+            "app.features.projects.router.reveal_in_file_manager",
+            lambda path: revealed.append(path),
+        )
+        assert client.post(f"/api/projects/{project_id}/reveal").status_code == 204
+        assert revealed == [project_root.resolve()]
 
         duplicate = client.post("/api/projects", json={"root_path": str(project_root / ".")})
         assert duplicate.status_code == 409

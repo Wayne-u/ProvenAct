@@ -34,13 +34,28 @@ describe('ProjectSettingsDrawer', () => {
 
     expect(screen.getByRole('button', { name: /Skills/ })).toHaveAttribute('aria-pressed', 'true')
     expect(await screen.findByText('审查流程')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('switch', { name: '禁用 review' }))
+    fireEvent.click(screen.getByRole('switch', { name: '在列表中禁用 review' }))
 
     await waitFor(() => expect(api).toHaveBeenLastCalledWith('/projects/project-1/skills/review', {
       method: 'PUT',
       body: JSON.stringify({ enabled: false, expected_sha256: skill.sha256 }),
     }))
     expect(onSkills).toHaveBeenCalledWith([{ ...skill, enabled: false }])
+  })
+
+  it('opens the selected Skill in the system file manager', async () => {
+    vi.mocked(api)
+      .mockResolvedValueOnce(detail)
+      .mockResolvedValueOnce(undefined)
+    render(<ProjectSettingsDrawer project={project} skills={[skill]} skillError="" onSkills={vi.fn()} onClose={vi.fn()} />)
+
+    await screen.findByText('审查流程')
+    fireEvent.click(screen.getByRole('button', { name: '在资源管理器打开 review' }))
+
+    await waitFor(() => expect(api).toHaveBeenLastCalledWith(
+      '/projects/project-1/skills/review/reveal',
+      { method: 'POST' },
+    ))
   })
 
   it('filters invalid Skills while keeping the result selectable', async () => {

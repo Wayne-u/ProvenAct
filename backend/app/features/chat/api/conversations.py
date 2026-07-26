@@ -1,6 +1,6 @@
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -16,12 +16,10 @@ from app.features.projects.shell_policy import ShellPolicyFileError, load_shell_
 from app.features.projects.locking import claim_project_write
 from app.features.chat.runs.models import (
     ACTIVE_RUN_STATUSES,
-    ConversationPermissionGrant,
     ConversationRun,
 )
 from app.features.chat.context.store import (
     current_generation,
-    delete_conversation_context,
     initialize_conversation_context,
     reset_conversation_context,
 )
@@ -94,6 +92,7 @@ def _active_conversation(session: Session, conversation_id: str) -> Conversation
         .where(
             Conversation.id == conversation_id,
             Project.archived_at.is_(None),
+            Conversation.archived_at.is_(None),
         )
     )
     if not conversation:
@@ -143,8 +142,21 @@ def create_conversation(
 
 
 @router.get("/conversations", response_model=list[ConversationRead])
-def list_conversations(project_id: str | None = None, session: Session = Depends(get_session)):
-    query = select(Conversation).join(Project).where(Project.archived_at.is_(None))
+def list_conversations(
+    project_id: str | None = None,
+    archived: bool = Query(default=False),
+    session: Session = Depends(get_session),
+):
+    archive_condition = (
+        Conversation.archived_at.is_not(None)
+        if archived
+        else Conversation.archived_at.is_(None)
+    )
+    query = (
+        select(Conversation)
+        .join(Project)
+        .where(Project.archived_at.is_(None), archive_condition)
+    )
     if project_id:
         query = query.where(Conversation.project_id == project_id)
     return list(session.scalars(query.order_by(Conversation.updated_at.desc())))
@@ -368,22 +380,33 @@ def clear_conversation(conversation_id: str, session: Session = Depends(get_sess
     session.commit()
 
 
-@router.delete("/conversations/{conversation_id}", status_code=204)
-def delete_conversation(conversation_id: str, session: Session = Depends(get_session)):
-    conversation = session.get(Conversation, conversation_id)
-    if not conversation:
-        raise HTTPException(404, "对话不存在")
+@router.post("/conversations/{conversation_id}/archive", response_model=ConversationRead)
+def archive_conversation(conversation_id: str, session: Session = Depends(get_session)):
+    conversation = _active_conversation(session, conversation_id)
     _ensure_no_active_run(session, conversation_id)
-    delete_conversation_runs(session, [conversation_id])
-    session.execute(
-        delete(ConversationPermissionGrant).where(
-            ConversationPermissionGrant.conversation_id == conversation_id
+    conversation.archived_at = utcnow()
+    conversation.updated_at = utcnow()
+    session.commit()
+    return conversation
+
+
+@router.post("/conversations/{conversation_id}/restore", response_model=ConversationRead)
+def restore_conversation(conversation_id: str, session: Session = Depends(get_session)):
+    conversation = session.scalar(
+        select(Conversation)
+        .join(Project)
+        .where(
+            Conversation.id == conversation_id,
+            Project.archived_at.is_(None),
+            Conversation.archived_at.is_not(None),
         )
     )
-    session.execute(delete(Message).where(Message.conversation_id == conversation_id))
-    delete_conversation_context(session, conversation_id)
-    session.delete(conversation)
+    if not conversation:
+        raise HTTPException(404, "归档对话不存在或项目已归档")
+    conversation.archived_at = None
+    conversation.updated_at = utcnow()
     session.commit()
+    return conversation
 
 
 @router.get("/conversations/{conversation_id}/messages", response_model=list[MessageRead])

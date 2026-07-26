@@ -1,5 +1,5 @@
 import { Eye, EyeOff, KeyRound, Network, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { type ClipboardEvent, type KeyboardEvent, useEffect, useState } from 'react'
 import { api } from '../../shared/api'
 import type { NetworkProviderConfig, NetworkProviderTestResult } from '../../shared/types'
 
@@ -10,7 +10,7 @@ function ProviderCard({ provider, onChanged }: {
   const [draftKey, setDraftKey] = useState('')
   const [revealedKey, setRevealedKey] = useState('')
   const [showKey, setShowKey] = useState(false)
-  const [editingKey, setEditingKey] = useState(false)
+  const [editingKey, setEditingKey] = useState(!provider.configured)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [testResult, setTestResult] = useState('')
@@ -54,6 +54,27 @@ function ProviderCard({ provider, onChanged }: {
     } catch (reason) { setError((reason as Error).message) }
     finally { setBusy(false) }
   }
+  const beginKeyEntry = (value: string) => {
+    setEditingKey(true)
+    setDraftKey(value)
+    setShowKey(false)
+    setRevealedKey('')
+  }
+  const handleMaskedKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (editingKey || busy || event.ctrlKey || event.metaKey || event.altKey) return
+    if (event.key.length === 1) {
+      event.preventDefault()
+      beginKeyEntry(event.key)
+    } else if (event.key === 'Backspace' || event.key === 'Delete') {
+      event.preventDefault()
+      beginKeyEntry('')
+    }
+  }
+  const handleMaskedPaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    if (editingKey || busy) return
+    event.preventDefault()
+    beginKeyEntry(event.clipboardData.getData('text'))
+  }
 
   const visibleKey = editingKey
     ? draftKey
@@ -74,7 +95,7 @@ function ProviderCard({ provider, onChanged }: {
       <label className="network-key-field">
         <span>API Key</span>
         <div className="secret-input">
-          <input aria-label={`${provider.display_name} API Key`} type={showKey ? 'text' : 'password'} value={visibleKey} readOnly={!editingKey} disabled={busy} placeholder="输入 API Key" onChange={(event) => setDraftKey(event.target.value)} />
+          <input aria-label={`${provider.display_name} API Key`} type={showKey ? 'text' : 'password'} value={visibleKey} readOnly={!editingKey} disabled={busy} placeholder="输入 API Key" onChange={(event) => setDraftKey(event.target.value)} onKeyDown={handleMaskedKeyDown} onPaste={handleMaskedPaste} />
           <button type="button" disabled={busy || !provider.configured && !editingKey} aria-label={showKey ? '隐藏 API Key' : '显示 API Key'} onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleKeyVisibility()}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button>
         </div>
       </label>

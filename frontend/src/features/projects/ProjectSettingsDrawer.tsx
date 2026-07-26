@@ -1,4 +1,4 @@
-import { Database, Globe2, Search, Sparkles, SquareTerminal, Trash2 } from 'lucide-react'
+import { Database, FolderOpen, Globe2, Search, Sparkles, SquareTerminal, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Modal } from '../../app/AppPrimitives'
 import { ConfirmDialog } from '../../shared/Dialog'
@@ -116,6 +116,16 @@ function SkillPanel({ projectId, skills, onSkills }: {
     } catch (reason) { setError((reason as Error).message) }
     finally { setBusy('') }
   }
+  const reveal = async (skill: SkillDetail) => {
+    if (busy) return
+    setBusy(skill.name); setError('')
+    try {
+      await api(`/projects/${projectId}/skills/${encodeURIComponent(skill.name)}/reveal`, {
+        method: 'POST',
+      })
+    } catch (reason) { setError((reason as Error).message) }
+    finally { setBusy('') }
+  }
 
   return <section className="skill-settings">
     <div className="skill-list-column">
@@ -132,7 +142,7 @@ function SkillPanel({ projectId, skills, onSkills }: {
     </div>
     <div className="skill-detail">
       {detail ? <>
-        <header><div><h3>{detail.name}</h3><p>{detail.description}</p></div><div className="skill-detail-actions"><button className="toggle-switch" type="button" role="switch" aria-label={`${detail.enabled ? '禁用' : '启用'} ${detail.name}`} aria-checked={detail.enabled} disabled={Boolean(busy) || !detail.valid} onClick={() => void toggle(detail)}><span /></button><button className="icon-button danger" type="button" aria-label={detail.removable ? `卸载 ${detail.name}` : `应用管理 Skill 不可卸载 ${detail.name}`} title={detail.removable ? '卸载 Skill' : '应用管理 Skill 不可卸载'} disabled={Boolean(busy) || !detail.removable} onClick={() => setRemoving(detail)}><Trash2 size={15} /></button></div></header>
+        <header><div><h3>{detail.name}</h3><p>{detail.description}</p></div><div className="skill-detail-actions"><button className="icon-button" type="button" aria-label={`在资源管理器打开 ${detail.name}`} title="在资源管理器打开" disabled={Boolean(busy)} onClick={() => void reveal(detail)}><FolderOpen size={15} /></button><button className="icon-button danger" type="button" aria-label={detail.removable ? `卸载 ${detail.name}` : `应用管理 Skill 不可卸载 ${detail.name}`} title={detail.removable ? '卸载 Skill' : '应用管理 Skill 不可卸载'} disabled={Boolean(busy) || !detail.removable} onClick={() => setRemoving(detail)}><Trash2 size={15} /></button></div></header>
         <dl><div><dt>来源</dt><dd>{skillSourceLabels[detail.source]}</dd></div><div><dt>路径</dt><dd>{detail.relative_path}</dd></div>{detail.version && <div><dt>版本</dt><dd>{detail.version}</dd></div>}<div><dt>SHA</dt><dd>{detail.sha256.slice(0, 12)}</dd></div><div><dt>工具</dt><dd>{detail.allowed_tools.join('、') || '当前运行工具'}</dd></div><div><dt>调用</dt><dd>{[detail.user_invocable && '显式', detail.model_invocable && '自动'].filter(Boolean).join('、') || '不允许'}</dd></div></dl>
         {detail.errors.map((message) => <p className="tool-error" key={message}>{message}</p>)}
         <div className="skill-content"><MarkdownContent enabled text={detail.content} /></div>
