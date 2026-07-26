@@ -127,7 +127,7 @@ async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
 
 
 @pytest.mark.asyncio
-async def test_empty_decision_reports_reasoning_output_limit():
+async def test_empty_reasoning_limit_returns_auditable_finalization_outcome():
     class Client:
         @staticmethod
         async def tool_decision_with_usage(*_args, **_kwargs):
@@ -140,23 +140,23 @@ async def test_empty_decision_reports_reasoning_output_limit():
     async def observe(_activity):
         return None
 
-    with pytest.raises(
-        RuntimeError,
-        match=r"模型推理达到输出上限.*output_tokens=10000.*reasoning_tokens=10000",
-    ):
-        await run_tool_loop(
-            Client(),
-            ToolLoopState([{"role": "user", "content": "构建项目"}]),
-            ToolRuntime(ToolRegistry([])),
-            tool_context(),
-            max_rounds=1,
-            max_tool_calls=1,
-            max_output_tokens=10_000,
-            max_tool_result_tokens=1_000,
-            max_context_tokens=100_000,
-            thinking_effort="high",
-            observer=observe,
-        )
+    result = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "构建项目"}]),
+        ToolRuntime(ToolRegistry([])),
+        tool_context(),
+        max_rounds=1,
+        max_tool_calls=1,
+        max_output_tokens=10_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=100_000,
+        thinking_effort="high",
+        observer=observe,
+    )
+
+    assert result.finish_reason == "length"
+    assert result.stop_reason == "output_exhausted"
+    assert result.stop_detail == "reasoning_only:output_tokens=10000:reasoning_tokens=10000"
 
 
 @pytest.mark.asyncio

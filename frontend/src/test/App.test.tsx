@@ -139,6 +139,17 @@ describe('App', () => {
     expect(screen.getByRole('link', { name: '部署步骤' })).toHaveAttribute('href', '/projects/project-1/chat/chat-1')
   })
 
+  it('animates the icon for a conversation with an active run', async () => {
+    projects = [{ id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    conversations = [{ id: 'chat-1', project_id: 'project-1', title: '正在执行', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', active_run_status: 'running', archived_at: null, created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    render(<MemoryRouter><App /></MemoryRouter>)
+
+    fireEvent.click(await screen.findByRole('button', { name: '展开 my-rag' }))
+    const running = screen.getByLabelText('正在运行')
+    expect(running).toHaveClass('spin', 'conversation-run-icon')
+    expect(running.closest('a')).toHaveTextContent('正在执行')
+  })
+
   it('keeps retrieval and evaluation scoped to the knowledge-base route', async () => {
     knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', embedding_profile_id: 'embedding-1', evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null, rag_state: 'ready', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     const { unmount } = render(<MemoryRouter initialEntries={['/knowledge-bases/kb-1/retrieval']}><App /></MemoryRouter>)

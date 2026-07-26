@@ -1,6 +1,6 @@
 from sqlalchemy import select
 
-from ..core.config import get_settings
+from ..core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
 from .database import SessionLocal
 from .models import ModelProfile
 
@@ -19,7 +19,7 @@ def _seed_model_profiles() -> None:
                     base_url=settings.ollama_base_url,
                     model=settings.chat_model,
                     context_window=200000,
-                    max_output_tokens=16000,
+                    max_output_tokens=CHAT_MAX_OUTPUT_TOKENS,
                     is_enabled=settings.local_chat_enabled,
                     is_default=settings.local_chat_enabled,
                 ),

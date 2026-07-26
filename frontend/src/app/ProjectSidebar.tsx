@@ -4,6 +4,7 @@ import {
   Folder,
   FolderOpen,
   Gauge,
+  LoaderCircle,
   LogOut,
   MessageSquareText,
   MoreHorizontal,
@@ -209,7 +210,7 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
               </div>
               {expanded && <div className="conversation-tree">
                 {visible.map((item) => <div className={`conversation-row ${activeConversationId === item.id ? 'active' : ''}`} key={item.id}>
-                  <NavLink to={`/projects/${project.id}/chat/${item.id}`} title={item.title}><MessageSquareText size={13} /><span>{item.title}</span></NavLink>
+                  <NavLink to={`/projects/${project.id}/chat/${item.id}`} title={item.title}>{item.active_run_status ? <LoaderCircle className="spin conversation-run-icon" aria-label="正在运行" size={13} /> : <MessageSquareText size={13} />}<span>{item.title}</span></NavLink>
                   <div className="conversation-actions"><button disabled={Boolean(busyAction)} title="重命名" aria-label={`重命名 ${item.title}`} onClick={() => { setError(''); setRenameItem(item); setRenameTitle(item.title) }}><Pencil size={11} /></button><button disabled={Boolean(busyAction)} title="归档" aria-label={`归档 ${item.title}`} onClick={() => { setError(''); setArchiveConversationItem(item) }}><Archive size={11} /></button></div>
                 </div>)}
                 {!filtered.length && <span className="conversation-empty">暂无对话</span>}

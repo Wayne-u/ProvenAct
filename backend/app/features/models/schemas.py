@@ -16,7 +16,6 @@ class ModelProfileCreate(BaseModel):
     model: str
     dimensions: int | None = None
     context_window: int | None = Field(default=None, ge=4096, le=2_000_000)
-    max_output_tokens: int | None = Field(default=None, ge=512, le=200_000)
     api_key: str | None = None
     is_enabled: bool = True
     is_default: bool = False
@@ -32,7 +31,6 @@ class ModelProfileUpdate(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=200)
     dimensions: int | None = Field(default=None, ge=1)
     context_window: int | None = Field(default=None, ge=4096, le=2_000_000)
-    max_output_tokens: int | None = Field(default=None, ge=512, le=200_000)
     api_key: str | None = None
     is_enabled: bool | None = None
 

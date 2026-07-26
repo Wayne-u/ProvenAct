@@ -138,11 +138,12 @@ function App() {
     const refreshHealth = () => {
       void api<Health>('/health').then(setHealth).catch(() => setHealth(null))
       void refreshKnowledgeBases().catch(() => undefined)
+      void refreshConversations().catch(() => undefined)
     }
     refreshHealth()
     const timer = window.setInterval(refreshHealth, 5_000)
     return () => window.clearInterval(timer)
-  }, [refreshApplicationData, refreshKnowledgeBases, user])
+  }, [refreshApplicationData, refreshConversations, refreshKnowledgeBases, user])
   useEffect(() => { localStorage.setItem('layout.sidebarCollapsed', String(sidebarCollapsed)) }, [sidebarCollapsed])
   useEffect(() => {
     const compact = window.matchMedia('(max-width: 1100px)')

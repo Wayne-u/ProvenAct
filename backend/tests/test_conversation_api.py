@@ -26,6 +26,10 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
             json={"content": "读取项目"},
         ).json()
         run_id = accepted["run"]["id"]
+        listed = {
+            item["id"]: item for item in client.get("/api/conversations").json()
+        }
+        assert listed[conversation["id"]]["active_run_status"] == "queued"
         call_id = "read-1"
         assistant_tool = {
             "role": "assistant",
@@ -86,6 +90,10 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
             assistant.content = "读取完成。"
             session.commit()
 
+        listed = {
+            item["id"]: item for item in client.get("/api/conversations").json()
+        }
+        assert listed[conversation["id"]]["active_run_status"] is None
         completed = client.post(preview_url, json=preview_body).json()
         assert completed["active_tool_context_tokens"] == 0
         assert completed["session_memory_tokens"] > 0
@@ -377,8 +385,7 @@ def test_current_message_over_profile_input_limit_returns_422(tmp_path: Path):
                 "provider": "openai_compatible",
                 "base_url": "https://example.test/v1",
                 "model": "small-context-test",
-                "context_window": 4096,
-                "max_output_tokens": 512,
+                "context_window": 40000,
             },
         ).json()
         conversation = client.post(

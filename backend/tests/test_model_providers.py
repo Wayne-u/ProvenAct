@@ -19,7 +19,6 @@ def test_deepseek_adapter_uses_official_api_and_thinking_contract():
     assert enabled["reasoning_effort"] == "max"
     assert enabled["extra_body"]["thinking"]["type"] == "enabled"
     assert adapter.rejects_tool_choice_with_thinking is True
-    assert adapter.default_max_output_tokens("deepseek-v4-flash") == 64_000
 
 
 def test_opencode_go_adapter_uses_go_openai_endpoint():
@@ -34,11 +33,9 @@ def test_opencode_go_adapter_uses_go_openai_endpoint():
     )
     assert deepseek_thinking["reasoning_effort"] == "max"
     assert deepseek_thinking["extra_body"]["thinking"]["type"] == "enabled"
-    assert adapter.default_max_output_tokens("deepseek-v4-flash") == 64_000
-    assert adapter.default_max_output_tokens("mimo-v2.5") == 16_000
 
 
-def test_deepseek_v4_output_migration_only_updates_the_legacy_default(
+def test_global_output_migration_normalizes_every_chat_profile(
     isolated_migration_database,
 ):
     test_db = isolated_migration_database
@@ -52,14 +49,14 @@ def test_deepseek_v4_output_migration_only_updates_the_legacy_default(
             context_window=200_000,
             max_output_tokens=16_000,
         )
-        customized = ModelProfile(
-            name="Customized DeepSeek",
+        previous_large_default = ModelProfile(
+            name="Previous DeepSeek Default",
             kind="chat",
             provider="deepseek",
             base_url="https://api.deepseek.com",
             model="deepseek-v4-pro",
             context_window=200_000,
-            max_output_tokens=32_000,
+            max_output_tokens=64_000,
         )
         other_model = ModelProfile(
             name="MiMo",
@@ -70,16 +67,26 @@ def test_deepseek_v4_output_migration_only_updates_the_legacy_default(
             context_window=200_000,
             max_output_tokens=16_000,
         )
-        session.add_all([legacy, customized, other_model])
+        customized = ModelProfile(
+            name="Customized",
+            kind="chat",
+            provider="openai_compatible",
+            base_url="https://example.test/v1",
+            model="custom-model",
+            context_window=200_000,
+            max_output_tokens=9_000,
+        )
+        session.add_all([legacy, previous_large_default, other_model, customized])
         session.commit()
-        ids = legacy.id, customized.id, other_model.id
+        ids = legacy.id, previous_large_default.id, other_model.id, customized.id
 
     migrations.migrate_database()
 
     with test_db.session_factory() as session:
-        assert session.get(ModelProfile, ids[0]).max_output_tokens == 64_000
+        assert session.get(ModelProfile, ids[0]).max_output_tokens == 32_000
         assert session.get(ModelProfile, ids[1]).max_output_tokens == 32_000
-        assert session.get(ModelProfile, ids[2]).max_output_tokens == 16_000
+        assert session.get(ModelProfile, ids[2]).max_output_tokens == 32_000
+        assert session.get(ModelProfile, ids[3]).max_output_tokens == 32_000
 
 
 def test_opencode_go_normalizes_deepseek_dsml_tool_calls():
@@ -182,7 +189,7 @@ def _profile(context_window: int) -> ModelProfile:
 def test_reference_model_budgets_match_intent_and_context():
     limits = context_limits(_profile(200_000), "comparison")
     assert limits.evidence_tokens == 64_000
-    assert limits.output_tokens == 16_000
+    assert limits.output_tokens == 32_000
     large_context = context_limits(_profile(128_000), "comparison")
     assert (
         large_context.input_tokens
@@ -192,11 +199,11 @@ def test_reference_model_budgets_match_intent_and_context():
     )
 
 
-def test_output_budget_uses_the_model_profile_limit():
+def test_output_budget_ignores_the_model_profile_limit():
     profile = _profile(200_000)
     profile.max_output_tokens = 9_000
 
-    assert context_limits(profile, "fact").output_tokens == 9_000
+    assert context_limits(profile, "fact").output_tokens == 32_000
 
 
 def test_modelscope_embedded_readme_is_extracted_from_dynamic_html():

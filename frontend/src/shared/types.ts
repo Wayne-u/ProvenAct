@@ -180,6 +180,7 @@ export interface Conversation {
   chat_profile_id: string | null
   thinking_enabled: boolean
   thinking_effort: 'low' | 'medium' | 'high' | 'xhigh'
+  active_run_status?: RunStatus | null
   archived_at: string | null
   created_at: string
   updated_at: string

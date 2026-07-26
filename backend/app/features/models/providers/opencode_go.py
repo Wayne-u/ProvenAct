@@ -40,9 +40,6 @@ class OpenCodeGoAdapter(ProviderAdapter):
     def normalize_base_url(self, _base_url: str) -> str:
         return "https://opencode.ai/zen/go/v1"
 
-    def default_max_output_tokens(self, model: str) -> int:
-        return 64_000 if model.startswith("deepseek-v4") else 16_000
-
     def thinking_options_for_model(
         self,
         model: str,

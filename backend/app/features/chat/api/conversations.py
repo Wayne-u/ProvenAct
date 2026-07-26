@@ -1,7 +1,7 @@
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, select
 from sqlalchemy.orm import Session
 
 from app.persistence.database import get_session
@@ -155,13 +155,27 @@ def list_conversations(
         else Conversation.archived_at.is_(None)
     )
     query = (
-        select(Conversation)
+        select(Conversation, ConversationRun.status)
         .join(Project)
+        .outerjoin(
+            ConversationRun,
+            and_(
+                ConversationRun.conversation_id == Conversation.id,
+                ConversationRun.status.in_(ACTIVE_RUN_STATUSES),
+            ),
+        )
         .where(Project.archived_at.is_(None), archive_condition)
     )
     if project_id:
         query = query.where(Conversation.project_id == project_id)
-    return list(session.scalars(query.order_by(Conversation.updated_at.desc())))
+    return [
+        ConversationRead.model_validate(conversation).model_copy(
+            update={"active_run_status": active_run_status}
+        )
+        for conversation, active_run_status in session.execute(
+            query.order_by(Conversation.updated_at.desc())
+        )
+    ]
 
 
 @router.post(

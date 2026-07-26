@@ -18,7 +18,7 @@ const openCodeGoModels = [
 ]
 
 export function ModelSettingsPage({ profiles, refreshModelProfiles, health }: { profiles: ModelProfile[]; refreshModelProfiles: (force?: boolean) => Promise<void>; health?: Health | null }) {
-  const emptyForm = { name: '', kind: 'chat', provider: 'ollama', base_url: 'http://localhost:11434/v1', model: '', dimensions: '', context_window: '200000', max_output_tokens: '16000', api_key: '' }
+  const emptyForm = { name: '', kind: 'chat', provider: 'ollama', base_url: 'http://localhost:11434/v1', model: '', dimensions: '', context_window: '200000', api_key: '' }
   const [form, setForm] = useState(emptyForm)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [message, setMessage] = useState('')
@@ -51,7 +51,7 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles, health }: { 
   }
   const save = async (e: FormEvent) => {
     e.preventDefault()
-    const payload = { ...form, dimensions: form.kind === 'embedding' ? Number(form.dimensions) : null, context_window: form.kind === 'chat' ? Number(form.context_window) : null, max_output_tokens: form.kind === 'chat' ? Number(form.max_output_tokens) : null, api_key: form.api_key || null }
+    const payload = { ...form, dimensions: form.kind === 'embedding' ? Number(form.dimensions) : null, context_window: form.kind === 'chat' ? Number(form.context_window) : null, api_key: form.api_key || null }
     await performAction('save', async () => {
       await api(editingId ? `/model-profiles/${editingId}` : '/model-profiles', { method: editingId ? 'PATCH' : 'POST', body: JSON.stringify(payload) })
       setEditingId(null); setForm(emptyForm); setShowApiKey(false)
@@ -61,7 +61,7 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles, health }: { 
   const edit = async (profile: ModelProfile) => {
     const request = ++editRequest.current
     setEditingId(profile.id)
-    setForm({ name: profile.name, kind: profile.kind, provider: profile.provider, base_url: profile.base_url, model: profile.model, dimensions: profile.dimensions?.toString() || '', context_window: profile.context_window?.toString() || '200000', max_output_tokens: profile.max_output_tokens?.toString() || '16000', api_key: '' })
+    setForm({ name: profile.name, kind: profile.kind, provider: profile.provider, base_url: profile.base_url, model: profile.model, dimensions: profile.dimensions?.toString() || '', context_window: profile.context_window?.toString() || '200000', api_key: '' })
     setShowApiKey(false)
     setMessage('')
     try {
@@ -134,14 +134,13 @@ export function ModelSettingsPage({ profiles, refreshModelProfiles, health }: { 
         <aside className="settings-column">
           <div className="panel-heading column-heading"><div><span className="eyebrow">CONFIGURATION</span><h2>{editingId ? '编辑模型配置' : '添加模型'}</h2><p>{editingId ? '修改当前配置与密钥。' : '连接本地或 OpenAI 兼容服务。'}</p></div></div>
           <form className="settings-form form-stack" onSubmit={save}>
-            <label>供应商<select value={form.provider} onChange={(e) => { const provider = e.target.value; setForm({ ...form, provider, base_url: providerUrls[provider], model: provider === 'opencode_go' ? 'deepseek-v4-flash' : form.model, context_window: '200000', max_output_tokens: provider === 'opencode_go' || provider === 'deepseek' ? '64000' : '16000' }) }}><option value="ollama">Ollama（本地）</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="siliconflow">SiliconFlow</option><option value="opencode_go">OpenCode Go</option><option value="openai_compatible">其他 OpenAI 兼容服务</option></select></label>
+            <label>供应商<select value={form.provider} onChange={(e) => { const provider = e.target.value; setForm({ ...form, provider, base_url: providerUrls[provider], model: provider === 'opencode_go' ? 'deepseek-v4-flash' : form.model, context_window: '200000' }) }}><option value="ollama">Ollama（本地）</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="siliconflow">SiliconFlow</option><option value="opencode_go">OpenCode Go</option><option value="openai_compatible">其他 OpenAI 兼容服务</option></select></label>
             <label>显示名称<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
             <label>用途<select disabled={!!editingId} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}><option value="chat">对话生成</option><option value="embedding">Embedding</option></select></label>
             <label>Base URL<input value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} disabled={lockedBaseUrl} required /></label>
             <label>模型名称<input list={modelList} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder={form.provider === 'opencode_go' || form.provider === 'deepseek' ? 'deepseek-v4-flash' : 'qwen3.5:4b-rag'} required /><datalist id="opencode-go-models">{openCodeGoModels.map((model) => <option value={model} key={model} />)}</datalist><datalist id="local-models">{localModels.map((model) => <option value={model} key={model} />)}</datalist>{form.provider === 'ollama' && <button type="button" disabled={refreshingLocalModels} onClick={() => void refreshLocalModels()}>{refreshingLocalModels ? '刷新中…' : '刷新本地模型列表'}</button>}</label>
             {form.kind === 'embedding' && <label>向量维度<input type="number" value={form.dimensions} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} required /></label>}
             {form.kind === 'chat' && <label>上下文窗口<input type="number" min="4096" max="2000000" value={form.context_window} onChange={(e) => setForm({ ...form, context_window: e.target.value })} required /><small>默认 200000，请按模型实际能力修改；本地与 API 模型使用同一上下文策略。</small></label>}
-            {form.kind === 'chat' && <label>最大输出 Token<input type="number" min="512" max="200000" value={form.max_output_tokens} onChange={(e) => setForm({ ...form, max_output_tokens: e.target.value })} required /><small>作为回答与思考预算的模型能力上限，实际运行可提前结束。</small></label>}
             <label>API Key<div className="secret-input"><input type={showApiKey ? 'text' : 'password'} value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} placeholder={form.provider === 'ollama' ? '本地 Ollama 可留空' : '输入供应商 API Key'} /><button type="button" aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'} onClick={() => setShowApiKey((value) => !value)}>{showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
             <div className="button-row">{editingId && <button type="button" disabled={Boolean(busyAction)} onClick={cancelEdit}>取消</button>}<button className="primary wide" disabled={Boolean(busyAction)}>{busyAction === 'save' ? '正在保存…' : editingId ? '保存修改' : '保存配置'}</button></div>
           </form>

@@ -317,7 +317,7 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
 
     prompt = "\n".join(message["content"] for message in prepared.messages)
     assert prepared.tool_policy == "auto"
-    assert prepared.limits.output_tokens == 16_000
+    assert prepared.limits.output_tokens == 32_000
     assert prepared.registry.names == {
         "inspect_repository",
         "search_code",

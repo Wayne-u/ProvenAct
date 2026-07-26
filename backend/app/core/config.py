@@ -7,6 +7,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+CHAT_MAX_OUTPUT_TOKENS = 32_000
 TokenBudget = Annotated[int, Field(ge=256)]
 
 

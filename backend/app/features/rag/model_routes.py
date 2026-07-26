@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
-from ...core.config import get_settings
+from ...core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
 from ...persistence.database import get_session
 from ...persistence.models import Conversation, KnowledgeBase, ModelProfile
 from ...runtime.rag_runtime import rag_runtime
@@ -115,11 +115,11 @@ async def create_profile(body: ModelProfileCreate, session: Session = Depends(ge
     if body.kind == "embedding" and not body.dimensions:
         raise HTTPException(422, "Embedding 配置必须指定向量维度")
     values = body.model_dump(exclude={"api_key"})
-    adapter = provider_adapter(body.provider, body.base_url)
     if body.kind == "chat" and not values.get("context_window"):
         values["context_window"] = 200000
-    if body.kind == "chat" and not values.get("max_output_tokens"):
-        values["max_output_tokens"] = adapter.default_max_output_tokens(body.model)
+    if body.kind == "chat":
+        values["max_output_tokens"] = CHAT_MAX_OUTPUT_TOKENS
+    adapter = provider_adapter(body.provider, body.base_url)
     values["base_url"] = adapter.normalize_base_url(body.base_url)
     if "is_enabled" not in body.model_fields_set and adapter.is_local:
         values["is_enabled"] = (
@@ -156,11 +156,8 @@ async def update_profile(
     if not profile:
         raise HTTPException(404, "模型配置不存在")
     changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
-    if profile.kind == "chat" and any(
-        name in changes and not changes[name]
-        for name in ("context_window", "max_output_tokens")
-    ):
-        raise HTTPException(422, "Chat 模型必须配置上下文窗口和最大输出")
+    if profile.kind == "chat" and "context_window" in changes and not changes["context_window"]:
+        raise HTTPException(422, "Chat 模型必须配置上下文窗口")
     provider = changes.get("provider", profile.provider)
     base_url = changes.get("base_url", profile.base_url)
     changes["base_url"] = provider_adapter(provider, base_url).normalize_base_url(base_url)
@@ -206,7 +203,8 @@ async def test_profile(profile_id: str, session: Session = Depends(get_session))
             )[0]
             return {"ok": True, "dimensions": len(vector)}
         answer = await ModelClient(profile).complete(
-            [{"role": "user", "content": "只回答 OK"}], max_tokens=32
+            [{"role": "user", "content": "只回答 OK"}],
+            max_tokens=CHAT_MAX_OUTPUT_TOKENS,
         )
         if not answer.strip():
             raise RuntimeError("模型连接成功，但没有返回正文")

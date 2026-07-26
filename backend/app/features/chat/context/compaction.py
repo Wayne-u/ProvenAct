@@ -5,7 +5,7 @@ import json
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from app.core.config import get_settings
+from app.core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
 from app.ingestion.chunking import token_count
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile
@@ -315,7 +315,7 @@ async def maintain_context(
             base_url=profile.base_url,
             model=profile.model,
             context_window=profile.context_window,
-            max_output_tokens=profile.max_output_tokens,
+            max_output_tokens=CHAT_MAX_OUTPUT_TOKENS,
             api_key_ref=profile.api_key_ref,
             is_enabled=profile.is_enabled,
         )
@@ -364,7 +364,7 @@ async def maintain_context(
         messages,
         [tool],
         max_tokens=min(
-            detached_profile.max_output_tokens or 4_000,
+            CHAT_MAX_OUTPUT_TOKENS,
             target_output_tokens,
         ),
         thinking_effort="off",

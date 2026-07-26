@@ -11,10 +11,6 @@ class ProviderAdapter:
     def normalize_base_url(self, base_url: str) -> str:
         return base_url.rstrip("/")
 
-    def default_max_output_tokens(self, model: str) -> int:
-        del model
-        return 16_000
-
     def thinking_options(self, enabled: bool, effort: str) -> dict[str, Any]:
         return {"reasoning_effort": effort} if enabled else {}
 

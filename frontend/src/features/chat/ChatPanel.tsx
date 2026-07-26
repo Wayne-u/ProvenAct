@@ -192,7 +192,10 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       if (!isActiveRunStatus(run.status) && !refreshedTerminalRuns.current.has(run.id)) {
         let refresh = refreshingTerminalRuns.current.get(run.id)
         if (!refresh) {
-          refresh = loadMessages(run.conversation_id).then(() => {
+          refresh = Promise.all([
+            loadMessages(run.conversation_id),
+            refreshConversations(),
+          ]).then(() => {
             if (controller.signal.aborted) return
             refreshedTerminalRuns.current.add(run.id)
             setContextRefreshVersion((value) => value + 1)
@@ -282,7 +285,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     }
     void consume()
     return () => { controller.abort(); window.clearTimeout(snapshotTimer) }
-  }, [activeRunId, loadMessages])
+  }, [activeRunId, loadMessages, refreshConversations])
 
   const createConversation = async (title = newConversationTitle) => {
     const created = await api<Conversation>(`/projects/${project.id}/conversations`, {

@@ -43,16 +43,14 @@ describe('ModelSettingsPage', () => {
     expect(await screen.findByRole('button', { name: '关闭 RAG' })).toBeInTheDocument()
   })
 
-  it('uses a larger fixed output capability for DeepSeek V4 providers', () => {
+  it('keeps the fixed 32K output budget out of provider settings', () => {
     render(<ModelSettingsPage profiles={[]} refreshModelProfiles={vi.fn()} />)
 
     const provider = screen.getByLabelText('供应商')
-    const maxOutput = screen.getByLabelText(/^最大输出 Token/)
-    expect(maxOutput).toHaveValue(16000)
+    expect(screen.queryByLabelText(/^最大输出 Token/)).not.toBeInTheDocument()
     fireEvent.change(provider, { target: { value: 'opencode_go' } })
-    expect(maxOutput).toHaveValue(64000)
     fireEvent.change(provider, { target: { value: 'ollama' } })
-    expect(maxOutput).toHaveValue(16000)
+    expect(screen.queryByLabelText(/^最大输出 Token/)).not.toBeInTheDocument()
   })
 
   it('locks a model mutation and surfaces its API error', async () => {

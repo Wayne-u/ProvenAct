@@ -5,7 +5,7 @@ from pathlib import Path
 
 from sqlalchemy import inspect
 
-from ...core.config import get_settings
+from ...core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
 from ..context_generation_migration import migrate_context_generations
 from ..database import Base, engine
 from ..deep_research_removal import rebuild_research_step_tables, remove_deep_research
@@ -18,7 +18,7 @@ from .context_runtime import (
 SHELL_TOOL_CUTOVER = "20260716_shell_tool_cutover_v1"
 SHELL_PREFLIGHT_CUTOVER = "20260717_shell_preflight_v2"
 SKILL_SNAPSHOT_CUTOVER = "20260725_skill_snapshot_v2"
-DEEPSEEK_V4_OUTPUT_BUDGET = "20260726_deepseek_v4_output_budget_v1"
+GLOBAL_CHAT_OUTPUT_BUDGET = "20260726_global_chat_output_budget_v2"
 OBSOLETE_EXECUTION_TOOLS = {"run_python", "run_tests", "execute_command"}
 
 settings = get_settings()
@@ -553,23 +553,18 @@ def migrate_database() -> None:
                 "INSERT INTO schema_migrations (version) VALUES (?)",
                 (local_models_off_migration,),
             )
-        connection.exec_driver_sql(
-            "UPDATE model_profiles SET max_output_tokens = "
-            "16000 WHERE kind = 'chat' AND max_output_tokens IS NULL"
-        )
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",
-            (DEEPSEEK_V4_OUTPUT_BUDGET,),
+            (GLOBAL_CHAT_OUTPUT_BUDGET,),
         ).first()
         if not migrated:
             connection.exec_driver_sql(
-                "UPDATE model_profiles SET max_output_tokens = 64000 "
-                "WHERE kind = 'chat' AND provider IN ('deepseek', 'opencode_go') "
-                "AND lower(model) LIKE 'deepseek-v4%' AND max_output_tokens = 16000"
+                "UPDATE model_profiles SET max_output_tokens = ? WHERE kind = 'chat'",
+                (CHAT_MAX_OUTPUT_TOKENS,),
             )
             connection.exec_driver_sql(
                 "INSERT INTO schema_migrations (version) VALUES (?)",
-                (DEEPSEEK_V4_OUTPUT_BUDGET,),
+                (GLOBAL_CHAT_OUTPUT_BUDGET,),
             )
         connection.exec_driver_sql(
             "UPDATE model_profiles SET model = 'qwen3-embedding:0.6b-rag' "

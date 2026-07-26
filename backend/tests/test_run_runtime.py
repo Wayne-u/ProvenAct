@@ -11,7 +11,7 @@ from app.runtime.context import (
 from app.runtime.tools.context import ToolContextBuffer, ToolContextExhausted
 
 
-def profile(context_window: int, max_output_tokens: int) -> ModelProfile:
+def profile(context_window: int) -> ModelProfile:
     return ModelProfile(
         name="test",
         kind="chat",
@@ -19,7 +19,7 @@ def profile(context_window: int, max_output_tokens: int) -> ModelProfile:
         base_url="https://example.test/v1",
         model="test-model",
         context_window=context_window,
-        max_output_tokens=max_output_tokens,
+        max_output_tokens=1,
     )
 
 
@@ -79,22 +79,22 @@ def test_migration_drops_multiple_obsolete_columns_in_one_transaction():
 
 def test_context_limits_scale_hard_tool_space_with_large_context_profiles():
     limits_128k = context_limits(
-        profile(128_000, 16_000),
+        profile(128_000),
         "comparison",
         fixed_tokens=1_000,
     )
     limits_200k = context_limits(
-        profile(200_000, 16_000),
+        profile(200_000),
         "comparison",
         fixed_tokens=2_000,
     )
 
-    assert limits_128k.output_tokens == limits_200k.output_tokens == 16_000
+    assert limits_128k.output_tokens == limits_200k.output_tokens == 32_000
     assert limits_128k.evidence_tokens == limits_200k.evidence_tokens == 64_000
     assert limits_128k.tool_min_tokens == limits_200k.tool_min_tokens == 10_000
-    assert context_limits(profile(128_000, 8_000), "deep").output_tokens == 8_000
+    assert context_limits(profile(128_000), "deep").output_tokens == 32_000
     no_rag = context_limits(
-        profile(128_000, 16_000),
+        profile(128_000),
         "comparison",
         tools_enabled=False,
     )

@@ -34,6 +34,7 @@ class ConversationRead(ORMModel):
     chat_profile_id: str | None
     thinking_enabled: bool
     thinking_effort: str
+    active_run_status: str | None = None
     archived_at: datetime | None
     created_at: datetime
     updated_at: datetime

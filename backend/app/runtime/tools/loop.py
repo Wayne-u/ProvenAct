@@ -174,10 +174,16 @@ async def run_tool_loop(
                 if finish_reason == "length":
                     output_tokens = max(0, int(usage.get("output_tokens", 0) or 0))
                     reasoning_tokens = max(0, int(usage.get("reasoning_tokens", 0) or 0))
-                    raise RuntimeError(
-                        "模型推理达到输出上限，未生成正文或工具调用"
-                        f"（output_tokens={output_tokens}，"
-                        f"reasoning_tokens={reasoning_tokens}）"
+                    return _outcome(
+                        state,
+                        buffer,
+                        finish_reason=finish_reason,
+                        stop_reason="output_exhausted",
+                        stop_detail=(
+                            "reasoning_only"
+                            f":output_tokens={output_tokens}"
+                            f":reasoning_tokens={reasoning_tokens}"
+                        ),
                     )
                 raise RuntimeError("模型既未调用工具，也未返回正文")
             return _outcome(

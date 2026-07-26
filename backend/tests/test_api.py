@@ -211,7 +211,7 @@ def test_model_profile_can_be_edited_and_keeps_provider_contract(tmp_path: Path)
         assert go.status_code == 201
         assert go.json()["base_url"] == "https://opencode.ai/zen/go/v1"
         assert go.json()["context_window"] == 200000
-        assert go.json()["max_output_tokens"] == 64000
+        assert go.json()["max_output_tokens"] == 32000
         assert client.delete(f"/api/model-profiles/{go.json()['id']}").status_code == 204
 
         local = client.post(
@@ -227,7 +227,7 @@ def test_model_profile_can_be_edited_and_keeps_provider_contract(tmp_path: Path)
         assert local.status_code == 201
         assert local.json()["is_enabled"] is False
         assert local.json()["context_window"] == 200000
-        assert local.json()["max_output_tokens"] == 16000
+        assert local.json()["max_output_tokens"] == 32000
         assert client.patch(
             f"/api/model-profiles/{local.json()['id']}",
             json={"context_window": None},
@@ -255,3 +255,32 @@ def test_embedding_profile_connection_test_keeps_model_resident(monkeypatch):
     assert response.status_code == 200
     assert response.json()["dimensions"] == 3
     assert unload_flags == [False]
+
+
+def test_chat_profile_connection_test_validates_configured_output_limit(monkeypatch):
+    requested: list[int] = []
+
+    async def fake_complete(_client, _messages, **kwargs):
+        requested.append(kwargs["max_tokens"])
+        return "OK"
+
+    async def fake_tool_decision(_client, *_args, **_kwargs):
+        return {
+            "tool_calls": [
+                {"id": "echo", "function": {"name": "echo", "arguments": "{}"}}
+            ]
+        }
+
+    monkeypatch.setattr(ModelClient, "complete", fake_complete)
+    monkeypatch.setattr(ModelClient, "tool_decision", fake_tool_decision)
+    with TestClient(app) as client:
+        authenticate(client)
+        profile = next(
+            item
+            for item in client.get("/api/model-profiles").json()
+            if item["kind"] == "chat" and item["is_enabled"]
+        )
+        response = client.post(f"/api/model-profiles/{profile['id']}/test")
+
+    assert response.status_code == 200
+    assert requested == [profile["max_output_tokens"]]

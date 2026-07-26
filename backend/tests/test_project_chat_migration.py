@@ -227,7 +227,7 @@ def test_project_chat_migration_clears_chat_and_preserves_global_data(
     with test_db.session_factory() as session:
         profile = session.get(ModelProfile, ids["profile"])
         assert profile.model == "preserved-model"
-        assert profile.max_output_tokens == 12_345
+        assert profile.max_output_tokens == 32_000
         assert session.get(Project, ids["project"]) is not None
         assert session.get(KnowledgeBase, ids["knowledge_base"]) is not None
         assert session.get(

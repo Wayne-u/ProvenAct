@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from ..core.config import get_settings
+from ..core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
 from ..ingestion.chunking import token_count
 from ..persistence.models import ModelProfile
 
@@ -54,10 +54,10 @@ def context_limits(
     tools_enabled: bool = True,
 ) -> ContextLimits:
     settings = get_settings()
-    if not profile.context_window or not profile.max_output_tokens:
-        raise ValueError("Chat 模型必须配置 context_window 和 max_output_tokens")
+    if not profile.context_window:
+        raise ValueError("Chat 模型必须配置 context_window")
     context_window = profile.context_window
-    output_tokens = profile.max_output_tokens
+    output_tokens = CHAT_MAX_OUTPUT_TOKENS
     safety_tokens = max(
         settings.context_safety_min_tokens,
         math.ceil(context_window * settings.context_safety_ratio),
