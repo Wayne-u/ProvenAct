@@ -107,6 +107,7 @@ class ToolContextBuffer:
         assistant: dict[str, Any],
         results: list[dict[str, Any]],
         *,
+        internal_messages: list[dict[str, Any]] | None = None,
         context_keys: set[str],
         kind: ToolResultKind,
     ) -> None:
@@ -114,9 +115,16 @@ class ToolContextBuffer:
         actual = {str(result.get("tool_call_id") or "") for result in results}
         if expected != actual:
             raise ValueError("工具调用组缺少对应结果")
+        internal = internal_messages or []
+        if any(message.get("role") != "user" for message in internal):
+            raise ValueError("工具调用组的内部上下文必须使用 user 消息")
         self.groups.append(
             ToolMessageGroup(
-                [dict(assistant), *(dict(result) for result in results)],
+                [
+                    dict(assistant),
+                    *(dict(result) for result in results),
+                    *(dict(message) for message in internal),
+                ],
                 frozenset(key for key in context_keys if key),
                 kind,
             )
@@ -145,6 +153,7 @@ def build_context_buffer(
         buffer.add_group(
             group["assistant"],
             group["results"],
+            internal_messages=group.get("internal_messages") or [],
             context_keys=set(group.get("context_keys") or []),
             kind=group["kind"],
         )

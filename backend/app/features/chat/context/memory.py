@@ -31,6 +31,7 @@ class TailGroup(BaseModel):
     state: Literal["raw", "receipt"] = "raw"
     assistant: dict[str, Any]
     results: list[dict[str, Any]] = Field(default_factory=list)
+    internal_messages: list[dict[str, Any]] = Field(default_factory=list)
     context_keys: list[str] = Field(default_factory=list)
     kind: Literal["file_change", "execution", "evidence", "control", "text"]
     tool_names: list[str] = Field(min_length=1)
@@ -46,6 +47,8 @@ class TailGroup(BaseModel):
             raise ValueError("Tail 组包含重复 Artifact Execution")
         if len(set(self.execution_ids)) != len(self.execution_ids):
             raise ValueError("Tail 组包含重复 Tool Execution")
+        if any(message.get("role") != "user" for message in self.internal_messages):
+            raise ValueError("Tail 组内部上下文必须使用 user 消息")
         calls = self.assistant.get("tool_calls") or []
         if self.state == "receipt" and not calls:
             if self.results:
@@ -67,7 +70,7 @@ class TailGroup(BaseModel):
     def _validate_tokens(self) -> "TailGroup":
         actual_tokens = token_count(
             json.dumps(
-                [self.assistant, *self.results],
+                [self.assistant, *self.results, *self.internal_messages],
                 ensure_ascii=False,
                 separators=(",", ":"),
             )

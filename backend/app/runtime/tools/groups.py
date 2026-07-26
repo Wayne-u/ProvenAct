@@ -13,16 +13,25 @@ def append_group(
     assistant: dict[str, Any],
     results: list[dict[str, Any]],
     *,
+    internal_messages: list[dict[str, Any]] | None = None,
     context_keys: set[str],
     kind: ToolResultKind,
 ) -> None:
-    buffer.add_group(assistant, results, context_keys=context_keys, kind=kind)
+    internal = internal_messages or []
+    buffer.add_group(
+        assistant,
+        results,
+        internal_messages=internal,
+        context_keys=context_keys,
+        kind=kind,
+    )
     state.group_seq += 1
     state.groups.append(
         {
             "seq": state.group_seq,
             "assistant": assistant,
             "results": results,
+            "internal_messages": internal,
             "context_keys": sorted(context_keys),
             "kind": kind,
         }

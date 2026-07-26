@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from app.runtime.tools.contracts import ToolInputError
 from app.runtime.tools.failures import render_failure_payload
-from app.runtime.tools.state import AfterTool, ToolActivity, ToolLoopState, ToolObserver
+from app.runtime.tools.state import (
+    AfterTool,
+    AfterToolTransition,
+    ToolActivity,
+    ToolLoopState,
+    ToolObserver,
+)
 
 
 async def apply_after_tool(
@@ -17,21 +23,25 @@ async def apply_after_tool(
     call_id: str,
     tool_name: str,
     arguments: dict,
-) -> tuple[str, dict, bool]:
+) -> tuple[str, dict, list[dict], bool]:
     if not after_tool:
-        return "", tool_message, False
+        return "", tool_message, [], False
     try:
-        detail = (
-            after_tool(
-                invoked,
-                state,
-                assistant_message,
-                tool_message,
-                max_context_tokens,
-            )
-            or ""
+        transition = after_tool(
+            invoked,
+            state,
+            assistant_message,
+            tool_message,
+            max_context_tokens,
         )
-        return detail, tool_message, False
+        if isinstance(transition, AfterToolTransition):
+            return (
+                transition.detail,
+                tool_message,
+                [dict(message) for message in transition.internal_messages],
+                False,
+            )
+        return transition or "", tool_message, [], False
     except ToolInputError as exc:
         error = str(exc)
         await observer(
@@ -50,5 +60,6 @@ async def apply_after_tool(
                 "tool_call_id": call_id,
                 "content": render_failure_payload(error),
             },
+            [],
             True,
         )

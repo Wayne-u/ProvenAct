@@ -6,42 +6,18 @@ from app.core.config import get_settings
 from app.features.chat.context.budget import tool_schema_tokens
 from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.runtime import (
-    SKILL_CATALOG_PREFIX,
     SkillActivation,
     SkillCatalogSnapshot,
-    activation_system_message,
+    activation_context_message,
 )
 from app.features.skills.storage import load_skill_content
 from app.persistence.database import SessionLocal
 from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.runtime.tools.contracts import ToolInputError, ToolRegistry
-from app.runtime.tools.state import ToolLoopState
+from app.runtime.tools.state import AfterToolTransition, ToolLoopState
 
 from .events import add_event
 from .models import ConversationRun
-
-
-def _without_catalog(messages: list[dict]) -> list[dict]:
-    return [
-        dict(message)
-        for message in messages
-        if not (
-            message.get("role") == "system"
-            and str(message.get("content") or "").startswith(SKILL_CATALOG_PREFIX)
-        )
-    ]
-
-
-def _with_active_message(messages: list[dict], message: dict[str, str]) -> list[dict]:
-    candidate = _without_catalog(messages)
-    system_end = 0
-    while (
-        system_end < len(candidate)
-        and candidate[system_end].get("role") == "system"
-    ):
-        system_end += 1
-    candidate.insert(system_end, message)
-    return candidate
 
 
 def _next_request_messages(
@@ -49,13 +25,18 @@ def _next_request_messages(
     state: ToolLoopState,
     assistant: dict,
     result: dict,
+    internal_messages: list[dict],
 ) -> list[dict]:
     groups = [
         message
         for group in state.groups
-        for message in [group["assistant"], *group["results"]]
+        for message in [
+            group["assistant"],
+            *group["results"],
+            *(group.get("internal_messages") or []),
+        ]
     ]
-    return [*initial, *groups, assistant, result]
+    return [*initial, *groups, assistant, result, *internal_messages]
 
 
 def _prefix_hash(
@@ -76,7 +57,7 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
         assistant_message: dict,
         tool_message: dict,
         max_context_tokens: int,
-    ) -> None:
+    ) -> AfterToolTransition | None:
         with SessionLocal() as session:
             run = session.get(ConversationRun, run_id)
             if not run or run.status != "running":
@@ -103,11 +84,7 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
                 arguments=str(invoked.result.data.get("args") or ""),
             )
             content = load_skill_content(session, skill.sha256)
-            base_messages = _without_catalog(state.initial_messages)
-            initial = _with_active_message(
-                state.initial_messages,
-                activation_system_message(activation, content),
-            )
+            activation_message = activation_context_message(activation, content)
             allowlist = skill_tool_allowlist(registry.names, activation, catalog)
             schema_tokens = tool_schema_tokens(registry, set(allowlist))
             input_limit = (
@@ -116,10 +93,11 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             )
             next_tokens = serialized_tokens(
                 _next_request_messages(
-                    initial,
+                    state.initial_messages,
                     state,
                     assistant_message,
                     tool_message,
+                    [activation_message],
                 )
             )
             remaining = input_limit - schema_tokens - next_tokens
@@ -143,7 +121,7 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
                     f"低于 {minimum} token 工具上下文要求"
                 )
 
-            active_tokens = serialized_tokens(initial) - serialized_tokens(base_messages)
+            active_tokens = serialized_tokens([activation_message])
             changed = session.execute(
                 update(ConversationRun)
                 .where(
@@ -154,7 +132,6 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
                 .values(
                     active_skill_json=activation.model_dump_json(),
                     active_skill_tokens=active_tokens,
-                    skill_catalog_tokens=0,
                     tool_schema_tokens=schema_tokens,
                 )
             )
@@ -172,12 +149,16 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             )
             session.commit()
 
-        state.initial_messages = initial
         state.active_skill = activation.model_dump(mode="json")
         state.tool_allowlist = allowlist
         state.input_limit = input_limit
         state.tool_schema_tokens = schema_tokens
-        state.prefix_hash = _prefix_hash(initial, registry, allowlist)
+        state.prefix_hash = _prefix_hash(
+            state.initial_messages,
+            registry,
+            allowlist,
+        )
         state.round_index = -1
+        return AfterToolTransition(internal_messages=(activation_message,))
 
     return transition

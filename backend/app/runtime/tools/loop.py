@@ -381,6 +381,7 @@ async def run_tool_loop(
         state.pending_preflights = {}
         state.pending_finish_reason = ""
         tool_messages: list[dict[str, Any]] = []
+        internal_messages: list[dict[str, Any]] = []
         context_keys: set[str] = set()
         kind: ToolResultKind = "text"
         terminal_content = ""
@@ -519,7 +520,12 @@ async def run_tool_loop(
                     max_tokens=result_tokens,
                 ),
             }
-            transition_detail, tool_message, transition_failed = await apply_after_tool(
+            (
+                transition_detail,
+                tool_message,
+                transition_messages,
+                transition_failed,
+            ) = await apply_after_tool(
                 after_tool,
                 invoked,
                 state,
@@ -533,6 +539,7 @@ async def run_tool_loop(
             )
             policy_detail = policy_detail or transition_detail
             tool_messages.append(tool_message)
+            internal_messages.extend(transition_messages)
             if transition_failed:
                 continue
             await observe_finished_durably(
@@ -556,6 +563,7 @@ async def run_tool_loop(
             buffer,
             assistant_message,
             tool_messages,
+            internal_messages=internal_messages,
             context_keys=context_keys,
             kind=kind,
         )

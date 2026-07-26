@@ -809,12 +809,14 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
                 "按顺序检查当前代码" in str(item.get("content") or "")
                 for item in messages
             )
-            assert not any(
+            assert any(
                 str(item.get("content") or "").startswith(
                     "以下是本次运行已启用 Skill"
                 )
                 for item in messages
             )
+            assert messages[-1]["role"] == "user"
+            assert "按顺序检查当前代码" in messages[-1]["content"]
             return {"content": "检查完成", "tool_calls": []}, {}
 
     async def observe(_activity):
@@ -840,21 +842,34 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
     assert client.calls == 2
     assert state.active_skill["skill"]["name"] == "review"
     assert state.tool_allowlist == ["read_file"]
-    assert any("按顺序检查当前代码" in item["content"] for item in state.initial_messages)
     assert not any(
+        "按顺序检查当前代码" in item["content"] for item in state.initial_messages
+    )
+    assert any(
         str(item.get("content") or "").startswith("以下是本次运行已启用 Skill")
         for item in state.initial_messages
+    )
+    assert state.groups[0]["internal_messages"][0]["role"] == "user"
+    assert (
+        "按顺序检查当前代码"
+        in state.groups[0]["internal_messages"][0]["content"]
     )
     restored = ToolLoopState.from_dict(state.to_dict())
     assert restored.active_skill == state.active_skill
     assert restored.tool_allowlist == state.tool_allowlist
     assert restored.initial_messages == state.initial_messages
+    assert restored.groups == state.groups
     read_spec = registry.get("read_file")
     read_result = await read_spec.handler(
         ToolContext(run_id),
         read_spec.validate({"path": "@skill/reference.md"}),
     )
     assert read_result.model_payload["content"].splitlines() == ["第一行", "第二行"]
+    with pytest.raises(ToolInputError, match="需要具体的 Skill 文件"):
+        await read_spec.handler(
+            ToolContext(run_id),
+            read_spec.validate({"path": "@skill/"}),
+        )
     denied = await SkillToolGuard(state).evaluate(
         ToolContext(run_id),
         "edit_file",
@@ -866,6 +881,7 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
     with SessionLocal() as session:
         stored = session.get(ConversationRun, run_id)
         assert stored.active_skill_tokens > 0
+        assert stored.skill_catalog_tokens > 0
         assert '"invocation":"model"' in stored.active_skill_json
 
 

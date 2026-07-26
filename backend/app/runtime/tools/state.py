@@ -38,6 +38,12 @@ class PendingPreflight:
         return cls(guard=dict(guard), tool=dict(tool))
 
 
+@dataclass(frozen=True)
+class AfterToolTransition:
+    detail: str = ""
+    internal_messages: tuple[dict[str, Any], ...] = ()
+
+
 @dataclass
 class ToolLoopState:
     initial_messages: list[dict[str, Any]]
@@ -145,7 +151,7 @@ ToolObserver = Callable[[ToolActivity], Awaitable[None]]
 NarrativeObserver = Callable[[str], Awaitable[None]]
 AfterTool = Callable[
     [InvokedTool, ToolLoopState, dict[str, Any], dict[str, Any], int],
-    str | None,
+    str | AfterToolTransition | None,
 ]
 StateObserver = Callable[[ToolLoopState, int], Awaitable[None]]
 

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from functools import partial
+import re
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from ...runtime.execution.powershell_analyzer import normalized_shell_command
 from ...runtime.execution.shell_executor import PowerShellExecutor
@@ -18,10 +19,34 @@ from ...runtime.tools.contracts import (
 from ...runtime.workspace.paths import Workspace
 
 
+_UNQUOTED_VIRTUAL_PATH = re.compile(
+    r"(?<![\w'\"`])@(?:skill|workspace)/(?:[^\s|;&]*)",
+    re.IGNORECASE,
+)
+
+
 class ShellInput(BaseModel):
     command: str = Field(min_length=1, max_length=100_000)
     cwd: str = Field(default=".", min_length=1, max_length=500)
     timeout_seconds: int = Field(default=120, ge=1, le=600)
+
+    @field_validator("command")
+    @classmethod
+    def reject_virtual_tool_paths(cls, value: str) -> str:
+        if _UNQUOTED_VIRTUAL_PATH.search(value):
+            raise ValueError(
+                "Shell 不解析 @skill/ 或 @workspace/ 虚拟路径；"
+                "Skill 文件使用 read_file，Skill 脚本使用 run_skill_script，"
+                "项目文件使用实际工作区相对路径"
+            )
+        return value
+
+    @field_validator("cwd")
+    @classmethod
+    def reject_virtual_working_directory(cls, value: str) -> str:
+        if value.casefold().startswith(("@skill/", "@workspace/")):
+            raise ValueError("Shell 工作目录必须使用实际工作区相对路径")
+        return value
 
 
 async def run_shell(
@@ -105,7 +130,9 @@ def shell_tool(workspace: Workspace) -> ToolSpec:
             "顺序命令；依赖前一步成功时使用 &&，丢弃输出使用 $null，不要使用 /dev/null、"
             "ls -la 或 /workspace。返回真实退出码和输出尾部，完整输出保存为日志。退出码 0 只表示"
             "进程成功，仍须根据用户目标核对输出的业务正确性。源码修改必须使用 edit_file，"
-            "不得通过本工具写文件。工作区外访问、"
+            "不得通过本工具写文件。@skill/ 和 @workspace/ 是其他工具的虚拟路径，不能用于"
+            "Shell；Skill 文件使用 read_file，Skill 脚本使用 run_skill_script。不要用分号把"
+            "含循环或条件的多行 Python 强行压成 python -c 单行命令。工作区外访问、"
             "自动审核无法证明安全的不透明命令和重复循环可能暂停等待用户批准。"
         ),
         ShellInput,

@@ -417,7 +417,7 @@ def prepare_chat_tool_session(
 
     catalog_message = (
         None
-        if active_skill or run.skill_catalog_tokens == 0
+        if run.skill_catalog_tokens == 0
         else catalog_system_message(
             catalog,
             context_window=profile.context_window or 200_000,

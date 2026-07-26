@@ -47,6 +47,9 @@ def tail_from_state(
     for source in groups:
         assistant = dict(source["assistant"])
         results = [dict(item) for item in source["results"]]
+        internal_messages = [
+            dict(item) for item in source.get("internal_messages") or []
+        ]
         seq = int(source.get("seq") or previous_seq + 1)
         previous_seq = seq
         call_ids = [str(call.get("id") or "") for call in assistant.get("tool_calls") or []]
@@ -79,10 +82,13 @@ def tail_from_state(
                 state=str(source.get("state") or "raw"),
                 assistant=assistant,
                 results=results,
+                internal_messages=internal_messages,
                 context_keys=sorted(set(source.get("context_keys") or [])),
                 kind=source["kind"],
                 tool_names=tool_names,
-                token_count=serialized_tokens([assistant, *results]),
+                token_count=serialized_tokens(
+                    [assistant, *results, *internal_messages]
+                ),
                 execution_ids=execution_ids,
                 artifact_execution_ids=artifact_execution_ids,
             )
@@ -96,7 +102,15 @@ def apply_tail_to_state(tail: ContextTail, groups: list[dict[str, Any]]) -> None
 
 def tail_token_count(tail: ContextTail) -> int:
     return serialized_tokens(
-        [message for group in tail.groups for message in (group.assistant, *group.results)]
+        [
+            message
+            for group in tail.groups
+            for message in (
+                group.assistant,
+                *group.results,
+                *group.internal_messages,
+            )
+        ]
     )
 
 
@@ -287,7 +301,9 @@ def _receipt(group: TailGroup) -> TailGroup:
             "state": "receipt",
             "assistant": assistant,
             "results": [],
-            "token_count": serialized_tokens([assistant]),
+            "token_count": serialized_tokens(
+                [assistant, *group.internal_messages]
+            ),
         },
         deep=True,
     )

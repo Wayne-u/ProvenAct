@@ -352,6 +352,27 @@ def test_tail_round_trip_preserves_non_executable_receipts_and_raw_pairs():
     ]
 
 
+def test_compaction_preserves_internal_skill_context():
+    group = _group(1, size=12_000)
+    group["internal_messages"] = [
+        {"role": "user", "content": "Skill 正文：" + "规则" * 1_000}
+    ]
+    compacted = _force_compact(
+        tail_from_state([group, _group(2, size=12_000)], {}),
+        covered_through=1,
+    ).tail
+
+    assert compacted.groups[0].state == "receipt"
+    assert compacted.groups[0].internal_messages == group["internal_messages"]
+    assert compacted.groups[0].token_count == serialized_tokens(
+        [
+            compacted.groups[0].assistant,
+            *compacted.groups[0].results,
+            *compacted.groups[0].internal_messages,
+        ]
+    )
+
+
 def test_hard_limit_raises_when_no_covered_group_can_be_compacted():
     tail = tail_from_state([_group(index, size=8_000) for index in range(1, 4)], {})
     before = tail_token_count(tail)

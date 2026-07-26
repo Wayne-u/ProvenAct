@@ -235,8 +235,7 @@ def get_context_preview(
         )
         catalog_message = (
             None
-            if active_skill
-            or (active_run is not None and active_run.skill_catalog_tokens == 0)
+            if active_run is not None and active_run.skill_catalog_tokens == 0
             else catalog_system_message(
                 skill_catalog,
                 context_window=profile.context_window or 200_000,

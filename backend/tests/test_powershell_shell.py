@@ -18,7 +18,7 @@ from app.runtime.execution.powershell_parser import PARSER_SCRIPT
 from app.runtime.execution.shell_executor import PowerShellExecutor
 from app.runtime.execution.shell_output import ShellOutputCapture
 from app.runtime.tools.artifacts import delete_run_artifacts
-from app.runtime.tools.contracts import ToolContext, ToolRegistry
+from app.runtime.tools.contracts import ToolContext, ToolInputError, ToolRegistry
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
@@ -480,3 +480,16 @@ async def test_shell_tool_executes_verified_plan_and_returns_nonzero_result(tmp_
         assert (get_settings().context_artifact_dir / invoked.result.artifact_path).is_file()
     finally:
         delete_run_artifacts(["shell-tool-test"])
+
+
+def test_shell_tool_rejects_unquoted_virtual_paths(tmp_path: Path):
+    spec = shell_tool(Workspace.open(str(tmp_path)))
+
+    with pytest.raises(ToolInputError, match="Shell 不解析"):
+        spec.validate({"command": "Get-ChildItem @skill/"})
+    with pytest.raises(ToolInputError, match="工作目录必须使用实际工作区相对路径"):
+        spec.validate({"command": "Get-ChildItem", "cwd": "@workspace/src"})
+
+    assert spec.validate({"command": 'rg "@skill/" backend'}).command == (
+        'rg "@skill/" backend'
+    )

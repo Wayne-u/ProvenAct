@@ -601,3 +601,29 @@
   - `/review` 显式调用；
   - 三条路径均只在激活后注入正文，移除目录与 `invoke_skill`，并按 Skill 工具声明收紧到 `read_file`。
 - 验收期间修正联网设置 E2E：统一下拉框已经从原生 `select` 改为 `listbox`，测试改为按当前可访问性角色选择“深入/严格”，并使用现行“保存设置”入口。
+
+## Skill 正文注入与工具路径收尾
+
+状态：已完成。
+
+### 完成内容
+
+- 对照 Claude Code 的渐进式披露实现：运行开始只向模型提供有界目录；Skill 激活后由运行时加载冻结 SHA 对应的完整 `SKILL.md`，不要求模型自行读取入口文件。
+- 显式 `/skill-name` 与唯一 `paths` 匹配继续在第一次模型调用前以 system 消息注入，保证首轮即可遵循工作流。
+- 模型调用 `invoke_skill` 时不再删除 Skill 目录或重写固定 system 前缀；正文改为紧跟 Tool Result 的内部 user 消息，保留已有长前缀并减少无意义的缓存失效。
+- 工具组新增单一的 `internal_messages` 槽。checkpoint、上下文 token 统计、Tail 序列化和 Receipt 压缩均保留该消息；正文不进入普通 Tool Result，也不会被压缩成空洞收据。
+- 自动激活后同时统计目录与活动 Skill token；显式首轮激活仍只统计活动 Skill，保持预算分类与真实请求一致。
+- `read_file("@skill/")` 现在明确要求具体附属文件；Shell 在执行前拒绝未加引号的 `@skill/`、`@workspace/` 虚拟路径，并说明应使用 `read_file` 或 `run_skill_script`。
+- 激活提示明确 `SKILL.md` 已经注入，只在正文引用具体附属资源时继续读取，避免重复扫描 Skill 根目录。
+
+### 删除内容
+
+- 删除模型自动激活时移除目录、重建固定 system 消息列表的 `_without_catalog` 和 `_with_active_message` 路径。
+- 不增加 PDF 特例、第二套正文加载器、失败重试或把 Skill 正文塞入普通 Tool Result 的兼容分支。
+
+### 验证记录
+
+- Skill、Tail、Memory、PowerShell 聚焦回归：54 项通过。
+- 后端全量：467 项通过、3 项跳过。
+- Ruff、Vulture 与 `git diff --check`：通过。
+- 覆盖自动激活消息顺序、固定目录保留、checkpoint 往返、Receipt 压缩正文保留、显式首轮激活、Skill 根目录误读和 Shell 虚拟路径误用。

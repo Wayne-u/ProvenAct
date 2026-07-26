@@ -239,8 +239,12 @@ def _bind_skill_file(run_id: str, path: str) -> tuple[Workspace, str, str]:
     if not run_id:
         raise WorkspacePathError("当前运行没有可读取的 Skill")
     relative = path.removeprefix("@skill/")
-    if not relative or relative == path:
+    if relative == path:
         raise WorkspacePathError("Skill 文件路径必须使用 @skill/ 前缀")
+    if not relative:
+        raise WorkspacePathError(
+            "read_file 需要具体的 Skill 文件，例如 @skill/REFERENCE.md；不能读取 @skill/ 目录"
+        )
     with SessionLocal() as session:
         run = _run(session, run_id)
         if run.active_skill_json == "{}":
