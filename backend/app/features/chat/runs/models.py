@@ -24,6 +24,9 @@ class ConversationRun(Base, TimestampMixin):
     conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
     branch_id: Mapped[str] = mapped_column(String(36), index=True)
     generation_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    initial_generation_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    context_epoch: Mapped[int] = mapped_column(Integer, default=0)
+    context_used_tokens: Mapped[int] = mapped_column(Integer, default=0)
     user_message_id: Mapped[str] = mapped_column(ForeignKey("messages.id"), unique=True)
     assistant_message_id: Mapped[str] = mapped_column(ForeignKey("messages.id"), unique=True)
     retry_of_run_id: Mapped[str | None] = mapped_column(
@@ -42,6 +45,7 @@ class ConversationRun(Base, TimestampMixin):
     network_snapshot_json: Mapped[str] = mapped_column(Text, default="{}")
     network_policy_hash: Mapped[str] = mapped_column(String(64), default="")
     tool_schema_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    tool_schema_hash: Mapped[str] = mapped_column(String(64), default="")
     skill_catalog_json: Mapped[str] = mapped_column(Text, default='{"version":2,"skills":[]}')
     skill_catalog_tokens: Mapped[int] = mapped_column(Integer, default=0)
     active_skill_json: Mapped[str] = mapped_column(Text, default="{}")

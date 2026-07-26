@@ -44,7 +44,6 @@ from app.persistence.models import (
 from app.runtime.execution.shell_executor import ShellExecutionResult
 from app.runtime.context import serialized_tokens
 from app.runtime.rag_runtime import rag_runtime
-from app.runtime.tools.context import ToolContextExhausted
 from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 
@@ -585,7 +584,7 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
 
 
 @pytest.mark.asyncio
-async def test_hard_context_failure_keeps_raw_tail_for_audit(tmp_path):
+async def test_context_below_l3_watermark_keeps_append_only_raw_tail(tmp_path):
     init_database()
     with SessionLocal() as session:
         profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
@@ -595,6 +594,8 @@ async def test_hard_context_failure_keeps_raw_tail_for_audit(tmp_path):
         run = ConversationRun(
             conversation_id=conversation.id,
             branch_id=conversation.current_branch_id,
+            generation_id=conversation.current_generation_id,
+            initial_generation_id=conversation.current_generation_id,
             user_message_id=user.id,
             assistant_message_id=assistant.id,
             model_profile_id=profile.id,
@@ -629,45 +630,43 @@ async def test_hard_context_failure_keeps_raw_tail_for_audit(tmp_path):
                 ],
                 "context_keys": ["file:large"],
                 "kind": "evidence",
-            }
-        ],
+                }
+            ],
+        input_limit=100_000,
     )
 
-    class MemoryClient:
+    class CompactionClient:
         calls = 0
 
         @staticmethod
-        async def tool_decision_with_usage(_messages, _tools, **_kwargs):
-            MemoryClient.calls += 1
-            return _memory_decision(1, "读取大型结果"), {
-                "input_tokens": 4,
-                "output_tokens": 2,
-            }
+        async def tool_decision_with_usage(*_args, **_kwargs):
+            CompactionClient.calls += 1
+            raise AssertionError("90% L3 水位以下不应调用压缩模型")
 
-    with pytest.raises(ToolContextExhausted, match="tool_context_exhausted"):
-        await loop_state_observer(
-            ids[0],
-            max_context_tokens=1,
-            client=MemoryClient(),
-            user_goal="读取大型结果",
-        )(state, 0)
+    before = serialized_tokens(
+        [
+            *state.initial_messages,
+            state.groups[0]["assistant"],
+            *state.groups[0]["results"],
+        ]
+    )
+    await loop_state_observer(ids[0], CompactionClient())(state, 0)
 
     with SessionLocal() as session:
         run = session.get(ConversationRun, ids[0])
         tail = ContextTail.model_validate_json(run.context_tail_json)
         assert tail.groups[0].state == "raw"
         assert run.context_tail_tokens == tail_token_count(tail)
-        assert run.context_handoff_group_seq == 1
-        assert MemoryClient.calls == 1
+        assert run.context_used_tokens == before
+        assert run.context_epoch == 0
+        assert CompactionClient.calls == 0
         compaction = session.scalar(
             select(RunEvent).where(
                 RunEvent.run_id == run.id,
                 RunEvent.event_type == "context_compaction_started",
             )
         )
-        assert compaction is not None
-        assert compaction.status == "running"
-        assert run.current_activity == "正在压缩上下文"
+        assert compaction is None
         session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
         session.delete(run)
         session.execute(delete(Message).where(Message.conversation_id == ids[1]))

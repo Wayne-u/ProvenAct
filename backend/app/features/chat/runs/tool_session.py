@@ -13,7 +13,6 @@ from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.runtime.tools.contracts import ToolRegistry, ToolSpec
-from app.runtime.tools.context import ToolContextExhausted
 from app.runtime.tools.state import ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
@@ -23,13 +22,6 @@ from app.features.network.runtime import parse_run_network_snapshot
 from app.features.chat.context.budget import prepare_chat_context
 from app.features.chat.context.memory import RunHandoff
 from app.features.chat.context.models import ModelCallUsage
-from app.features.chat.context.tail import (
-    ExecutionRef,
-    apply_tail_to_state,
-    compact_tail,
-    tail_from_state,
-    tail_token_count,
-)
 from app.features.models.client import ModelClient
 from app.features.skills.runtime import (
     SkillActivation,
@@ -41,9 +33,8 @@ from app.features.skills.storage import load_skill_content
 from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.tools import skill_tools
 from app.features.chat.runs.models import ConversationRun
-from app.features.chat.runs.models import ToolExecution
-from app.features.chat.runs.events import add_event
-from app.features.chat.runs.memory import synchronize_run_memory
+
+from .context_epoch import advance_context_epoch, persist_active_context
 
 
 class _Checkpoint(BaseModel):
@@ -189,174 +180,20 @@ def persist_loop_metrics(
         session.commit()
 
 
-def _execution_refs(session, run_id: str) -> dict[str, ExecutionRef]:
-    refs = {}
-    for execution in session.scalars(select(ToolExecution).where(ToolExecution.run_id == run_id)):
-        result = json.loads(execution.result_json or "{}")
-        refs[execution.call_id] = ExecutionRef(
-            execution.id,
-            bool(result.get("artifact_path")),
-        )
-    return refs
-
-
 def loop_state_observer(
     run_id: str,
-    max_context_tokens: int,
     client: ModelClient,
-    user_goal: str,
 ):
     async def observe(state: ToolLoopState, _current_tokens: int) -> None:
+        persist_active_context(run_id, state)
+        await advance_context_epoch(run_id, client, state)
         with SessionLocal() as session:
             run = session.get(ConversationRun, run_id)
             if not run or run.status in {"canceling", "canceled"}:
                 return
-            tail = tail_from_state(state.groups, _execution_refs(session, run_id))
-            apply_tail_to_state(tail, state.groups)
-            state.group_seq = max(
-                state.group_seq,
-                max((group.seq for group in tail.groups), default=0),
-            )
-            tokens = tail_token_count(tail)
             set_loop_usage(run, state)
             store_call_usages(session, run, state)
             run.tool_calls_used = max(run.tool_calls_used, state.tool_calls_used)
-            run.context_tail_json = tail.model_dump_json()
-            run.context_tail_tokens = tokens
-            session.commit()
-
-        settings = get_settings()
-        fixed_tokens = serialized_tokens(state.initial_messages)
-        input_limit = max(0, max_context_tokens - 64)
-        trigger_tokens = max(
-            0,
-            input_limit - settings.context_compact_reserve_tokens,
-        )
-        high_water = fixed_tokens + tokens >= trigger_tokens
-        memory_tokens = await synchronize_run_memory(
-            run_id,
-            client,
-            state,
-            user_goal=user_goal,
-        )
-        if memory_tokens is not None:
-            persist_loop_metrics(run_id, state)
-
-        def project_tail(covered_through: int):
-            return compact_tail(
-                tail,
-                fixed_tokens=fixed_tokens,
-                input_limit=input_limit,
-                reserve_tokens=settings.context_compact_reserve_tokens,
-                hot_tail_min_tokens=settings.context_hot_tail_min_tokens,
-                hot_tail_max_tokens=settings.context_hot_tail_max_tokens,
-                covered_through=covered_through,
-            )
-
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            covered_through = run.context_handoff_group_seq if run else 0
-        compaction_error: ToolContextExhausted | None = None
-        try:
-            compacted = project_tail(covered_through)
-        except ToolContextExhausted as exc:
-            compaction_error = exc
-            compacted = None
-        uncovered = any(
-            group.state == "raw" and group.seq > covered_through for group in tail.groups
-        )
-        compaction_started = False
-        if high_water and uncovered and (compacted is None or not compacted.changed):
-            with SessionLocal() as session:
-                run = session.get(ConversationRun, run_id)
-                if not run or run.status in {"canceling", "canceled"}:
-                    return
-                run.current_activity = "正在压缩上下文"
-                add_event(
-                    session,
-                    run.id,
-                    "context_compaction_started",
-                    "正在压缩上下文",
-                    status="running",
-                    detail=(
-                        f"当前输入 {fixed_tokens + tokens} tokens，"
-                        f"触发线 {trigger_tokens} tokens；正在更新语义快照。"
-                    ),
-                )
-                session.commit()
-                compaction_started = True
-            memory_tokens = await synchronize_run_memory(
-                run_id,
-                client,
-                state,
-                user_goal=user_goal,
-                force=True,
-            )
-            if memory_tokens is not None:
-                persist_loop_metrics(run_id, state)
-            with SessionLocal() as session:
-                run = session.get(ConversationRun, run_id)
-                covered_through = run.context_handoff_group_seq if run else 0
-            compacted = project_tail(covered_through)
-        elif compaction_error:
-            raise compaction_error
-        if not compacted.changed:
-            if compaction_started:
-                with SessionLocal() as session:
-                    run = session.get(ConversationRun, run_id)
-                    if run and run.status not in {"canceling", "canceled"}:
-                        run.current_activity = "模型正在判断是否需要工具"
-                        add_event(
-                            session,
-                            run.id,
-                            "context_compaction_finished",
-                            "上下文压缩检查完成",
-                            detail="最近原始上下文仍在热区，本次没有可压缩的旧工具记录。",
-                        )
-                        session.commit()
-            return
-        apply_tail_to_state(compacted.tail, state.groups)
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            if not run or run.status in {"canceling", "canceled"}:
-                return
-            run.context_tail_json = compacted.tail.model_dump_json()
-            run.context_tail_tokens = compacted.after_tokens
-            run.current_activity = "模型正在判断是否需要工具"
-            add_event(
-                session,
-                run.id,
-                "context_compaction",
-                "上下文压缩完成",
-                detail=(
-                    f"原因 {compacted.reason}；总输入 "
-                    f"{fixed_tokens + compacted.before_tokens} -> "
-                    f"{fixed_tokens + compacted.after_tokens} tokens；"
-                    f"触发线={trigger_tokens}，"
-                    f"输入上限={input_limit}，Handoff 覆盖至组 {covered_through}；"
-                    f"压缩 {compacted.compacted_groups} 组，"
-                    f"保护 {compacted.protected_groups} 组。"
-                ),
-                fields=[
-                    {"label": "触发原因", "value": compacted.reason},
-                    {
-                        "label": "输入 token",
-                        "value": (
-                            f"{fixed_tokens + compacted.before_tokens} -> "
-                            f"{fixed_tokens + compacted.after_tokens}"
-                        ),
-                    },
-                    {
-                        "label": "阈值 token",
-                        "value": (
-                            f"trigger="
-                            f"{trigger_tokens}, "
-                            f"reserve={settings.context_compact_reserve_tokens}, "
-                            f"limit={input_limit}"
-                        ),
-                    },
-                ],
-            )
             session.commit()
 
     return observe
@@ -467,6 +304,9 @@ def prepare_chat_tool_session(
         skill_invocation_attempted=active_skill is not None,
         input_limit=prepared.limits.input_tokens,
         tool_schema_tokens=prepared.tool_schema_tokens,
+        tool_schema_hash=run.tool_schema_hash,
+        context_epoch=run.context_epoch,
+        lineage_epoch=run.context_epoch,
     )
     max_context_tokens = prepared.limits.input_tokens - prepared.tool_schema_tokens
     max_tool_result_tokens = max(

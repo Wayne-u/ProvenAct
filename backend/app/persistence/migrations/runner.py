@@ -256,6 +256,9 @@ def migrate_database() -> None:
         },
         "conversation_runs": {
             "generation_id": "VARCHAR(36)",
+            "initial_generation_id": "VARCHAR(36)",
+            "context_epoch": "INTEGER NOT NULL DEFAULT 0",
+            "context_used_tokens": "INTEGER NOT NULL DEFAULT 0",
             "cached_input_tokens": "INTEGER NOT NULL DEFAULT 0",
             "model_calls": "INTEGER NOT NULL DEFAULT 0",
             "peak_input_tokens": "INTEGER NOT NULL DEFAULT 0",
@@ -280,6 +283,7 @@ def migrate_database() -> None:
             "network_snapshot_json": "TEXT NOT NULL DEFAULT '{}'",
             "network_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
             "tool_schema_tokens": "INTEGER NOT NULL DEFAULT 0",
+            "tool_schema_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
             "skill_catalog_json": (
                 "TEXT NOT NULL DEFAULT '{\"version\":2,\"skills\":[]}'"
             ),
@@ -431,6 +435,10 @@ def migrate_database() -> None:
             "SELECT current_generation_id FROM conversations "
             "WHERE conversations.id = conversation_runs.conversation_id) "
             "WHERE generation_id IS NULL"
+        )
+        connection.exec_driver_sql(
+            "UPDATE conversation_runs SET initial_generation_id = generation_id "
+            "WHERE initial_generation_id IS NULL"
         )
         migrated = connection.exec_driver_sql(
             "SELECT 1 FROM schema_migrations WHERE version = ?",

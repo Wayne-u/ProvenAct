@@ -40,6 +40,7 @@ from app.features.skills.storage import load_skill_content
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile, utcnow
 from app.runtime.tools.artifacts import delete_run_artifacts
+from app.runtime.tools.prompt_lineage import tool_schema_hash
 
 from .models import ConversationRun, RunEvent, ToolApproval, ToolExecution, WorkspacePatch
 
@@ -227,6 +228,7 @@ def create_conversation_run(
         conversation_id=conversation.id,
         branch_id=branch_id,
         generation_id=generation_id,
+        initial_generation_id=generation_id,
         user_message_id=user_message.id,
         assistant_message_id=assistant.id,
         model_profile_id=profile.id,
@@ -246,6 +248,7 @@ def create_conversation_run(
         network_snapshot_json=network_snapshot.model_dump_json(),
         network_policy_hash=network_snapshot.policy_hash,
         tool_schema_tokens=prepared_context.tool_schema_tokens,
+        tool_schema_hash=tool_schema_hash(prepared_context.registry.definitions()),
         skill_catalog_json=skill_catalog.model_dump_json(),
         skill_catalog_tokens=prepared_context.skill_catalog_tokens,
         active_skill_json=active_skill.model_dump_json() if active_skill else "{}",

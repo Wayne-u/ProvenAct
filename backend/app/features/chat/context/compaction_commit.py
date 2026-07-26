@@ -61,15 +61,15 @@ class CompactionTurn:
         return [*self.messages[:-1], self.handoff, self.messages[-1]]
 
 
-def _state_source_ids(value: object) -> set[str]:
+def state_source_ids(value: object) -> set[str]:
     if isinstance(value, dict):
         own = value.get("source_message_ids")
         sources = set(own) if isinstance(own, list) else set()
         for child in value.values():
-            sources.update(_state_source_ids(child))
+            sources.update(state_source_ids(child))
         return sources
     if isinstance(value, list):
-        return set().union(*(_state_source_ids(child) for child in value)) if value else set()
+        return set().union(*(state_source_ids(child) for child in value)) if value else set()
     return set()
 
 
@@ -103,7 +103,7 @@ def apply_compaction(
         allowed_sources = set(
             session.scalars(select(Message.id).where(Message.conversation_id == conversation.id))
         )
-        referenced = _state_source_ids(output.current_state.model_dump())
+        referenced = state_source_ids(output.current_state.model_dump())
         referenced.update(output.rollup.source_message_ids)
         referenced.update(fact.source_message_id for fact in output.facts if fact.source_message_id)
         if not referenced <= allowed_sources:

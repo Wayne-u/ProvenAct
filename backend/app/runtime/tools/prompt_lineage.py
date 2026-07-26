@@ -19,12 +19,16 @@ def _hash(value: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def tool_schema_hash(definitions: list[dict[str, Any]]) -> str:
+    return _hash(definitions)
+
+
 def record_prompt_request(
     state: ToolLoopState,
     messages: list[dict[str, Any]],
     definitions: list[dict[str, Any]],
 ) -> None:
-    schema_hash = _hash(definitions)
+    schema_hash = tool_schema_hash(definitions)
     if state.tool_schema_hash and state.tool_schema_hash != schema_hash:
         raise RuntimeError("同一 Run 内的工具 Schema 发生变化")
     state.tool_schema_hash = schema_hash

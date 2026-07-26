@@ -65,10 +65,29 @@
 - 验证：完整后端测试 472 passed、3 skipped；12 个 L3 专项测试覆盖严格低水位回滚；
   Ruff、Vulture（90% confidence）和 `git diff --check` 通过。
 
+### 4. 同一 Run 主动 L3 Epoch
+
+- 工具循环只在完整工具组提交后测量模型可见输入；90% 水位以下只追加并持久化 raw
+  工具组，不再更新 Session Memory，也不再把旧组改写为 receipt。
+- 达到 90% 时，在原 `ConversationRun` 内创建新的 `ContextGeneration`，原子更新
+  `generation_id` 和 `context_epoch` 后继续同一个工具循环；没有创建隐藏 Run。
+- 每次 L3 保留最近约 16K tokens 的完整工具组，旧组、历史原文和已有语义状态合并为
+  新的 current state/rollup；压缩后模型可见输入必须低于压缩前并不高于 35% 目标。
+- 新增 Run 级 `initial_generation_id`、`context_epoch`、`context_used_tokens` 和固定
+  `tool_schema_hash`；Generation 记录来源 Run、压缩至工具组、触发/目标/实际水位。
+- epoch 切换会重置提示词 lineage 基线；同一 epoch 内仍强制消息前缀只追加、工具
+  Schema 不变、模型输入水位不下降。
+- 动态激活 Skill 的内部 user 正文若进入被压缩旧组，会转为新 epoch 的固定 system
+  上下文，避免 Skill 指令在长运行中失效。
+- 删除原 observer 中 160 余行 L1/Session Memory 编排；主动 L3 独立到
+  `runs/context_epoch.py`，相关生产文件均低于 600 行。
+- 验证：完整后端测试 473 passed、3 skipped；新增测试覆盖阈值前无模型调用/无水位
+  下降、同 Run Generation 切换、Skill 正文保留和新 epoch lineage；Ruff、Vulture
+  （90% confidence）和 `git diff --check` 通过。
+
 ## 待完成
 
-1. 同一 Run 主动 L3 epoch，移除 L1 尾部压缩。
-2. 移除周期 Session Memory/Handoff 与 receipt。
-3. 权威上下文 API 与前端展示。
-4. 同一 Run 两次自动 L3 的长业务端到端验收。
-5. 最终结构、冗余、测试与文档审计。
+1. 移除周期 Session Memory/Handoff 与 receipt。
+2. 权威上下文 API 与前端展示。
+3. 同一 Run 两次自动 L3 的长业务端到端验收。
+4. 最终结构、冗余、测试与文档审计。

@@ -284,9 +284,7 @@ async def process_chat_run(run_id: str) -> None:
             rejected_call_ids=rejected_call_ids,
             state_observer=loop_state_observer(
                 run_id,
-                tool_session.max_context_tokens,
                 client,
-                user_goal,
             ),
         )
     except Exception:

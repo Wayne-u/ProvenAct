@@ -11,21 +11,12 @@ from .models import ContextFact, ContextGeneration
 from .state import CompactionDraft, CompactionOutput
 
 
-def compaction_messages(
+def compaction_messages_from_dialogue(
     generation: ContextGeneration,
-    eligible: list[CompactionTurn],
+    dialogue: list[dict],
     facts: list[ContextFact],
     latest_handoff: dict[str, str] | None,
 ) -> list[dict[str, str]]:
-    dialogue = [
-        {
-            "run_id": turn.run_id,
-            "user_message_id": turn.user.id,
-            "assistant_message_id": turn.assistant.id,
-            "messages": turn.messages,
-        }
-        for turn in eligible
-    ]
     payload = {
         "existing_state": json.loads(generation.current_state_json),
         "existing_rollup": json.loads(generation.rollup_json),
@@ -60,6 +51,28 @@ def compaction_messages(
             "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         },
     ]
+
+
+def compaction_messages(
+    generation: ContextGeneration,
+    eligible: list[CompactionTurn],
+    facts: list[ContextFact],
+    latest_handoff: dict[str, str] | None,
+) -> list[dict[str, str]]:
+    return compaction_messages_from_dialogue(
+        generation,
+        [
+            {
+                "run_id": turn.run_id,
+                "user_message_id": turn.user.id,
+                "assistant_message_id": turn.assistant.id,
+                "messages": turn.messages,
+            }
+            for turn in eligible
+        ],
+        facts,
+        latest_handoff,
+    )
 
 
 def compaction_tool() -> dict:
