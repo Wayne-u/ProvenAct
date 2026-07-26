@@ -135,6 +135,30 @@ describe('ArchivedProjectsPage', () => {
     expect(screen.queryByText('旧项目')).not.toBeInTheDocument()
   })
 
+  it('requires confirmation before permanently deleting an archived conversation', async () => {
+    const onProjectsChanged = vi.fn().mockResolvedValue(undefined)
+    vi.mocked(api)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([conversation])
+      .mockResolvedValueOnce(undefined)
+    renderPage(onProjectsChanged)
+    await screen.findByText('已归档会话')
+
+    fireEvent.click(screen.getByRole('button', { name: '永久删除' }))
+    expect(screen.getByRole('dialog', { name: '永久删除会话' })).toBeInTheDocument()
+    expect(api).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: '确认永久删除' }))
+
+    await waitFor(() => expect(api).toHaveBeenLastCalledWith(
+      '/conversations/conversation-1',
+      { method: 'DELETE' },
+    ))
+    await waitFor(() => expect(onProjectsChanged).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('dialog', { name: '永久删除会话' })).not.toBeInTheDocument()
+    expect(screen.queryByText('已归档会话')).not.toBeInTheDocument()
+  })
+
   it('keeps a successful deletion when the project list refresh fails', async () => {
     const onProjectsChanged = vi.fn().mockRejectedValue(new Error('刷新超时'))
     vi.mocked(api).mockResolvedValueOnce([project]).mockResolvedValueOnce([]).mockResolvedValueOnce(undefined)

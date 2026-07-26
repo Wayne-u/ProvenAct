@@ -1,5 +1,5 @@
 import { Eye, EyeOff, KeyRound, Network, Trash2 } from 'lucide-react'
-import { type ClipboardEvent, type KeyboardEvent, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../../shared/api'
 import type { NetworkProviderConfig, NetworkProviderTestResult } from '../../shared/types'
 
@@ -10,7 +10,7 @@ function ProviderCard({ provider, onChanged }: {
   const [draftKey, setDraftKey] = useState('')
   const [revealedKey, setRevealedKey] = useState('')
   const [showKey, setShowKey] = useState(false)
-  const [editingKey, setEditingKey] = useState(!provider.configured)
+  const [editingKey, setEditingKey] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [testResult, setTestResult] = useState('')
@@ -54,33 +54,6 @@ function ProviderCard({ provider, onChanged }: {
     } catch (reason) { setError((reason as Error).message) }
     finally { setBusy(false) }
   }
-  const beginKeyEntry = (value: string) => {
-    setEditingKey(true)
-    setDraftKey(value)
-    setShowKey(false)
-    setRevealedKey('')
-  }
-  const handleMaskedKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (editingKey || busy || event.ctrlKey || event.metaKey || event.altKey) return
-    if (event.key.length === 1) {
-      event.preventDefault()
-      beginKeyEntry(event.key)
-    } else if (event.key === 'Backspace' || event.key === 'Delete') {
-      event.preventDefault()
-      beginKeyEntry('')
-    }
-  }
-  const handleMaskedPaste = (event: ClipboardEvent<HTMLInputElement>) => {
-    if (editingKey || busy) return
-    event.preventDefault()
-    beginKeyEntry(event.clipboardData.getData('text'))
-  }
-
-  const visibleKey = editingKey
-    ? draftKey
-    : showKey
-      ? revealedKey
-      : '•'.repeat(provider.api_key_length)
   return <article className="network-provider-card">
     <header>
       <span className="profile-icon"><Network size={19} /></span>
@@ -92,17 +65,21 @@ function ProviderCard({ provider, onChanged }: {
       <button type="button" role="switch" className="toggle-switch" aria-label={`${provider.enabled ? '禁用' : '启用'} ${provider.display_name}`} aria-checked={provider.enabled} disabled={busy} onClick={() => void update({ enabled: !provider.enabled })}><span /></button>
     </header>
     <div className="network-provider-body">
-      <label className="network-key-field">
-        <span>API Key</span>
+      {editingKey ? <label className="network-key-field">
+        <span>{provider.configured ? '输入新的 API Key' : '输入 API Key'}</span>
         <div className="secret-input">
-          <input aria-label={`${provider.display_name} API Key`} type={showKey ? 'text' : 'password'} value={visibleKey} readOnly={!editingKey} disabled={busy} placeholder="输入 API Key" onChange={(event) => setDraftKey(event.target.value)} onKeyDown={handleMaskedKeyDown} onPaste={handleMaskedPaste} />
-          <button type="button" disabled={busy || !provider.configured && !editingKey} aria-label={showKey ? '隐藏 API Key' : '显示 API Key'} onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleKeyVisibility()}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+          <input autoFocus aria-label={`${provider.display_name} API Key`} type={showKey ? 'text' : 'password'} value={draftKey} disabled={busy} placeholder="粘贴 API Key" onChange={(event) => setDraftKey(event.target.value)} />
+          <button type="button" disabled={busy || !draftKey} aria-label={showKey ? '隐藏 API Key' : '显示 API Key'} onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleKeyVisibility()}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button>
         </div>
-      </label>
+      </label> : provider.configured && <div className="network-key-display">
+        <span>API Key</span>
+        <code>{showKey ? revealedKey : '•'.repeat(provider.api_key_length)}</code>
+        <button type="button" disabled={busy} aria-label={showKey ? '隐藏 API Key' : '显示 API Key'} onClick={() => void toggleKeyVisibility()}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+      </div>}
       <div className="network-provider-actions">
         {!editingKey
-          ? <button className="primary" type="button" disabled={busy} onClick={() => { setEditingKey(true); setDraftKey(''); setShowKey(false) }}><KeyRound size={14} />{provider.configured ? '替换 Key' : '设置 Key'}</button>
-          : <><button className="primary" type="button" disabled={busy || !draftKey.trim()} onClick={() => void update({ enabled: provider.enabled, api_key: draftKey.trim() })}><KeyRound size={14} />{busy ? '保存中…' : '保存 Key'}</button>{provider.configured && <button type="button" disabled={busy} onClick={() => { setEditingKey(false); setDraftKey(''); setShowKey(false) }}>取消</button>}</>}
+          ? <button className="primary" type="button" disabled={busy} onClick={() => { setEditingKey(true); setDraftKey(''); setShowKey(false); setRevealedKey('') }}><KeyRound size={14} />{provider.configured ? '替换 Key' : '设置 Key'}</button>
+          : <><button className="primary" type="button" disabled={busy || !draftKey.trim()} onClick={() => void update({ enabled: provider.enabled, api_key: draftKey.trim() })}><KeyRound size={14} />{busy ? '保存中…' : '保存 Key'}</button><button type="button" disabled={busy} onClick={() => { setEditingKey(false); setDraftKey(''); setShowKey(false) }}>取消</button></>}
         {provider.configured && <button type="button" disabled={busy} onClick={() => void test()}>测试连接</button>}
         {provider.configured && <button className="danger" type="button" disabled={busy} onClick={() => void update({ enabled: provider.enabled, clear_api_key: true })}><Trash2 size={14} />清除</button>}
       </div>

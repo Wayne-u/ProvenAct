@@ -16,10 +16,12 @@ from app.features.projects.shell_policy import ShellPolicyFileError, load_shell_
 from app.features.projects.locking import claim_project_write
 from app.features.chat.runs.models import (
     ACTIVE_RUN_STATUSES,
+    ConversationPermissionGrant,
     ConversationRun,
 )
 from app.features.chat.context.store import (
     current_generation,
+    delete_conversation_context,
     initialize_conversation_context,
     reset_conversation_context,
 )
@@ -407,6 +409,32 @@ def restore_conversation(conversation_id: str, session: Session = Depends(get_se
     conversation.updated_at = utcnow()
     session.commit()
     return conversation
+
+
+@router.delete("/conversations/{conversation_id}", status_code=204)
+def permanently_delete_conversation(
+    conversation_id: str,
+    session: Session = Depends(get_session),
+):
+    conversation = session.get(Conversation, conversation_id)
+    if not conversation:
+        raise HTTPException(404, "对话不存在")
+    if conversation.archived_at is None:
+        raise HTTPException(409, "只能永久删除已归档会话")
+    project = session.get(Project, conversation.project_id)
+    if not project or project.archived_at is not None:
+        raise HTTPException(409, "请从归档项目中管理该会话")
+    _ensure_no_active_run(session, conversation_id)
+    delete_conversation_runs(session, [conversation_id])
+    session.execute(
+        delete(ConversationPermissionGrant).where(
+            ConversationPermissionGrant.conversation_id == conversation_id
+        )
+    )
+    session.execute(delete(Message).where(Message.conversation_id == conversation_id))
+    delete_conversation_context(session, conversation_id)
+    session.delete(conversation)
+    session.commit()
 
 
 @router.get("/conversations/{conversation_id}/messages", response_model=list[MessageRead])

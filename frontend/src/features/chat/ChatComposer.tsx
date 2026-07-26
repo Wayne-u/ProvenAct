@@ -60,6 +60,7 @@ export function ChatComposer({
   mentionOptions,
   onMention,
   contextControl,
+  floatingControl,
   slashCommandOptions,
 }: {
   input: string
@@ -77,6 +78,7 @@ export function ChatComposer({
   mentionOptions: MentionOption[]
   onMention: (option: MentionOption) => void
   contextControl: ReactNode
+  floatingControl?: ReactNode
   slashCommandOptions: SlashCommand[]
 }) {
   const [commandIndex, setCommandIndex] = useState(0)
@@ -114,6 +116,7 @@ export function ChatComposer({
 
   return (
     <form className="chat-composer" onSubmit={onSubmit}>
+      {floatingControl}
       <CommandMenu commands={commands} activeIndex={commandIndex} onSelect={(command) => onInput(`${command.name} `)} />
       {mentions.length > 0 && (
         <div className="suggestion-menu mention-menu" role="listbox">{mentions.map((option, index) => (

@@ -282,7 +282,6 @@ def test_conversation_management(tmp_path: Path):
             for item in client.get("/api/conversations", params={"archived": True}).json()
         )
         assert client.get(f"/api/conversations/{conversation['id']}/messages").status_code == 404
-        assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 405
         assert client.post(
             f"/api/conversations/{conversation['id']}/runs",
             json={"content": "归档后不能运行", "thinking_effort": "off"},
@@ -290,6 +289,17 @@ def test_conversation_management(tmp_path: Path):
         restored = client.post(f"/api/conversations/{conversation['id']}/restore")
         assert restored.status_code == 200
         assert restored.json()["archived_at"] is None
+        assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 409
+        assert client.post(f"/api/conversations/{conversation['id']}/archive").status_code == 200
+        assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 204
+        assert all(
+            item["id"] != conversation["id"]
+            for item in client.get(
+                "/api/conversations", params={"archived": True}
+            ).json()
+        )
+        with SessionLocal() as session:
+            assert session.get(Conversation, conversation["id"]) is None
         assert client.delete(f"/api/knowledge-bases/{kb['id']}").status_code == 204
 
 

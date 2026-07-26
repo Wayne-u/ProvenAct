@@ -18,6 +18,7 @@ export function ArchivedProjectsPage({ activeProjects, onProjectsChanged }: Arch
   const [busyAction, setBusyAction] = useState('')
   const [error, setError] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null)
+  const [deleteConversationTarget, setDeleteConversationTarget] = useState<Conversation | null>(null)
 
   useEffect(() => {
     let active = true
@@ -94,6 +95,24 @@ export function ArchivedProjectsPage({ activeProjects, onProjectsChanged }: Arch
     }
   }
 
+  const removeConversation = async () => {
+    if (!deleteConversationTarget || busyAction) return
+    const target = deleteConversationTarget
+    const action = `delete-conversation:${target.id}`
+    setBusyAction(action)
+    setError('')
+    try {
+      await api<void>(`/conversations/${target.id}`, { method: 'DELETE' })
+      setConversations((current) => current.filter((item) => item.id !== target.id))
+      setDeleteConversationTarget(null)
+      await refreshAfterMutation('会话已永久删除')
+    } catch (reason) {
+      setError((reason as Error).message)
+    } finally {
+      setBusyAction('')
+    }
+  }
+
   return (
     <div className="page">
       <PageHeader
@@ -101,7 +120,7 @@ export function ArchivedProjectsPage({ activeProjects, onProjectsChanged }: Arch
         title="归档"
         description="查看和恢复归档会话；归档项目还可以永久删除，但不会删除本地文件夹。"
       />
-      {error && !deleteTarget && <ErrorNote>{error}</ErrorNote>}
+      {error && !deleteTarget && !deleteConversationTarget && <ErrorNote>{error}</ErrorNote>}
       {loading ? (
         <div className="blank-canvas compact"><LoaderCircle className="spin" /><p>正在加载归档内容…</p></div>
       ) : error && !projects.length && !conversations.length ? null : (
@@ -127,6 +146,9 @@ export function ArchivedProjectsPage({ activeProjects, onProjectsChanged }: Arch
                         <button type="button" disabled={Boolean(busyAction)} onClick={() => void restoreConversation(conversation)}>
                           {restoring ? <LoaderCircle className="spin" size={14} /> : <ArchiveRestore size={14} />}
                           {restoring ? '正在恢复…' : '恢复'}
+                        </button>
+                        <button className="danger" type="button" disabled={Boolean(busyAction)} onClick={() => { setError(''); setDeleteConversationTarget(conversation) }}>
+                          <Trash2 size={14} />永久删除
                         </button>
                       </div>
                     </article>
@@ -178,6 +200,18 @@ export function ArchivedProjectsPage({ activeProjects, onProjectsChanged }: Arch
             <button type="button" disabled={Boolean(busyAction)} onClick={() => setDeleteTarget(null)}>取消</button>
             <button className="danger" type="button" disabled={Boolean(busyAction)} onClick={() => void remove()}>
               {busyAction === `delete:${deleteTarget.id}` ? '正在删除…' : '确认永久删除'}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {deleteConversationTarget && (
+        <Modal title="永久删除会话" onClose={() => { if (!busyAction) setDeleteConversationTarget(null) }}>
+          <p>将永久删除“{deleteConversationTarget.title}”的聊天、记忆和运行产物。此操作不可撤销。</p>
+          {error && <ErrorNote>{error}</ErrorNote>}
+          <div className="button-row">
+            <button type="button" disabled={Boolean(busyAction)} onClick={() => setDeleteConversationTarget(null)}>取消</button>
+            <button className="danger" type="button" disabled={Boolean(busyAction)} onClick={() => void removeConversation()}>
+              {busyAction === `delete-conversation:${deleteConversationTarget.id}` ? '正在删除…' : '确认永久删除'}
             </button>
           </div>
         </Modal>

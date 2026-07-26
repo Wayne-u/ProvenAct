@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { ConfirmDialog, TextInputDialog } from '../shared/Dialog'
 import { api } from '../shared/api'
@@ -48,7 +49,7 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
   const [renameTitle, setRenameTitle] = useState('')
   const [archiveConversationItem, setArchiveConversationItem] = useState<Conversation | null>(null)
   const [archiveProjectItem, setArchiveProjectItem] = useState<Project | null>(null)
-  const [projectMenu, setProjectMenu] = useState('')
+  const [projectMenu, setProjectMenu] = useState<{ id: string; left: number; top: number } | null>(null)
   const [creatingProject, setCreatingProject] = useState(false)
   const [busyAction, setBusyAction] = useState('')
   const [error, setError] = useState('')
@@ -74,16 +75,23 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
   }, [activeProjectId])
   useEffect(() => { localStorage.setItem('layout.expandedProjects', JSON.stringify(expandedProjects)) }, [expandedProjects])
   useEffect(() => { if (searching) searchInput.current?.focus() }, [searching])
-  useEffect(() => { setSearching(false); setQuery(''); setProjectMenu('') }, [location.pathname])
+  useEffect(() => { setSearching(false); setQuery(''); setProjectMenu(null) }, [location.pathname])
   useEffect(() => {
     if (!projectMenu) return
     const close = (event: PointerEvent) => {
-      if (!(event.target as Element).closest(`[data-project-menu="${projectMenu}"]`)) {
-        setProjectMenu('')
+      if (!(event.target as Element).closest(`[data-project-menu="${projectMenu.id}"]`)) {
+        setProjectMenu(null)
       }
     }
+    const closeOnLayoutChange = () => setProjectMenu(null)
     document.addEventListener('pointerdown', close)
-    return () => document.removeEventListener('pointerdown', close)
+    window.addEventListener('resize', closeOnLayoutChange)
+    document.addEventListener('scroll', closeOnLayoutChange, true)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      window.removeEventListener('resize', closeOnLayoutChange)
+      document.removeEventListener('scroll', closeOnLayoutChange, true)
+    }
   }, [projectMenu])
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
@@ -94,6 +102,24 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
   })
   const toggleProject = (projectId: string) => {
     setExpandedProjects((current) => current.includes(projectId) ? current.filter((id) => id !== projectId) : [...current, projectId])
+  }
+  const toggleProjectMenu = (projectId: string, anchor: HTMLButtonElement) => {
+    if (projectMenu?.id === projectId) {
+      setProjectMenu(null)
+      return
+    }
+    const rect = anchor.getBoundingClientRect()
+    const width = 176
+    const height = 80
+    const margin = 8
+    const top = window.innerHeight - rect.bottom >= height + margin
+      ? rect.bottom + 4
+      : rect.top - height - 4
+    setProjectMenu({
+      id: projectId,
+      left: Math.min(Math.max(rect.right - width, margin), window.innerWidth - width - margin),
+      top: Math.min(Math.max(top, margin), window.innerHeight - height - margin),
+    })
   }
   const performAction = async (key: string, action: () => Promise<void>) => {
     if (actionLock.current) return
@@ -116,7 +142,7 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
     await performAction('archive-conversation', async () => {
       await api(`/conversations/${archiveConversationItem.id}/archive`, { method: 'POST' })
       removeConversation(archiveConversationItem.id)
-      if (archiveConversationItem.id === activeConversationId) navigate(`/projects/${archiveConversationItem.project_id}/chat`, { replace: true })
+      navigate('/projects/archived', { replace: true })
       setArchiveConversationItem(null)
     })
   }
@@ -131,7 +157,7 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
   }
   const revealProject = (project: Project) => performAction(`reveal:${project.id}`, async () => {
     await api(`/projects/${project.id}/reveal`, { method: 'POST' })
-    setProjectMenu('')
+    setProjectMenu(null)
   })
   const createProject = async (rootPath: string) => {
     const created = await api<Project>('/projects', { method: 'POST', body: JSON.stringify({ root_path: rootPath }) })
@@ -173,12 +199,12 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
               <div className="project-row">
                 <button className="project-link" type="button" aria-label={`${expanded ? '收起' : '展开'} ${project.name}`} aria-expanded={expanded} title={project.root_path} onClick={() => toggleProject(project.id)}><Folder size={16} /><span>{project.name}</span></button>
                 <div className="project-row-actions" data-project-menu={project.id}>
-                  <button type="button" aria-label={`${project.name} 项目操作`} aria-expanded={projectMenu === project.id} onClick={() => setProjectMenu((current) => current === project.id ? '' : project.id)}><MoreHorizontal size={14} /></button>
+                  <button type="button" aria-label={`${project.name} 项目操作`} aria-expanded={projectMenu?.id === project.id} onClick={(event) => toggleProjectMenu(project.id, event.currentTarget)}><MoreHorizontal size={14} /></button>
                   <button type="button" aria-label={`在 ${project.name} 新建任务`} onClick={() => navigate(`/projects/${project.id}/chat`)}><SquarePen size={14} /></button>
-                  {projectMenu === project.id && <div className="project-row-menu">
-                    <button type="button" onClick={() => { setProjectMenu(''); setArchiveProjectItem(project) }}><Archive size={14} />归档项目</button>
+                  {projectMenu?.id === project.id && createPortal(<div className="project-row-menu" data-project-menu={project.id} style={{ left: projectMenu.left, top: projectMenu.top }}>
+                    <button type="button" onClick={() => { setProjectMenu(null); setArchiveProjectItem(project) }}><Archive size={14} />归档项目</button>
                     <button type="button" onClick={() => void revealProject(project)}><FolderOpen size={14} />在资源管理器打开</button>
-                  </div>}
+                  </div>, document.body)}
                 </div>
               </div>
               {expanded && <div className="conversation-tree">

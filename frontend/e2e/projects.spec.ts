@@ -29,6 +29,16 @@ test('archives, restores, and permanently deletes a local project without deleti
     })
     expect(conversationResponse.status()).toBe(201)
     const conversation = await conversationResponse.json()
+    const deletedConversationTitle = `永久删除对话 ${Date.now()}`
+    const deletedConversationResponse = await page.request.post(
+      `/api/projects/${project.id}/conversations`,
+      {
+        headers: { 'X-CSRF-Token': csrfToken! },
+        data: { title: deletedConversationTitle },
+      },
+    )
+    expect(deletedConversationResponse.status()).toBe(201)
+    const deletedConversation = await deletedConversationResponse.json()
 
     await page.reload()
     const conversationRow = page.locator('.conversation-row').filter({ hasText: conversationTitle })
@@ -37,16 +47,39 @@ test('archives, restores, and permanently deletes a local project without deleti
     await page.getByRole('dialog', { name: '归档会话' })
       .getByRole('button', { name: '确认归档' }).click()
     await expect(conversationRow).toHaveCount(0)
-    await page.getByRole('link', { name: '归档', exact: true }).click()
+    await expect(page).toHaveURL('/projects/archived')
     const archivedConversation = page.getByRole('article').filter({ hasText: conversationTitle })
     await expect(archivedConversation).toContainText(project.name)
+    expect((await archivedConversation.boundingBox())?.height).toBeLessThanOrEqual(80)
     await archivedConversation.getByRole('button', { name: '恢复' }).click()
     await expect(archivedConversation).toHaveCount(0)
     await expect(page.getByRole('link', { name: conversationTitle })).toBeVisible()
 
+    const deletedConversationRow = page.locator('.conversation-row').filter({ hasText: deletedConversationTitle })
+    await deletedConversationRow.hover()
+    await deletedConversationRow.getByRole('button', { name: `归档 ${deletedConversationTitle}` }).click()
+    await page.getByRole('dialog', { name: '归档会话' })
+      .getByRole('button', { name: '确认归档' }).click()
+    await expect(page).toHaveURL('/projects/archived')
+    const deletedConversationCard = page.getByRole('article').filter({ hasText: deletedConversationTitle })
+    await deletedConversationCard.getByRole('button', { name: '永久删除' }).click()
+    const deleteConversationDialog = page.getByRole('dialog', { name: '永久删除会话' })
+    const deleteConversationRequest = page.waitForResponse((response) => (
+      response.url().endsWith(`/api/conversations/${deletedConversation.id}`)
+      && response.request().method() === 'DELETE'
+    ))
+    await deleteConversationDialog.getByRole('button', { name: '确认永久删除' }).click()
+    expect((await deleteConversationRequest).status()).toBe(204)
+    await expect(deletedConversationCard).toHaveCount(0)
+
     const sidebarProject = page.locator('.project-item').filter({ hasText: project.name }).first()
     await sidebarProject.hover()
     await page.getByRole('button', { name: `${project.name} 项目操作` }).click()
+    const projectMenuBox = await page.locator('.project-row-menu').boundingBox()
+    expect(projectMenuBox?.y).toBeGreaterThanOrEqual(0)
+    expect((projectMenuBox?.y || 0) + (projectMenuBox?.height || 0)).toBeLessThanOrEqual(
+      page.viewportSize()?.height || 0,
+    )
     await page.getByRole('button', { name: '归档项目' }).click()
     await page.getByRole('dialog', { name: '归档项目' })
       .getByRole('button', { name: '确认归档' }).click()
@@ -55,6 +88,7 @@ test('archives, restores, and permanently deletes a local project without deleti
 
     let archivedCard = page.locator('.archived-project-card').filter({ hasText: project.name })
     await expect(archivedCard).toContainText(fixture.rootPath)
+    expect((await archivedCard.boundingBox())?.height).toBeLessThanOrEqual(80)
     await archivedCard.getByRole('button', { name: '恢复' }).click()
     await expect(archivedCard).toHaveCount(0)
     expect(existsSync(fixture.rootPath)).toBe(true)
