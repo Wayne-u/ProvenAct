@@ -34,6 +34,11 @@ from app.features.chat.context.compaction_commit import (
 from app.features.chat.context.budget import preview_chat_context
 from app.features.chat.citations import mark_deleted_references, mark_deleted_sources
 from app.features.tools.workspace_tools import chat_workspace_tools
+from app.features.tools.web_search import network_tools
+from app.features.network.runtime import (
+    create_run_network_snapshot,
+    parse_run_network_snapshot,
+)
 from app.features.tools.knowledge import knowledge_tools
 from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.runtime import (
@@ -195,6 +200,11 @@ def get_context_preview(
         )
         if active_run:
             shell_enabled = bool(active_run.shell_policy_json)
+        network_snapshot = (
+            parse_run_network_snapshot(active_run.network_snapshot_json)
+            if active_run
+            else create_run_network_snapshot(session, project_id)
+        )
         catalog_message = (
             None
             if active_skill
@@ -210,6 +220,7 @@ def get_context_preview(
                 shell_enabled=shell_enabled,
                 skill_run_id=active_run.id if active_run else "",
             ),
+            *network_tools(network_snapshot),
             *skill_tools(active_run.id if active_run else ""),
         ]
         tool_allowlist = frozenset(

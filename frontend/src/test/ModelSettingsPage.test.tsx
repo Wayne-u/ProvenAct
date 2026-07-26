@@ -77,5 +77,10 @@ describe('ModelSettingsPage', () => {
     expect(await screen.findByText('API Key 已安全保存')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith('/api/network/providers', expect.anything())
     expect(screen.getByPlaceholderText('输入新 Key 以替换')).toHaveValue('')
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      ok: true, provider: 'tavily', latency_ms: 42, result_count: 1,
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }))
+    expect(await screen.findByText('连接正常 · 42 ms · 1 条结果')).toBeInTheDocument()
   })
 })

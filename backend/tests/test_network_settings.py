@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.features.network import downloader
 from app.features.network.domains import DomainPolicyError, host_is_blocked, normalize_domains
 from app.features.network.models import NetworkProviderConfig
+from app.features.network.search_providers import SearchResponse
 from app.main import app
 from app.persistence.database import SessionLocal
 from tests.api_client import authenticate, create_project
@@ -43,6 +44,19 @@ def test_network_configuration_never_returns_secret(tmp_path: Path, monkeypatch)
         "app.features.network.service.delete_secret",
         lambda reference: secrets.pop(reference or "", None),
     )
+    monkeypatch.setattr(
+        "app.features.network.router.read_secret",
+        lambda reference: secrets.get(reference or "", ""),
+    )
+
+    class Provider:
+        async def search(self, _request, _api_key):
+            return SearchResponse(provider="tavily", hits=())
+
+    monkeypatch.setattr(
+        "app.features.network.router.search_provider",
+        lambda _provider: Provider(),
+    )
     with TestClient(app) as client:
         authenticate(client)
         project = create_project(client, tmp_path / "network-project")
@@ -56,6 +70,9 @@ def test_network_configuration_never_returns_secret(tmp_path: Path, monkeypatch)
         assert saved.status_code == 200
         assert saved.json()["configured"] is True
         assert "tvly-secret" not in saved.text
+        tested = client.post("/api/network/providers/tavily/test")
+        assert tested.status_code == 200
+        assert tested.json()["provider"] == "tavily"
 
         initial = client.get(f"/api/projects/{project['id']}/network").json()
         assert initial["enabled"] is False

@@ -135,7 +135,7 @@ interface Citation extends EvidenceReference {
 }
 
 export interface EvidenceReference {
-  source_type?: 'document' | 'code'
+  source_type?: 'document' | 'code' | 'web'
   evidence_id?: string
   chunk_id?: string
   document_id?: string
@@ -152,6 +152,11 @@ export interface EvidenceReference {
   start_line?: number
   end_line?: number
   content_hash?: string
+  url?: string
+  title?: string
+  domain?: string
+  published_at?: string | null
+  retrieved_at?: string
 }
 
 export interface Message {
@@ -489,6 +494,13 @@ export interface NetworkProviderConfig {
   enabled: boolean
   configured: boolean
   updated_at: string | null
+}
+
+export interface NetworkProviderTestResult {
+  ok: boolean
+  provider: 'tavily' | 'brave'
+  latency_ms: number
+  result_count: number
 }
 
 export interface ProjectNetworkSettings {

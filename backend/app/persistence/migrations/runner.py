@@ -271,6 +271,9 @@ def migrate_database() -> None:
             "retry_of_run_id": ("VARCHAR(36) REFERENCES conversation_runs(id) ON DELETE SET NULL"),
             "shell_policy_json": "TEXT NOT NULL DEFAULT ''",
             "shell_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
+            "network_provider": "VARCHAR(24) NOT NULL DEFAULT ''",
+            "network_snapshot_json": "TEXT NOT NULL DEFAULT '{}'",
+            "network_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
             "tool_schema_tokens": "INTEGER NOT NULL DEFAULT 0",
             "skill_catalog_json": (
                 "TEXT NOT NULL DEFAULT '{\"version\":2,\"skills\":[]}'"

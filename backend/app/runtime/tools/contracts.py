@@ -9,7 +9,12 @@ from pydantic import BaseModel, ValidationError
 
 ToolEffect = Literal["read_only", "mutating"]
 ToolResultKind = Literal["text", "evidence", "file_change", "execution", "control"]
-ToolCapability = Literal["workspace_read", "workspace_write", "process_execute"]
+ToolCapability = Literal[
+    "workspace_read",
+    "workspace_write",
+    "process_execute",
+    "network_read",
+]
 ToolConcurrency = Literal["parallel", "run", "workspace"]
 ToolCacheScope = Literal["none", "run"]
 ToolStopReason = Literal[

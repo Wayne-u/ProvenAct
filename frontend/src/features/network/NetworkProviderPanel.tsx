@@ -1,7 +1,7 @@
 import { Eye, EyeOff, KeyRound, Network, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../../shared/api'
-import type { NetworkProviderConfig } from '../../shared/types'
+import type { NetworkProviderConfig, NetworkProviderTestResult } from '../../shared/types'
 
 function ProviderCard({ provider, onChanged }: {
   provider: NetworkProviderConfig
@@ -11,10 +11,12 @@ function ProviderCard({ provider, onChanged }: {
   const [showKey, setShowKey] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [testResult, setTestResult] = useState('')
 
   const update = async (input: { enabled: boolean; api_key?: string; clear_api_key?: boolean }) => {
     if (busy) return
     setBusy(true); setError('')
+    setTestResult('')
     try {
       const updated = await api<NetworkProviderConfig>(`/network/providers/${provider.provider}`, {
         method: 'PUT',
@@ -23,6 +25,15 @@ function ProviderCard({ provider, onChanged }: {
       setApiKey('')
       setShowKey(false)
       onChanged(updated)
+    } catch (reason) { setError((reason as Error).message) }
+    finally { setBusy(false) }
+  }
+  const test = async () => {
+    if (busy) return
+    setBusy(true); setError(''); setTestResult('')
+    try {
+      const result = await api<NetworkProviderTestResult>(`/network/providers/${provider.provider}/test`, { method: 'POST' })
+      setTestResult(`连接正常 · ${result.latency_ms} ms · ${result.result_count} 条结果`)
     } catch (reason) { setError((reason as Error).message) }
     finally { setBusy(false) }
   }
@@ -44,8 +55,10 @@ function ProviderCard({ provider, onChanged }: {
     </label>
     <div className="network-provider-actions">
       <button className="primary" type="button" disabled={busy || !apiKey.trim()} onClick={() => void update({ enabled: provider.enabled, api_key: apiKey.trim() })}><KeyRound size={14} />{busy ? '保存中…' : provider.configured ? '替换 Key' : '保存 Key'}</button>
+      {provider.configured && <button type="button" disabled={busy} onClick={() => void test()}>测试连接</button>}
       {provider.configured && <button type="button" disabled={busy} onClick={() => void update({ enabled: provider.enabled, clear_api_key: true })}><Trash2 size={14} />清除</button>}
     </div>
+    {testResult && <p className="network-provider-result">{testResult}</p>}
     {error && <p className="tool-error" role="alert">{error}</p>}
   </article>
 }

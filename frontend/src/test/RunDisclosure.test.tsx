@@ -154,4 +154,26 @@ describe('MessageCard', () => {
     fireEvent.click(screen.getByRole('button', { name: '从此处 Fork' }))
     expect(onFork).toHaveBeenCalledOnce()
   })
+
+  it('renders web evidence as a direct safe link', () => {
+    const message: Message = {
+      id: 'assistant-1',
+      role: 'assistant',
+      content: '网页结论 [E1]。',
+      citations: [{
+        index: 1,
+        source_type: 'web',
+        url: 'https://example.com/report',
+        title: 'Report',
+        domain: 'example.com',
+        content_hash: 'a'.repeat(64),
+      }],
+      references: [],
+    }
+    render(<MessageCard message={message} events={[]} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    const link = screen.getByRole('link', { name: /example.com · Report/ })
+    expect(link).toHaveAttribute('href', 'https://example.com/report')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  })
 })

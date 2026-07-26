@@ -55,7 +55,7 @@ export function MessageCard({
   const citations = message.citations.length > 0 && (
     <div className="citation-chips">{message.citations.map((citation) => (
       citationHref(citation)
-        ? <a key={citationKey(citation)} href={citationHref(citation)!} target="_blank" rel="noreferrer"><span>{citation.index}</span>{citationLabel(citation)}</a>
+        ? <a key={citationKey(citation)} href={citationHref(citation)!} target="_blank" rel="noopener noreferrer"><span>{citation.index}</span>{citationLabel(citation)}</a>
         : <span className="citation-code" key={citationKey(citation)}><span>{citation.index}</span>{citationLabel(citation)}</span>
     ))}</div>
   )

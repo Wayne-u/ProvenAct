@@ -34,6 +34,13 @@ class NetworkProviderRead(BaseModel):
     updated_at: datetime | None
 
 
+class NetworkProviderTestRead(BaseModel):
+    ok: bool
+    provider: NetworkProvider
+    latency_ms: int
+    result_count: int
+
+
 class ProjectNetworkUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

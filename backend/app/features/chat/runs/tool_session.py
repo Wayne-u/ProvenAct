@@ -18,6 +18,8 @@ from app.runtime.tools.state import ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
 from app.features.tools.workspace_tools import chat_workspace_tools
+from app.features.tools.web_search import network_tools
+from app.features.network.runtime import parse_run_network_snapshot
 from app.features.chat.context.budget import prepare_chat_context
 from app.features.chat.context.memory import RunHandoff
 from app.features.chat.context.models import ModelCallUsage
@@ -380,6 +382,7 @@ def prepare_chat_tool_session(
         shell_enabled=bool(run.shell_policy_json),
         skill_run_id=run.id,
     )
+    network_specs = network_tools(parse_run_network_snapshot(run.network_snapshot_json))
     catalog = SkillCatalogSnapshot.model_validate_json(run.skill_catalog_json)
     active_skill = (
         SkillActivation.model_validate_json(run.active_skill_json)
@@ -387,7 +390,12 @@ def prepare_chat_tool_session(
         else None
     )
     skill_specs = skill_tools(run.id)
-    candidates = [*knowledge_tools(knowledge_scopes), *workspace_specs, *skill_specs]
+    candidates = [
+        *knowledge_tools(knowledge_scopes),
+        *workspace_specs,
+        *network_specs,
+        *skill_specs,
+    ]
     raw_checkpoint = json.loads(run.tool_checkpoint_json or "{}")
     if raw_checkpoint:
         checkpoint = _Checkpoint.model_validate(raw_checkpoint)
@@ -433,7 +441,7 @@ def prepare_chat_tool_session(
         folder_ids=folder_ids,
         knowledge_required=knowledge_required,
         workspace_paths=workspace_paths,
-        extra_tools=tuple([*workspace_specs, *skill_specs]),
+        extra_tools=tuple([*workspace_specs, *network_specs, *skill_specs]),
         skill_catalog_message=catalog_message["content"] if catalog_message else "",
         active_skill_message=(
             activation_system_message(

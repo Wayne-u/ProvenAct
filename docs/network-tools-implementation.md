@@ -34,5 +34,36 @@ API 与数据结构：
 
 剩余：
 
-- 供应商连接测试随第二阶段真实适配器实现。
-- `web_search`、运行快照和 Web 引用将在第二阶段实现。
+- `web_fetch`、PDF Artifact 和抓取轨迹将在第三阶段实现。
+
+## 第二阶段：搜索供应商与运行时
+
+已完成：
+
+- 定义供应商无关的搜索请求、结果与错误契约。
+- 完整实现 Tavily 和 Brave；项目模式、安全搜索、时间范围和域名限制均映射到供应商参数。
+- 新增 `web_search`，结果提供 Web 引用并受现有 8K 单工具可见上限控制。
+- 新增供应商连接测试 API 和 UI 状态。
+- 运行创建时冻结项目联网策略、供应商、凭据引用和策略哈希。
+- 创建、上下文预览、压缩估算、Skill 权限过滤、checkpoint 恢复和 Fork 使用一致的工具集合。
+
+API 与数据结构：
+
+- `ConversationRun` 新增 `network_provider`、`network_snapshot_json`、`network_policy_hash`。
+- 新增 `POST /network/providers/{provider}/test`。
+- `ToolCapability` 新增 `network_read`。
+- 引用类型新增 `web`，使用规范化 URL、内容哈希和 locator 去重。
+
+删除和修复：
+
+- 供应商结果在适配器边界统一，不把 Tavily/Brave 私有结构带入工具运行时。
+- 不实现供应商回退或隐式重试。
+- 修复供应商返回畸形端口 URL 时整个搜索调用会异常的问题，现改为跳过该无效结果。
+- Web 链接统一使用 `noopener noreferrer`。
+
+验证：
+
+- Ruff 通过。
+- 供应商契约、搜索工具、快照、Skill、压缩和迁移相关后端测试：50 项通过。
+- 前端供应商、Web 引用和项目设置相关测试：19 项通过。
+- 前端构建与 ESLint 通过。

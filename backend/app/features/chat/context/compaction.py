@@ -14,6 +14,8 @@ from app.features.models.client import ModelClient
 from app.features.projects.models import Project
 from app.features.projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from app.features.tools.workspace_tools import chat_workspace_tools
+from app.features.tools.web_search import network_tools
+from app.features.network.runtime import create_run_network_snapshot
 from app.features.chat.context.pressure import ContextPressure, measure_chat_context_pressure
 from app.features.chat.context.models import ContextFact, ContextGeneration
 from app.features.chat.context.state import CompactionDraft, CompactionOutput
@@ -55,6 +57,9 @@ def _request_context(
     except ShellPolicyFileError:
         shell_enabled = False
     workspace_specs = tuple(chat_workspace_tools(resolved.workspace, shell_enabled=shell_enabled))
+    network_specs = tuple(
+        network_tools(create_run_network_snapshot(session, conversation.project_id))
+    )
     pressure = measure_chat_context_pressure(
         session,
         knowledge_scopes=knowledge_scopes,
@@ -67,7 +72,7 @@ def _request_context(
         ],
         knowledge_required=resolved.snapshot.knowledge_explicit,
         workspace_paths=tuple(resolved.snapshot.workspace_paths),
-        extra_tools=workspace_specs,
+        extra_tools=(*workspace_specs, *network_specs),
     )
     return pressure
 

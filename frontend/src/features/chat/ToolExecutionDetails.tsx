@@ -87,7 +87,7 @@ export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecut
               const label = `${citationLabel(citation)}${count > 1 ? ` · ${count} 个片段` : ''}`
               const href = citationHref(citation)
               return href
-                ? <a key={citationKey(citation)} href={href} target="_blank" rel="noreferrer">{label}</a>
+                ? <a key={citationKey(citation)} href={href} target="_blank" rel="noopener noreferrer">{label}</a>
                 : <span key={citationKey(citation)}>{label}</span>
             })}</div>
           </section>

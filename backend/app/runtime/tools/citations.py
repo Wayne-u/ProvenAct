@@ -13,6 +13,13 @@ def citation_key(item: dict[str, Any]) -> str:
             item.get("locator"),
             item.get("content_hash"),
         )
+    elif item.get("source_type") == "web":
+        values = (
+            "web",
+            item.get("url"),
+            item.get("content_hash"),
+            item.get("locator"),
+        )
     else:
         values = (
             "document",

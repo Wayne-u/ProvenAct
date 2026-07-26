@@ -24,6 +24,8 @@ from app.features.projects.shell_policy import (
     load_shell_policy,
 )
 from app.features.tools.workspace_tools import chat_workspace_tools
+from app.features.tools.web_search import network_tools
+from app.features.network.runtime import create_run_network_snapshot
 from app.features.tools.knowledge import knowledge_tools
 from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.runtime import (
@@ -93,6 +95,7 @@ def create_conversation_run(
     snapshot = resolved.snapshot
     knowledge_scopes = knowledge_tool_scopes(snapshot, profile.id)
     skill_catalog = snapshot_project_skills(session, conversation.project_id)
+    network_snapshot = create_run_network_snapshot(session, conversation.project_id)
     requested_skill = (
         skill_catalog.get(body.requested_skill) if body.requested_skill else None
     )
@@ -122,6 +125,7 @@ def create_conversation_run(
         resolved.workspace,
         shell_enabled=bool(shell_policy and shell_policy.status == "valid"),
     )
+    network_specs = network_tools(network_snapshot)
     tool_allowlist = frozenset(
         skill_tool_allowlist(
             {
@@ -129,6 +133,7 @@ def create_conversation_run(
                 for spec in (
                     *knowledge_tools(knowledge_scopes),
                     *workspace_tools,
+                    *network_specs,
                     *available_skill_tools,
                 )
             },
@@ -151,6 +156,7 @@ def create_conversation_run(
         extra_tools=tuple(
             [
                 *workspace_tools,
+                *network_specs,
                 *available_skill_tools,
             ]
         ),
@@ -225,6 +231,11 @@ def create_conversation_run(
             else ""
         ),
         shell_policy_hash=shell_policy.policy_hash if shell_policy else "",
+        network_provider=(
+            network_snapshot.search_provider if network_snapshot.search_available else ""
+        ),
+        network_snapshot_json=network_snapshot.model_dump_json(),
+        network_policy_hash=network_snapshot.policy_hash,
         tool_schema_tokens=prepared_context.tool_schema_tokens,
         skill_catalog_json=skill_catalog.model_dump_json(),
         skill_catalog_tokens=prepared_context.skill_catalog_tokens,

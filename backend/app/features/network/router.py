@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ...persistence.database import get_session
 from .schemas import (
     NetworkProviderRead,
+    NetworkProviderTestRead,
     NetworkProviderUpdate,
     ProjectNetworkRead,
     ProjectNetworkUpdate,
 )
+from ...core.credentials import read_secret
+from .search_providers import SearchProviderError, SearchRequest, search_provider
 from .service import (
     PROVIDERS,
     NetworkSettingsError,
@@ -74,6 +79,40 @@ def put_network_provider(
         _raise_http(exc)
     session.commit()
     return _provider_read(session, provider)
+
+
+@router.post(
+    "/network/providers/{provider}/test",
+    response_model=NetworkProviderTestRead,
+)
+async def test_network_provider(
+    provider: str,
+    session: Session = Depends(get_session),
+) -> NetworkProviderTestRead:
+    try:
+        config = provider_config(session, provider)
+    except NetworkSettingsError as exc:
+        _raise_http(exc)
+    api_key = read_secret(config.credential_ref if config else None)
+    if not api_key:
+        raise HTTPException(409, "请先配置 API Key")
+    started = time.perf_counter()
+    try:
+        response = await search_provider(provider).search(
+            SearchRequest(query="OpenAI", max_results=1),
+            api_key,
+        )
+    except SearchProviderError as exc:
+        raise HTTPException(
+            exc.status_code,
+            {"code": exc.code, "message": str(exc)},
+        ) from exc
+    return NetworkProviderTestRead(
+        ok=True,
+        provider=provider,
+        latency_ms=round((time.perf_counter() - started) * 1000),
+        result_count=len(response.hits),
+    )
 
 
 @router.get("/projects/{project_id}/network", response_model=ProjectNetworkRead)
