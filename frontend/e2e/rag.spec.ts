@@ -287,6 +287,71 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
   }
 })
 
+test('configures a search provider and project network policy', async ({ page }) => {
+  const fixture = createProjectFixture()
+  const headers = { 'X-CSRF-Token': csrfToken! }
+  try {
+    const project = await createProject(page.request, csrfToken!, fixture, '联网项目')
+
+    await page.goto('/settings')
+    await page.getByRole('button', { name: '联网', exact: true }).click()
+    const provider = page.locator('.network-provider-card').filter({ hasText: 'Tavily' })
+    await expect(provider.getByText('尚未配置 API Key')).toBeVisible()
+    await provider.getByPlaceholder('输入 API Key').fill('e2e-tavily-key')
+    await provider.getByRole('button', { name: '保存 Key' }).click()
+    await expect(provider.getByText('API Key 已安全保存')).toBeVisible()
+    await provider.getByRole('switch', { name: '启用 Tavily' }).click()
+    await expect(provider.getByRole('switch', { name: '禁用 Tavily' })).toBeVisible()
+
+    const providers = await (await page.request.get('/api/network/providers')).json()
+    const tavily = providers.find((item: { provider: string }) => item.provider === 'tavily')
+    expect(tavily).toMatchObject({ enabled: true, configured: true })
+    expect(JSON.stringify(tavily)).not.toContain('e2e-tavily-key')
+
+    await page.goto(`/projects/${project.id}/chat`)
+    await page.getByRole('button', { name: '项目设置' }).click()
+    const dialog = page.getByRole('dialog', { name: '项目设置' })
+    await dialog.getByRole('button', { name: '联网', exact: true }).click()
+    await dialog.getByRole('switch', { name: '项目联网' }).click()
+    await dialog.getByLabel('搜索模式').selectOption('deep')
+    await dialog.getByLabel('Safe Search').selectOption('strict')
+    await dialog.getByLabel('禁止访问的域名').fill('Example.com\nnews.example.org')
+    await dialog.getByRole('button', { name: '保存联网设置' }).click()
+
+    await expect.poll(async () => {
+      const response = await page.request.get(`/api/projects/${project.id}/network`)
+      const value = await response.json()
+      return {
+        enabled: value.enabled,
+        search_mode: value.search_mode,
+        safe_search: value.safe_search,
+        blocked_domains: value.blocked_domains,
+        search_available: value.search_available,
+        fetch_available: value.fetch_available,
+      }
+    }).toEqual({
+      enabled: true,
+      search_mode: 'deep',
+      safe_search: 'strict',
+      blocked_domains: ['example.com', 'news.example.org'],
+      search_available: true,
+      fetch_available: true,
+    })
+
+    await page.goto('/settings')
+    await page.getByRole('button', { name: '联网', exact: true }).click()
+    const configured = page.locator('.network-provider-card').filter({ hasText: 'Tavily' })
+    await configured.getByRole('button', { name: '清除' }).click()
+    await expect(configured.getByText('尚未配置 API Key')).toBeVisible()
+  } finally {
+    await page.request.put('/api/network/providers/tavily', {
+      headers,
+      data: { enabled: false, clear_api_key: true },
+    })
+    await disposeProject(page.request, csrfToken!, fixture)
+  }
+})
+
 test('keeps conversations under their owning project', async ({ page }) => {
   const left = createProjectFixture()
   const right = createProjectFixture()

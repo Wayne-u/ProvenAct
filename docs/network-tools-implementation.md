@@ -105,3 +105,44 @@ API 与数据结构：
 剩余：
 
 - 最终阶段执行后端/前端全量测试、dead-code 检查和可运行的 E2E，并清理本次子系统中的低价值测试与死代码。
+
+## 第四阶段：整体验收与测试清理
+
+已完成：
+
+- 增加浏览器 E2E，覆盖 Tavily Key 保存/清除、Key 不回显、供应商启用、项目联网策略和域名标准化。
+- 增加 `live` Pytest 标记；仅当 `NETWORK_LIVE_SMOKE=1` 且存在 Tavily/Brave 测试 Key 时才访问真实供应商和稳定 HTTPS 页面。
+- 默认测试继续完全使用 MockTransport、注入下载器和本地 E2E 服务，不依赖外部网络。
+- 复核本次新增文件职责与长度；`web_content.py` 290 行，`web_fetch.py` 264 行。
+
+测试清理：
+
+- 删除只断言系统 Skill“内置”固定文案的单测；系统 Skill 的真实加载和显示由浏览器 E2E 覆盖。
+- 搜索供应商请求/响应继续使用同一组表驱动契约测试。
+- SSRF、内容解析、二进制 Artifact、上下文 Receipt 和运行快照测试均从公开入口验证，未增加私有辅助函数断言。
+- Ruff、Vulture、ESLint 和 Knip 未发现本次新增死代码。
+
+最终验证：
+
+- 后端：420 项通过；3 项真实联网 smoke 默认跳过。
+- Ruff：通过。
+- Vulture（80%）：通过。
+- 前端 Vitest：91 项通过。
+- 前端 TypeScript/Vite 构建：通过。
+- ESLint 与 Knip：通过。
+- Playwright E2E：8 项通过。
+
+真实联网 smoke：
+
+```powershell
+$env:NETWORK_LIVE_SMOKE = "1"
+$env:TAVILY_API_KEY = "..."
+$env:BRAVE_API_KEY = "..."
+.\.venv\Scripts\python.exe -m pytest backend\tests\test_network_live.py -m live
+```
+
+已知边界：
+
+- 不执行 JavaScript 页面渲染，不抓取需要登录、Cookie 或自定义 Header 的页面。
+- 扫描 PDF 不在工具调用内执行 OCR，只保存可下载 Artifact 并提示导入知识库。
+- 不提供供应商 fallback、隐式重试、MCP、浏览器控制或通用 HTTP 请求工具。

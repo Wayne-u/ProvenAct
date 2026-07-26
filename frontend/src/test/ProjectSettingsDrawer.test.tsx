@@ -54,15 +54,6 @@ describe('ProjectSettingsDrawer', () => {
     expect(screen.queryByRole('button', { name: /review/ })).not.toBeInTheDocument()
   })
 
-  it('labels bundled Skills as built in', async () => {
-    const bundled = { ...skill, name: 'skill-creator', source: 'system' as const }
-    vi.mocked(api).mockResolvedValue({ ...bundled, content: '# Skill Creator' })
-
-    render(<ProjectSettingsDrawer project={project} skills={[bundled]} skillError="" onSkills={vi.fn()} onClose={vi.fn()} />)
-
-    expect(await screen.findByText('内置')).toBeInTheDocument()
-  })
-
   it('loads and saves project network settings with optimistic conflict hash', async () => {
     const network = {
       enabled: false, search_enabled: true, fetch_enabled: true,

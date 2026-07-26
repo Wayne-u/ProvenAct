@@ -46,6 +46,9 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = [
+  "live: explicit real-network smoke tests; requires NETWORK_LIVE_SMOKE=1",
+]
 
 [tool.ruff]
 line-length = 100
