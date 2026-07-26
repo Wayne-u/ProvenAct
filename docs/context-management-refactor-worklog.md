@@ -121,7 +121,26 @@
   TypeScript 构建、ESLint、Knip、Ruff、Vulture（90% confidence）和
   `git diff --check` 通过。
 
+### 7. 同一 Run 两次自动 L3 长业务验收
+
+- 新增确定性服务级端到端场景：通过正式 Run 创建、真实 `read_file`、L0 投影、
+  ToolRuntime、observer、L3 模型协议、Generation 提交和最终答复完整链路，连续核对
+  大型业务分片；没有直接调用压缩函数，也没有修改生产 90%/35% 阈值。
+- 业务分片依据当前单工具首次投影上限生成，保证完整 raw 结果进入模型而非 Artifact
+  预览；验证了工具投影配置变化时仍按真实模型可见字节施压。
+- 同一个 `ConversationRun.id` 内产生两个 `active_pressure` Generation，
+  `context_epoch` 最终为 2；两次均满足 `before_tokens >= trigger_tokens`、
+  `after_tokens <= target_tokens` 和 35% 目标，父 Generation 串联且来源 Run 不变。
+- 第二次 L3 输入必须包含第一次保存的 ALPHA 长期约束和第一阶段里程碑；最终模型输入与
+  Generation current state 同时包含 ALPHA、第一/第二阶段里程碑，证明没有依赖已删除的
+  Session Memory 仍可长期延续语义。
+- 每个 epoch 内实际模型可见 token 单调不降，只在两次 L3 边界下降；所有普通工具决策
+  的完整 Schema 哈希与稳定前缀哈希均唯一，仅首个请求记录冷启动，L3 没有破坏固定前缀。
+- 模型调用审计只包含 `tool_decision` 与恰好两次 `compaction`，没有 Session Memory、
+  Handoff 或隐式 Run。
+- 验证：专项端到端测试通过；完整后端测试 450 passed、3 skipped；Ruff、Vulture
+  （90% confidence）和 `git diff --check` 通过。新增文件 258 行。
+
 ## 待完成
 
-1. 同一 Run 两次自动 L3 的长业务端到端验收。
-2. 最终结构、冗余、测试与文档审计。
+1. 最终结构、冗余、测试与文档审计。
