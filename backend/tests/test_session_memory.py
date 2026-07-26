@@ -213,6 +213,38 @@ async def test_session_memory_commit_preserves_full_tail(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_forced_memory_sync_without_new_groups_does_not_call_model(tmp_path):
+    ids = _run(tmp_path, [])
+
+    class ForbiddenClient:
+        @staticmethod
+        async def tool_decision_with_usage(*_args, **_kwargs):
+            raise AssertionError("没有新增工具组时不应调用 Session Memory")
+
+    state = ToolLoopState([{"role": "user", "content": "读取另一个文档"}])
+
+    assert (
+        await synchronize_run_memory(
+            ids[0],
+            ForbiddenClient(),
+            state,
+            user_goal="读取另一个文档",
+            final_answer="读取完成。",
+            force=True,
+        )
+        is None
+    )
+    with SessionLocal() as session:
+        assert session.scalar(
+            select(RunEvent).where(
+                RunEvent.run_id == ids[0],
+                RunEvent.event_type == "session_memory",
+            )
+        ) is None
+    _cleanup(ids)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "groups",
     [

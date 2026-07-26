@@ -11,6 +11,7 @@ from app.features.projects.shell_policy import (
     policy_hash,
 )
 from app.features.tools.shell_permission import ShellPermissionPolicy
+from app.features.skills.tools import RunSkillScriptInput
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from app.runtime.tools.runtime import ToolRuntime
@@ -66,6 +67,75 @@ async def test_default_policy_allows_project_command_and_snapshots_plan(tmp_path
     assert decision.action == "allow"
     assert decision.execution_context["shell_plan"]["command"] == "Write-Output '你好'"
     assert len(decision.execution_context["policy_hash"]) == 64
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pip install python-pptx",
+        "pip --quiet install python-pptx",
+        "python -m pip install python-pptx",
+        "python -m pip --quiet install python-pptx",
+        "py -3 -m pip install python-pptx",
+        "npm install",
+        "npm --silent install",
+        "npm i marked",
+    ],
+)
+async def test_package_install_always_requires_once_approval(
+    tmp_path: Path,
+    command: str,
+):
+    runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
+
+    decision = await _decision(runtime, command)
+
+    assert decision.action == "approval"
+    request = next(
+        item for item in decision.requests if item.permission == "environment_modify"
+    )
+    assert request.risk_types == ("environment_mutation",)
+    assert request.always_patterns == ()
+
+
+@pytest.mark.asyncio
+async def test_skill_script_execution_always_requires_once_approval(tmp_path: Path):
+    workspace = Workspace.open(str(tmp_path))
+    spec = ToolSpec(
+        "run_skill_script",
+        "运行 Skill 脚本",
+        "",
+        RunSkillScriptInput,
+        _handler,
+        lambda _: [],
+    )
+    runtime = ToolRuntime(
+        ToolRegistry([spec]),
+        policy=ShellPermissionPolicy(
+            workspace,
+            default_shell_policy(),
+            policy_hash(default_shell_policy()),
+        ),
+    )
+    prepared = runtime.prepare(
+        "run_skill_script",
+        {
+            "path": "@skill/scripts/read.py",
+            "arguments": ["@workspace/input.docx"],
+        },
+    )
+
+    decision = (
+        await runtime.preflight(ToolContext("run"), [("call", prepared)])
+    )["call"]
+
+    assert decision.action == "approval"
+    request = next(
+        item for item in decision.requests if item.permission == "skill_script_execute"
+    )
+    assert request.risk_types == ("skill_script_execution",)
+    assert request.always_patterns == ()
 
 
 @pytest.mark.asyncio

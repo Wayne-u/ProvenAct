@@ -14,6 +14,7 @@ from app.runtime.execution.powershell_analyzer import (
     ShellAnalysisError,
     verify_shell_plan,
 )
+from app.runtime.execution.powershell_parser import PARSER_SCRIPT
 from app.runtime.execution.shell_executor import PowerShellExecutor
 from app.runtime.execution.shell_output import ShellOutputCapture
 from app.runtime.tools.artifacts import delete_run_artifacts
@@ -104,6 +105,51 @@ async def test_powershell_analyzer_marks_dynamic_and_rejects_invalid_syntax(tmp_
     assert dynamic.always_patterns == []
     with pytest.raises(ShellAnalysisError, match="语法无效"):
         await PowerShellAnalyzer().analyze(workspace, "if (")
+
+
+@pytest.mark.asyncio
+async def test_powershell_analyzer_uses_utf8_under_legacy_console_code_page(
+    tmp_path: Path,
+    monkeypatch,
+):
+    workspace = Workspace.open(str(tmp_path))
+    legacy_console = (
+        "[Console]::InputEncoding=[Text.Encoding]::GetEncoding(936)\n"
+        "[Console]::OutputEncoding=[Text.Encoding]::GetEncoding(936)\n"
+    )
+    monkeypatch.setattr(
+        "app.runtime.execution.powershell_analyzer.PARSER_SCRIPT",
+        legacy_console + PARSER_SCRIPT,
+    )
+    commands = [
+        'Test-Path "C:\\Users\\Wayne\\Desktop\\简历\\周立为-简历-最新.docx"',
+        (
+            "$p = [Environment]::GetFolderPath('Desktop') + '\\简历'; "
+            "Get-ChildItem $p -Filter '*.docx' | "
+            "Select-Object Name, Length, LastWriteTime"
+        ),
+        (
+            "$desk = [Environment]::GetFolderPath('Desktop'); "
+            "$dir = Join-Path $desk '简历'; "
+            "if (Test-Path $dir) { "
+            "Get-ChildItem $dir -Filter '*.docx' "
+            "} else { 'Directory not found' }"
+        ),
+    ]
+
+    plans = [
+        await PowerShellAnalyzer().analyze(workspace, command)
+        for command in commands
+    ]
+
+    assert [plan.commands[-1].name for plan in plans] == [
+        "Test-Path",
+        "Select-Object",
+        "Get-ChildItem",
+    ]
+    assert plans[0].commands[0].arguments == [
+        "C:\\Users\\Wayne\\Desktop\\简历\\周立为-简历-最新.docx"
+    ]
 
 
 @pytest.mark.asyncio

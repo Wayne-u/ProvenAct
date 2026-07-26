@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import sys
 from functools import partial
-from typing import Literal
+from pathlib import Path
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -15,6 +17,9 @@ from app.runtime.tools.contracts import (
     ToolResult,
     ToolSpec,
 )
+from app.runtime.execution.command_executor import CommandExecutor, CommandRequest
+from app.runtime.execution.shell_output import ShellOutputCapture
+from app.runtime.tools.artifacts import tool_working_directory
 from app.features.network.downloader import WebAccessError
 from app.features.network.runtime import parse_run_network_snapshot
 from app.features.chat.runs.models import ConversationRun
@@ -54,6 +59,21 @@ class InstallSkillInput(BaseModel):
         description="工作区内相对目录，或 GitHub 仓库/tree 目录 URL",
     )
     scope: Literal["user", "project"] = "user"
+
+
+class RunSkillScriptInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(
+        min_length=1,
+        max_length=1_000,
+        description="当前 Skill 中以 @skill/scripts/ 开头的 Python 脚本路径",
+    )
+    arguments: list[Annotated[str, Field(max_length=2_000)]] = Field(
+        default_factory=list,
+        max_length=32,
+    )
+    timeout_seconds: int = Field(default=30, ge=1, le=120)
 
 
 def _run(session: Session, run_id: str) -> ConversationRun:
@@ -234,6 +254,135 @@ def _bind_skill_file(run_id: str, path: str) -> tuple[Workspace, str, str]:
     return workspace, workspace.relative(resolved), f"@skill/{relative}"
 
 
+def _active_skill(run_id: str) -> SkillActivation:
+    with SessionLocal() as session:
+        run = _run(session, run_id)
+        if run.active_skill_json == "{}":
+            raise ToolInputError("当前运行尚未激活 Skill")
+        return SkillActivation.model_validate_json(run.active_skill_json)
+
+
+def _script_argument(
+    activation: SkillActivation,
+    workspace: Workspace,
+    value: str,
+) -> str:
+    if "\x00" in value:
+        raise ToolInputError("脚本参数包含空字符")
+    if value.startswith("@skill/"):
+        try:
+            return str(safe_skill_resource(activation, value.removeprefix("@skill/")))
+        except (OSError, ValueError) as exc:
+            raise ToolInputError(str(exc)) from exc
+    if value.startswith("@workspace/"):
+        try:
+            return str(workspace.resolve(value.removeprefix("@workspace/")))
+        except WorkspacePathError as exc:
+            raise ToolInputError(str(exc)) from exc
+    path = Path(value)
+    if path.is_absolute():
+        try:
+            resolved = path.resolve(strict=True)
+        except OSError as exc:
+            raise ToolInputError(f"脚本输入路径不存在：{value}") from exc
+        if not resolved.is_file() and not resolved.is_dir():
+            raise ToolInputError(f"脚本输入路径不存在：{value}")
+        return str(resolved)
+    if "/" in value or "\\" in value:
+        raise ToolInputError("相对路径参数必须使用 @workspace/ 或 @skill/ 前缀")
+    return value
+
+
+async def _run_skill_script(
+    run_id: str,
+    workspace: Workspace,
+    context: ToolContext,
+    value: BaseModel,
+) -> ToolResult:
+    params = RunSkillScriptInput.model_validate(value)
+    if not context.call_id:
+        raise RuntimeError("Skill 脚本调用缺少 call_id")
+    activation = _active_skill(run_id)
+    if not params.path.startswith("@skill/scripts/"):
+        raise ToolInputError("Skill 脚本路径必须以 @skill/scripts/ 开头")
+    try:
+        script = safe_skill_resource(
+            activation,
+            params.path.removeprefix("@skill/"),
+        )
+    except (OSError, ValueError) as exc:
+        raise ToolInputError(str(exc)) from exc
+    if script.suffix.casefold() != ".py":
+        raise ToolInputError("run_skill_script 只执行当前 Skill 的 Python 脚本")
+    arguments = tuple(
+        _script_argument(activation, workspace, item)
+        for item in params.arguments
+    )
+    working_directory = tool_working_directory(run_id, context.call_id)
+    async with ShellOutputCapture(
+        run_id,
+        context.call_id,
+        progress_sink=context.report_progress,
+    ) as capture:
+        result = await CommandExecutor().run(
+            CommandRequest(
+                (sys.executable, str(script), *arguments),
+                working_directory,
+                timeout_seconds=params.timeout_seconds,
+                max_output_bytes=2 * 1024 * 1024,
+                output_sink=capture.write,
+            )
+        )
+        artifact_path = capture.artifact_path
+    generated = [
+        path.relative_to(working_directory).as_posix()
+        for path in sorted(working_directory.rglob("*"))
+        if path.is_file()
+    ]
+    summary = (
+        f"Skill 脚本退出码 {result.exit_code}"
+        if not result.timed_out
+        else "Skill 脚本执行超时"
+    )
+    return ToolResult(
+        {
+            "path": params.path,
+            "arguments": params.arguments,
+            "exit_code": result.exit_code,
+            "stdout_tail": result.stdout,
+            "stderr_tail": result.stderr,
+            "elapsed_ms": result.elapsed_ms,
+            "timed_out": result.timed_out,
+            "truncated": result.truncated,
+            "working_directory": str(working_directory),
+            "generated_files": generated[:100],
+        },
+        summary,
+        [
+            DisplayField("脚本", params.path),
+            DisplayField("退出码", str(result.exit_code)),
+            *(
+                [DisplayField("生成文件", generated[:20])]
+                if generated
+                else []
+            ),
+        ],
+        model_payload={
+            "path": params.path,
+            "exit_code": result.exit_code,
+            "stdout_tail": result.stdout,
+            "stderr_tail": result.stderr,
+            "timed_out": result.timed_out,
+            "truncated": result.truncated,
+            "working_directory": str(working_directory),
+            "generated_files": generated[:100],
+        },
+        artifact_path=artifact_path,
+        artifact_media_type="text/plain",
+        is_error=result.exit_code != 0 or result.timed_out,
+    )
+
+
 def skill_file_binding(run_id: str):
     return partial(_bind_skill_file, run_id)
 
@@ -251,12 +400,20 @@ def _install_fields(value: BaseModel) -> list[DisplayField]:
     ]
 
 
+def _script_fields(value: BaseModel) -> list[DisplayField]:
+    params = RunSkillScriptInput.model_validate(value)
+    return [DisplayField("脚本", params.path)]
+
+
 def skill_tools(run_id: str, workspace: Workspace) -> list[ToolSpec]:
     async def invoke(context: ToolContext, value: BaseModel) -> ToolResult:
         return await _invoke_skill(run_id, context, value)
 
     async def install(context: ToolContext, value: BaseModel) -> ToolResult:
         return await _install_skill(run_id, workspace, context, value)
+
+    async def run_script(context: ToolContext, value: BaseModel) -> ToolResult:
+        return await _run_skill_script(run_id, workspace, context, value)
 
     return [
         ToolSpec(
@@ -286,6 +443,21 @@ def skill_tools(run_id: str, workspace: Workspace) -> list[ToolSpec]:
             effect="mutating",
             result_kind="file_change",
             capabilities=frozenset({"workspace_write"}),
+            concurrency="run",
+        ),
+        ToolSpec(
+            name="run_skill_script",
+            display_name="运行 Skill 脚本",
+            description=(
+                "在隔离的运行 Artifact 目录中执行当前 Skill 自带的 Python 脚本。"
+                "脚本必须使用 @skill/scripts/ 路径；工作区输入使用 @workspace/ 前缀。"
+                "不得先把脚本复制到项目，也不得用此工具安装依赖。"
+            ),
+            input_model=RunSkillScriptInput,
+            handler=run_script,
+            format_parameters=_script_fields,
+            result_kind="execution",
+            capabilities=frozenset({"process_execute"}),
             concurrency="run",
         ),
     ]

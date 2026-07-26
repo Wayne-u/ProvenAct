@@ -62,7 +62,7 @@ def main() -> int:
             provider="openai_compatible",
             base_url=f"http://127.0.0.1:{model_port}/v1",
             model="skill-e2e",
-            context_window=32_000,
+            context_window=64_000,
             max_output_tokens=1_024,
             is_enabled=True,
             is_default=True,

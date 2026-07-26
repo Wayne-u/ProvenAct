@@ -119,7 +119,7 @@ async def synchronize_run_memory(
         _increment_tokens(trigger_groups) >= settings.chat_memory_trigger_tokens
         or _verified_edit_milestone(trigger_groups)
     )
-    if not should_sync or (not groups and not final_answer):
+    if not should_sync or not groups:
         return None
 
     try:

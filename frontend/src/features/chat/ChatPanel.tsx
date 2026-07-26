@@ -79,6 +79,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     content: chatContent,
     showJump: showJumpToLatest,
     pinLatest,
+    jumpToLatest,
     followContent,
     handleScroll,
   } = useChatScroll()
@@ -541,7 +542,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
             onResetGrants={resetToolGrants}
           />
         ) : null}
-        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} onStop={() => activeRun && void cancelRun(activeRun)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} running={Boolean(activeRun)} stopDisabled={Boolean(actionBusy) || activeRun?.status === 'canceling'} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} activeRun={activeRun} />} floatingControl={showJumpToLatest ? <button type="button" className="chat-jump-latest" onClick={pinLatest}><ArrowDown size={14} />回到底部</button> : null} slashCommandOptions={commandOptions} />
+        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} onStop={() => activeRun && void cancelRun(activeRun)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} running={Boolean(activeRun)} stopDisabled={Boolean(actionBusy) || activeRun?.status === 'canceling'} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} activeRun={activeRun} />} floatingControl={showJumpToLatest ? <button type="button" className="chat-jump-latest" aria-label="回到底部" title="回到底部" onClick={jumpToLatest}><ArrowDown size={19} /></button> : null} slashCommandOptions={commandOptions} />
       </section>
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" busy={actionBusy === 'clear'} error={clearError} onClose={() => { if (!actionBusy) setConfirmClear(false) }} onConfirm={() => void clearConversation()} />}
     </div>

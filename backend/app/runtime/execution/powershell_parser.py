@@ -4,7 +4,20 @@ from __future__ import annotations
 # This fixed program only parses command text received over stdin. It never evaluates it.
 PARSER_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
-$source = [Console]::In.ReadToEnd()
+$utf8 = [System.Text.UTF8Encoding]::new($false, $true)
+$stdin = [System.IO.StreamReader]::new(
+    [Console]::OpenStandardInput(),
+    $utf8,
+    $false,
+    1024,
+    $true
+)
+try {
+    $source = $stdin.ReadToEnd()
+}
+finally {
+    $stdin.Dispose()
+}
 $tokens = $null
 $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseInput(
@@ -215,11 +228,25 @@ $errors = @(
     }
 )
 
-[pscustomobject]@{
+$json = [pscustomobject]@{
     version = $PSVersionTable.PSVersion.ToString()
     commands = $commands
     connectors = $connectors
     background_pipelines = $backgroundPipelines
     errors = $errors
 } | ConvertTo-Json -Depth 10 -Compress
+
+$stdout = [System.IO.StreamWriter]::new(
+    [Console]::OpenStandardOutput(),
+    $utf8,
+    1024,
+    $true
+)
+try {
+    $stdout.Write($json)
+    $stdout.Flush()
+}
+finally {
+    $stdout.Dispose()
+}
 """

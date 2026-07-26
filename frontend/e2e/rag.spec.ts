@@ -179,7 +179,7 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
         provider: 'openai_compatible',
         base_url: process.env.E2E_SKILL_MODEL_URL,
         model: 'skill-e2e',
-        context_window: 32_000,
+        context_window: 64_000,
         max_output_tokens: 1_024,
         api_key: 'skill-e2e-key',
       },

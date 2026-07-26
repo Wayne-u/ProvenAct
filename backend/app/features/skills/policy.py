@@ -32,6 +32,7 @@ def skill_tool_allowlist(
         return sorted(task_tools)
     available = set(tool_names)
     available.discard("install_skill")
+    available.discard("run_skill_script")
     if not any(skill.model_invocable for skill in catalog.skills):
         available.discard("invoke_skill")
     return sorted(available)

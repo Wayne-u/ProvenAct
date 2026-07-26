@@ -40,6 +40,17 @@ def _log_path(run_id: str, call_id: str) -> Path:
     )
 
 
+def tool_working_directory(run_id: str, call_id: str) -> Path:
+    path = (
+        get_settings().run_artifact_dir
+        / _safe_segment(run_id)
+        / "work"
+        / _safe_segment(call_id)
+    )
+    path.mkdir(parents=True, exist_ok=False)
+    return path
+
+
 def _binary_path(run_id: str, call_id: str, suffix: str) -> Path:
     if suffix not in {".pdf"}:
         raise ValueError("不支持的工具二进制 Artifact 类型")

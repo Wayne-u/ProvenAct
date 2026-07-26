@@ -47,6 +47,7 @@ from app.runtime.tools.contracts import (
 )
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.runtime import ToolRuntime
+from app.runtime.tools.artifacts import delete_run_artifacts
 from app.runtime.tools.state import ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.workspace_tools import chat_workspace_tools
@@ -450,6 +451,61 @@ async def test_installer_accepts_github_repository_without_workspace_copy(
     assert result.workspace_changes == ()
     assert (user_root / "review" / "SKILL.md").is_file()
     assert not (project_root / "temp-skills").exists()
+
+
+@pytest.mark.asyncio
+async def test_active_skill_script_runs_in_artifact_directory(tmp_path: Path):
+    project_root = tmp_path / "skill-script-project"
+    skill_root = project_root / ".claude" / "skills"
+    _write_skill(skill_root, "office-reader", description="读取 Office 文档")
+    scripts = skill_root / "office-reader" / "scripts"
+    scripts.mkdir()
+    (scripts / "inspect.py").write_text(
+        "from pathlib import Path\n"
+        "import sys\n"
+        "source = Path(sys.argv[1])\n"
+        "Path('result.txt').write_text(source.read_text(encoding='utf-8'), encoding='utf-8')\n"
+        "print(source.name)\n",
+        encoding="utf-8",
+    )
+    (project_root / "input.txt").write_text("document", encoding="utf-8")
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, project_root)
+        conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        run_id = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={
+                "content": "/office-reader 读取 input.txt",
+                "requested_skill": "office-reader",
+                "skill_arguments": "读取 input.txt",
+            },
+        ).json()["run"]["id"]
+
+    spec = ToolRegistry(skill_tools(run_id, Workspace.open(str(project_root)))).get(
+        "run_skill_script"
+    )
+    try:
+        result = await spec.handler(
+            ToolContext(run_id, call_id="skill-script"),
+            spec.validate(
+                {
+                    "path": "@skill/scripts/inspect.py",
+                    "arguments": ["@workspace/input.txt"],
+                }
+            ),
+        )
+        working_directory = Path(result.data["working_directory"])
+        assert result.data["exit_code"] == 0
+        assert result.data["generated_files"] == ["result.txt"]
+        assert (working_directory / "result.txt").read_text(encoding="utf-8") == "document"
+        assert not (project_root / "result.txt").exists()
+        assert result.artifact_path.endswith("/tools/skill-script.log")
+    finally:
+        delete_run_artifacts([run_id])
 
 
 def test_skill_catalog_compacts_without_loading_manual_only_bodies():

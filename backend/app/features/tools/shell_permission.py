@@ -25,7 +25,7 @@ _CREDENTIAL_ARGUMENT = re.compile(
 )
 _POLICY_PATH = re.compile(r"(?i)(?:^|[\\/])\.my-rag[\\/]permissions\.json(?:$|[\s'\"])")
 _POLICY_READ_COMMANDS = {"cat", "gc", "get-content", "get-item", "gi", "test-path"}
-_PATH_TOOLS = {"read_file", "search_code", "edit_file"}
+_PATH_TOOLS = {"read_file", "search_code", "edit_file", "run_skill_script"}
 
 
 def _rule_key(permission: str, policy_hash: str, patterns: tuple[str, ...]) -> str:
@@ -38,12 +38,51 @@ def _tool_paths(workspace: Workspace, prepared: PreparedToolCall) -> list[ShellP
     if name not in _PATH_TOOLS:
         return []
     arguments = prepared.arguments
-    if name == "edit_file":
-        values = [str(arguments.get("path") or "")]
+    if name == "run_skill_script":
+        values = []
+        for value in arguments.get("arguments") or []:
+            text = str(value)
+            if text.startswith("@workspace/"):
+                values.append(text.removeprefix("@workspace/"))
+            elif Path(text).is_absolute():
+                values.append(text)
     else:
         values = [str(arguments.get("path") or "")]
     write = name == "edit_file"
     return [path_access(workspace, workspace.root, value, write=write) for value in values]
+
+
+def _command_name(value: str) -> str:
+    name = Path(value).name.casefold()
+    for suffix in (".exe", ".cmd", ".bat"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _modifies_package_environment(command) -> bool:
+    name = _command_name(command.name)
+    arguments = [item.casefold() for item in command.arguments]
+    mutations = {"install", "uninstall"}
+    if re.fullmatch(r"pip(?:\d+(?:\.\d+)*)?", name):
+        return bool(mutations.intersection(arguments))
+    if name == "py" or re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", name):
+        pip_module = next(
+            (
+                index
+                for index in range(len(arguments) - 1)
+                if arguments[index : index + 2] == ["-m", "pip"]
+            ),
+            None,
+        )
+        return pip_module is not None and bool(
+            mutations.intersection(arguments[pip_module + 2 :])
+        )
+    return name == "npm" and bool(
+        {"add", "ci", "i", "install", "remove", "uninstall", "update"}.intersection(
+            arguments
+        )
+    )
 
 
 def _path_always_patterns(path: ShellPathAccess) -> tuple[str, ...]:
@@ -129,6 +168,22 @@ class ShellPermissionPolicy:
                 if action == "deny":
                     denied.append(f"Shell 规则拒绝子命令：{command.text}")
                     continue
+                if _modifies_package_environment(command):
+                    requests.append(
+                        self._request(
+                            "environment_modify",
+                            "命令将修改 Python 或 Node 包环境",
+                            command.text,
+                            always_patterns=(),
+                            risk_types=("environment_mutation",),
+                            details={
+                                "command": command.text,
+                                "cwd": command.cwd,
+                                "matched_rule": matched,
+                            },
+                        )
+                    )
+                    continue
                 must_ask = command.opaque or action != "allow"
                 if not must_ask or (not command.opaque and self._granted("shell", command.text)):
                     continue
@@ -156,6 +211,20 @@ class ShellPermissionPolicy:
         else:
             paths = _tool_paths(self.workspace, prepared)
             hard_denial = self._hard_path_denial(paths, "工具")
+            if prepared.spec.name == "run_skill_script":
+                requests.append(
+                    self._request(
+                        "skill_script_execute",
+                        "当前 Skill 将执行其自带的 Python 脚本",
+                        str(arguments.get("path") or ""),
+                        always_patterns=(),
+                        risk_types=("skill_script_execution",),
+                        details={
+                            "path": arguments.get("path"),
+                            "arguments": arguments.get("arguments") or [],
+                        },
+                    )
+                )
         execution_context["external_paths"] = [
             path.model_dump(mode="json") for path in paths if path.external
         ]

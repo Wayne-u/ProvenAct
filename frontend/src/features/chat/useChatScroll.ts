@@ -6,6 +6,7 @@ export function useChatScroll() {
   const viewport = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const following = useRef(true)
+  const jumping = useRef(false)
   const frame = useRef(0)
   const [showJump, setShowJump] = useState(false)
 
@@ -19,9 +20,19 @@ export function useChatScroll() {
 
   const pinLatest = useCallback(() => {
     following.current = true
+    jumping.current = false
     setShowJump(false)
     scheduleLatest()
   }, [scheduleLatest])
+
+  const jumpToLatest = useCallback(() => {
+    const element = viewport.current
+    if (!element) return
+    following.current = true
+    jumping.current = true
+    setShowJump(false)
+    element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' })
+  }, [])
 
   const followContent = useCallback(() => {
     if (following.current) scheduleLatest()
@@ -34,6 +45,12 @@ export function useChatScroll() {
       element.scrollHeight - element.scrollTop - element.clientHeight
       < BOTTOM_THRESHOLD
     )
+    if (jumping.current) {
+      if (atBottom) jumping.current = false
+      following.current = true
+      setShowJump(false)
+      return
+    }
     following.current = atBottom
     setShowJump(!atBottom)
   }, [])
@@ -45,6 +62,9 @@ export function useChatScroll() {
     const observer = new ResizeObserver(followContent)
     observer.observe(element)
 
+    const cancelJump = () => {
+      jumping.current = false
+    }
     const handleToggle = (event: Event) => {
       const details = event.target
       if (event.isTrusted && details instanceof HTMLDetailsElement && details.open) {
@@ -52,10 +72,14 @@ export function useChatScroll() {
         setShowJump(true)
       }
     }
+    viewportElement.addEventListener('wheel', cancelJump, { passive: true })
+    viewportElement.addEventListener('touchstart', cancelJump, { passive: true })
     viewportElement.addEventListener('toggle', handleToggle, true)
 
     return () => {
       observer.disconnect()
+      viewportElement.removeEventListener('wheel', cancelJump)
+      viewportElement.removeEventListener('touchstart', cancelJump)
       viewportElement.removeEventListener('toggle', handleToggle, true)
     }
   }, [followContent])
@@ -67,6 +91,7 @@ export function useChatScroll() {
     content,
     showJump,
     pinLatest,
+    jumpToLatest,
     followContent,
     handleScroll,
   }
