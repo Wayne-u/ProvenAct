@@ -1,6 +1,7 @@
-import { Database, Globe2, Search, Sparkles, SquareTerminal } from 'lucide-react'
+import { Database, Globe2, Search, Sparkles, SquareTerminal, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Modal } from '../../app/AppPrimitives'
+import { ConfirmDialog } from '../../shared/Dialog'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import { api } from '../../shared/api'
 import type { KnowledgeBase, Project, SkillDetail, SkillSummary } from '../../shared/types'
@@ -59,6 +60,7 @@ function SkillPanel({ projectId, skills, onSkills }: {
   const [filter, setFilter] = useState<Filter>('all')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [removing, setRemoving] = useState<SkillSummary | null>(null)
   const selectedSha = skills.find((skill) => skill.name === selected)?.sha256 || ''
   const filtered = useMemo(() => {
     const term = query.trim().toLocaleLowerCase()
@@ -100,25 +102,44 @@ function SkillPanel({ projectId, skills, onSkills }: {
     } catch (reason) { setError((reason as Error).message) }
     finally { setBusy('') }
   }
+  const remove = async () => {
+    if (!removing || busy) return
+    setBusy(removing.name); setError('')
+    try {
+      await api(`/projects/${projectId}/skills/${encodeURIComponent(removing.name)}?expected_sha256=${encodeURIComponent(removing.sha256)}`, {
+        method: 'DELETE',
+      })
+      const updated = await api<SkillSummary[]>(`/projects/${projectId}/skills`)
+      onSkills(updated)
+      setDetail(null)
+      setRemoving(null)
+    } catch (reason) { setError((reason as Error).message) }
+    finally { setBusy('') }
+  }
 
   return <section className="skill-settings">
     <div className="skill-list-column">
       <label className="skill-search"><Search size={14} /><input aria-label="搜索 Skill" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索 Skill" /></label>
       <div className="skill-filters">{(['all', 'enabled', 'disabled', 'invalid'] as Filter[]).map((value) => <button type="button" aria-pressed={filter === value} key={value} onClick={() => setFilter(value)}>{{ all: '全部', enabled: '启用', disabled: '禁用', invalid: '无效' }[value]}</button>)}</div>
-      <div className="skill-list">{filtered.map((skill) => <button type="button" className={skill.name === selected ? 'selected' : ''} key={skill.name} onClick={() => setSelected(skill.name)}>
-        <span><strong>{skill.name}</strong><small>{skill.description || skill.errors[0]}</small></span>
-        <span className={`skill-state ${skill.valid ? skill.enabled ? 'enabled' : 'disabled' : 'invalid'}`}>{skill.valid ? skill.enabled ? '启用' : '禁用' : '无效'}</span>
-      </button>)}{!filtered.length && <p>没有符合条件的 Skill。</p>}</div>
+      <div className="skill-list">{filtered.map((skill) => <div className={`skill-list-item ${skill.name === selected ? 'selected' : ''}`} key={skill.name}>
+        <button type="button" className="skill-select" onClick={() => setSelected(skill.name)}>
+          <strong>{skill.name}</strong><small>{skill.description || skill.errors[0]}</small>
+        </button>
+        {skill.valid
+          ? <button className="toggle-switch compact" type="button" role="switch" aria-label={`在列表中${skill.enabled ? '禁用' : '启用'} ${skill.name}`} aria-checked={skill.enabled} disabled={Boolean(busy)} onClick={() => void toggle(skill)}><span /></button>
+          : <span className="skill-state invalid">无效</span>}
+      </div>)}{!filtered.length && <p>没有符合条件的 Skill。</p>}</div>
     </div>
     <div className="skill-detail">
       {detail ? <>
-        <header><div><h3>{detail.name}</h3><p>{detail.description}</p></div><button className="neutral-switch" type="button" role="switch" aria-label={`${detail.enabled ? '禁用' : '启用'} ${detail.name}`} aria-checked={detail.enabled} disabled={Boolean(busy) || !detail.valid} onClick={() => void toggle(detail)}><span /></button></header>
-        <dl><div><dt>来源</dt><dd>{skillSourceLabels[detail.source]}</dd></div><div><dt>路径</dt><dd>{detail.relative_path}</dd></div>{detail.version && <div><dt>版本</dt><dd>{detail.version}</dd></div>}<div><dt>SHA</dt><dd>{detail.sha256.slice(0, 12)}</dd></div><div><dt>工具</dt><dd>{detail.allowed_tools.join('、') || '当前运行工具'}</dd></div></dl>
+        <header><div><h3>{detail.name}</h3><p>{detail.description}</p></div><div className="skill-detail-actions"><button className="toggle-switch" type="button" role="switch" aria-label={`${detail.enabled ? '禁用' : '启用'} ${detail.name}`} aria-checked={detail.enabled} disabled={Boolean(busy) || !detail.valid} onClick={() => void toggle(detail)}><span /></button><button className="icon-button danger" type="button" aria-label={detail.removable ? `卸载 ${detail.name}` : `应用管理 Skill 不可卸载 ${detail.name}`} title={detail.removable ? '卸载 Skill' : '应用管理 Skill 不可卸载'} disabled={Boolean(busy) || !detail.removable} onClick={() => setRemoving(detail)}><Trash2 size={15} /></button></div></header>
+        <dl><div><dt>来源</dt><dd>{skillSourceLabels[detail.source]}</dd></div><div><dt>路径</dt><dd>{detail.relative_path}</dd></div>{detail.version && <div><dt>版本</dt><dd>{detail.version}</dd></div>}<div><dt>SHA</dt><dd>{detail.sha256.slice(0, 12)}</dd></div><div><dt>工具</dt><dd>{detail.allowed_tools.join('、') || '当前运行工具'}</dd></div><div><dt>调用</dt><dd>{[detail.user_invocable && '显式', detail.model_invocable && '自动'].filter(Boolean).join('、') || '不允许'}</dd></div></dl>
         {detail.errors.map((message) => <p className="tool-error" key={message}>{message}</p>)}
         <div className="skill-content"><MarkdownContent enabled text={detail.content} /></div>
       </> : <p className="dialog-description">选择一个 Skill 查看内容。</p>}
       {error && <p className="tool-error" role="alert">{error}</p>}
     </div>
+    {removing && <ConfirmDialog title={`卸载 ${removing.name}`} description={removing.source === 'user' ? '这个用户级 Skill 将从所有项目中移除；已经开始的运行继续使用原快照。' : '这个项目级 Skill 将从当前项目目录中删除；已经开始的运行继续使用原快照。'} confirmLabel="确认卸载" busy={busy === removing.name} error={error} onClose={() => { if (!busy) setRemoving(null) }} onConfirm={() => void remove()} />}
   </section>
 }
 

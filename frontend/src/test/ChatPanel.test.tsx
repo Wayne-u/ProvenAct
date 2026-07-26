@@ -63,7 +63,7 @@ const reviewSkill: SkillSummary = {
   name: 'review', description: '检查代码', version: '1', argument_hint: '[范围]',
   when_to_use: '需要代码审查时', allowed_tools: ['read_file'], user_invocable: true,
   model_invocable: true, source: 'project', relative_path: '.claude/skills/review/SKILL.md',
-  sha256: 'a'.repeat(64), enabled: true, valid: true, errors: [], shadowed_source: null,
+  sha256: 'a'.repeat(64), enabled: true, valid: true, removable: true, errors: [], shadowed_source: null,
 }
 
 describe('ChatPanel model selection', () => {

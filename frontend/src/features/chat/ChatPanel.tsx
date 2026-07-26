@@ -24,7 +24,7 @@ import { ChatComposer } from './ChatComposer'
 import { isActiveRunStatus, loadConversationHistory } from './conversationHistory'
 import { ContextPanel } from './ContextPanel'
 import { MessageCard } from './MessageCard'
-import { parseSlashCommand, skillCommands, slashCommands } from './commands'
+import { parseSlashCommand, projectCommands } from './commands'
 import {
   draftReferences,
   insertMention,
@@ -171,7 +171,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
 
   const runByMessage = useMemo(() => Object.fromEntries(Object.values(runs).map((run) => [run.assistant_message_id, run])), [runs])
   const commandOptions = useMemo(
-    () => [...slashCommands, ...skillCommands(skills)],
+    () => projectCommands(skills),
     [skills],
   )
   const activeRun = Object.values(runs).find((run) => run.conversation_id === conversation?.id && isActiveRunStatus(run.status))

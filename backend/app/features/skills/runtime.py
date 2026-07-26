@@ -26,6 +26,17 @@ _INSTALL_REQUESTS = (
     re.compile(r"^(?:列出|查看).{0,120}(?:可安装|available).{0,80}\bskills?\b", re.I),
     re.compile(r"^(?:please\s+)?(?:install|import|download|list).{0,240}\bskills?\b", re.I),
 )
+_CREATE_REQUESTS = (
+    re.compile(
+        r"^(?:请|帮我|给我)?\s*(?:创建|新建|编写|设计|制作)\s*"
+        r"(?:一个|一份|新的)?[^。\n]{0,180}(?:\bskills?\b|技能)",
+        re.I,
+    ),
+    re.compile(
+        r"^(?:please\s+)?(?:create|write|design|build).{0,180}\bskills?\b",
+        re.I,
+    ),
+)
 
 
 class SkillSnapshot(BaseModel):
@@ -89,11 +100,22 @@ def automatic_management_skill(
     catalog: SkillCatalogSnapshot,
     content: str,
 ) -> SkillSnapshot | None:
+    creator = catalog.get("skill-creator")
     installer = catalog.get("skill-installer")
-    if not installer or not installer.model_invocable:
-        return None
     normalized = " ".join(content.split())
-    return installer if any(pattern.search(normalized) for pattern in _INSTALL_REQUESTS) else None
+    if (
+        installer
+        and installer.model_invocable
+        and any(pattern.search(normalized) for pattern in _INSTALL_REQUESTS)
+    ):
+        return installer
+    if (
+        creator
+        and creator.model_invocable
+        and any(pattern.search(normalized) for pattern in _CREATE_REQUESTS)
+    ):
+        return creator
+    return None
 
 
 def snapshot_project_skills(session: Session, project_id: str) -> SkillCatalogSnapshot:

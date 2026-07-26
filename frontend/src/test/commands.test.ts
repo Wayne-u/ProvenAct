@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { matchingCommands, parseSlashCommand, skillCommands, slashCommands } from '../features/chat/commands'
+import { matchingCommands, parseSlashCommand, projectCommands, skillCommands, slashCommands } from '../features/chat/commands'
 
 describe('slash command registry', () => {
   it('filters commands while typing a slash prefix', () => {
@@ -32,5 +32,19 @@ describe('slash command registry', () => {
       skill: 'review',
     }])
     expect(matchingCommands('/r', [...slashCommands, ...commands]).map((item) => item.name)).toEqual(['/rename', '/review'])
+  })
+
+  it('pins visible Skill management commands before built-in commands', () => {
+    const commands = projectCommands([
+      { name: 'review', description: '检查代码', argument_hint: '', enabled: true, valid: true, user_invocable: true },
+      { name: 'skill-installer', description: '安装 Skill', argument_hint: '', enabled: true, valid: true, user_invocable: true },
+      { name: 'skill-creator', description: '创建 Skill', argument_hint: '', enabled: true, valid: true, user_invocable: true },
+    ])
+
+    expect(commands.slice(0, 3).map((item) => item.name)).toEqual([
+      '/skill-creator',
+      '/skill-installer',
+      '/new',
+    ])
   })
 })

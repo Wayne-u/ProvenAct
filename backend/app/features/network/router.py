@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from ...persistence.database import get_session
 from .schemas import (
     NetworkProviderRead,
+    NetworkProviderSecretRead,
     NetworkProviderTestRead,
     NetworkProviderUpdate,
     ProjectNetworkRead,
@@ -79,6 +80,24 @@ def put_network_provider(
         _raise_http(exc)
     session.commit()
     return _provider_read(session, provider)
+
+
+@router.get(
+    "/network/providers/{provider}/api-key",
+    response_model=NetworkProviderSecretRead,
+)
+def get_network_provider_api_key(
+    provider: str,
+    session: Session = Depends(get_session),
+) -> NetworkProviderSecretRead:
+    try:
+        config = provider_config(session, provider)
+    except NetworkSettingsError as exc:
+        _raise_http(exc)
+    api_key = read_secret(config.credential_ref if config else None)
+    if not api_key:
+        raise HTTPException(404, "API Key 尚未配置")
+    return NetworkProviderSecretRead(api_key=api_key)
 
 
 @router.post(

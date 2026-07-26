@@ -10,6 +10,17 @@ export interface ParsedSlashCommand {
   argument: string
 }
 
+interface CommandSkill {
+  name: string
+  description: string
+  argument_hint: string
+  enabled: boolean
+  valid: boolean
+  user_invocable: boolean
+}
+
+const managementSkills = new Set(['skill-creator', 'skill-installer'])
+
 export const slashCommands: SlashCommand[] = [
   { name: '/new', usage: '/new [名称]', description: '新建会话' },
   { name: '/clear', usage: '/clear', description: '清空当前会话' },
@@ -21,14 +32,7 @@ export const slashCommands: SlashCommand[] = [
   { name: '/help', usage: '/help', description: '查看所有命令' },
 ]
 
-export function skillCommands(skills: Array<{
-  name: string
-  description: string
-  argument_hint: string
-  enabled: boolean
-  valid: boolean
-  user_invocable: boolean
-}>): SlashCommand[] {
+export function skillCommands(skills: CommandSkill[]): SlashCommand[] {
   return skills
     .filter((skill) => skill.enabled && skill.valid && skill.user_invocable)
     .map((skill) => ({
@@ -38,6 +42,15 @@ export function skillCommands(skills: Array<{
       skill: skill.name,
     }))
     .sort((left, right) => left.name.localeCompare(right.name))
+}
+
+export function projectCommands(skills: CommandSkill[]): SlashCommand[] {
+  const dynamic = skillCommands(skills)
+  return [
+    ...dynamic.filter((command) => managementSkills.has(command.skill || '')),
+    ...slashCommands,
+    ...dynamic.filter((command) => !managementSkills.has(command.skill || '')),
+  ]
 }
 
 export function matchingCommands(input: string, commands = slashCommands): SlashCommand[] {

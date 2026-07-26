@@ -1,11 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.persistence.database import get_session
 from app.features.projects.service import ProjectError
 
 from .schemas import SkillDetailRead, SkillStateUpdate, SkillSummaryRead
-from .service import SkillError, project_skills, require_skill, set_skill_enabled
+from .service import (
+    SkillError,
+    project_skills,
+    require_skill,
+    set_skill_enabled,
+    uninstall_skill,
+)
 
 
 router = APIRouter(prefix="/projects/{project_id}/skills", tags=["skills"])
@@ -64,3 +70,23 @@ def put_skill_state(
         _raise_http(exc)
     session.commit()
     return SkillSummaryRead.from_record(record)
+
+
+@router.delete("/{skill_name}", status_code=204)
+def delete_skill(
+    project_id: str,
+    skill_name: str,
+    expected_sha256: str = Query(max_length=64),
+    session: Session = Depends(get_session),
+) -> Response:
+    try:
+        uninstall_skill(
+            session,
+            project_id,
+            skill_name,
+            expected_sha256=expected_sha256,
+        )
+    except (SkillError, ProjectError) as exc:
+        _raise_http(exc)
+    session.commit()
+    return Response(status_code=204)

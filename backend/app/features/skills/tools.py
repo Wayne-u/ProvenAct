@@ -91,8 +91,8 @@ async def _install_skill(
         if run.active_skill_json == "{}":
             raise ToolInputError("必须先激活 skill-installer")
         activation = SkillActivation.model_validate_json(run.active_skill_json)
-        if activation.skill.name != "skill-installer":
-            raise ToolInputError("install_skill 只能由 skill-installer 使用")
+        if activation.skill.name not in {"skill-creator", "skill-installer"}:
+            raise ToolInputError("install_skill 只能由 Skill 管理流程使用")
         conversation = session.get(Conversation, run.conversation_id)
         if not conversation:
             raise RuntimeError("当前运行的会话不存在")
@@ -191,7 +191,7 @@ def skill_tools(run_id: str, workspace: Workspace) -> list[ToolSpec]:
             display_name="安装 Skill",
             description=(
                 "把工作区内已准备并验证的完整 Skill 目录原子安装到用户或项目范围。"
-                "默认安装到用户范围；只能在 skill-installer 激活后调用。"
+                "默认安装到用户范围；只能在 Skill 管理流程激活后调用。"
             ),
             input_model=InstallSkillInput,
             handler=install,

@@ -536,6 +536,7 @@ export interface SkillSummary {
   sha256: string
   enabled: boolean
   valid: boolean
+  removable: boolean
   errors: string[]
   shadowed_source: 'project' | 'user' | 'system' | null
 }

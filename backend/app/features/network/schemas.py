@@ -34,6 +34,10 @@ class NetworkProviderRead(BaseModel):
     updated_at: datetime | None
 
 
+class NetworkProviderSecretRead(BaseModel):
+    api_key: str
+
+
 class NetworkProviderTestRead(BaseModel):
     ok: bool
     provider: NetworkProvider

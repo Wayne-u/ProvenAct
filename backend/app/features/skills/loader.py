@@ -83,42 +83,42 @@ def load_skill_directory(
 ) -> SkillRecord:
     name = directory.name
     if directory.is_symlink():
-        return _invalid_record(source, root, name, "Skill 目录不能是符号链接")
+        return _invalid_record(source, directory, name, "Skill 目录不能是符号链接")
     skill_file = directory / SKILL_FILE
     if not skill_file.exists():
-        return _invalid_record(source, root, name, "Skill 目录缺少 SKILL.md")
+        return _invalid_record(source, directory, name, "Skill 目录缺少 SKILL.md")
     if skill_file.is_symlink():
-        return _invalid_record(source, root, name, "SKILL.md 不能是符号链接")
+        return _invalid_record(source, directory, name, "SKILL.md 不能是符号链接")
     try:
         resolved = skill_file.resolve(strict=True)
         resolved_root = root.resolve(strict=True)
     except OSError as exc:
-        return _invalid_record(source, root, name, f"无法读取 Skill：{exc}")
+        return _invalid_record(source, directory, name, f"无法读取 Skill：{exc}")
     if resolved_root not in resolved.parents:
-        return _invalid_record(source, root, name, "Skill 路径逃逸")
+        return _invalid_record(source, directory, name, "Skill 路径逃逸")
     try:
         payload = skill_file.read_bytes()
     except OSError as exc:
-        return _invalid_record(source, root, name, f"无法读取 SKILL.md：{exc}")
+        return _invalid_record(source, directory, name, f"无法读取 SKILL.md：{exc}")
     sha256 = hashlib.sha256(payload).hexdigest()
     if len(payload) > MAX_SKILL_BYTES:
         return _invalid_record(
-            source, root, name, "SKILL.md 不能超过 64 KB", sha256=sha256
+            source, directory, name, "SKILL.md 不能超过 64 KB", sha256=sha256
         )
     try:
         text = payload.decode("utf-8")
     except UnicodeDecodeError:
         return _invalid_record(
-            source, root, name, "SKILL.md 必须使用 UTF-8", sha256=sha256
+            source, directory, name, "SKILL.md 必须使用 UTF-8", sha256=sha256
         )
     try:
         frontmatter, content = _parse_frontmatter(text)
     except ValueError as exc:
-        return _invalid_record(source, root, name, str(exc), sha256=sha256)
+        return _invalid_record(source, directory, name, str(exc), sha256=sha256)
     if frontmatter.name is not None and frontmatter.name != name:
         return _invalid_record(
             source,
-            root,
+            directory,
             name,
             "frontmatter name 必须与目录名一致",
             sha256=sha256,

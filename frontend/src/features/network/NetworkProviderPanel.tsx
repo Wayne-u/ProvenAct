@@ -3,12 +3,15 @@ import { useEffect, useState } from 'react'
 import { api } from '../../shared/api'
 import type { NetworkProviderConfig, NetworkProviderTestResult } from '../../shared/types'
 
+const MASKED_KEY = '••••••••••••'
+
 function ProviderCard({ provider, onChanged }: {
   provider: NetworkProviderConfig
   onChanged: (provider: NetworkProviderConfig) => void
 }) {
   const [apiKey, setApiKey] = useState('')
   const [showKey, setShowKey] = useState(false)
+  const [editingKey, setEditingKey] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [testResult, setTestResult] = useState('')
@@ -24,7 +27,21 @@ function ProviderCard({ provider, onChanged }: {
       })
       setApiKey('')
       setShowKey(false)
+      setEditingKey(false)
       onChanged(updated)
+    } catch (reason) { setError((reason as Error).message) }
+    finally { setBusy(false) }
+  }
+  const toggleKeyVisibility = async () => {
+    if (showKey) { setShowKey(false); return }
+    if (apiKey) { setShowKey(true); return }
+    if (!provider.configured || busy) return
+    setBusy(true); setError('')
+    try {
+      const secret = await api<{ api_key: string }>(`/network/providers/${provider.provider}/api-key`)
+      setApiKey(secret.api_key)
+      setEditingKey(true)
+      setShowKey(true)
     } catch (reason) { setError((reason as Error).message) }
     finally { setBusy(false) }
   }
@@ -38,28 +55,33 @@ function ProviderCard({ provider, onChanged }: {
     finally { setBusy(false) }
   }
 
+  const visibleKey = provider.configured && !editingKey ? MASKED_KEY : apiKey
   return <article className="network-provider-card">
-    <span className="profile-icon"><Network size={19} /></span>
-    <div className="network-provider-summary">
-      <strong>{provider.display_name}</strong>
-      <p>{provider.configured ? 'API Key 已安全保存' : '尚未配置 API Key'}</p>
-      <small>{provider.updated_at ? `更新于 ${new Date(provider.updated_at).toLocaleString()}` : '尚未保存配置'}</small>
-    </div>
-    <button type="button" role="switch" className="neutral-switch" aria-label={`${provider.enabled ? '禁用' : '启用'} ${provider.display_name}`} aria-checked={provider.enabled} disabled={busy} onClick={() => void update({ enabled: !provider.enabled })}><span /></button>
-    <label className="network-key-field">
-      <span>API Key</span>
-      <div className="secret-input">
-        <input type={showKey ? 'text' : 'password'} value={apiKey} disabled={busy} placeholder={provider.configured ? '输入新 Key 以替换' : '输入 API Key'} onChange={(event) => setApiKey(event.target.value)} />
-        <button type="button" aria-label={showKey ? '隐藏 API Key' : '显示 API Key'} onClick={() => setShowKey((value) => !value)}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+    <header>
+      <span className="profile-icon"><Network size={19} /></span>
+      <div className="network-provider-summary">
+        <strong>{provider.display_name}</strong>
+        <p>{provider.configured ? 'API Key 已安全保存' : '尚未配置 API Key'}</p>
+        <small>{provider.updated_at ? `更新于 ${new Date(provider.updated_at).toLocaleString()}` : '尚未保存配置'}</small>
       </div>
-    </label>
-    <div className="network-provider-actions">
-      <button className="primary" type="button" disabled={busy || !apiKey.trim()} onClick={() => void update({ enabled: provider.enabled, api_key: apiKey.trim() })}><KeyRound size={14} />{busy ? '保存中…' : provider.configured ? '替换 Key' : '保存 Key'}</button>
-      {provider.configured && <button type="button" disabled={busy} onClick={() => void test()}>测试连接</button>}
-      {provider.configured && <button type="button" disabled={busy} onClick={() => void update({ enabled: provider.enabled, clear_api_key: true })}><Trash2 size={14} />清除</button>}
+      <button type="button" role="switch" className="toggle-switch" aria-label={`${provider.enabled ? '禁用' : '启用'} ${provider.display_name}`} aria-checked={provider.enabled} disabled={busy} onClick={() => void update({ enabled: !provider.enabled })}><span /></button>
+    </header>
+    <div className="network-provider-body">
+      <label className="network-key-field">
+        <span>API Key</span>
+        <div className="secret-input">
+          <input aria-label={`${provider.display_name} API Key`} type={showKey ? 'text' : 'password'} value={visibleKey} readOnly={provider.configured && !editingKey} disabled={busy} placeholder="输入 API Key" onFocus={() => { if (provider.configured && !editingKey) { setEditingKey(true); setApiKey('') } }} onBlur={() => { if (provider.configured && editingKey && !apiKey) setEditingKey(false) }} onChange={(event) => { setEditingKey(true); setApiKey(event.target.value) }} />
+          <button type="button" disabled={busy || !provider.configured && !apiKey} aria-label={showKey ? '隐藏 API Key' : '显示 API Key'} onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleKeyVisibility()}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+        </div>
+      </label>
+      <div className="network-provider-actions">
+        <button className="primary" type="button" disabled={busy || !editingKey || !apiKey.trim()} onClick={() => void update({ enabled: provider.enabled, api_key: apiKey.trim() })}><KeyRound size={14} />{busy ? '保存中…' : provider.configured ? '替换 Key' : '保存 Key'}</button>
+        {provider.configured && <button type="button" disabled={busy} onClick={() => void test()}>测试连接</button>}
+        {provider.configured && <button className="danger" type="button" disabled={busy} onClick={() => void update({ enabled: provider.enabled, clear_api_key: true })}><Trash2 size={14} />清除</button>}
+      </div>
+      {testResult && <p className="network-provider-result">{testResult}</p>}
+      {error && <p className="tool-error" role="alert">{error}</p>}
     </div>
-    {testResult && <p className="network-provider-result">{testResult}</p>}
-    {error && <p className="tool-error" role="alert">{error}</p>}
   </article>
 }
 

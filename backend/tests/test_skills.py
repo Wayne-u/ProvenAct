@@ -119,6 +119,7 @@ def test_skill_loader_rejects_invalid_and_oversized_files(tmp_path: Path):
     assert records["valid"].allowed_tools == ("read_file", "search_code")
     assert records["unknown"].valid is False
     assert "Extra inputs" in records["unknown"].errors[0]
+    assert records["unknown"].root == skill_root / "unknown"
     assert records["mismatch"].valid is False
     assert "目录名一致" in records["mismatch"].errors[0]
     assert records["oversized"].valid is False
@@ -149,11 +150,14 @@ def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
             assert listed.status_code == 200
             items = {item["name"]: item for item in listed.json()}
             assert items["review"]["enabled"] is True
+            assert items["review"]["removable"] is True
             assert items["review"]["source"] == "project"
             assert items["review"]["allowed_tools"] == ["read_file"]
             assert items["shared"]["source"] == "user"
             assert items["skill-creator"]["source"] == "user"
             assert items["skill-installer"]["source"] == "user"
+            assert items["skill-creator"]["removable"] is False
+            assert items["skill-installer"]["removable"] is False
             assert "content" not in items["review"]
 
             detail = client.get(f"{endpoint}/review")
@@ -192,6 +196,19 @@ def test_skill_api_lists_details_and_persists_project_disable(tmp_path: Path):
             )
             assert enabled.status_code == 200
             assert enabled.json()["enabled"] is True
+            protected = client.delete(
+                f"{endpoint}/skill-installer",
+                params={"expected_sha256": items["skill-installer"]["sha256"]},
+            )
+            assert protected.status_code == 409
+            assert protected.json()["detail"]["code"] == "skill_managed"
+            removed = client.delete(
+                f"{endpoint}/review",
+                params={"expected_sha256": items["review"]["sha256"]},
+            )
+            assert removed.status_code == 204
+            assert not project_skill.parent.exists()
+            assert client.get(f"{endpoint}/review").status_code == 404
     finally:
         user_skill.unlink(missing_ok=True)
         user_skill.parent.rmdir()
@@ -206,6 +223,13 @@ def test_bundled_management_skills_are_valid_user_skills(tmp_path: Path):
     assert all(record.source == "user" for record in records.values())
     assert all(record.valid and record.content for record in records.values())
     assert all(record.allowed_tools == () for record in records.values())
+    (user_root / "skill-creator" / "SKILL.md").write_text(
+        "用户修改",
+        encoding="utf-8",
+    )
+    install_bundled_user_skills(user_root)
+    records = load_skill_root(user_root, "user")
+    assert records["skill-creator"].valid is True
     catalog = SkillCatalogSnapshot(
         skills=tuple(
             SkillSnapshot.from_record(
@@ -224,7 +248,9 @@ def test_bundled_management_skills_are_valid_user_skills(tmp_path: Path):
     tool_names = {"invoke_skill", "install_skill", "read_file"}
     assert "install_skill" not in skill_tool_allowlist(tool_names, None, catalog)
     installer = catalog.get("skill-installer")
+    creator = catalog.get("skill-creator")
     assert installer is not None
+    assert creator is not None
     activation = SkillActivation(
         skill=installer,
         invocation="model",
@@ -232,6 +258,12 @@ def test_bundled_management_skills_are_valid_user_skills(tmp_path: Path):
     active_tools = skill_tool_allowlist(tool_names, activation, catalog)
     assert "install_skill" in active_tools
     assert "invoke_skill" not in active_tools
+    creator_tools = skill_tool_allowlist(
+        tool_names,
+        SkillActivation(skill=creator, invocation="model"),
+        catalog,
+    )
+    assert "install_skill" in creator_tools
     assert (
         automatic_management_skill(
             catalog,
@@ -245,6 +277,13 @@ def test_bundled_management_skills_are_valid_user_skills(tmp_path: Path):
             "刚刚我试了下用 web_fetch 安装 GitHub 的 Skill，显示无效",
         )
         is None
+    )
+    assert (
+        automatic_management_skill(
+            catalog,
+            "帮我创建一个用于检查数据库迁移的 Skill",
+        )
+        == creator
     )
 
 

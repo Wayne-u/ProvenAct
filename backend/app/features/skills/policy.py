@@ -27,7 +27,7 @@ def skill_tool_allowlist(
                 "Skill 声明了当前运行不可用的工具：" + "、".join(sorted(unknown))
             )
         task_tools = declared or (tool_names - {"invoke_skill"})
-        if activation.skill.name != "skill-installer":
+        if activation.skill.name not in {"skill-creator", "skill-installer"}:
             task_tools.discard("install_skill")
         return sorted(task_tools)
     available = set(tool_names)

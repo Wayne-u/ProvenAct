@@ -65,10 +65,15 @@ describe('ModelSettingsPage', () => {
 
   it('loads sanitized network provider state from the network tab', async () => {
     const providers = [{ provider: 'tavily', display_name: 'Tavily', enabled: false, configured: true, updated_at: null }]
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(providers), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }))
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(providers), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ api_key: 'tvly-secret' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }))
     vi.stubGlobal('fetch', fetchMock)
     render(<ModelSettingsPage profiles={[]} refreshModelProfiles={vi.fn()} />)
 
@@ -76,7 +81,12 @@ describe('ModelSettingsPage', () => {
 
     expect(await screen.findByText('API Key 已安全保存')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith('/api/network/providers', expect.anything())
-    expect(screen.getByPlaceholderText('输入新 Key 以替换')).toHaveValue('')
+    const keyInput = screen.getByLabelText('Tavily API Key')
+    expect(keyInput).toHaveAttribute('type', 'password')
+    expect(keyInput).toHaveValue('••••••••••••')
+    fireEvent.click(screen.getByRole('button', { name: '显示 API Key' }))
+    await waitFor(() => expect(keyInput).toHaveValue('tvly-secret'))
+    expect(keyInput).toHaveAttribute('type', 'text')
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
       ok: true, provider: 'tavily', latency_ms: 42, result_count: 1,
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }))

@@ -1,12 +1,26 @@
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
+from app.runtime.workspace.paths import is_link_or_junction
+
 from .loader import BUNDLED_USER_SKILLS_ROOT, load_skill_root
+from .models import SkillRecord
 
 
 BUNDLED_USER_SKILL_NAMES = frozenset({"skill-creator", "skill-installer"})
+
+
+def skill_is_removable(record: SkillRecord) -> bool:
+    return (
+        record.source in {"project", "user"}
+        and not (
+            record.source == "user"
+            and record.name in BUNDLED_USER_SKILL_NAMES
+        )
+    )
 
 
 def install_bundled_user_skills(user_root: Path) -> None:
@@ -22,6 +36,15 @@ def install_bundled_user_skills(user_root: Path) -> None:
     user_root.mkdir(parents=True, exist_ok=True)
     for record in records.values():
         destination = user_root / record.name
-        if destination.exists():
-            continue
+        if os.path.lexists(destination):
+            if is_link_or_junction(destination):
+                if destination.is_symlink():
+                    destination.unlink()
+                else:
+                    os.rmdir(destination)
+            else:
+                shutil.rmtree(destination)
         shutil.copytree(record.root, destination)
+    installed = load_skill_root(user_root, "user")
+    if any(not installed[name].valid for name in BUNDLED_USER_SKILL_NAMES):
+        raise RuntimeError("用户目录中的内置 Skill 格式无效")

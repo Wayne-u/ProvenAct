@@ -19,7 +19,7 @@ const skill: SkillSummary = {
   name: 'review', description: '检查代码', version: '1', argument_hint: '[范围]',
   when_to_use: '需要代码审查时', allowed_tools: ['read_file'], user_invocable: true,
   model_invocable: true, source: 'project', relative_path: '.claude/skills/review/SKILL.md',
-  sha256: 'a'.repeat(64), enabled: true, valid: true, errors: [], shadowed_source: null,
+  sha256: 'a'.repeat(64), enabled: true, valid: true, removable: true, errors: [], shadowed_source: null,
 }
 const detail: SkillDetail = { ...skill, content: '# 审查流程\n\n先读取目标文件。' }
 
@@ -52,6 +52,25 @@ describe('ProjectSettingsDrawer', () => {
 
     expect(screen.getByRole('button', { name: /broken/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /review/ })).not.toBeInTheDocument()
+  })
+
+  it('uninstalls a removable Skill and refreshes the catalog', async () => {
+    const onSkills = vi.fn()
+    vi.mocked(api)
+      .mockResolvedValueOnce(detail)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce([])
+    render(<ProjectSettingsDrawer project={project} skills={[skill]} skillError="" onSkills={onSkills} onClose={vi.fn()} />)
+
+    await screen.findByText('审查流程')
+    fireEvent.click(screen.getByRole('button', { name: '卸载 review' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认卸载' }))
+
+    await waitFor(() => expect(api).toHaveBeenCalledWith(
+      `/projects/project-1/skills/review?expected_sha256=${skill.sha256}`,
+      { method: 'DELETE' },
+    ))
+    expect(onSkills).toHaveBeenCalledWith([])
   })
 
   it('loads and saves project network settings with optimistic conflict hash', async () => {

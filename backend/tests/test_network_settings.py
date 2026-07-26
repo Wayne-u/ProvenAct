@@ -30,7 +30,10 @@ def test_domain_policy_normalizes_idna_and_blocks_subdomains():
         normalize_domains(["127.0.0.1"])
 
 
-def test_network_configuration_never_returns_secret(tmp_path: Path, monkeypatch):
+def test_network_configuration_lists_safely_and_reveals_key_explicitly(
+    tmp_path: Path,
+    monkeypatch,
+):
     secrets: dict[str, str] = {}
     monkeypatch.setattr(
         "app.features.network.service.save_secret",
@@ -70,6 +73,9 @@ def test_network_configuration_never_returns_secret(tmp_path: Path, monkeypatch)
         assert saved.status_code == 200
         assert saved.json()["configured"] is True
         assert "tvly-secret" not in saved.text
+        revealed = client.get("/api/network/providers/tavily/api-key")
+        assert revealed.status_code == 200
+        assert revealed.json() == {"api_key": "tvly-secret"}
         tested = client.post("/api/network/providers/tavily/test")
         assert tested.status_code == 200
         assert tested.json()["provider"] == "tavily"
