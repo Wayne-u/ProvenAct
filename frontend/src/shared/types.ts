@@ -345,6 +345,9 @@ export interface ToolExecution {
   parameters: DisplayField[]
   results: DisplayField[]
   citations: EvidenceReference[]
+  artifact_available?: boolean
+  artifact_media_type?: string | null
+  artifact_byte_count?: number | null
   error: string | null
 }
 

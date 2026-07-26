@@ -40,6 +40,17 @@ def _log_path(run_id: str, call_id: str) -> Path:
     )
 
 
+def _binary_path(run_id: str, call_id: str, suffix: str) -> Path:
+    if suffix not in {".pdf"}:
+        raise ValueError("不支持的工具二进制 Artifact 类型")
+    return (
+        get_settings().run_artifact_dir
+        / _safe_segment(run_id)
+        / "tools"
+        / f"{_safe_segment(call_id)}{suffix}"
+    )
+
+
 class RunToolLog:
     def __init__(self, run_id: str, call_id: str) -> None:
         self.path = _log_path(run_id, call_id)
@@ -111,6 +122,30 @@ def persist_large_tool_output(
     return path.relative_to(get_settings().context_artifact_dir).as_posix()
 
 
+def persist_binary_tool_output(
+    run_id: str,
+    call_id: str,
+    content: bytes,
+    *,
+    suffix: str,
+) -> str:
+    path = _binary_path(run_id, call_id, suffix)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    try:
+        with temporary.open("xb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    if path.stat().st_size != len(content):
+        raise RuntimeError("工具二进制 Artifact 写入不完整")
+    return path.relative_to(get_settings().context_artifact_dir).as_posix()
+
+
 def resolve_artifact(storage_key: str) -> Path:
     root = get_settings().context_artifact_dir.resolve()
     path = (root / storage_key).resolve()
@@ -119,13 +154,20 @@ def resolve_artifact(storage_key: str) -> Path:
     return path
 
 
-def artifact_metadata(storage_key: str) -> tuple[str, int, int]:
+def artifact_metadata(
+    storage_key: str,
+    media_type: str = "application/json",
+) -> tuple[str, int, int]:
     path = resolve_artifact(storage_key)
     content = path.read_bytes()
     return (
         hashlib.sha256(content).hexdigest(),
         len(content),
-        token_count(content.decode("utf-8", errors="replace")),
+        (
+            token_count(content.decode("utf-8"))
+            if media_type.startswith("text/") or media_type == "application/json"
+            else 0
+        ),
     )
 
 
@@ -215,6 +257,13 @@ def _bounded_json(payload: dict[str, Any], max_tokens: int) -> str:
         "deletions",
         "artifact_path",
         "execution_id",
+        "provider",
+        "requested_url",
+        "final_url",
+        "title",
+        "mime_type",
+        "content_hash",
+        "result_count",
         "trust",
     )
     projected = {

@@ -154,14 +154,15 @@ async def download_public_url(
                     content_length = response.headers.get("content-length")
                     if content_length:
                         try:
-                            if int(content_length) > limit:
-                                raise WebAccessError(413, "web_content_too_large", "网页内容过大")
+                            declared_size = int(content_length)
                         except ValueError as exc:
                             raise WebAccessError(
                                 422,
                                 "invalid_content_length",
                                 "网页 Content-Length 无效",
                             ) from exc
+                        if declared_size > limit:
+                            raise WebAccessError(413, "web_content_too_large", "网页内容过大")
                     chunks: list[bytes] = []
                     size = 0
                     async for chunk in response.aiter_bytes():

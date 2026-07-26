@@ -49,6 +49,13 @@ async def read_tool_output(context: ToolContext, value: BaseModel) -> ToolResult
         ) if storage_key else None
         if not artifact:
             raise ToolInputError("该工具调用没有可读取的完整 Artifact")
+        if not (
+            artifact.media_type.startswith("text/")
+            or artifact.media_type == "application/json"
+        ):
+            raise ToolInputError(
+                f"工具输出 Artifact 是 {artifact.media_type} 二进制文件，不能分页读取文本"
+            )
         expected_sha = artifact.sha256
 
     path = resolve_artifact(storage_key)

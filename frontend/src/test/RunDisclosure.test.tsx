@@ -100,11 +100,13 @@ describe('RunDisclosure', () => {
     expect(screen.queryByText('user')).not.toBeInTheDocument()
   })
 
-  it('uses distinct icons for file reads, file edits, and shell calls', () => {
+  it('uses distinct icons for workspace and web tools', () => {
     const toolEvents: RunEvent[] = [
       { ...toolEvent, id: 5, title: '读取文件', tool: { ...toolEvent.tool!, id: 'read-1', tool_name: 'read_file', display_name: '读取文件' } },
       { ...toolEvent, id: 6, title: '编辑文件', tool: { ...toolEvent.tool!, id: 'edit-1', tool_name: 'edit_file', display_name: '编辑文件' } },
       { ...toolEvent, id: 7, title: '调用 Shell', tool: { ...toolEvent.tool!, id: 'shell-1', tool_name: 'shell', display_name: '调用 Shell' } },
+      { ...toolEvent, id: 8, title: '搜索网页', tool: { ...toolEvent.tool!, id: 'search-1', tool_name: 'web_search', display_name: '搜索网页' } },
+      { ...toolEvent, id: 9, title: '读取网页', tool: { ...toolEvent.tool!, id: 'fetch-1', tool_name: 'web_fetch', display_name: '读取网页', artifact_available: true, artifact_media_type: 'application/pdf', artifact_byte_count: 2048 } },
     ]
     render(<RunDisclosure run={run} events={toolEvents} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
@@ -114,6 +116,10 @@ describe('RunDisclosure', () => {
     expect(screen.getByText('读取文件').closest('summary')!.querySelector('svg')).toHaveClass('lucide-file-search')
     expect(screen.getByText('编辑文件').closest('summary')!.querySelector('svg')).toHaveClass('lucide-file-pen-line')
     expect(screen.getByText('调用 Shell').closest('summary')!.querySelector('svg')).toHaveClass('lucide-square-terminal')
+    expect(screen.getByText('搜索网页').closest('summary')!.querySelector('svg')).toHaveClass('lucide-search')
+    expect(screen.getByText('读取网页').closest('summary')!.querySelector('svg')).toHaveClass('lucide-earth')
+    fireEvent.click(screen.getByText('读取网页').closest('summary')!)
+    expect(screen.getByRole('link', { name: '下载 PDF · 2.0 KB' })).toHaveAttribute('href', '/api/tool-executions/fetch-1/output')
   })
 
   it('collapses the live process when the run finishes', async () => {

@@ -179,6 +179,9 @@ class ToolExecutionRead(BaseModel):
     parameters: list[DisplayFieldRead] = Field(default_factory=list)
     results: list[DisplayFieldRead] = Field(default_factory=list)
     citations: list[dict[str, Any]] = Field(default_factory=list)
+    artifact_available: bool = False
+    artifact_media_type: str | None = None
+    artifact_byte_count: int | None = None
     error: str | None = None
 
 

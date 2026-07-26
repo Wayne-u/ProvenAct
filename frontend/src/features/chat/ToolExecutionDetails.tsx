@@ -1,4 +1,4 @@
-import { CircleAlert, FilePenLine, FileSearch, LoaderCircle, SquareTerminal, Wrench } from 'lucide-react'
+import { CircleAlert, Download, FilePenLine, FileSearch, Globe2, LoaderCircle, Search, SquareTerminal, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { getToolOutput } from '../../shared/api'
 import type { DisplayField, ToolExecution } from '../../shared/types'
@@ -38,6 +38,8 @@ function toolPresentation(toolName: string) {
   if (toolName === 'read_file') return { kind: 'read', Icon: FileSearch }
   if (toolName === 'edit_file') return { kind: 'edit', Icon: FilePenLine }
   if (toolName === 'shell') return { kind: 'shell', Icon: SquareTerminal }
+  if (toolName === 'web_search') return { kind: 'web-search', Icon: Search }
+  if (toolName === 'web_fetch') return { kind: 'web-fetch', Icon: Globe2 }
   return { kind: 'other', Icon: Wrench }
 }
 
@@ -80,6 +82,7 @@ export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecut
           {running && progress && <pre className="tool-live-output">{progress}</pre>}
         </>}
         {tool.error && <p className="tool-error">{tool.error}</p>}
+        {!shell && tool.artifact_available && <a className="tool-artifact-link" href={`/api/tool-executions/${tool.id}/output`} target="_blank" rel="noopener noreferrer" download={tool.artifact_media_type === 'application/pdf' ? true : undefined}><Download size={13} />{tool.artifact_media_type === 'application/pdf' ? '下载 PDF' : '打开完整输出'}{tool.artifact_byte_count ? ` · ${(tool.artifact_byte_count / 1024).toFixed(1)} KB` : ''}</a>}
         {tool.citations.length > 0 && (
           <section className="tool-field-section">
             <h5>引用证据</h5>

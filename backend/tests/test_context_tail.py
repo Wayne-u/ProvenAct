@@ -292,6 +292,53 @@ def test_artifact_receipt_exposes_execution_and_artifact_ids():
     assert call["result"]["artifact_id"] == "call-1.json"
 
 
+def test_web_receipts_keep_resource_identity_without_page_body():
+    body = "page body " * 2_000
+    groups = [
+        _group(
+            1,
+            tool="web_search",
+            arguments={"query": "agent context"},
+            result={
+                "provider": "tavily",
+                "result_count": 1,
+                "results": [
+                    {
+                        "title": "Context guide",
+                        "url": "https://example.com/context",
+                        "domain": "example.com",
+                        "snippet": body,
+                    }
+                ],
+            },
+        ),
+        _group(
+            2,
+            tool="web_fetch",
+            arguments={"url": "https://example.com/context"},
+            result={
+                "requested_url": "https://example.com/context",
+                "final_url": "https://example.com/context",
+                "status_code": 200,
+                "mime_type": "text/html",
+                "title": "Context guide",
+                "content_hash": "c" * 64,
+                "content": body,
+            },
+        ),
+        _group(3),
+    ]
+    result = _force_compact(tail_from_state(groups, {}), covered_through=2)
+    calls = [_receipt(group)["calls"][0] for group in result.tail.groups[:2]]
+    serialized = json.dumps(calls)
+
+    assert calls[0]["result"]["provider"] == "tavily"
+    assert calls[0]["result"]["results"][0]["url"] == "https://example.com/context"
+    assert calls[1]["url"] == "https://example.com/context"
+    assert calls[1]["result"]["content_hash"] == "c" * 64
+    assert "page body" not in serialized
+
+
 def test_tail_round_trip_preserves_non_executable_receipts_and_raw_pairs():
     state = [_group(index) for index in range(1, 4)]
     compacted = _force_compact(tail_from_state(state, {}), covered_through=2).tail

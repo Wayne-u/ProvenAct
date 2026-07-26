@@ -49,11 +49,29 @@ def _embedded_blocks(html: str) -> list[ParsedBlock]:
 def html_blocks(html: str) -> list[ParsedBlock]:
     embedded = _embedded_blocks(html)
     soup = BeautifulSoup(html, "html.parser")
-    for node in soup(["script", "style", "noscript"]):
+    for node in soup(
+        [
+            "script",
+            "style",
+            "noscript",
+            "nav",
+            "header",
+            "footer",
+            "aside",
+            "form",
+            "button",
+            "svg",
+        ]
+    ):
         node.decompose()
     section: str | None = soup.title.string.strip() if soup.title and soup.title.string else None
+    root = soup.find("article") or soup.find("main") or soup.find(attrs={"role": "main"}) or soup
     blocks: list[ParsedBlock] = []
-    for node in soup.find_all(["h1", "h2", "h3", "h4", "p", "pre", "table", "li"]):
+    for node in root.find_all(["h1", "h2", "h3", "h4", "p", "pre", "table", "li"]):
+        if node.name == "p" and node.find_parent(["li", "table"]):
+            continue
+        if node.name == "li" and node.find_parent("li"):
+            continue
         text = node.get_text(" ", strip=True)
         if not text:
             continue

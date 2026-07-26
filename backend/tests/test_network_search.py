@@ -234,7 +234,10 @@ def test_run_freezes_network_tool_snapshot(tmp_path: Path, monkeypatch):
         assert snapshot.search_provider == "tavily"
         assert snapshot.search_available is True
         assert run.network_policy_hash == snapshot.policy_hash
-        assert {tool.name for tool in network_tools(snapshot)} == {"web_search"}
+        assert {tool.name for tool in network_tools(snapshot)} == {
+            "web_search",
+            "web_fetch",
+        }
         config = session.get(NetworkProviderConfig, "tavily")
         if config:
             session.delete(config)

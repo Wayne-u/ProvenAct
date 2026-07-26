@@ -262,12 +262,24 @@ def tool_observer(
                 artifact_key = activity.invoked.result.artifact_path
                 artifact_details: dict[str, Any] = {}
                 if artifact_key:
-                    sha256, byte_count, artifact_tokens = artifact_metadata(artifact_key)
+                    artifact_media_type = (
+                        activity.invoked.result.artifact_media_type
+                        or (
+                            "text/plain; charset=utf-8"
+                            if artifact_key.endswith(".log")
+                            else "application/json"
+                        )
+                    )
+                    sha256, byte_count, artifact_tokens = artifact_metadata(
+                        artifact_key,
+                        artifact_media_type,
+                    )
                     artifact_details = {
                         "artifact_path": artifact_key,
                         "sha256": sha256,
                         "byte_count": byte_count,
                         "token_count": artifact_tokens,
+                        "media_type": artifact_media_type,
                     }
                 persisted = {
                     "display_name": activity.invoked.display_name,
@@ -276,6 +288,8 @@ def tool_observer(
                     "cache_hit": activity.cached,
                     "is_error": result_failed,
                     "artifact_path": artifact_key,
+                    "artifact_media_type": artifact_details.get("media_type"),
+                    "artifact_byte_count": artifact_details.get("byte_count"),
                     "data": (
                         artifact_details
                         if artifact_key.endswith(".json")
@@ -301,11 +315,7 @@ def tool_observer(
                             sha256=sha256,
                             byte_count=byte_count,
                             token_count=artifact_tokens,
-                            media_type=(
-                                "text/plain; charset=utf-8"
-                                if artifact_key.endswith(".log")
-                                else "application/json"
-                            ),
+                            media_type=artifact_media_type,
                         )
                     )
                 session.execute(

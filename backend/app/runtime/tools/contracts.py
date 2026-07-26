@@ -64,6 +64,7 @@ class ToolResult:
     terminal: bool = False
     context_key: str = ""
     artifact_path: str = ""
+    artifact_media_type: str = ""
     model_usages: list[dict[str, Any]] = field(default_factory=list)
     cache_paths: tuple[str, ...] = ()
     workspace_changes: tuple[str, ...] | None = None

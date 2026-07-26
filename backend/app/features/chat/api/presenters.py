@@ -68,6 +68,9 @@ def tool_read(session: Session, execution: ToolExecution) -> ToolExecutionRead:
         ],
         results=[DisplayFieldRead.model_validate(item) for item in result.get("fields", [])],
         citations=mark_deleted_sources(session, json_value(execution.citations_json, [])),
+        artifact_available=bool(result.get("artifact_path")),
+        artifact_media_type=result.get("artifact_media_type"),
+        artifact_byte_count=result.get("artifact_byte_count"),
         error=execution.error,
     )
 

@@ -19,6 +19,13 @@ def contains_secret(value: str) -> bool:
     return bool(SECRET_PATTERN.search(value))
 
 
+def url_has_sensitive_query(url: str) -> bool:
+    return any(
+        SENSITIVE_QUERY_KEYS.search(key) and bool(value)
+        for key, value in parse_qsl(urlsplit(url).query, keep_blank_values=True)
+    )
+
+
 def redact_url(url: str) -> str:
     parsed = urlsplit(url)
     query = urlencode(

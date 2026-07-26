@@ -164,6 +164,7 @@ def web_search_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
             model_payload={
                 "query": params.query,
                 "provider": response.provider,
+                "result_count": len(rows),
                 "results": rows,
             },
             context_key=_context_key(params, snapshot),
@@ -187,4 +188,9 @@ def web_search_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
 
 
 def network_tools(snapshot: RunNetworkSnapshot) -> list[ToolSpec]:
-    return [web_search_tool(snapshot)] if snapshot.search_available else []
+    tools = [web_search_tool(snapshot)] if snapshot.search_available else []
+    if snapshot.fetch_available:
+        from .web_fetch import web_fetch_tool
+
+        tools.append(web_fetch_tool(snapshot))
+    return tools

@@ -171,7 +171,7 @@ def _call_receipt(
     }
     if execution_id:
         record["execution_id"] = execution_id
-    for key in ("operation", "path", "cwd"):
+    for key in ("operation", "path", "cwd", "url"):
         value = arguments.get(key)
         if isinstance(value, str) and value:
             record[key] = value
@@ -190,10 +190,28 @@ def _call_receipt(
         "additions",
         "deletions",
         "truncated",
+        "provider",
+        "requested_url",
+        "final_url",
+        "title",
+        "mime_type",
+        "content_hash",
+        "result_count",
     ):
         value = payload.get(key)
         if isinstance(value, (str, int, bool)):
             record["result"][key] = value
+    web_results = payload.get("results")
+    if record["tool"] == "web_search" and isinstance(web_results, list):
+        record["result"]["results"] = [
+            {
+                key: item[key]
+                for key in ("title", "url", "domain", "published_at")
+                if item.get(key) is not None
+            }
+            for item in web_results[:8]
+            if isinstance(item, dict) and item.get("url")
+        ]
     matches = payload.get("matches")
     if isinstance(matches, list):
         record["result"]["matches"] = [

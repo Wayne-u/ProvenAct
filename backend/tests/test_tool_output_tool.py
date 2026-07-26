@@ -11,7 +11,11 @@ from app.features.projects.models import Project
 from app.features.tools.tool_output import ReadToolOutputInput, read_tool_output
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, ModelProfile
-from app.runtime.tools.artifacts import artifact_metadata, persist_large_tool_output
+from app.runtime.tools.artifacts import (
+    artifact_metadata,
+    persist_binary_tool_output,
+    persist_large_tool_output,
+)
 from app.runtime.tools.contracts import ToolContext, ToolInputError
 from tests.context_test_utils import activate_conversation, message_pair
 
@@ -156,5 +160,38 @@ async def test_read_tool_output_rejects_other_conversation(tmp_path: Path):
     with pytest.raises(ToolInputError, match="不属于当前会话分支"):
         await read_tool_output(
             ToolContext(other_run_id),
+            ReadToolOutputInput(execution_id=execution_id),
+        )
+
+
+@pytest.mark.asyncio
+async def test_read_tool_output_rejects_binary_artifact_with_media_type(tmp_path: Path):
+    current_id, execution_id, _storage_key, conversation_id = _runs(tmp_path)
+    with SessionLocal() as session:
+        execution = session.get(ToolExecution, execution_id)
+        storage_key = persist_binary_tool_output(
+            execution.run_id,
+            "binary-pdf",
+            b"%PDF-binary",
+            suffix=".pdf",
+        )
+        sha256, byte_count, tokens = artifact_metadata(storage_key, "application/pdf")
+        execution.result_json = json.dumps({"artifact_path": storage_key})
+        session.add(
+            ContextArtifact(
+                conversation_id=conversation_id,
+                run_id=execution.run_id,
+                kind="tool_result",
+                storage_key=storage_key,
+                sha256=sha256,
+                byte_count=byte_count,
+                token_count=tokens,
+                media_type="application/pdf",
+            )
+        )
+        session.commit()
+    with pytest.raises(ToolInputError, match="二进制文件"):
+        await read_tool_output(
+            ToolContext(current_id),
             ReadToolOutputInput(execution_id=execution_id),
         )

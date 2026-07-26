@@ -52,7 +52,7 @@ def _completed_read_paths(session: Session, run: ConversationRun) -> set[str]:
                     ContextArtifact.storage_key == storage_key,
                 )
             )
-            if not artifact or artifact_metadata(storage_key)[:2] != (
+            if not artifact or artifact_metadata(storage_key, artifact.media_type)[:2] != (
                 artifact.sha256,
                 artifact.byte_count,
             ):

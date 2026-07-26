@@ -153,3 +153,82 @@ def test_public_downloader_rechecks_redirect_and_bounds_response(monkeypatch):
     assert result.content == b"hello"
     assert result.final_url == "https://example.org/final"
     assert calls == ["https://example.com/start", "https://example.org/final"]
+
+
+def test_public_url_rejects_any_private_dns_result_and_direct_proxy_ip(monkeypatch):
+    async def mixed_host(_host: str, _port: int):
+        return (
+            downloader.ipaddress.ip_address("93.184.216.34"),
+            downloader.ipaddress.ip_address("10.0.0.7"),
+        )
+
+    monkeypatch.setattr(downloader, "resolve_host", mixed_host)
+    with pytest.raises(downloader.WebAccessError, match="内网"):
+        asyncio.run(downloader.assert_public_web_url("https://example.com"))
+    with pytest.raises(downloader.WebAccessError, match="保留地址"):
+        asyncio.run(downloader.assert_public_web_url("http://198.18.0.1"))
+
+
+def test_public_downloader_rejects_redirect_into_private_network(monkeypatch):
+    async def resolve(host: str, _port: int):
+        address = "10.0.0.7" if host == "internal.example" else "93.184.216.34"
+        return (downloader.ipaddress.ip_address(address),)
+
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(
+            302,
+            headers={"location": "http://internal.example/private"},
+        )
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(downloader, "resolve_host", resolve)
+    monkeypatch.setattr(
+        downloader.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    with pytest.raises(downloader.WebAccessError, match="内网"):
+        asyncio.run(downloader.download_public_url("https://example.com/start"))
+    assert calls == ["https://example.com/start"]
+
+
+@pytest.mark.parametrize(
+    ("headers", "content"),
+    [
+        ({"content-type": "text/plain", "content-length": "6"}, b"small"),
+        ({"content-type": "text/plain"}, b"123456"),
+    ],
+)
+def test_public_downloader_enforces_declared_and_streamed_size(
+    monkeypatch,
+    headers,
+    content,
+):
+    async def public_host(_host: str, _port: int):
+        return (downloader.ipaddress.ip_address("93.184.216.34"),)
+
+    def response(_request: httpx.Request) -> httpx.Response:
+        if "content-length" in headers:
+            return httpx.Response(200, headers=headers, content=content)
+        return httpx.Response(200, headers=headers, stream=httpx.ByteStream(content))
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(downloader, "resolve_host", public_host)
+    monkeypatch.setattr(
+        downloader.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(
+            transport=httpx.MockTransport(response),
+            **kwargs,
+        ),
+    )
+    with pytest.raises(downloader.WebAccessError, match="过大"):
+        asyncio.run(
+            downloader.download_public_url(
+                "https://example.com/file",
+                max_bytes=5,
+            )
+        )

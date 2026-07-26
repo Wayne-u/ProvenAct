@@ -404,7 +404,7 @@ def fork_from_checkpoint(
         if not artifact.run_id:
             raise RuntimeError("Fork Artifact 缺少源 Run")
         target_run_id = run_ids[artifact.run_id]
-        metadata = artifact_metadata(artifact.storage_key)
+        metadata = artifact_metadata(artifact.storage_key, artifact.media_type)
         if metadata[:2] != (artifact.sha256, artifact.byte_count):
             raise RuntimeError("Fork 源 Artifact 校验失败")
         storage_key = cloned_artifact_storage_key(artifact.storage_key, target_run_id)
