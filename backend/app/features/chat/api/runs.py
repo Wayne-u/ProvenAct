@@ -81,6 +81,8 @@ async def create_run(
             current_content=body.content,
             references=body.references,
             profile_id=body.chat_profile_id,
+            requested_skill=body.requested_skill,
+            skill_arguments=body.skill_arguments,
         )
         session.expire_all()
         conversation = session.get(Conversation, conversation_id)

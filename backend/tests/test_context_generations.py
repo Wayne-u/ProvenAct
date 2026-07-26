@@ -46,7 +46,7 @@ def test_context_initialization_creates_private_root_generation(tmp_path: Path):
         assert branch.current_generation_id == generation.id
         assert generation.generation == 1
         assert generation.reason == "initial"
-        assert generation.target_ratio == 30
+        assert generation.target_ratio == 35
         assert conversation.next_message_seq == 1
         assert conversation.current_generation_id == generation.id
 

@@ -493,6 +493,10 @@ def fork_from_checkpoint(
             fact_ids.append(copied.id)
 
     generation.reason = "fork"
+    generation.source_run_id = (
+        run_ids[source.source_run_id] if source.source_run_id else None
+    )
+    generation.source_group_seq = source.source_group_seq
     generation.created_seq = checkpoint.message_seq
     generation.compacted_through_seq = source.compacted_through_seq
     generation.current_state_json = json.dumps(
@@ -541,6 +545,8 @@ def fork_from_checkpoint(
     context_tokens = token_count(stable)
     generation.before_tokens = context_tokens
     generation.after_tokens = context_tokens
+    generation.trigger_tokens = source.trigger_tokens
+    generation.target_tokens = source.target_tokens
     generation.actual_ratio = 0
     generation.target_ratio = source.target_ratio
     generation.protected_floor = source.protected_floor

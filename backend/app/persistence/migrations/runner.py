@@ -291,7 +291,13 @@ def migrate_database() -> None:
             "permission_mode": "VARCHAR(24) NOT NULL DEFAULT 'auto'",
         },
         "context_generations": {
-            "history_projection_json": ('TEXT NOT NULL DEFAULT \'{"version":1,"turns":[]}\''),
+            "history_projection_json": (
+                'TEXT NOT NULL DEFAULT \'{"version":1,"turns":[]}\''
+            ),
+            "source_run_id": "VARCHAR(36)",
+            "source_group_seq": "INTEGER NOT NULL DEFAULT 0",
+            "trigger_tokens": "INTEGER NOT NULL DEFAULT 0",
+            "target_tokens": "INTEGER NOT NULL DEFAULT 0",
         },
         "messages": {
             "is_context_only": "BOOLEAN NOT NULL DEFAULT 0",

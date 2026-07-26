@@ -1,12 +1,9 @@
 from __future__ import annotations
 
 import json
-
-from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
-from app.ingestion.chunking import token_count
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import serialized_tokens, stable_prefix_hash
@@ -15,10 +12,20 @@ from app.features.projects.models import Project
 from app.features.projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.tools.web_search import network_tools
+from app.features.tools.knowledge import knowledge_tools
 from app.features.network.runtime import create_run_network_snapshot
+from app.features.skills.matching import unique_path_skill
+from app.features.skills.policy import skill_tool_allowlist
+from app.features.skills.runtime import (
+    SkillActivation,
+    activation_system_message,
+    catalog_system_message,
+    snapshot_project_skills,
+)
+from app.features.skills.storage import load_skill_content
+from app.features.skills.tools import skill_tools
 from app.features.chat.context.pressure import ContextPressure, measure_chat_context_pressure
 from app.features.chat.context.models import ContextFact, ContextGeneration
-from app.features.chat.context.state import CompactionDraft, CompactionOutput
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.context.history import (
     run_handoff_message,
@@ -29,6 +36,11 @@ from app.features.chat.context.compaction_commit import (
     CompactionTurn,
     ContextCompactionError,
     apply_compaction,
+)
+from app.features.chat.context.compaction_prompt import (
+    compaction_messages,
+    compaction_tool,
+    parse_compaction_decision,
 )
 from app.features.chat.api.schemas import RunReference
 from app.features.chat.scope import knowledge_tool_scopes, resolve_run_scope
@@ -45,6 +57,8 @@ def _request_context(
     *,
     current_content: str,
     references: list[RunReference],
+    requested_skill: str | None,
+    skill_arguments: str,
 ) -> ContextPressure:
     resolved = resolve_run_scope(session, conversation.project_id, references)
     knowledge_scopes = knowledge_tool_scopes(resolved.snapshot, profile.id)
@@ -59,6 +73,50 @@ def _request_context(
     network_specs = tuple(
         network_tools(create_run_network_snapshot(session, conversation.project_id))
     )
+    catalog = snapshot_project_skills(session, conversation.project_id)
+    requested = catalog.get(requested_skill) if requested_skill else None
+    if requested_skill and (not requested or not requested.user_invocable):
+        raise ValueError("Skill 不存在、已禁用或不允许用户调用")
+    selected = requested or unique_path_skill(
+        catalog,
+        current_content,
+        tuple(resolved.snapshot.workspace_paths),
+    )
+    active_skill = (
+        SkillActivation(
+            skill=selected,
+            invocation="manual" if requested else "model",
+            arguments=skill_arguments if requested else "",
+        )
+        if selected
+        else None
+    )
+    skill_specs = tuple(skill_tools("", resolved.workspace))
+    knowledge_specs = tuple(knowledge_tools(knowledge_scopes))
+    all_tool_names = {
+        spec.name
+        for spec in (
+            *knowledge_specs,
+            *workspace_specs,
+            *network_specs,
+            *skill_specs,
+        )
+    }
+    tool_allowlist = frozenset(
+        skill_tool_allowlist(
+            all_tool_names,
+            active_skill,
+            catalog,
+        )
+    )
+    catalog_message = (
+        None
+        if active_skill
+        else catalog_system_message(
+            catalog,
+            context_window=profile.context_window or 200_000,
+        )
+    )
     pressure = measure_chat_context_pressure(
         session,
         knowledge_scopes=knowledge_scopes,
@@ -70,7 +128,17 @@ def _request_context(
         ],
         knowledge_required=resolved.snapshot.knowledge_explicit,
         workspace_paths=tuple(resolved.snapshot.workspace_paths),
-        extra_tools=(*workspace_specs, *network_specs),
+        extra_tools=(*workspace_specs, *network_specs, *skill_specs),
+        skill_catalog_message=catalog_message["content"] if catalog_message else "",
+        active_skill_message=(
+            activation_system_message(
+                active_skill,
+                load_skill_content(session, active_skill.skill.sha256),
+            )["content"]
+            if active_skill
+            else ""
+        ),
+        tool_allowlist=tool_allowlist,
     )
     return pressure
 
@@ -126,136 +194,26 @@ def _active_turns(
     ]
 
 
-def _protected_turns(turns: list[CompactionTurn], pressure: ContextPressure) -> int:
+def compaction_watermarks(input_budget: int) -> tuple[int, int]:
     settings = get_settings()
-    hot_budget = min(
-        settings.context_hot_tail_max_tokens,
-        max(
-            0,
-            pressure.input_budget
-            - pressure.fixed_tokens
-            - settings.context_compact_reserve_tokens,
-        ),
+    return (
+        int(input_budget * settings.context_compaction_trigger_ratio),
+        int(input_budget * settings.context_compaction_target_ratio),
     )
+
+
+def _protected_turns(turns: list[CompactionTurn]) -> int:
+    settings = get_settings()
     protected = 0
     used = 0
     for index in range(len(turns) - 1, -1, -1):
         messages = turns[index].context_messages(include_handoff=index == len(turns) - 1)
         tokens = serialized_tokens(messages)
-        if protected >= 6 or used + tokens > hot_budget:
+        if protected >= 6 or used + tokens > settings.context_compaction_recent_raw_tokens:
             break
         protected += 1
         used += tokens
     return min(protected, max(0, len(turns) - 1))
-
-
-def _compaction_messages(
-    generation: ContextGeneration,
-    eligible: list[CompactionTurn],
-    facts: list[ContextFact],
-    latest_handoff: dict[str, str] | None,
-) -> list[dict[str, str]]:
-    dialogue = [
-        {
-            "run_id": turn.run_id,
-            "user_message_id": turn.user.id,
-            "assistant_message_id": turn.assistant.id,
-            "messages": turn.messages,
-        }
-        for turn in eligible
-    ]
-    payload = {
-        "existing_state": json.loads(generation.current_state_json),
-        "existing_rollup": json.loads(generation.rollup_json),
-        "existing_facts": [
-            {
-                "kind": fact.kind,
-                "text": fact.text,
-                "rationale": fact.rationale,
-                "source_message_id": fact.source_message_id,
-            }
-            for fact in facts
-        ],
-        "latest_handoff": latest_handoff,
-        "dialogue": dialogue,
-    }
-    return [
-        {
-            "role": "system",
-            "content": (
-                "把给定旧对话压缩后，必须且只能调用一次 commit_context，"
-                "并把完整结果作为 payload_json 字符串参数。"
-                "current_state 必须完整反映当前目标、约束、"
-                "偏好、决策、进度、验证、活跃文件、下一动作和不确定项；rollup 必须同时"
-                "覆盖 existing_rollup 与本次 dialogue。只记录有消息证据的信息，source_message_ids "
-                "必须来自输入。facts 以 existing_facts 为基础，只保留后续执行仍有价值的不可变事实。"
-                "current_state 内容字段使用纯字符串；来源只写入 rollup 和 facts。"
-                "不要输出正文、Markdown 或额外字段。"
-            ),
-        },
-        {
-            "role": "user",
-            "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-        },
-    ]
-
-
-def _compaction_tool() -> dict:
-    schema = json.dumps(
-        CompactionDraft.model_json_schema(),
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-    return {
-        "type": "function",
-        "function": {
-            "name": "commit_context",
-            "description": "提交唯一的分代上下文压缩结果",
-            "parameters": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {
-                    "payload_json": {
-                        "type": "string",
-                        "description": f"必须严格匹配此 JSON Schema：{schema}",
-                    }
-                },
-                "required": ["payload_json"],
-            },
-        },
-    }
-
-
-def _parse_compaction_decision(decision: dict) -> CompactionOutput:
-    calls = decision.get("tool_calls") or []
-    if len(calls) != 1:
-        raise ContextCompactionError("模型未返回唯一的上下文压缩调用")
-    function = calls[0].get("function") or {}
-    if function.get("name") != "commit_context":
-        raise ContextCompactionError("模型返回了无效的上下文压缩工具")
-    raw = function.get("arguments")
-    try:
-        arguments = json.loads(raw) if isinstance(raw, str) else raw
-        if not isinstance(arguments, dict) or set(arguments) != {"payload_json"}:
-            raise ValueError("commit_context 参数无效")
-        output = CompactionDraft.model_validate_json(arguments["payload_json"]).to_output()
-        recent_files = {
-            *(item.text for item in output.current_state.active_files),
-            *output.rollup.active_files,
-        }
-        if len(recent_files) > 5:
-            raise ContextCompactionError("上下文压缩的活跃文件超过 5 个")
-        if token_count(json.dumps(sorted(recent_files), ensure_ascii=False)) > 4_000:
-            raise ContextCompactionError("上下文压缩的活跃文件超过 4000 tokens")
-        return output
-    except ValidationError as exc:
-        issues = ", ".join(
-            f"{'.'.join(map(str, item['loc']))}:{item['type']}"
-            for item in exc.errors(include_url=False, include_input=False)[:5]
-        )
-        raise ContextCompactionError(f"上下文压缩 Schema 无效：{issues}") from exc
-    except (TypeError, ValueError) as exc:
-        raise ContextCompactionError("上下文压缩 payload_json 不是合法 JSON") from exc
 
 
 async def maintain_context(
@@ -265,6 +223,8 @@ async def maintain_context(
     references: list[RunReference],
     profile_id: str | None = None,
     force: bool = False,
+    requested_skill: str | None = None,
+    skill_arguments: str = "",
 ) -> CompactionResult:
     settings = get_settings()
     with SessionLocal() as session:
@@ -283,27 +243,38 @@ async def maintain_context(
             profile,
             current_content=current_content,
             references=references,
+            requested_skill=requested_skill,
+            skill_arguments=skill_arguments,
         )
         generation = session.get(ContextGeneration, conversation.current_generation_id)
         if not generation:
             raise ContextCompactionError("会话上下文 generation 无效")
-        trigger_tokens = max(
-            0,
-            pressure.input_budget - settings.context_compact_reserve_tokens,
+        trigger_tokens, target_input_tokens = compaction_watermarks(
+            pressure.input_budget
         )
         if not force and pressure.input_tokens < trigger_tokens:
             return CompactionResult(
-                "not_needed", pressure.ratio, pressure.ratio, generation.generation
+                "not_needed",
+                pressure.ratio,
+                pressure.ratio,
+                generation.generation,
+                trigger_tokens,
+                target_input_tokens,
             )
         turns = _active_turns(session, conversation, generation)
-        protected = _protected_turns(turns, pressure)
+        protected = _protected_turns(turns)
         eligible = turns[:-protected] if protected else turns
         tail = turns[-protected:] if protected else []
         if not eligible:
             if pressure.input_tokens > pressure.input_budget:
                 raise ContextCompactionError("上下文超过输入上限且没有可压缩的已完成轮次")
             return CompactionResult(
-                "not_needed", pressure.ratio, pressure.ratio, generation.generation
+                "not_needed",
+                pressure.ratio,
+                pressure.ratio,
+                generation.generation,
+                trigger_tokens,
+                target_input_tokens,
             )
         revision = conversation.context_revision
         generation_id = generation.id
@@ -325,7 +296,7 @@ async def maintain_context(
             if active_fact_ids
             else []
         )
-        messages = _compaction_messages(
+        messages = compaction_messages(
             generation,
             eligible,
             active_facts,
@@ -345,33 +316,31 @@ async def maintain_context(
             + MIN_COMPACTION_OUTPUT_TOKENS
             + COMPACTION_SERIALIZATION_RESERVE_TOKENS
         )
-        if minimum_after_tokens > pressure.input_budget:
-            raise ContextCompactionError("固定上下文和最近原始轮次无法容纳最小压缩结果")
-        target_input_tokens = max(
-            trigger_tokens,
-            minimum_after_tokens,
-        )
-        target_output_tokens = max(
-            MIN_COMPACTION_OUTPUT_TOKENS,
+        if minimum_after_tokens > target_input_tokens:
+            raise ContextCompactionError(
+                "固定上下文、最近原始轮次和最小语义输出无法达到 "
+                f"{target_input_tokens} token 的 L3 目标"
+            )
+        target_output_tokens = min(
+            settings.context_compaction_max_output_tokens,
             target_input_tokens
             - fixed_without_semantic
             - tail_tokens
             - COMPACTION_SERIALIZATION_RESERVE_TOKENS,
         )
+        if target_output_tokens < MIN_COMPACTION_OUTPUT_TOKENS:
+            raise ContextCompactionError("L3 压缩输出预算低于最小语义状态要求")
 
-    tool = _compaction_tool()
+    tool = compaction_tool()
     decision, usage = await ModelClient(detached_profile).tool_decision_with_usage(
         messages,
         [tool],
-        max_tokens=min(
-            CHAT_MAX_OUTPUT_TOKENS,
-            target_output_tokens,
-        ),
+        max_tokens=target_output_tokens,
         thinking_effort="off",
         tool_choice="required",
     )
     try:
-        output = _parse_compaction_decision(decision)
+        output = parse_compaction_decision(decision)
     except ContextCompactionError as exc:
         raise ContextCompactionError(
             f"{exc}（finish_reason={usage.get('finish_reason', '')}, "
@@ -385,6 +354,8 @@ async def maintain_context(
             measured_profile,
             current_content=current_content,
             references=references,
+            requested_skill=requested_skill,
+            skill_arguments=skill_arguments,
         )
 
     return apply_compaction(
@@ -396,6 +367,7 @@ async def maintain_context(
         output=output,
         profile=detached_profile,
         pressure=pressure,
+        trigger_tokens=trigger_tokens,
         target_input_tokens=target_input_tokens,
         reason="manual" if force else "pressure",
         usage=usage,

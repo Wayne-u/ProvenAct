@@ -43,6 +43,8 @@ class CompactionResult:
     before_ratio: float
     after_ratio: float
     generation: int
+    trigger_tokens: int
+    target_tokens: int
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,7 @@ def apply_compaction(
     output: CompactionOutput,
     profile: ModelProfile,
     pressure: ContextPressure,
+    trigger_tokens: int,
     target_input_tokens: int,
     reason: str,
     usage: dict,
@@ -186,6 +189,8 @@ def apply_compaction(
             branch_id=conversation.current_branch_id,
             generation=next_generation,
             parent_generation_id=parent.id,
+            source_run_id=eligible[-1].run_id,
+            source_group_seq=0,
             reason=reason,
             created_seq=eligible[-1].assistant.seq,
             compacted_through_seq=eligible[-1].assistant.seq,
@@ -201,6 +206,8 @@ def apply_compaction(
             model_profile_id=profile.id,
             before_tokens=pressure.input_tokens,
             after_tokens=0,
+            trigger_tokens=trigger_tokens,
+            target_tokens=target_input_tokens,
             target_ratio=round(target_input_tokens / pressure.input_budget * 100),
             actual_ratio=0,
             protected_floor=len(tail),
@@ -264,4 +271,11 @@ def apply_compaction(
             raise ContextCompactionError("当前分支不存在")
         branch.current_generation_id = generation.id
         session.commit()
-        return CompactionResult("compacted", pressure.ratio, after_ratio, generation.generation)
+        return CompactionResult(
+            "compacted",
+            pressure.ratio,
+            after_ratio,
+            generation.generation,
+            trigger_tokens,
+            target_input_tokens,
+        )

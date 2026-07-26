@@ -48,11 +48,27 @@
 - 验证：完整后端测试 470 passed、3 skipped；Ruff、Vulture（90% confidence）和
   `git diff --check` 通过。
 
+### 3. 统一 L3 Generation 引擎与水位
+
+- 自动 L3 改为模型实际输入预算的 90% 触发、35% 回落目标：
+  162K 输入预算对应 145,800/56,700，216,320 对应 194,688/75,712。
+- 删除原来以触发线作为压缩目标的逻辑；压缩后实际请求高于 35% 目标会回滚，不再接受
+  “压了但水位仍高”的 Generation。
+- 最近完整原始轮次按 16K token 预算保护，压缩输出上限固定为 12K；固定前缀、最近原文
+  和最小 4K 语义状态无法容纳于目标时明确失败。
+- 压缩前压力测量补齐 Skill 完整 Schema、Skill 目录/激活正文和 Guard allowlist，
+  与实际下一 Run 的固定上下文保持一致。
+- `ContextGeneration` 新增来源 Run/工具组、触发 token、目标 token 审计字段；迁移、
+  检查点、Fork 和回滚同步保留这些字段。
+- 将压缩提示词、Schema 和输出解析拆到 `context/compaction_prompt.py`；生产文件均低于
+  600 行。
+- 验证：完整后端测试 472 passed、3 skipped；12 个 L3 专项测试覆盖严格低水位回滚；
+  Ruff、Vulture（90% confidence）和 `git diff --check` 通过。
+
 ## 待完成
 
-1. 统一 L3 Generation 压缩引擎与 90%/35% 水位。
-2. 同一 Run 主动 L3 epoch，移除 L1 尾部压缩。
-3. 移除周期 Session Memory/Handoff 与 receipt。
-4. 权威上下文 API 与前端展示。
-5. 同一 Run 两次自动 L3 的长业务端到端验收。
-6. 最终结构、冗余、测试与文档审计。
+1. 同一 Run 主动 L3 epoch，移除 L1 尾部压缩。
+2. 移除周期 Session Memory/Handoff 与 receipt。
+3. 权威上下文 API 与前端展示。
+4. 同一 Run 两次自动 L3 的长业务端到端验收。
+5. 最终结构、冗余、测试与文档审计。

@@ -34,6 +34,9 @@ def measure_chat_context_pressure(
     knowledge_required: bool = False,
     workspace_paths: tuple[str, ...] = (),
     extra_tools: tuple[ToolSpec, ...] = (),
+    skill_catalog_message: str = "",
+    active_skill_message: str = "",
+    tool_allowlist: frozenset[str] | None = None,
 ) -> ContextPressure:
     parts = _context_parts(
         session,
@@ -44,6 +47,9 @@ def measure_chat_context_pressure(
         knowledge_required=knowledge_required,
         workspace_paths=workspace_paths,
         extra_tools=extra_tools,
+        skill_catalog_message=skill_catalog_message,
+        active_skill_message=active_skill_message,
+        tool_allowlist=tool_allowlist,
     )
     current = {"role": "user", "content": current_content}
     bare_limits = context_limits(

@@ -81,15 +81,18 @@ def migrate_context_generations(connection) -> None:
         )
         connection.exec_driver_sql(
             "INSERT INTO context_generations "
-            "(id, conversation_id, branch_id, generation, parent_generation_id, reason, "
+            "(id, conversation_id, branch_id, generation, parent_generation_id, "
+            "source_run_id, source_group_seq, reason, "
             "created_seq, compacted_through_seq, current_state_json, rollup_json, "
             "active_fact_ids_json, segment_ids_json, anchor_message_ids_json, "
             "raw_tail_message_ids_json, history_projection_json, stable_prefix_hash, "
             "rules_hash, tool_schema_hash, "
-            "model_profile_id, before_tokens, after_tokens, target_ratio, actual_ratio, "
+            "model_profile_id, before_tokens, after_tokens, trigger_tokens, target_tokens, "
+            "target_ratio, actual_ratio, "
             "protected_floor, created_at) "
-            "VALUES (?, ?, ?, 1, NULL, 'initial', 0, NULL, ?, '[]', '[]', '[]', '[]', "
-            "?, '{\"version\":1,\"turns\":[]}', '', '', '', NULL, 0, 0, 40, 0, 4, "
+            "VALUES (?, ?, ?, 1, NULL, NULL, 0, 'initial', 0, NULL, ?, '[]', '[]', "
+            "'[]', '[]', ?, '{\"version\":1,\"turns\":[]}', '', '', '', NULL, "
+            "0, 0, 0, 0, 35, 0, 4, "
             "CURRENT_TIMESTAMP)",
             (
                 generation_id,

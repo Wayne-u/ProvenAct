@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 
 from app.features.chat.context.pressure import ContextPressure
 from app.features.chat.context.compaction import maintain_context
+from app.features.chat.context.compaction import compaction_watermarks
 from app.features.chat.context.compaction_commit import ContextCompactionError
 from app.features.chat.context.models import (
     ContextFact,
@@ -117,6 +118,11 @@ def _valid_compaction_decision(source_message_id: str) -> dict:
     }
 
 
+def test_compaction_watermarks_use_90_percent_trigger_and_35_percent_target():
+    assert compaction_watermarks(162_000) == (145_800, 56_700)
+    assert compaction_watermarks(216_320) == (194_688, 75_712)
+
+
 @pytest.mark.parametrize("used_ratio", [0.50, 0.60, 0.82])
 @pytest.mark.asyncio
 async def test_auto_cleanup_does_not_summarize_below_compaction_watermark(
@@ -192,7 +198,7 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
         assert tools[0]["function"]["name"] == "commit_context"
         assert tools[0]["function"]["parameters"]["required"] == ["payload_json"]
         assert "source_message_ids" in json.dumps(tools, ensure_ascii=False)
-        assert _kwargs["max_tokens"] >= 4_000
+        assert _kwargs["max_tokens"] == 12_000
         output = {
             "current_state": {
                 "version": 1,
@@ -244,6 +250,11 @@ async def test_semantic_compaction_creates_generation_and_preserves_raw_messages
         conversation = session.get(Conversation, conversation_id)
         generation = session.get(ContextGeneration, conversation.current_generation_id)
         assert generation.generation == 2
+        assert generation.trigger_tokens == 90_000
+        assert generation.target_tokens == 35_000
+        assert generation.target_ratio == 35
+        assert generation.source_run_id
+        assert generation.source_group_seq == 0
         assert json.loads(generation.raw_tail_message_ids_json) == message_ids[-12:]
         projection = json.loads(generation.history_projection_json)
         assert projection["version"] == 1
@@ -353,6 +364,37 @@ async def test_compaction_without_savings_rolls_back_pending_generation(
             )
             == 0
         )
+
+
+@pytest.mark.asyncio
+async def test_compaction_rejects_a_result_above_the_35_percent_target(
+    monkeypatch, tmp_path: Path
+):
+    conversation_id, message_ids = _conversation_with_turns(tmp_path)
+    pressures = iter((_pressure(0.90), _pressure(0.40)))
+    monkeypatch.setattr(
+        "app.features.chat.context.compaction._request_context",
+        lambda *_args, **_kwargs: next(pressures),
+    )
+
+    async def compact(_self, _messages, _tools, **_kwargs):
+        return _valid_compaction_decision(message_ids[0]), {}
+
+    monkeypatch.setattr(
+        "app.features.chat.context.compaction.ModelClient.tool_decision_with_usage",
+        compact,
+    )
+    with pytest.raises(ContextCompactionError, match="35000 token 目标"):
+        await maintain_context(
+            conversation_id,
+            current_content="继续",
+            references=[],
+        )
+
+    with SessionLocal() as session:
+        conversation = session.get(Conversation, conversation_id)
+        generation = session.get(ContextGeneration, conversation.current_generation_id)
+        assert generation.generation == 1
 
 
 @pytest.mark.asyncio
