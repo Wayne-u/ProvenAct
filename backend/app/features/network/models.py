@@ -21,7 +21,7 @@ class ProjectNetworkSettings(Base, TimestampMixin):
     project_id: Mapped[str] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
     )
-    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     search_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     fetch_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     search_provider: Mapped[str] = mapped_column(String(24), default="tavily")

@@ -121,7 +121,7 @@ def load_project_network(session: Session, project_id: str) -> ProjectNetworkSna
     row = session.get(ProjectNetworkSettings, project_id)
     if row is None:
         payload = _settings_payload(
-            enabled=False,
+            enabled=True,
             search_enabled=True,
             fetch_enabled=True,
             search_provider="tavily",

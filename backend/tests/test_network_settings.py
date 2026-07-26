@@ -75,7 +75,7 @@ def test_network_configuration_never_returns_secret(tmp_path: Path, monkeypatch)
         assert tested.json()["provider"] == "tavily"
 
         initial = client.get(f"/api/projects/{project['id']}/network").json()
-        assert initial["enabled"] is False
+        assert initial["enabled"] is True
         assert initial["provider_configured"] is True
         updated = client.put(
             f"/api/projects/{project['id']}/network",
