@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.schemas import ORMModel
 from app.features.chat.context.state import ContextState
+from app.runtime.tools.permission_mode import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
 class ConversationCreate(BaseModel):
@@ -16,6 +17,7 @@ class ConversationCreate(BaseModel):
     chat_profile_id: str | None = None
     thinking_enabled: bool = False
     thinking_effort: Literal["low", "medium", "high", "xhigh"] = "medium"
+    permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
 
 
 class ConversationUpdate(BaseModel):
@@ -25,6 +27,7 @@ class ConversationUpdate(BaseModel):
     chat_profile_id: str | None = None
     thinking_enabled: bool | None = None
     thinking_effort: Literal["low", "medium", "high", "xhigh"] | None = None
+    permission_mode: PermissionMode | None = None
 
 
 class ConversationRead(ORMModel):
@@ -34,6 +37,7 @@ class ConversationRead(ORMModel):
     chat_profile_id: str | None
     thinking_enabled: bool
     thinking_effort: str
+    permission_mode: PermissionMode
     active_run_status: str | None = None
     archived_at: datetime | None
     created_at: datetime
@@ -155,6 +159,7 @@ class RunCreate(BaseModel):
     content: str = Field(min_length=1, max_length=100_000)
     chat_profile_id: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
+    permission_mode: PermissionMode | None = None
     references: list[RunReference] = Field(default_factory=list, max_length=100)
     requested_skill: str | None = Field(
         default=None,
@@ -235,6 +240,7 @@ class ConversationRunRead(BaseModel):
     stage: str
     model_profile_id: str
     thinking_effort: str
+    permission_mode: PermissionMode
     scope: dict[str, Any]
     workspace_root: str
     max_tool_calls: int

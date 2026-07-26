@@ -251,6 +251,7 @@ def apply_context_rollback(
             chat_profile_id=checkpoint.model_profile_id,
             thinking_enabled=checkpoint.thinking_effort != "off",
             thinking_effort=checkpoint.thinking_effort,
+            permission_mode=checkpoint.permission_mode,
             context_revision=revision + 1,
         )
         .execution_options(synchronize_session=False)

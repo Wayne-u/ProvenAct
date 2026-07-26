@@ -22,11 +22,11 @@ from app.features.skills.loader import (
     load_skill_root,
 )
 from app.features.skills.policy import SkillToolGuard, skill_tool_allowlist
+from app.features.skills.matching import path_matches, referenced_paths, unique_path_skill
 from app.features.skills.runtime import (
     SkillActivation,
     SkillCatalogSnapshot,
     SkillSnapshot,
-    automatic_management_skill,
     catalog_system_message,
 )
 from app.features.skills.storage import SkillContentBlob
@@ -109,6 +109,7 @@ def test_skill_loader_rejects_invalid_and_oversized_files(tmp_path: Path):
     skill_root = project_root / ".claude" / "skills"
     _write_skill(skill_root, "valid", extra="allowed-tools: [read_file, search_code]\n")
     _write_skill(skill_root, "unknown", extra="hooks: {}\n")
+    _write_skill(skill_root, "escaped", extra="paths: [../secrets/**]\n")
     _write_skill(skill_root, "mismatch", extra="", body="内容")
     mismatch = skill_root / "mismatch" / "SKILL.md"
     mismatch.write_text(
@@ -124,6 +125,8 @@ def test_skill_loader_rejects_invalid_and_oversized_files(tmp_path: Path):
     assert records["unknown"].valid is False
     assert "Extra inputs" in records["unknown"].errors[0]
     assert records["unknown"].root == skill_root / "unknown"
+    assert records["escaped"].valid is False
+    assert "相对模式" in records["escaped"].errors[0]
     assert records["mismatch"].valid is False
     assert "目录名一致" in records["mismatch"].errors[0]
     assert records["oversized"].valid is False
@@ -143,6 +146,7 @@ def test_skill_api_lists_details_and_persists_project_disable(
             "argument-hint: '[范围]'\n"
             "when_to_use: 用户要求审查代码时\n"
             "allowed-tools: [read_file]\n"
+            "paths: [src/**/*.py]\n"
         ),
     )
     user_skill_root = get_settings().user_skills_dir
@@ -160,6 +164,7 @@ def test_skill_api_lists_details_and_persists_project_disable(
             assert items["review"]["removable"] is True
             assert items["review"]["source"] == "project"
             assert items["review"]["allowed_tools"] == ["read_file"]
+            assert items["review"]["paths"] == ["src/**/*.py"]
             assert items["shared"]["source"] == "user"
             assert items["skill-creator"]["source"] == "system"
             assert items["skill-installer"]["source"] == "system"
@@ -269,27 +274,6 @@ def test_bundled_management_skills_are_valid_system_skills():
         catalog,
     )
     assert "install_skill" in creator_tools
-    assert (
-        automatic_management_skill(
-            catalog,
-            "把当前工作区 downloaded/office 中的 Skill 安装到默认范围",
-        )
-        == installer
-    )
-    assert (
-        automatic_management_skill(
-            catalog,
-            "刚刚我试了下用 web_fetch 安装 GitHub 的 Skill，显示无效",
-        )
-        is None
-    )
-    assert (
-        automatic_management_skill(
-            catalog,
-            "帮我创建一个用于检查数据库迁移的 Skill",
-        )
-        == creator
-    )
 
 
 def test_bundled_skill_cannot_be_shadowed_or_installed(tmp_path: Path, monkeypatch):
@@ -333,6 +317,7 @@ def test_loader_accepts_claude_code_and_codex_frontmatter(tmp_path: Path):
             "compatibility: Requires Python 3.11\n"
             "metadata:\n"
             "  short-description: 处理办公文档\n"
+            "paths: '**/*.docx, **/*.pdf'\n"
         ),
     )
 
@@ -340,6 +325,7 @@ def test_loader_accepts_claude_code_and_codex_frontmatter(tmp_path: Path):
 
     assert record.valid is True
     assert record.description == long_description
+    assert record.paths == ("**/*.docx", "**/*.pdf")
     unnamed = root / "directory-name" / "SKILL.md"
     unnamed.parent.mkdir()
     unnamed.write_text(
@@ -347,6 +333,93 @@ def test_loader_accepts_claude_code_and_codex_frontmatter(tmp_path: Path):
         encoding="utf-8",
     )
     assert load_skill_root(root, "user")["directory-name"].valid is True
+
+
+def test_path_routing_uses_skill_owned_patterns_without_extension_table():
+    pdf = SkillSnapshot(
+        name="document-reader",
+        description="读取版式文档",
+        paths=("documents/**", "**/*.pdf"),
+        source="project",
+        root="D:/skills/document-reader",
+        relative_path=".claude/skills/document-reader/SKILL.md",
+        sha256="a" * 64,
+        content_tokens=100,
+    )
+    catalog = SkillCatalogSnapshot(skills=(pdf,))
+    content = r"C:\Users\Wayne\Desktop\candidate resume.pdf 这份材料怎么样"
+
+    paths = referenced_paths(content)
+
+    assert paths[-1].endswith("resume.pdf")
+    assert path_matches(pdf.paths, paths[-1])
+    assert unique_path_skill(catalog, content) == pdf
+    message = catalog_system_message(catalog, context_window=200_000)
+    assert message is not None and "**/*.pdf" in message["content"]
+
+
+def test_path_routing_leaves_overlapping_workflows_for_semantic_choice():
+    common = dict(
+        description="处理文档",
+        paths=("**/*.pdf",),
+        source="project",
+        root="D:/skills",
+        relative_path=".claude/skills/shared/SKILL.md",
+        content_tokens=100,
+    )
+    catalog = SkillCatalogSnapshot(
+        skills=(
+            SkillSnapshot(name="pdf-read", sha256="a" * 64, **common),
+            SkillSnapshot(name="resume-review", sha256="b" * 64, **common),
+        )
+    )
+
+    assert unique_path_skill(catalog, "检查 `resume.pdf`") is None
+
+
+def test_run_activates_unique_path_skill_before_first_model_call(tmp_path: Path):
+    project_root = tmp_path / "path-routed-project"
+    _write_skill(
+        project_root / ".claude" / "skills",
+        "document-reader",
+        description="读取和检查文档",
+        extra="paths: ['**/*.pdf']\n",
+    )
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, project_root)
+        conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        accepted = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": r"C:\Users\Wayne\Desktop\candidate.pdf 这份材料怎么样"},
+        )
+
+    assert accepted.status_code == 202
+    run = accepted.json()["run"]
+    assert run["active_skill"]["name"] == "document-reader"
+    assert run["skill_catalog_tokens"] == 0
+
+
+@pytest.mark.asyncio
+async def test_skill_can_be_invoked_after_read_only_discovery():
+    state = ToolLoopState(
+        [],
+        tool_calls_used=2,
+        tool_allowlist=["invoke_skill", "read_file"],
+    )
+
+    decision = await SkillToolGuard(state).evaluate(
+        ToolContext("run"),
+        "invoke_skill",
+        {"skill": "document-reader"},
+        "fingerprint",
+        1,
+    )
+
+    assert decision.action == "allow"
 
 
 def test_user_skill_install_is_atomic_and_reenables_current_project(
@@ -863,7 +936,7 @@ async def test_model_skill_budget_rejection_does_not_commit_activation(tmp_path:
         assert stored.active_skill_tokens == 0
 
 
-def test_first_task_tool_releases_unactivated_skill_catalog(tmp_path: Path):
+def test_read_only_tool_preserves_late_skill_activation(tmp_path: Path):
     project_root = tmp_path / "skill-release-project"
     _write_skill(project_root / ".claude" / "skills", "review")
     with TestClient(app) as client:
@@ -909,11 +982,11 @@ def test_first_task_tool_releases_unactivated_skill_catalog(tmp_path: Path):
         179_000,
     )
 
-    assert "invoke_skill" not in state.tool_allowlist
-    assert not any(
+    assert "invoke_skill" in state.tool_allowlist
+    assert any(
         str(item.get("content") or "").startswith("以下是本次运行已启用 Skill")
         for item in state.initial_messages
     )
     with SessionLocal() as session:
         stored = session.get(ConversationRun, run_id)
-        assert stored.skill_catalog_tokens == 0
+        assert stored.skill_catalog_tokens > 0

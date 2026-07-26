@@ -36,6 +36,8 @@ function renderComposer(overrides: Partial<ComponentProps<typeof ChatComposer>> 
     onProfile: vi.fn(),
     thinking: 'off',
     onThinking: vi.fn(),
+    permissionMode: 'auto',
+    onPermissionMode: vi.fn(),
     mentionOptions: [],
     onMention: vi.fn(),
     contextControl: <button type="button">上下文</button>,
@@ -49,7 +51,7 @@ function renderComposer(overrides: Partial<ComponentProps<typeof ChatComposer>> 
 describe('ChatComposer', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('uses matching rounded menus for model and Thinking selection', () => {
+  it('uses matching rounded menus for model, Thinking, and permissions', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const onProfile = vi.fn()
@@ -58,14 +60,21 @@ describe('ChatComposer', () => {
 
     expect(screen.getByPlaceholderText(/输入问题/)).toHaveAttribute('rows', '1')
     fireEvent.click(screen.getByLabelText('模型'))
-    expect(screen.getByRole('listbox', { name: '模型选项' })).toHaveClass('composer-select-menu')
+    expect(screen.getByRole('listbox', { name: '模型选项' })).toHaveClass('select-menu-popover')
     fireEvent.click(screen.getByRole('option', { name: /备用模型/ }))
     expect(onProfile).toHaveBeenCalledWith('profile-1')
 
     fireEvent.click(screen.getByLabelText('Thinking'))
-    expect(screen.getByRole('listbox', { name: 'Thinking选项' })).toHaveClass('composer-select-menu')
+    expect(screen.getByRole('listbox', { name: 'Thinking选项' })).toHaveClass('select-menu-popover')
     fireEvent.click(screen.getByRole('option', { name: 'Thinking 高' }))
     expect(onThinking).toHaveBeenCalledWith('high')
+
+    const onPermissionMode = vi.fn()
+    renderComposer({ onPermissionMode })
+    fireEvent.click(screen.getAllByLabelText('权限模式').at(-1)!)
+    expect(screen.getByRole('listbox', { name: '权限模式选项' })).toHaveTextContent('仅对检测到的风险操作请求批准')
+    fireEvent.click(screen.getByRole('option', { name: /完全访问权限/ }))
+    expect(onPermissionMode).toHaveBeenCalledWith('full_access')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

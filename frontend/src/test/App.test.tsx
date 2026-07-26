@@ -58,6 +58,8 @@ describe('App', () => {
     expect(screen.getByText('创建第一个知识库')).toBeInTheDocument()
     expect(await screen.findByText('后端已连接')).toBeInTheDocument()
     expect(screen.queryByText(/Ollama 已连接/)).not.toBeInTheDocument()
+    expect(screen.getByText('未启用')).toHaveAttribute('data-state', 'inactive')
+    expect(screen.getByText('已就绪')).toHaveAttribute('data-state', 'ok')
   })
 
   it('does not report an empty library before the initial list has loaded', async () => {

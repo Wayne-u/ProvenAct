@@ -33,6 +33,7 @@ class ConversationRun(Base, TimestampMixin):
     stage: Mapped[str] = mapped_column(String(32), default="queued", index=True)
     model_profile_id: Mapped[str] = mapped_column(ForeignKey("model_profiles.id"))
     thinking_effort: Mapped[str] = mapped_column(String(16), default="off")
+    permission_mode: Mapped[str] = mapped_column(String(24), default="auto")
     scope_json: Mapped[str] = mapped_column(Text)
     workspace_root: Mapped[str] = mapped_column(Text)
     shell_policy_json: Mapped[str] = mapped_column(Text, default="")

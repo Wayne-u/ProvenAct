@@ -180,11 +180,14 @@ export interface Conversation {
   chat_profile_id: string | null
   thinking_enabled: boolean
   thinking_effort: 'low' | 'medium' | 'high' | 'xhigh'
+  permission_mode: PermissionMode
   active_run_status?: RunStatus | null
   archived_at: string | null
   created_at: string
   updated_at: string
 }
+
+export type PermissionMode = 'ask' | 'auto' | 'full_access'
 
 export interface ContextBudget {
   scope: RunScope
@@ -367,6 +370,7 @@ export interface ConversationRun {
   stage: string
   model_profile_id: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
+  permission_mode: PermissionMode
   scope: RunScope
   workspace_root: string
   max_tool_calls: number
@@ -414,6 +418,7 @@ export interface RunCreateInput {
   content: string
   chat_profile_id?: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
+  permission_mode: PermissionMode
   references: RunReference[]
   requested_skill?: string
   skill_arguments?: string
@@ -482,17 +487,6 @@ export interface ProjectDirectoryListing {
   directories: { name: string; path: string }[]
 }
 
-export interface ProjectShellPolicy {
-  path: string
-  source: 'default' | 'file'
-  status: 'valid' | 'invalid'
-  raw: string
-  file_sha256: string
-  policy_hash: string
-  policy: Record<string, unknown> | null
-  errors: string[]
-}
-
 export interface NetworkProviderConfig {
   provider: 'tavily' | 'brave'
   display_name: string
@@ -532,6 +526,7 @@ export interface SkillSummary {
   argument_hint: string
   when_to_use: string
   allowed_tools: string[]
+  paths: string[]
   user_invocable: boolean
   model_invocable: boolean
   source: 'project' | 'user' | 'system'

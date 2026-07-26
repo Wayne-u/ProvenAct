@@ -34,6 +34,7 @@ const kb: KnowledgeBase = {
 const conversation: Conversation = {
   id: 'chat-1', project_id: 'project-1', title: '部署步骤', chat_profile_id: 'chat-profile',
   thinking_enabled: false, thinking_effort: 'medium',
+  permission_mode: 'auto',
   archived_at: null,
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z',
 }
@@ -52,6 +53,7 @@ const activeRun: ConversationRun = {
   retry_of_run_id: null,
   workspace_change_count: 0, can_revert: false, reverted_at: null,
   status: 'running', stage: 'answer', model_profile_id: profile.id, thinking_effort: 'off',
+  permission_mode: 'auto',
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
   workspace_root: project.root_path, max_tool_calls: 24, tool_calls_used: 0, tool_execution_count: 0,
   current_activity: '正在回答',
@@ -63,7 +65,7 @@ const activeRun: ConversationRun = {
 const reviewSkill: SkillSummary = {
   name: 'review', description: '检查代码', version: '1', argument_hint: '[范围]',
   when_to_use: '需要代码审查时', allowed_tools: ['read_file'], user_invocable: true,
-  model_invocable: true, source: 'project', relative_path: '.claude/skills/review/SKILL.md',
+  model_invocable: true, source: 'project', relative_path: '.claude/skills/review/SKILL.md', paths: [],
   sha256: 'a'.repeat(64), enabled: true, valid: true, removable: true, errors: [], shadowed_source: null,
 }
 

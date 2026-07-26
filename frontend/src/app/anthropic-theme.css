@@ -292,6 +292,32 @@ button:hover,
   border-radius: 18px;
 }
 
+.health-card {
+  background: #fbfdfb;
+  border-color: #cddbd4;
+}
+
+.health-card .card-heading {
+  color: #355f52;
+}
+
+.health-card .card-heading svg,
+.status-value.status-ok {
+  color: #477264;
+}
+
+.status-value.status-inactive {
+  color: #858d89;
+}
+
+.status-value.status-pending {
+  color: #8a684f;
+}
+
+.status-value.status-error {
+  color: #a34d38;
+}
+
 .kb-card:hover {
   border-color: #c3b9ad;
   box-shadow: 0 16px 38px rgba(48, 42, 36, .08);
@@ -332,8 +358,7 @@ button:hover,
 .eval-builder select,
 .search-console input,
 .search-console select,
-.aside-card input,
-.shell-policy-editor textarea {
+.aside-card input {
   color: #2d2926;
   background: #ffffff;
   border-color: #d8d2c8;

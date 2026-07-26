@@ -221,11 +221,13 @@ def test_conversation_management(tmp_path: Path):
                 "title": "手动命名",
                 "thinking_enabled": True,
                 "thinking_effort": "high",
+                "permission_mode": "full_access",
             },
         ).json()
         assert updated["title"] == "手动命名"
         assert updated["thinking_enabled"] is True
         assert updated["thinking_effort"] == "high"
+        assert updated["permission_mode"] == "full_access"
         accepted = client.post(
             f"/api/conversations/{conversation['id']}/runs",
             json={"content": "敏感上下文"},
@@ -237,6 +239,7 @@ def test_conversation_management(tmp_path: Path):
         assert accepted.json()["run"]["cached_input_tokens"] == 0
         assert accepted.json()["run"]["model_calls"] == 0
         assert accepted.json()["run"]["peak_input_tokens"] == 0
+        assert accepted.json()["run"]["permission_mode"] == "full_access"
         with SessionLocal() as session:
             stored = session.get(Conversation, conversation["id"])
             generation = session.get(ContextGeneration, stored.current_generation_id)

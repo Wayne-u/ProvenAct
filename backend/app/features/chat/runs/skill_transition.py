@@ -84,22 +84,6 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             catalog = SkillCatalogSnapshot.model_validate_json(run.skill_catalog_json)
 
             if invoked.name != "invoke_skill":
-                if state.active_skill is not None or run.skill_catalog_tokens == 0:
-                    return
-                initial = _without_catalog(state.initial_messages)
-                if len(initial) == len(state.initial_messages):
-                    raise RuntimeError("运行记录了 Skill 目录，但上下文中不存在目录消息")
-                allowlist = [
-                    name for name in (state.tool_allowlist or []) if name != "invoke_skill"
-                ]
-                schema_tokens = tool_schema_tokens(registry, set(allowlist))
-                run.skill_catalog_tokens = 0
-                run.tool_schema_tokens = schema_tokens
-                session.commit()
-                state.initial_messages = initial
-                state.tool_allowlist = allowlist
-                state.tool_schema_tokens = schema_tokens
-                state.prefix_hash = _prefix_hash(initial, registry, allowlist)
                 return
 
             if state.active_skill is not None or run.active_skill_json != "{}":

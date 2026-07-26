@@ -380,7 +380,7 @@ def _approved_workspace_runtime(workspace: Workspace) -> ToolRuntime:
 
 
 @pytest.mark.asyncio
-async def test_approved_external_code_read_and_write_execute(tmp_path: Path):
+async def test_auto_mode_reads_external_code_and_requests_external_write(tmp_path: Path):
     root = tmp_path / "workspace"
     outside = tmp_path / "outside"
     root.mkdir()
@@ -428,7 +428,7 @@ async def test_approved_external_code_read_and_write_execute(tmp_path: Path):
         preflight_context=edit_decision.execution_context,
     )
 
-    assert read_decision.action == "approval"
+    assert read_decision.action == "allow"
     assert read_result.result.data["path"] == target.resolve().as_posix()
     assert edit_decision.action == "approval"
     assert target.read_text(encoding="utf-8") == "value = 2\n"

@@ -26,7 +26,7 @@ metadata:
 - `description`：必填，在同一段说明能力和触发场景。
 - `metadata.short-description`：可选，只用于简短的人类可读摘要。
 
-只有用户明确需要 Claude Code 调用控制时才增加 `argument-hint`、`when_to_use`、`user-invocable` 或 `disable-model-invocation`。第三方声明可保留 `license` 和 `compatibility`。不要生成 LocalRAG 专用字段。
+只有用户明确需要调用控制时才增加 `argument-hint`、`when_to_use`、`user-invocable` 或 `disable-model-invocation`。文件类型或目录范围明确的工作流可以增加 Claude Code 兼容的 `paths`，使用工作区相对的 gitignore 风格模式，例如 `["**/*.pdf", "docs/**"]`；不属于文件工作流时不要添加。第三方声明可保留 `license` 和 `compatibility`。不要生成 LocalRAG 专用字段。
 
 最小示例：
 
@@ -55,5 +55,6 @@ description: 审查 API 变更的兼容性与安全性。用户要求检查接�
 - Skill 目录、文件名和 `name` 完全一致。
 - YAML 可解析，`name`、`description` 和正文非空。
 - `description` 能从用户表述中可靠触发。
+- `paths` 如存在，只描述该 Skill 真正适用的文件范围，不写绝对路径或 `..`。
 - 引用资源真实存在且位于 Skill 根目录内。
 - 没有占用上下文但不影响执行的背景说明或占位文件。

@@ -1,48 +1,17 @@
-import { ChevronDown, Database, Folder, Send, Square } from 'lucide-react'
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
-import type { ModelProfile } from '../../shared/types'
+import { Database, Folder, Hand, Send, ShieldAlert, ShieldCheck, Square } from 'lucide-react'
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
+import type { ModelProfile, PermissionMode } from '../../shared/types'
+import { SelectMenu, type SelectMenuOption } from '../../shared/SelectMenu'
 import { CommandMenu } from './CommandMenu'
 import { matchingCommands, type SlashCommand } from './commands'
 import { activeMention, type MentionOption } from './mentions'
 
 type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
-
-function ComposerSelect({ label, value, options, onChange, disabled, active = false, className }: {
-  label: string
-  value: string
-  options: { value: string; label: string }[]
-  onChange: (value: string) => void
-  disabled: boolean
-  active?: boolean
-  className: string
-}) {
-  const [open, setOpen] = useState(false)
-  const root = useRef<HTMLDivElement>(null)
-  const selected = options.find((option) => option.value === value)
-
-  useEffect(() => {
-    if (!open) return
-    const closeOutside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
-    document.addEventListener('pointerdown', closeOutside)
-    document.addEventListener('keydown', closeOnEscape)
-    return () => {
-      document.removeEventListener('pointerdown', closeOutside)
-      document.removeEventListener('keydown', closeOnEscape)
-    }
-  }, [open])
-
-  return (
-    <div ref={root} className={`composer-select ${className}${active ? ' active' : ''}${open ? ' open' : ''}`}>
-      <button type="button" className="composer-select-trigger" aria-label={label} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((value) => !value)} disabled={disabled || !options.length}>
-        <span title={selected?.label}>{selected?.label || '未选择'}</span><ChevronDown size={13} />
-      </button>
-      {open && <div className="composer-select-menu" role="listbox" aria-label={`${label}选项`}>{options.map((option) => (
-        <button type="button" role="option" aria-selected={option.value === value} className={option.value === value ? 'selected' : ''} key={option.value} onClick={() => { onChange(option.value); setOpen(false) }} title={option.label}>{option.label}</button>
-      ))}</div>}
-    </div>
-  )
-}
+const permissionOptions: SelectMenuOption<PermissionMode>[] = [
+  { value: 'ask', label: '请求批准', description: '编辑外部文件和使用互联网时始终询问', icon: Hand },
+  { value: 'auto', label: '替我审批', description: '仅对检测到的风险操作请求批准', icon: ShieldCheck },
+  { value: 'full_access', label: '完全访问权限', description: '可不受限制地访问互联网和您电脑上的文件', icon: ShieldAlert },
+]
 
 export function ChatComposer({
   input,
@@ -57,6 +26,8 @@ export function ChatComposer({
   onProfile,
   thinking,
   onThinking,
+  permissionMode,
+  onPermissionMode,
   mentionOptions,
   onMention,
   contextControl,
@@ -75,6 +46,8 @@ export function ChatComposer({
   onProfile: (value: string) => void
   thinking: ThinkingEffort
   onThinking: (value: ThinkingEffort) => void
+  permissionMode: PermissionMode
+  onPermissionMode: (value: PermissionMode) => void
   mentionOptions: MentionOption[]
   onMention: (option: MentionOption) => void
   contextControl: ReactNode
@@ -135,8 +108,9 @@ export function ChatComposer({
       />
       <div className="composer-footer">
         <div className="model-controls">
-          <ComposerSelect label="模型" className="model-select" value={profileId} options={profiles.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` }))} onChange={onProfile} disabled={disabled} />
-          <ComposerSelect label="Thinking" className="thinking-select" value={thinking} options={[{ value: 'off', label: 'Thinking 关' }, { value: 'low', label: 'Thinking 低' }, { value: 'medium', label: 'Thinking 中' }, { value: 'high', label: 'Thinking 高' }, { value: 'xhigh', label: 'Thinking 极高' }]} onChange={(value) => onThinking(value as ThinkingEffort)} disabled={disabled} active={thinking !== 'off'} />
+          <SelectMenu label="模型" className="model-select" placement="above" value={profileId} options={profiles.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` }))} onChange={onProfile} disabled={disabled} />
+          <SelectMenu label="Thinking" className="thinking-select" placement="above" value={thinking} options={[{ value: 'off', label: 'Thinking 关' }, { value: 'low', label: 'Thinking 低' }, { value: 'medium', label: 'Thinking 中' }, { value: 'high', label: 'Thinking 高' }, { value: 'xhigh', label: 'Thinking 极高' }]} onChange={onThinking} disabled={disabled} active={thinking !== 'off'} />
+          <SelectMenu label="权限模式" className="permission-select" placement="above" value={permissionMode} options={permissionOptions} onChange={onPermissionMode} disabled={disabled} active={permissionMode !== 'auto'} />
         </div>
         <div className="composer-actions">
           {contextControl}

@@ -14,6 +14,7 @@ class SkillSummaryRead(BaseModel):
     argument_hint: str
     when_to_use: str
     allowed_tools: list[str]
+    paths: list[str]
     user_invocable: bool
     model_invocable: bool
     source: Literal["project", "user", "system"]
@@ -34,6 +35,7 @@ class SkillSummaryRead(BaseModel):
             argument_hint=record.argument_hint,
             when_to_use=record.when_to_use,
             allowed_tools=list(record.allowed_tools),
+            paths=list(record.paths),
             user_invocable=record.user_invocable,
             model_invocable=record.model_invocable,
             source=record.source,

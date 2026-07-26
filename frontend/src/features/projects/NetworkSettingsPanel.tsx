@@ -1,7 +1,8 @@
-import { ExternalLink } from 'lucide-react'
+import { Ban, ExternalLink, FileText, Globe2, Search, ShieldCheck } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { api } from '../../shared/api'
+import { SelectMenu } from '../../shared/SelectMenu'
 import type { ProjectNetworkSettings } from '../../shared/types'
 
 export function NetworkSettingsPanel({ projectId }: { projectId: string }) {
@@ -51,25 +52,56 @@ export function NetworkSettingsPanel({ projectId }: { projectId: string }) {
 
   if (!settings) return <section className="project-settings-panel">{error ? <p className="tool-error" role="alert">{error}</p> : <p>正在加载联网设置…</p>}</section>
   return <section className="project-settings-panel network-project-settings">
-    <div className="network-setting-row">
-      <div><strong>项目联网</strong><small>允许新运行注册联网读取工具。</small></div>
+    <header className="network-project-header">
+      <span className="network-section-icon"><Globe2 size={18} /></span>
+      <div><strong>项目联网</strong><small>允许新运行使用公开网页搜索与安全抓取。</small></div>
       <button type="button" role="switch" className="toggle-switch" aria-label="项目联网" aria-checked={settings.enabled} onClick={() => change('enabled', !settings.enabled)}><span /></button>
+    </header>
+
+    <div className="network-settings-grid">
+      <section className="network-config-card search-config">
+        <header>
+          <span className="network-section-icon"><Search size={17} /></span>
+          <div><strong>网页搜索</strong><small>从公开索引中查找最新资料。</small></div>
+          <button type="button" role="switch" className="toggle-switch compact" aria-label="网页搜索" aria-checked={settings.search_enabled} onClick={() => change('search_enabled', !settings.search_enabled)}><span /></button>
+        </header>
+        <div className="network-search-fields">
+          <label>
+            <span>供应商</span>
+            <SelectMenu label="搜索供应商" value={settings.search_provider} options={[{ value: 'tavily', label: 'Tavily' }, { value: 'brave', label: 'Brave' }]} onChange={(value) => change('search_provider', value)} />
+          </label>
+          <label>
+            <span>搜索模式</span>
+            <SelectMenu label="搜索模式" value={settings.search_mode} options={[{ value: 'balanced', label: '平衡' }, { value: 'deep', label: '深入' }]} onChange={(value) => change('search_mode', value)} />
+          </label>
+          <label>
+            <span>安全搜索</span>
+            <SelectMenu label="安全搜索" value={settings.safe_search} options={[{ value: 'strict', label: '严格' }, { value: 'moderate', label: '适中' }, { value: 'off', label: '关闭' }]} onChange={(value) => change('safe_search', value)} />
+          </label>
+        </div>
+        {!settings.provider_configured || !settings.provider_enabled ? <p className="network-availability">当前供应商{!settings.provider_configured ? '尚未配置 Key' : '未启用'}。<Link to="/settings"><ExternalLink size={13} />前往供应商设置</Link></p> : null}
+      </section>
+
+      <section className="network-config-card fetch-config">
+        <header>
+          <span className="network-section-icon"><FileText size={17} /></span>
+          <div><strong>网页抓取</strong><small>读取通过安全校验的网页与 PDF。</small></div>
+          <button type="button" role="switch" className="toggle-switch compact" aria-label="网页抓取" aria-checked={settings.fetch_enabled} onClick={() => change('fetch_enabled', !settings.fetch_enabled)}><span /></button>
+        </header>
+        <p>仅允许公开 HTTP/HTTPS 地址；私网、本机与云元数据地址始终拒绝。</p>
+      </section>
     </div>
-    <div className="network-settings-card">
-      <div className="network-option-grid">
-        <label><span>搜索供应商</span><select value={settings.search_provider} onChange={(event) => change('search_provider', event.target.value as 'tavily' | 'brave')}><option value="tavily">Tavily</option><option value="brave">Brave</option></select></label>
-        <label><span>搜索模式</span><select value={settings.search_mode} onChange={(event) => change('search_mode', event.target.value as 'balanced' | 'deep')}><option value="balanced">平衡</option><option value="deep">深入</option></select></label>
-        <label><span>Safe Search</span><select value={settings.safe_search} onChange={(event) => change('safe_search', event.target.value as 'strict' | 'moderate' | 'off')}><option value="strict">严格</option><option value="moderate">适中</option><option value="off">关闭</option></select></label>
-      </div>
-      <div className="network-tool-switches">
-        <div><span><strong>网页搜索</strong><small>查询 Tavily 或 Brave 的公开网页索引。</small></span><button type="button" role="switch" className="toggle-switch" aria-label="网页搜索" aria-checked={settings.search_enabled} onClick={() => change('search_enabled', !settings.search_enabled)}><span /></button></div>
-        <div><span><strong>网页抓取</strong><small>读取通过安全校验的公开网页与 PDF。</small></span><button type="button" role="switch" className="toggle-switch" aria-label="网页抓取" aria-checked={settings.fetch_enabled} onClick={() => change('fetch_enabled', !settings.fetch_enabled)}><span /></button></div>
-      </div>
-    </div>
-    <label className="network-blocked-domains"><span><strong>禁止访问的域名</strong><small>每行一个域名；同时禁止其所有子域名。</small></span><textarea value={blockedDomains} onChange={(event) => setBlockedDomains(event.target.value)} placeholder={'example.com\nnews.example.org'} /></label>
-    {!settings.provider_configured || !settings.provider_enabled ? <p className="network-availability">当前搜索供应商{!settings.provider_configured ? '尚未配置 Key' : '未启用'}。<Link to="/settings"><ExternalLink size={13} />前往供应商设置</Link></p> : null}
-    <p className="dialog-description">设置变更只影响之后创建的运行；活动运行继续使用启动时的快照。</p>
+
+    <label className="network-blocked-domains">
+      <span className="network-section-icon"><Ban size={17} /></span>
+      <span><strong>禁止访问的域名</strong><small>每行一个域名，配置后同时阻止其所有子域名。</small></span>
+      <textarea aria-label="禁止访问的域名" value={blockedDomains} onChange={(event) => setBlockedDomains(event.target.value)} placeholder={'example.com\nnews.example.org'} />
+    </label>
+
     {error && <p className="tool-error" role="alert">{error}</p>}
-    <div className="dialog-actions"><button type="button" className="primary" disabled={busy} onClick={() => void save()}>{busy ? '正在保存…' : '保存联网设置'}</button></div>
+    <footer className="network-settings-footer">
+      <p><ShieldCheck size={15} />设置只影响之后创建的运行，活动运行继续使用启动快照。</p>
+      <button type="button" className="primary" disabled={busy} onClick={() => void save()}>{busy ? '正在保存…' : '保存设置'}</button>
+    </footer>
   </section>
 }

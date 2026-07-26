@@ -29,6 +29,7 @@ class SkillFrontmatter(BaseModel):
     allowed_tools: tuple[str, ...] = Field(
         default=(), alias="allowed-tools", max_length=32
     )
+    paths: tuple[str, ...] = Field(default=(), max_length=32)
     user_invocable: bool = Field(default=True, alias="user-invocable")
     disable_model_invocation: bool = Field(
         default=False, alias="disable-model-invocation"
@@ -41,6 +42,15 @@ class SkillFrontmatter(BaseModel):
             return ()
         if isinstance(value, str):
             return tuple(part for part in value.replace(",", " ").split() if part)
+        return value
+
+    @field_validator("paths", mode="before")
+    @classmethod
+    def normalize_paths(cls, value):
+        if value in (None, ""):
+            return ()
+        if isinstance(value, str):
+            return tuple(part.strip() for part in value.split(",") if part.strip())
         return value
 
     @field_validator("metadata")
@@ -61,6 +71,35 @@ class SkillFrontmatter(BaseModel):
                 raise ValueError(f"无效工具名：{name}")
         return value
 
+    @field_validator("paths")
+    @classmethod
+    def validate_paths(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        normalized: list[str] = []
+        for raw_pattern in value:
+            pattern = raw_pattern.strip().replace("\\", "/")
+            if pattern.startswith("./"):
+                pattern = pattern[2:]
+            if not pattern or len(pattern) > 256 or "\x00" in pattern:
+                raise ValueError("paths 包含无效模式")
+            unsigned = pattern[1:] if pattern.startswith("!") else pattern
+            if (
+                not unsigned
+                or unsigned.startswith("//")
+                or (
+                    len(unsigned) >= 2
+                    and unsigned[0].isalpha()
+                    and unsigned[1] == ":"
+                )
+                or ".." in unsigned.split("/")
+            ):
+                raise ValueError("paths 必须使用工作区内相对模式")
+            normalized.append(pattern)
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("paths 不能重复")
+        if normalized and all(pattern.lstrip("!") in {"**", "**/*"} for pattern in normalized):
+            return ()
+        return tuple(normalized)
+
 
 @dataclass(frozen=True)
 class SkillRecord:
@@ -76,6 +115,7 @@ class SkillRecord:
     root: Path
     relative_path: str
     sha256: str
+    paths: tuple[str, ...] = ()
     enabled: bool = True
     valid: bool = True
     errors: tuple[str, ...] = ()

@@ -1,4 +1,4 @@
-import { Activity, ArrowRight, BookOpen, Check, CircleAlert, Database, HardDrive, LoaderCircle, Plus, Trash2 } from 'lucide-react'
+import { Activity, ArrowRight, BookOpen, Check, CircleAlert, CircleMinus, Database, HardDrive, LoaderCircle, Plus, Trash2 } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../../shared/Dialog'
@@ -48,11 +48,15 @@ export function KnowledgeHomePage({ knowledgeBases, loadState, upsertKnowledgeBa
         </div>
         <div className="health-card">
           <div className="card-heading"><span>运行状态</span><Activity size={18} /></div>
-          <StatusRow label="元数据库" value={health?.database ? '正常' : '异常'} ok={!!health?.database} />
-          <StatusRow label="Ollama" value={health?.ollama ? '已连接' : health?.ollama_enabled ? '连接失败' : '未启用'} ok={!!health && (health.ollama || !health.ollama_enabled)} />
-          <StatusRow label="对话模型" value={health?.chat_model || '—'} ok={!!health} />
-          <StatusRow label="Embedding" value={health?.embedding_model || '—'} ok={!!health} />
-          <StatusRow label="RAG Runtime" value={health?.rag_state === 'disabled' ? '已关闭' : health?.rag_state || '—'} ok={health?.rag_state === 'ready' || health?.rag_state === 'disabled'} />
+          <StatusRow label="元数据库" value={!health ? '正在读取' : health.database ? '正常' : '异常'} tone={!health ? 'pending' : health.database ? 'ok' : 'error'} />
+          <StatusRow
+            label="Ollama"
+            value={!health ? '正在读取' : health.ollama ? '已连接' : health.ollama_enabled ? '连接失败' : '未启用'}
+            tone={!health ? 'pending' : health.ollama ? 'ok' : health.ollama_enabled ? 'error' : 'inactive'}
+          />
+          <StatusRow label="对话模型" value={!health ? '正在读取' : health.chat_model || '未配置'} tone={!health ? 'pending' : health.chat_model ? 'ok' : 'inactive'} />
+          <StatusRow label="Embedding" value={!health ? '正在读取' : health.embedding_model || '未配置'} tone={!health ? 'pending' : health.embedding_model ? 'ok' : 'inactive'} />
+          <StatusRow label="RAG Runtime" {...ragStatus(health?.rag_state)} />
         </div>
       </section>
       <section className="section-block">
@@ -82,8 +86,35 @@ export function KnowledgeHomePage({ knowledgeBases, loadState, upsertKnowledgeBa
     </div>
   )
 }
-function StatusRow({ label, value, ok }: { label: string; value: string; ok: boolean }) {
-  return <div className="status-row"><span>{label}</span><strong className={ok ? 'ok' : 'warn'}>{ok ? <Check size={13} /> : <CircleAlert size={13} />}{value}</strong></div>
+type StatusTone = 'ok' | 'inactive' | 'pending' | 'error'
+
+function ragStatus(state?: string): { value: string; tone: StatusTone } {
+  if (!state) return { value: '正在读取', tone: 'pending' }
+  const labels: Record<string, string> = {
+    disabled: '已关闭',
+    starting: '正在启动',
+    warming_embedding: '正在加载 Embedding',
+    warming_reranker: '正在加载 Reranker',
+    ready: '已就绪',
+    unavailable: '配置不可用',
+    failed: '启动失败',
+    stopping: '正在关闭',
+  }
+  if (state === 'ready') return { value: labels[state], tone: 'ok' }
+  if (state === 'disabled') return { value: labels[state], tone: 'inactive' }
+  if (state === 'starting' || state.startsWith('warming_') || state === 'stopping') return { value: labels[state] || state, tone: 'pending' }
+  return { value: labels[state] || state, tone: 'error' }
+}
+
+function StatusRow({ label, value, tone }: { label: string; value: string; tone: StatusTone }) {
+  const icon = tone === 'ok'
+    ? <Check size={13} />
+    : tone === 'inactive'
+      ? <CircleMinus size={13} />
+      : tone === 'pending'
+        ? <LoaderCircle className="spin" size={13} />
+        : <CircleAlert size={13} />
+  return <div className="status-row"><span>{label}</span><strong className={`status-value status-${tone}`} data-state={tone}>{icon}{value}</strong></div>
 }
 
 function KnowledgeCard({ kb, removeKnowledgeBase }: { kb: KnowledgeBase; removeKnowledgeBase: (knowledgeBaseId: string) => void }) {

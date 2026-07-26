@@ -177,6 +177,7 @@ async def create_terminal_checkpoint(run_id: str) -> RunCheckpoint | None:
             "message_seq": assistant.seq,
             "model_profile_id": run.model_profile_id,
             "thinking_effort": run.thinking_effort,
+            "permission_mode": run.permission_mode,
             "scope_json": run.scope_json,
             "workspace_root": run.workspace_root,
         }

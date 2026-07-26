@@ -185,7 +185,7 @@
   padding: 7px 9px 10px 11px;
 }
 
-.composer-select-trigger,
+.model-controls .select-menu-trigger,
 .context-trigger {
   color: #69625b;
   background: transparent;
@@ -193,7 +193,7 @@
   box-shadow: none;
 }
 
-.composer-select-trigger:hover,
+.model-controls .select-menu-trigger:hover,
 .context-trigger:hover {
   color: #3d3833;
   background: #f0ece5;
@@ -201,13 +201,19 @@
   box-shadow: none;
 }
 
-.composer-select.active .composer-select-trigger {
+.model-controls .select-menu.active .select-menu-trigger {
   color: #8e432f;
   background: #f0e3d9;
   border-color: transparent;
 }
 
-.composer-select-menu,
+.model-controls .select-menu.open:not(.active) .select-menu-trigger {
+  color: #8e432f;
+  background: #f0e3d9;
+  border-color: transparent;
+}
+
+.select-menu-popover,
 .command-menu,
 .suggestion-menu,
 .context-popover,
@@ -218,8 +224,9 @@
   box-shadow: 0 18px 48px rgba(49, 42, 36, .16);
 }
 
-.composer-select-menu button:hover,
-.composer-select-menu button.selected,
+.select-menu-option:hover,
+.select-menu-option.focused,
+.select-menu-option[aria-selected="true"],
 .command-menu button.active,
 .suggestion-menu button.active {
   color: #8e432f;

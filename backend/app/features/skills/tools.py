@@ -420,8 +420,8 @@ def skill_tools(run_id: str, workspace: Workspace) -> list[ToolSpec]:
             name="invoke_skill",
             display_name="Skill",
             description=(
-                "在任何任务工具前激活一个匹配当前用户目标的 Skill。必须单独调用；"
-                "一次运行只能调用一次。"
+                "激活一个匹配当前用户目标或已确认文件路径的 Skill。应尽早且单独调用；"
+                "必要的只读检查后仍可调用，一次运行只能尝试一次。"
             ),
             input_model=InvokeSkillInput,
             handler=invoke,

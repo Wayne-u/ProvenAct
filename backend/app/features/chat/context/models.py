@@ -146,6 +146,7 @@ class RunCheckpoint(Base):
     message_seq: Mapped[int] = mapped_column(Integer)
     model_profile_id: Mapped[str] = mapped_column(String(36))
     thinking_effort: Mapped[str] = mapped_column(String(16))
+    permission_mode: Mapped[str] = mapped_column(String(24), default="auto")
     scope_json: Mapped[str] = mapped_column(Text)
     workspace_root: Mapped[str] = mapped_column(Text)
     workspace_tree_id: Mapped[str] = mapped_column(String(64), default="")

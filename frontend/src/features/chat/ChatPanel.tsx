@@ -13,6 +13,7 @@ import type {
   Message,
   ModelProfile,
   Project,
+  PermissionMode,
   RunEvent,
   RunReference,
   RollbackResult,
@@ -59,6 +60,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   const [mentionTokens, setMentionTokens] = useState<MentionToken[]>([])
   const [profileId, setProfileId] = useState('')
   const [thinking, setThinking] = useState<ThinkingEffort>('off')
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>('auto')
   const [submitting, setSubmitting] = useState(false)
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyFailed, setHistoryFailed] = useState(false)
@@ -163,11 +165,13 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         ? disabledProfileMessage
         : current === disabledProfileMessage ? '' : current)
       setThinking(indexedConversation.thinking_enabled ? indexedConversation.thinking_effort : 'off')
+      setPermissionMode(indexedConversation.permission_mode)
       return
     }
     if (!conversationId) {
       setProfileId(profiles.find((item) => item.is_default)?.id || profiles[0]?.id || '')
       setThinking('off')
+      setPermissionMode('auto')
     }
   }, [conversationId, indexedConversation, profiles])
 
@@ -291,14 +295,14 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   const createConversation = async (title = newConversationTitle) => {
     const created = await api<Conversation>(`/projects/${project.id}/conversations`, {
       method: 'POST',
-      body: JSON.stringify({ title, chat_profile_id: profileId || null, thinking_enabled: thinking !== 'off', thinking_effort: thinking === 'off' ? 'medium' : thinking }),
+      body: JSON.stringify({ title, chat_profile_id: profileId || null, thinking_enabled: thinking !== 'off', thinking_effort: thinking === 'off' ? 'medium' : thinking, permission_mode: permissionMode }),
     })
     setConversation(created); setMessages([]); upsertConversation(created); setNewConversationTitle('新对话')
     navigate(`/projects/${project.id}/chat/${created.id}`, { replace: true })
     return created
   }
   const ensureConversation = () => conversation ? Promise.resolve(conversation) : createConversation()
-  const patchConversation = async (changes: Partial<Pick<Conversation, 'title' | 'chat_profile_id' | 'thinking_enabled' | 'thinking_effort'>>) => {
+  const patchConversation = async (changes: Partial<Pick<Conversation, 'title' | 'chat_profile_id' | 'thinking_enabled' | 'thinking_effort' | 'permission_mode'>>) => {
     if (!conversation) return
     const updated = await api<Conversation>(`/conversations/${conversation.id}`, { method: 'PATCH', body: JSON.stringify(changes) })
     setConversation(updated)
@@ -331,6 +335,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         content: content.trim(),
         chat_profile_id: profileId,
         thinking_effort: thinking,
+        permission_mode: permissionMode,
         references,
         ...(requestedSkill ? {
           requested_skill: requestedSkill,
@@ -504,6 +509,18 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     }))
     if (!updated) setThinking(previous)
   }
+  const changePermissionMode = async (value: PermissionMode) => {
+    if (isActionBusy()) return
+    const previous = permissionMode
+    setPermissionMode(value)
+    if (!conversation) return
+    const updated = await performChatAction(
+      'permission-mode',
+      '更新权限模式',
+      () => patchConversation({ permission_mode: value }),
+    )
+    if (!updated) setPermissionMode(previous)
+  }
   const contextReferences = useMemo(
     () => draftReferences({ text: input, tokens: mentionTokens }),
     [input, mentionTokens],
@@ -542,7 +559,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
             onResetGrants={resetToolGrants}
           />
         ) : null}
-        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} onStop={() => activeRun && void cancelRun(activeRun)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} running={Boolean(activeRun)} stopDisabled={Boolean(actionBusy) || activeRun?.status === 'canceling'} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} mentionOptions={mentionOptions} onMention={selectMention} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} activeRun={activeRun} />} floatingControl={showJumpToLatest ? <button type="button" className="chat-jump-latest" aria-label="回到底部" title="回到底部" onClick={jumpToLatest}><ArrowDown size={19} /></button> : null} slashCommandOptions={commandOptions} />
+        <ChatComposer input={input} onInput={updateInput} onSubmit={(event) => void submit(event)} onStop={() => activeRun && void cancelRun(activeRun)} disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)} running={Boolean(activeRun)} stopDisabled={Boolean(actionBusy) || activeRun?.status === 'canceling'} profiles={profiles} profileId={profileId} onProfile={(value) => { setCommandFeedback(''); void changeProfile(value) }} thinking={thinking} onThinking={(value) => void changeThinking(value)} permissionMode={permissionMode} onPermissionMode={(value) => void changePermissionMode(value)} mentionOptions={mentionOptions} onMention={selectMention} contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} activeRun={activeRun} />} floatingControl={showJumpToLatest ? <button type="button" className="chat-jump-latest" aria-label="回到底部" title="回到底部" onClick={jumpToLatest}><ArrowDown size={19} /></button> : null} slashCommandOptions={commandOptions} />
       </section>
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" busy={actionBusy === 'clear'} error={clearError} onClose={() => { if (!actionBusy) setConfirmClear(false) }} onConfirm={() => void clearConversation()} />}
     </div>

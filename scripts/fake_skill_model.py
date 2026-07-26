@@ -9,7 +9,7 @@ from typing import Any
 
 BODY_MARKER = "REVIEW_BODY_MARKER"
 CATALOG_MARKER = "以下是本次运行已启用 Skill 的权威目录"
-ACTIVE_MARKER = "当前运行已激活 Skill `review`"
+ACTIVE_MARKER = "当前运行已激活 Skill `"
 _ids = count(1)
 
 

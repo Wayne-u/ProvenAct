@@ -157,6 +157,22 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
     '',
     '读取目标文件并报告问题。',
   ].join('\n'))
+  const documentSkillRoot = resolve(fixture.rootPath, '.claude', 'skills', 'document-reader')
+  mkdirSync(documentSkillRoot, { recursive: true })
+  writeFileSync(resolve(documentSkillRoot, 'SKILL.md'), [
+    '---',
+    'name: document-reader',
+    'description: 阅读并检查 PDF 文档',
+    "paths: ['**/*.pdf']",
+    'allowed-tools: [read_file]',
+    '---',
+    '',
+    '# 文档阅读',
+    '',
+    'REVIEW_BODY_MARKER',
+    '',
+    '读取目标文档并报告结论。',
+  ].join('\n'))
   for (let index = 0; index < 14; index += 1) {
     const name = `z-scroll-${index.toString().padStart(2, '0')}`
     const root = resolve(fixture.rootPath, '.claude', 'skills', name)
@@ -191,8 +207,12 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
     await page.getByRole('button', { name: '项目设置' }).click()
     let dialog = page.getByRole('dialog', { name: '项目设置' })
     await expect(dialog.getByText('review', { exact: true }).first()).toBeVisible()
+    await expect(dialog.getByText('document-reader', { exact: true }).first()).toBeVisible()
     await expect(dialog.getByText('skill-creator', { exact: true }).first()).toBeVisible()
     await expect(dialog.getByText('skill-installer', { exact: true }).first()).toBeVisible()
+    await dialog.locator('.skill-list-item').filter({ hasText: 'document-reader' }).locator('.skill-select').click()
+    await expect(dialog.getByText('**/*.pdf', { exact: true })).toBeVisible()
+    await dialog.locator('.skill-list-item').filter({ hasText: 'review' }).locator('.skill-select').click()
     await expect(dialog.getByText('审查流程')).toBeVisible()
     const skillList = dialog.locator('.skill-list')
     expect(await skillList.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
@@ -296,6 +316,33 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
     )).toBeLessThan(2)
     await page.setViewportSize({ width: 1280, height: 720 })
 
+    const pathConversationResponse = await page.request.post(
+      `/api/projects/${project.id}/conversations`,
+      {
+        headers,
+        data: {
+          title: '路径 Skill 验收',
+          chat_profile_id: profileId,
+          thinking_effort: 'medium',
+        },
+      },
+    )
+    expect(pathConversationResponse.status()).toBe(201)
+    const pathConversation = await pathConversationResponse.json()
+    await page.goto(`/projects/${project.id}/chat/${pathConversation.id}`)
+    const pathSubmitted = page.waitForResponse((response) => (
+      response.url().includes(`/api/conversations/${pathConversation.id}/runs`)
+      && response.request().method() === 'POST'
+    ))
+    await page.getByPlaceholder(/输入问题/).fill('PATH_SKILL_E2E 检查 `reports/candidate.pdf`')
+    await page.getByRole('button', { name: '发送' }).click()
+    const pathRun = (await (await pathSubmitted).json()).run
+    expect(pathRun).toMatchObject({
+      active_skill: { name: 'document-reader', invocation: 'model' },
+      skill_catalog_tokens: 0,
+    })
+    await expect(page.getByText('SKILL_E2E_OK')).toBeVisible({ timeout: 30_000 })
+
     const manualConversationResponse = await page.request.post(
       `/api/projects/${project.id}/conversations`,
       {
@@ -389,10 +436,12 @@ test('configures a search provider and project network policy', async ({ page })
     await expect(dialog.getByRole('switch', { name: '项目联网' })).toHaveAttribute('aria-checked', 'true')
     await expect(dialog.getByRole('switch', { name: '网页搜索' })).toHaveAttribute('aria-checked', 'true')
     await expect(dialog.getByRole('switch', { name: '网页抓取' })).toHaveAttribute('aria-checked', 'true')
-    await dialog.getByLabel('搜索模式').selectOption('deep')
-    await dialog.getByLabel('Safe Search').selectOption('strict')
+    await dialog.getByLabel('搜索模式').click()
+    await dialog.getByRole('option', { name: '深入' }).click()
+    await dialog.getByLabel('安全搜索').click()
+    await dialog.getByRole('option', { name: '严格' }).click()
     await dialog.getByLabel('禁止访问的域名').fill('Example.com\nnews.example.org')
-    await dialog.getByRole('button', { name: '保存联网设置' }).click()
+    await dialog.getByRole('button', { name: '保存设置' }).click()
 
     await expect.poll(async () => {
       const response = await page.request.get(`/api/projects/${project.id}/network`)

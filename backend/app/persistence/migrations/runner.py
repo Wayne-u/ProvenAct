@@ -252,6 +252,7 @@ def migrate_database() -> None:
         },
         "conversations": {
             "archived_at": "DATETIME",
+            "permission_mode": "VARCHAR(24) NOT NULL DEFAULT 'auto'",
         },
         "conversation_runs": {
             "generation_id": "VARCHAR(36)",
@@ -287,6 +288,7 @@ def migrate_database() -> None:
             "active_skill_tokens": "INTEGER NOT NULL DEFAULT 0",
             "reverted_at": "DATETIME",
             "code_validation_stale": "BOOLEAN NOT NULL DEFAULT 0",
+            "permission_mode": "VARCHAR(24) NOT NULL DEFAULT 'auto'",
         },
         "context_generations": {
             "history_projection_json": ('TEXT NOT NULL DEFAULT \'{"version":1,"turns":[]}\''),
@@ -308,6 +310,7 @@ def migrate_database() -> None:
         },
         "run_checkpoints": {
             "context_digest": "VARCHAR(64) NOT NULL DEFAULT ''",
+            "permission_mode": "VARCHAR(24) NOT NULL DEFAULT 'auto'",
         },
     }
     rebuild_research_step_tables(engine, _sqlite_database_path(), Base.metadata)

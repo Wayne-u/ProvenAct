@@ -273,6 +273,7 @@ async def restart_run(run_id: str, session: Session = Depends(get_session)):
                 content=user_message.content,
                 chat_profile_id=run.model_profile_id,
                 thinking_effort=run.thinking_effort,
+                permission_mode=run.permission_mode,
                 references=snapshot_references(snapshot),
                 requested_skill=(
                     prior_skill.skill.name

@@ -18,7 +18,7 @@ const project: Project = {
 const skill: SkillSummary = {
   name: 'review', description: '检查代码', version: '1', argument_hint: '[范围]',
   when_to_use: '需要代码审查时', allowed_tools: ['read_file'], user_invocable: true,
-  model_invocable: true, source: 'project', relative_path: '.claude/skills/review/SKILL.md',
+  model_invocable: true, source: 'project', relative_path: '.claude/skills/review/SKILL.md', paths: ['src/**/*.py'],
   sha256: 'a'.repeat(64), enabled: true, valid: true, removable: true, errors: [], shadowed_source: null,
 }
 const detail: SkillDetail = { ...skill, content: '# 审查流程\n\n先读取目标文件。' }
@@ -33,7 +33,9 @@ describe('ProjectSettingsDrawer', () => {
     render(<ProjectSettingsDrawer project={project} skills={[skill]} skillError="" onSkills={onSkills} onClose={vi.fn()} />)
 
     expect(screen.getByRole('button', { name: /Skills/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: 'Shell' })).not.toBeInTheDocument()
     expect(await screen.findByText('审查流程')).toBeInTheDocument()
+    expect(screen.getByText('src/**/*.py')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('switch', { name: '在列表中禁用 review' }))
 
     await waitFor(() => expect(api).toHaveBeenLastCalledWith('/projects/project-1/skills/review', {
@@ -103,9 +105,12 @@ describe('ProjectSettingsDrawer', () => {
     render(<MemoryRouter><ProjectSettingsDrawer project={project} skills={[skill]} skillError="" onSkills={vi.fn()} onClose={vi.fn()} /></MemoryRouter>)
 
     fireEvent.click(screen.getByRole('button', { name: /联网/ }))
-    await screen.findByText('当前搜索供应商尚未配置 Key。')
+    await screen.findByText('当前供应商尚未配置 Key。')
+    expect(document.querySelector('.network-project-settings select')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('搜索供应商'))
+    fireEvent.click(screen.getByRole('option', { name: 'Brave' }))
     fireEvent.click(screen.getByRole('switch', { name: '项目联网' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存联网设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }))
 
     await waitFor(() => expect(api).toHaveBeenLastCalledWith('/projects/project-1/network', {
       method: 'PUT',
@@ -113,7 +118,7 @@ describe('ProjectSettingsDrawer', () => {
         enabled: true,
         search_enabled: true,
         fetch_enabled: true,
-        search_provider: 'tavily',
+        search_provider: 'brave',
         search_mode: 'balanced',
         safe_search: 'moderate',
         blocked_domains: [],

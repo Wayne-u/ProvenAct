@@ -14,6 +14,7 @@ from app.features.tools.shell_permission import ShellPermissionPolicy
 from app.features.skills.tools import RunSkillScriptInput
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tools.permission_mode import PermissionMode, doom_loop_action
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
@@ -32,6 +33,12 @@ class ShellInput(BaseModel):
     timeout_seconds: int = 120
 
 
+class WebInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str
+
+
 async def _handler(_context, _value):
     return ToolResult({}, "done")
 
@@ -40,6 +47,7 @@ def _runtime(
     workspace: Workspace,
     policy: ShellPolicyDocument,
     grants: dict[str, tuple[str, ...]] | None = None,
+    permission_mode: PermissionMode = "auto",
 ) -> ToolRuntime:
     spec = ToolSpec("shell", "Shell", "", ShellInput, _handler, lambda _: [])
     return ToolRuntime(
@@ -49,6 +57,7 @@ def _runtime(
             policy,
             policy_hash(policy),
             grants,
+            permission_mode,
         ),
     )
 
@@ -59,8 +68,16 @@ async def _decision(runtime: ToolRuntime, command: str):
 
 
 @pytest.mark.asyncio
-async def test_default_policy_allows_project_command_and_snapshots_plan(tmp_path: Path):
-    runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
+@pytest.mark.parametrize("permission_mode", ["ask", "auto", "full_access"])
+async def test_permission_modes_allow_safe_project_command_and_snapshot_plan(
+    tmp_path: Path,
+    permission_mode: PermissionMode,
+):
+    runtime = _runtime(
+        Workspace.open(str(tmp_path)),
+        default_shell_policy(),
+        permission_mode=permission_mode,
+    )
 
     decision = await _decision(runtime, "Write-Output '你好'")
 
@@ -69,38 +86,127 @@ async def test_default_policy_allows_project_command_and_snapshots_plan(tmp_path
     assert len(decision.execution_context["policy_hash"]) == 64
 
 
+@pytest.mark.parametrize(
+    ("permission_mode", "expected"),
+    [("ask", "ask"), ("auto", "deny"), ("full_access", "allow")],
+)
+def test_permission_mode_controls_doom_loop(
+    permission_mode: PermissionMode,
+    expected: str,
+):
+    assert doom_loop_action(permission_mode, "ask") == expected
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "command",
+    ("permission_mode", "expected"),
+    [("ask", "approval"), ("auto", "allow"), ("full_access", "allow")],
+)
+async def test_permission_mode_controls_network_tools(
+    tmp_path: Path,
+    permission_mode: PermissionMode,
+    expected: str,
+):
+    workspace = Workspace.open(str(tmp_path))
+    spec = ToolSpec(
+        "web_search",
+        "联网搜索",
+        "",
+        WebInput,
+        _handler,
+        lambda _: [],
+        capabilities=frozenset({"network_read"}),
+    )
+    policy = default_shell_policy()
+    runtime = ToolRuntime(
+        ToolRegistry([spec]),
+        policy=ShellPermissionPolicy(
+            workspace,
+            policy,
+            policy_hash(policy),
+            permission_mode=permission_mode,
+        ),
+    )
+    prepared = runtime.prepare("web_search", {"query": "permission modes"})
+
+    decision = (
+        await runtime.preflight(ToolContext("network"), [("call", prepared)])
+    )["call"]
+
+    assert decision.action == expected
+    if expected == "approval":
+        assert decision.requests[0].permission == "network_access"
+        assert decision.requests[0].always_patterns == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("permission_mode", "expected"),
+    [("ask", "approval"), ("auto", "allow"), ("full_access", "allow")],
+)
+async def test_permission_mode_controls_shell_network_commands(
+    tmp_path: Path,
+    permission_mode: PermissionMode,
+    expected: str,
+):
+    runtime = _runtime(
+        Workspace.open(str(tmp_path)),
+        default_shell_policy(),
+        permission_mode=permission_mode,
+    )
+
+    decision = await _decision(runtime, "Invoke-WebRequest https://example.com")
+
+    assert decision.action == expected
+    if expected == "approval":
+        assert {request.permission for request in decision.requests} == {
+            "network_access"
+        }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("permission_mode", "command", "expected"),
     [
-        "pip install python-pptx",
-        "pip --quiet install python-pptx",
-        "python -m pip install python-pptx",
-        "python -m pip --quiet install python-pptx",
-        "py -3 -m pip install python-pptx",
-        "npm install",
-        "npm --silent install",
-        "npm i marked",
+        ("ask", "npm install", "approval"),
+        ("auto", "npm install", "allow"),
+        ("auto", "pip install python-pptx", "approval"),
+        ("full_access", "pip install python-pptx", "allow"),
     ],
 )
-async def test_package_install_always_requires_once_approval(
+async def test_permission_mode_controls_package_environment_changes(
     tmp_path: Path,
+    permission_mode: PermissionMode,
     command: str,
+    expected: str,
 ):
-    runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
+    runtime = _runtime(
+        Workspace.open(str(tmp_path)),
+        default_shell_policy(),
+        permission_mode=permission_mode,
+    )
 
     decision = await _decision(runtime, command)
 
-    assert decision.action == "approval"
-    request = next(
-        item for item in decision.requests if item.permission == "environment_modify"
-    )
-    assert request.risk_types == ("environment_mutation",)
-    assert request.always_patterns == ()
+    assert decision.action == expected
+    if expected == "approval":
+        request = next(
+            item for item in decision.requests if item.permission == "environment_modify"
+        )
+        assert request.risk_types == ("environment_mutation",)
+        assert request.always_patterns == ()
 
 
 @pytest.mark.asyncio
-async def test_skill_script_execution_always_requires_once_approval(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("permission_mode", "expected"),
+    [("ask", "approval"), ("auto", "allow"), ("full_access", "allow")],
+)
+async def test_permission_mode_controls_skill_script_execution(
+    tmp_path: Path,
+    permission_mode: PermissionMode,
+    expected: str,
+):
     workspace = Workspace.open(str(tmp_path))
     spec = ToolSpec(
         "run_skill_script",
@@ -116,6 +222,7 @@ async def test_skill_script_execution_always_requires_once_approval(tmp_path: Pa
             workspace,
             default_shell_policy(),
             policy_hash(default_shell_policy()),
+            permission_mode=permission_mode,
         ),
     )
     prepared = runtime.prepare(
@@ -130,17 +237,26 @@ async def test_skill_script_execution_always_requires_once_approval(tmp_path: Pa
         await runtime.preflight(ToolContext("run"), [("call", prepared)])
     )["call"]
 
-    assert decision.action == "approval"
-    request = next(
-        item for item in decision.requests if item.permission == "skill_script_execute"
-    )
-    assert request.risk_types == ("skill_script_execution",)
-    assert request.always_patterns == ()
+    assert decision.action == expected
+    if expected == "approval":
+        request = next(
+            item for item in decision.requests if item.permission == "skill_script_execute"
+        )
+        assert request.risk_types == ("skill_script_execution",)
+        assert request.always_patterns == ()
 
 
 @pytest.mark.asyncio
-async def test_project_content_value_does_not_request_external_path_approval(tmp_path: Path):
-    runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
+@pytest.mark.parametrize("permission_mode", ["ask", "auto", "full_access"])
+async def test_permission_modes_allow_project_file_write(
+    tmp_path: Path,
+    permission_mode: PermissionMode,
+):
+    runtime = _runtime(
+        Workspace.open(str(tmp_path)),
+        default_shell_policy(),
+        permission_mode=permission_mode,
+    )
 
     decision = await _decision(
         runtime,
@@ -152,8 +268,20 @@ async def test_project_content_value_does_not_request_external_path_approval(tmp
 
 
 @pytest.mark.asyncio
-async def test_inline_interpreter_source_only_requests_opaque_execution(tmp_path: Path):
-    runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
+@pytest.mark.parametrize(
+    ("permission_mode", "expected"),
+    [("ask", "approval"), ("auto", "approval"), ("full_access", "allow")],
+)
+async def test_permission_mode_controls_opaque_execution(
+    tmp_path: Path,
+    permission_mode: PermissionMode,
+    expected: str,
+):
+    runtime = _runtime(
+        Workspace.open(str(tmp_path)),
+        default_shell_policy(),
+        permission_mode=permission_mode,
+    )
 
     decision = await _decision(
         runtime,
@@ -161,10 +289,12 @@ async def test_inline_interpreter_source_only_requests_opaque_execution(tmp_path
 """,
     )
 
-    assert decision.action == "approval"
-    assert len(decision.requests) == 1
-    assert decision.requests[0].risk_types == ("opaque_execution",)
-    assert decision.requests[0].targets == ()
+    assert decision.action == expected
+    if expected == "approval":
+        assert len(decision.requests) == 1
+        assert decision.requests[0].risk_types == ("opaque_execution",)
+        assert decision.requests[0].targets == ()
+        assert decision.requests[0].always_patterns == ()
 
 
 @pytest.mark.asyncio
@@ -202,64 +332,31 @@ async def test_static_control_flow_is_auto_reviewed_without_bypassing_ask_rule(
 
 
 @pytest.mark.asyncio
-async def test_auto_review_keeps_external_path_approval(tmp_path: Path):
+@pytest.mark.parametrize("permission_mode", ["ask", "auto", "full_access"])
+async def test_permission_modes_allow_non_sensitive_external_read(
+    tmp_path: Path,
+    permission_mode: PermissionMode,
+):
     root = tmp_path / "workspace"
     root.mkdir()
     outside = tmp_path / "outside.txt"
     outside.write_text("outside", encoding="utf-8")
-    runtime = _runtime(Workspace.open(str(root)), default_shell_policy())
+    runtime = _runtime(
+        Workspace.open(str(root)),
+        default_shell_policy(),
+        permission_mode=permission_mode,
+    )
 
     decision = await _decision(
         runtime,
         "$target = '..\\outside.txt'; if (Test-Path $target) { Get-Content $target }",
     )
 
-    assert decision.action == "approval"
-    assert {request.permission for request in decision.requests} == {"external_directory_read"}
+    assert decision.action == "allow"
+    assert decision.requests == ()
     commands = decision.execution_context["shell_plan"]["commands"]
     assert all(command["review_reasons"] == ["control_flow"] for command in commands)
     assert all(command["opaque"] is False for command in commands)
-
-
-@pytest.mark.asyncio
-async def test_windows_dialect_error_is_a_correctable_denial(tmp_path: Path):
-    runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
-
-    decision = await _decision(runtime, "Get-Content /dev/null")
-
-    assert decision.action == "deny"
-    assert "/dev/null" in decision.reason
-    assert decision.requests == ()
-
-
-@pytest.mark.asyncio
-async def test_external_path_and_shell_ask_form_one_permission_bundle(tmp_path: Path):
-    root = tmp_path / "workspace"
-    root.mkdir()
-    (tmp_path / "outside.txt").write_text("outside", encoding="utf-8")
-    policy = ShellPolicyDocument.model_validate(
-        {
-            "version": 2,
-            "permission": {
-                "shell": [{"pattern": "*", "action": "ask"}],
-                "external_directory_read": [{"pattern": "*", "action": "ask"}],
-                "external_directory_write": [{"pattern": "*", "action": "ask"}],
-                "doom_loop": "ask",
-            },
-        }
-    )
-
-    decision = await _decision(
-        _runtime(Workspace.open(str(root)), policy),
-        "Get-Content ..\\outside.txt",
-    )
-
-    assert decision.action == "approval"
-    assert {request.permission for request in decision.requests} == {
-        "shell",
-        "external_directory_read",
-    }
-    assert len(decision.execution_context["shell_plan"]["plan_sha256"]) == 64
 
 
 @pytest.mark.asyncio
@@ -292,7 +389,11 @@ async def test_external_read_and_write_use_distinct_permissions(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_last_deny_rule_and_hard_denials_cannot_be_granted(tmp_path: Path):
+@pytest.mark.parametrize("permission_mode", ["ask", "auto", "full_access"])
+async def test_permission_modes_cannot_override_rules_or_hard_denials(
+    tmp_path: Path,
+    permission_mode: PermissionMode,
+):
     root = tmp_path / "workspace"
     root.mkdir()
     (tmp_path / ".env").write_text("TOKEN=value", encoding="utf-8")
@@ -318,6 +419,7 @@ async def test_last_deny_rule_and_hard_denials_cannot_be_granted(tmp_path: Path)
             "external_directory_read": ("*",),
             "external_directory_write": ("*",),
         },
+        permission_mode,
     )
 
     denied_rule = await _decision(runtime, "Remove-Item generated.txt")
@@ -325,18 +427,6 @@ async def test_last_deny_rule_and_hard_denials_cannot_be_granted(tmp_path: Path)
     credential = await _decision(runtime, "curl --api-key secret https://example.test")
 
     assert denied_rule.action == sensitive.action == credential.action == "deny"
-
-
-@pytest.mark.asyncio
-async def test_opaque_execution_only_supports_once_approval(tmp_path: Path):
-    runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
-
-    decision = await _decision(runtime, "$command = 'Get-Item'; & $command README.md")
-
-    request = next(item for item in decision.requests if item.permission == "shell")
-    assert decision.action == "approval"
-    assert request.risk_types == ("opaque_execution",)
-    assert request.always_patterns == ()
 
 
 @pytest.mark.asyncio
@@ -384,8 +474,10 @@ async def test_conversation_grant_satisfies_ask_without_overriding_deny(tmp_path
 
 
 @pytest.mark.asyncio
-async def test_code_tools_require_external_path_approval_and_accept_grant(
+@pytest.mark.parametrize("permission_mode", ["ask", "auto", "full_access"])
+async def test_code_tools_allow_non_sensitive_external_read(
     tmp_path: Path,
+    permission_mode: PermissionMode,
 ):
     root = tmp_path / "workspace"
     outside = tmp_path / "outside" / "module.py"
@@ -395,41 +487,40 @@ async def test_code_tools_require_external_path_approval_and_accept_grant(
     workspace = Workspace.open(str(root))
     policy = default_shell_policy()
 
-    def runtime(grants=None):
-        return ToolRuntime(
-            ToolRegistry(chat_workspace_tools(workspace, shell_enabled=False)),
-            policy=ShellPermissionPolicy(
-                workspace,
-                policy,
-                policy_hash(policy),
-                grants,
-            ),
-        )
+    runtime = ToolRuntime(
+        ToolRegistry(chat_workspace_tools(workspace, shell_enabled=False)),
+        policy=ShellPermissionPolicy(
+            workspace,
+            policy,
+            policy_hash(policy),
+            permission_mode=permission_mode,
+        ),
+    )
 
-    prepared = runtime().prepare("read_file", {"path": str(outside)})
-    pending = (
-        await runtime().preflight(
-            ToolContext("external-read"),
-            [("call", prepared)],
-        )
-    )["call"]
-    request = pending.requests[0]
-    allowed = (
-        await runtime({request.permission: request.always_patterns}).preflight(
+    prepared = runtime.prepare("read_file", {"path": str(outside)})
+    decision = (
+        await runtime.preflight(
             ToolContext("external-read"),
             [("call", prepared)],
         )
     )["call"]
 
-    assert pending.action == "approval"
-    assert request.permission == "external_directory_read"
-    assert request.targets == (outside.resolve().as_posix(),)
-    assert request.always_patterns == (outside.resolve().as_posix(),)
-    assert allowed.action == "allow"
+    assert decision.action == "allow"
+    assert decision.execution_context["external_paths"][0]["resolved"] == (
+        outside.resolve().as_posix()
+    )
 
 
 @pytest.mark.asyncio
-async def test_code_tool_external_write_uses_write_permission(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("permission_mode", "expected"),
+    [("ask", "approval"), ("auto", "approval"), ("full_access", "allow")],
+)
+async def test_permission_mode_controls_code_tool_external_write(
+    tmp_path: Path,
+    permission_mode: PermissionMode,
+    expected: str,
+):
     root = tmp_path / "workspace"
     outside = tmp_path / "outside" / "created.py"
     root.mkdir()
@@ -438,7 +529,12 @@ async def test_code_tool_external_write_uses_write_permission(tmp_path: Path):
     policy = default_shell_policy()
     runtime = ToolRuntime(
         ToolRegistry(chat_workspace_tools(workspace, shell_enabled=False)),
-        policy=ShellPermissionPolicy(workspace, policy, policy_hash(policy)),
+        policy=ShellPermissionPolicy(
+            workspace,
+            policy,
+            policy_hash(policy),
+            permission_mode=permission_mode,
+        ),
     )
     prepared = runtime.prepare(
         "edit_file",
@@ -458,19 +554,28 @@ async def test_code_tool_external_write_uses_write_permission(tmp_path: Path):
         )
     )["call"]
 
-    assert decision.action == "approval"
-    assert decision.requests[0].permission == "external_directory_write"
+    assert decision.action == expected
     assert decision.execution_context["external_paths"][0]["write"] is True
+    if expected == "approval":
+        assert decision.requests[0].permission == "external_directory_write"
 
 
 @pytest.mark.asyncio
-async def test_external_shell_cwd_requires_path_approval(tmp_path: Path):
+@pytest.mark.parametrize("permission_mode", ["ask", "auto", "full_access"])
+async def test_permission_modes_allow_external_shell_cwd_read(
+    tmp_path: Path,
+    permission_mode: PermissionMode,
+):
     root = tmp_path / "workspace"
     outside = tmp_path / "outside"
     root.mkdir()
     outside.mkdir()
     workspace = Workspace.open(str(root))
-    runtime = _runtime(workspace, default_shell_policy())
+    runtime = _runtime(
+        workspace,
+        default_shell_policy(),
+        permission_mode=permission_mode,
+    )
     prepared = runtime.prepare(
         "shell",
         {"command": "Get-Location", "cwd": str(outside)},
@@ -482,12 +587,7 @@ async def test_external_shell_cwd_requires_path_approval(tmp_path: Path):
             [("call", prepared)],
         )
     )["call"]
-    request = decision.requests[0]
-
-    assert decision.action == "approval"
-    assert request.permission == "external_directory_read"
-    assert request.targets == (outside.resolve().as_posix(),)
-    assert request.always_patterns == (
-        outside.resolve().as_posix(),
-        f"{outside.resolve().as_posix()}/*",
+    assert decision.action == "allow"
+    assert decision.execution_context["external_paths"][0]["resolved"] == (
+        outside.resolve().as_posix()
     )

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from pathlib import Path
 from typing import Literal
 
@@ -17,26 +16,6 @@ from .storage import store_skill_content
 MAX_CATALOG_TOKENS = 2_000
 CATALOG_MIN_TOKENS = 256
 SKILL_CATALOG_PREFIX = "以下是本次运行已启用 Skill 的权威目录"
-_INSTALL_REQUESTS = (
-    re.compile(r"^(?:请|帮我|给我)?\s*(?:安装|导入|下载).{0,240}\bskills?\b", re.I),
-    re.compile(
-        r"^(?:请|帮我|给我)?\s*把.{0,240}\bskills?\b.{0,60}(?:安装|导入)",
-        re.I,
-    ),
-    re.compile(r"^(?:列出|查看).{0,120}(?:可安装|available).{0,80}\bskills?\b", re.I),
-    re.compile(r"^(?:please\s+)?(?:install|import|download|list).{0,240}\bskills?\b", re.I),
-)
-_CREATE_REQUESTS = (
-    re.compile(
-        r"^(?:请|帮我|给我)?\s*(?:创建|新建|编写|设计|制作)\s*"
-        r"(?:一个|一份|新的)?[^。\n]{0,180}(?:\bskills?\b|技能)",
-        re.I,
-    ),
-    re.compile(
-        r"^(?:please\s+)?(?:create|write|design|build).{0,180}\bskills?\b",
-        re.I,
-    ),
-)
 
 
 class SkillSnapshot(BaseModel):
@@ -48,6 +27,7 @@ class SkillSnapshot(BaseModel):
     argument_hint: str = ""
     when_to_use: str = ""
     allowed_tools: tuple[str, ...] = ()
+    paths: tuple[str, ...] = ()
     user_invocable: bool = True
     model_invocable: bool = True
     source: Literal["project", "user", "system"]
@@ -67,6 +47,7 @@ class SkillSnapshot(BaseModel):
             argument_hint=record.argument_hint,
             when_to_use=record.when_to_use,
             allowed_tools=record.allowed_tools,
+            paths=record.paths,
             user_invocable=record.user_invocable,
             model_invocable=record.model_invocable,
             source=record.source,
@@ -94,28 +75,6 @@ class SkillActivation(BaseModel):
     skill: SkillSnapshot
     invocation: Literal["manual", "model"]
     arguments: str = Field(default="", max_length=10_000)
-
-
-def automatic_management_skill(
-    catalog: SkillCatalogSnapshot,
-    content: str,
-) -> SkillSnapshot | None:
-    creator = catalog.get("skill-creator")
-    installer = catalog.get("skill-installer")
-    normalized = " ".join(content.split())
-    if (
-        installer
-        and installer.model_invocable
-        and any(pattern.search(normalized) for pattern in _INSTALL_REQUESTS)
-    ):
-        return installer
-    if (
-        creator
-        and creator.model_invocable
-        and any(pattern.search(normalized) for pattern in _CREATE_REQUESTS)
-    ):
-        return creator
-    return None
 
 
 def snapshot_project_skills(session: Session, project_id: str) -> SkillCatalogSnapshot:
@@ -146,7 +105,9 @@ def catalog_system_message(
         f"{SKILL_CATALOG_PREFIX}；Skill 可以来自用户或项目来源，"
         "不等同于工作区文件。用户询问有哪些 Skill、Skill 能力或使用方式时，直接依据"
         "此目录回答，不得搜索工作区。用户目标与某项“可自动调用”Skill 的说明明确匹配时，"
-        "必须在搜索、读取、联网、编辑或 Shell 等任务工具之前，单独调用 invoke_skill；"
+        "应尽早单独调用 invoke_skill；若必须先读取或搜索以确认文件类型，可在得到证据后"
+        "激活，但必须早于编辑、Shell 等修改或执行型工具。paths 是 Skill 自己声明的"
+        "适用工作区路径模式；"
         "没有明确匹配项时直接处理任务。一次运行只能激活一个 Skill，且 Skill 不是权限来源。\n"
     )
     automatic = tuple(skill for skill in catalog.skills if skill.model_invocable)
@@ -156,6 +117,7 @@ def catalog_system_message(
         *,
         description_limit: int | None,
         include_use: bool,
+        include_paths: bool,
         include_modes: bool,
     ) -> str:
         lines = []
@@ -164,13 +126,24 @@ def catalog_system_message(
             if description_limit and len(description) > description_limit:
                 description = description[: description_limit - 1].rstrip() + "…"
             use = f"；适用：{skill.when_to_use}" if include_use and skill.when_to_use else ""
+            paths = (
+                f"；路径：{', '.join(skill.paths[:6])}"
+                + ("…" if len(skill.paths) > 6 else "")
+                if include_paths and skill.paths
+                else ""
+            )
             modes = []
             if include_modes and skill.user_invocable:
                 modes.append("可手动调用")
             if include_modes and skill.model_invocable:
                 modes.append("可自动调用")
             label = f"（{'、'.join(modes)}）" if modes else ""
-            detail = f": {description}{use}" if description_limit is not None else ""
+            details = (
+                f"{description}{use}{paths}"
+                if description_limit is not None
+                else paths.removeprefix("；")
+            )
+            detail = f": {details}" if details else ""
             lines.append(f"- {skill.name}{label}{detail}")
         return heading + "\n".join(lines)
 
@@ -179,30 +152,35 @@ def catalog_system_message(
             catalog.skills,
             description_limit=None if not catalog.skills else 250,
             include_use=True,
+            include_paths=True,
             include_modes=True,
         ),
         render(
             automatic,
             description_limit=250,
             include_use=True,
+            include_paths=True,
             include_modes=True,
         ),
         render(
             automatic,
             description_limit=160,
             include_use=False,
+            include_paths=True,
             include_modes=False,
         ),
         render(
             automatic,
             description_limit=80,
             include_use=False,
+            include_paths=True,
             include_modes=False,
         ),
         render(
             automatic,
             description_limit=None,
             include_use=False,
+            include_paths=True,
             include_modes=False,
         ),
     )
@@ -218,6 +196,7 @@ def catalog_system_message(
             tuple([*included, skill]),
             description_limit=None,
             include_use=False,
+            include_paths=True,
             include_modes=False,
         )
         omitted = len(ordered) - len(included) - 1
@@ -230,6 +209,7 @@ def catalog_system_message(
         tuple(included),
         description_limit=None,
         include_use=False,
+        include_paths=True,
         include_modes=False,
     )
     if omitted:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shutil
 from collections import defaultdict
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -14,6 +15,7 @@ from ...runtime.execution.powershell_analyzer import (
 from ...runtime.execution.shell_models import ShellPathAccess
 from ...runtime.tools.contracts import ToolContext
 from ...runtime.tools.policy import PermissionRequest, PolicyEvaluation
+from ...runtime.tools.permission_mode import DEFAULT_PERMISSION_MODE, PermissionMode
 from ...runtime.tools.runtime import PreparedToolCall
 from ...runtime.workspace.paths import Workspace
 from ..projects.shell_policy import ShellPolicyDocument, matching_action
@@ -26,6 +28,26 @@ _CREDENTIAL_ARGUMENT = re.compile(
 _POLICY_PATH = re.compile(r"(?i)(?:^|[\\/])\.my-rag[\\/]permissions\.json(?:$|[\s'\"])")
 _POLICY_READ_COMMANDS = {"cat", "gc", "get-content", "get-item", "gi", "test-path"}
 _PATH_TOOLS = {"read_file", "search_code", "edit_file", "run_skill_script"}
+_NETWORK_COMMANDS = {
+    "curl",
+    "ftp",
+    "gh",
+    "invoke-restmethod",
+    "invoke-webrequest",
+    "irm",
+    "iwr",
+    "scp",
+    "sftp",
+    "ssh",
+    "test-netconnection",
+    "tnc",
+    "wget",
+}
+_NETWORK_SUBCOMMANDS = {
+    "git": {"clone", "fetch", "ls-remote", "pull", "push", "submodule"},
+    "npm": {"audit", "info", "install", "publish", "search", "update", "view"},
+    "pip": {"download", "index", "install"},
+}
 
 
 def _rule_key(permission: str, policy_hash: str, patterns: tuple[str, ...]) -> str:
@@ -85,6 +107,54 @@ def _modifies_package_environment(command) -> bool:
     )
 
 
+def _uses_network(command) -> bool:
+    name = _command_name(command.name)
+    if name in _NETWORK_COMMANDS:
+        return True
+    arguments = [item.casefold() for item in command.arguments]
+    if name == "py" or re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", name):
+        for index in range(len(arguments) - 1):
+            if arguments[index : index + 2] == ["-m", "pip"]:
+                return bool(
+                    _NETWORK_SUBCOMMANDS["pip"].intersection(arguments[index + 2 :])
+                )
+        return False
+    if re.fullmatch(r"pip(?:\d+(?:\.\d+)*)?", name):
+        name = "pip"
+    return bool(_NETWORK_SUBCOMMANDS.get(name, set()).intersection(arguments))
+
+
+def _project_local_package_environment(
+    workspace: Workspace,
+    command,
+) -> bool:
+    arguments = [item.casefold() for item in command.arguments]
+    if any(item in {"-g", "--global", "--user"} for item in arguments):
+        return False
+    if _command_name(command.name) == "npm":
+        return not any(path.external and path.write for path in command.paths)
+    executable = Path(command.name.strip("'\""))
+    if not executable.is_absolute() and len(executable.parts) == 1:
+        resolved = shutil.which(command.name)
+        if not resolved:
+            return False
+        executable = Path(resolved)
+    elif not executable.is_absolute():
+        executable = workspace.root / command.cwd / executable
+    try:
+        executable = executable.resolve(strict=True)
+    except OSError:
+        return False
+    return executable == workspace.root or workspace.root in executable.parents
+
+
+def _network_target(prepared: PreparedToolCall) -> str:
+    arguments = prepared.arguments
+    if prepared.spec.name == "web_fetch":
+        return str(arguments.get("url") or "")
+    return str(arguments.get("query") or "")
+
+
 def _path_always_patterns(path: ShellPathAccess) -> tuple[str, ...]:
     target = Path(path.resolved)
     if target.is_dir():
@@ -99,10 +169,12 @@ class ShellPermissionPolicy:
         policy: ShellPolicyDocument,
         policy_hash: str,
         grants: dict[str, tuple[str, ...]] | None = None,
+        permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
     ) -> None:
         self.workspace = workspace
         self.policy = policy
         self.policy_hash = policy_hash
+        self.permission_mode = permission_mode
         self.grants = grants or {}
         self.analyzer = PowerShellAnalyzer()
 
@@ -146,8 +218,25 @@ class ShellPermissionPolicy:
         paths: list[ShellPathAccess]
         execution_context: dict[str, object] = {
             "policy_hash": self.policy_hash,
+            "permission_mode": self.permission_mode,
             "normalized_arguments": arguments,
         }
+        if (
+            self.permission_mode == "ask"
+            and "network_read" in prepared.spec.capabilities
+        ):
+            target = _network_target(prepared)
+            requests.append(
+                self._request(
+                    "network_access",
+                    "当前权限模式要求在使用互联网前确认",
+                    target or prepared.spec.name,
+                    always_patterns=(),
+                    risk_types=("network_access",),
+                    targets=(target,) if target else (),
+                    details={"tool": prepared.spec.name},
+                )
+            )
         if prepared.spec.name == "shell":
             try:
                 plan = await self.analyzer.analyze(
@@ -168,7 +257,24 @@ class ShellPermissionPolicy:
                 if action == "deny":
                     denied.append(f"Shell 规则拒绝子命令：{command.text}")
                     continue
-                if _modifies_package_environment(command):
+                if self.permission_mode == "ask" and _uses_network(command):
+                    requests.append(
+                        self._request(
+                            "network_access",
+                            "当前权限模式要求在使用互联网前确认",
+                            command.text,
+                            always_patterns=(),
+                            risk_types=("network_access",),
+                            details={"command": command.text, "cwd": command.cwd},
+                        )
+                    )
+                if _modifies_package_environment(command) and (
+                    self.permission_mode == "ask"
+                    or (
+                        self.permission_mode == "auto"
+                        and not _project_local_package_environment(self.workspace, command)
+                    )
+                ):
                     requests.append(
                         self._request(
                             "environment_modify",
@@ -184,7 +290,10 @@ class ShellPermissionPolicy:
                         )
                     )
                     continue
-                must_ask = command.opaque or action != "allow"
+                must_ask = (
+                    self.permission_mode != "full_access"
+                    and (command.opaque or action != "allow")
+                )
                 if not must_ask or (not command.opaque and self._granted("shell", command.text)):
                     continue
                 always = (
@@ -211,7 +320,7 @@ class ShellPermissionPolicy:
         else:
             paths = _tool_paths(self.workspace, prepared)
             hard_denial = self._hard_path_denial(paths, "工具")
-            if prepared.spec.name == "run_skill_script":
+            if prepared.spec.name == "run_skill_script" and self.permission_mode == "ask":
                 requests.append(
                     self._request(
                         "skill_script_execute",
@@ -240,7 +349,20 @@ class ShellPermissionPolicy:
             )
             if action == "deny":
                 denied.append(f"外部路径规则拒绝：{resolved}")
-            elif action != "allow" and not self._granted(permission, resolved):
+            elif (
+                (self.permission_mode == "ask" and write)
+                or (
+                    self.permission_mode == "auto"
+                    and write
+                    and action != "allow"
+                    and not self._granted(permission, resolved)
+                )
+            ):
+                always_patterns = (
+                    ()
+                    if self.permission_mode == "ask"
+                    else _path_always_patterns(path)
+                )
                 requests.append(
                     self._request(
                         permission,
@@ -250,7 +372,7 @@ class ShellPermissionPolicy:
                             else "本次调用将读取项目工作区之外的路径"
                         ),
                         resolved,
-                        always_patterns=_path_always_patterns(path),
+                        always_patterns=always_patterns,
                         risk_types=("outside_workspace",),
                         targets=(resolved,),
                         details={"matched_rule": matched, "write": write},

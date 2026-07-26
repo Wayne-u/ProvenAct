@@ -28,9 +28,9 @@ from app.features.tools.web_search import network_tools
 from app.features.network.runtime import create_run_network_snapshot
 from app.features.tools.knowledge import knowledge_tools
 from app.features.skills.policy import skill_tool_allowlist
+from app.features.skills.matching import unique_path_skill
 from app.features.skills.runtime import (
     SkillActivation,
-    automatic_management_skill,
     activation_system_message,
     catalog_system_message,
     snapshot_project_skills,
@@ -90,6 +90,7 @@ def create_conversation_run(
     if not branch_id or not generation_id:
         raise RuntimeError("会话上下文尚未初始化")
     profile = _profile(session, conversation, body.chat_profile_id)
+    permission_mode = body.permission_mode or conversation.permission_mode
     resolved = resolve_run_scope(session, conversation.project_id, body.references)
     try:
         shell_policy = load_shell_policy(project)
@@ -106,9 +107,10 @@ def create_conversation_run(
         not requested_skill or not requested_skill.user_invocable
     ):
         raise ValueError("Skill 不存在、已禁用或不允许用户调用")
-    selected_skill = requested_skill or automatic_management_skill(
+    selected_skill = requested_skill or unique_path_skill(
         skill_catalog,
         body.content,
+        tuple(snapshot.workspace_paths),
     )
     active_skill = (
         SkillActivation(
@@ -229,6 +231,7 @@ def create_conversation_run(
         assistant_message_id=assistant.id,
         model_profile_id=profile.id,
         thinking_effort=body.thinking_effort,
+        permission_mode=permission_mode,
         scope_json=snapshot.model_dump_json(),
         workspace_root=str(resolved.workspace.root),
         shell_policy_json=(
@@ -270,6 +273,7 @@ def create_conversation_run(
     conversation.thinking_enabled = body.thinking_effort != "off"
     if body.thinking_effort != "off":
         conversation.thinking_effort = body.thinking_effort
+    conversation.permission_mode = permission_mode
     if conversation.title == "新对话":
         conversation.title = " ".join(body.content.split())[:32]
     conversation.updated_at = utcnow()

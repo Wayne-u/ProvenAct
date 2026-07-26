@@ -190,6 +190,7 @@ def fork_from_checkpoint(
         chat_profile_id=checkpoint.model_profile_id,
         thinking_enabled=checkpoint.thinking_effort != "off",
         thinking_effort=checkpoint.thinking_effort,
+        permission_mode=checkpoint.permission_mode,
         forked_from_conversation_id=source_conversation.id,
         forked_from_checkpoint_id=checkpoint.id,
     )
@@ -263,6 +264,7 @@ def fork_from_checkpoint(
             stage=item.stage,
             model_profile_id=item.model_profile_id,
             thinking_effort=item.thinking_effort,
+            permission_mode=item.permission_mode,
             scope_json=item.scope_json,
             workspace_root=item.workspace_root,
             shell_policy_json=item.shell_policy_json,

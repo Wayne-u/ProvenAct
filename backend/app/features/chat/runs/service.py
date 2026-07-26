@@ -18,6 +18,7 @@ from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.usage import add_model_usage
 from app.features.models.client import ModelClient
 from app.features.projects.shell_policy import ShellPolicyDocument
+from app.runtime.tools.permission_mode import doom_loop_action
 from app.features.skills.policy import SkillToolGuard
 from app.features.tools.shell_permission import ShellPermissionPolicy, group_conversation_grants
 from app.features.chat.citations import used_citations
@@ -236,6 +237,7 @@ async def process_chat_run(run_id: str) -> None:
                 policy_document,
                 run.shell_policy_hash,
                 grant_patterns,
+                permission_mode=run.permission_mode,
             )
             if policy_document
             else None
@@ -243,7 +245,10 @@ async def process_chat_run(run_id: str) -> None:
         call_guard=SkillToolGuard(
             tool_session.state,
             DoomLoopGuard(
-                policy_document.permission.doom_loop,
+                doom_loop_action(
+                    run.permission_mode,
+                    policy_document.permission.doom_loop,
+                ),
                 grant_patterns.get("doom_loop", ()),
                 run.shell_policy_hash,
             )

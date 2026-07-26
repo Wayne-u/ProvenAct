@@ -37,6 +37,7 @@ const activeRun: ConversationRun = {
   id: 'run-1', conversation_id: 'chat-1', user_message_id: 'user-1', assistant_message_id: 'assistant-1',
   retry_of_run_id: null, workspace_change_count: 0, can_revert: false, reverted_at: null,
   status: 'running', stage: 'tools', model_profile_id: 'profile-1', thinking_effort: 'off',
+  permission_mode: 'auto',
   scope: preview.scope, workspace_root: 'D:\\my-rag', max_tool_calls: 64, tool_calls_used: 2,
   tool_execution_count: 2, current_activity: '正在读取文件', input_tokens: 0, output_tokens: 0,
   reasoning_tokens: 0, cached_input_tokens: 0, model_calls: 1, peak_input_tokens: 0,

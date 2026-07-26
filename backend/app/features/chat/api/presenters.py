@@ -169,6 +169,7 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         stage=run.stage,
         model_profile_id=run.model_profile_id,
         thinking_effort=run.thinking_effort,
+        permission_mode=run.permission_mode,
         scope=RunScopeSnapshot.model_validate_json(run.scope_json).model_dump(mode="json"),
         workspace_root=run.workspace_root,
         max_tool_calls=run.max_tool_calls,
