@@ -495,39 +495,3 @@ def render_tool_payload(
         max_tokens,
         max_preview_chars=artifact_preview_chars if artifact_path else None,
     )
-
-
-def render_tool_receipt(content: str, *, execution_id: str = "") -> str:
-    try:
-        payload = json.loads(content or "{}")
-    except json.JSONDecodeError:
-        payload = {}
-    status = str(payload.get("status") or "")
-    exit_code = payload.get("exit_code")
-    failed = (
-        status in {"failed", "denied"}
-        or payload.get("is_error") is True
-        or isinstance(exit_code, int)
-        and exit_code != 0
-    )
-    receipt: dict[str, Any] = {
-        "receipt": True,
-        "summary": str(payload.get("summary") or ("工具调用失败" if failed else "工具结果已消费")),
-        "trust": "untrusted",
-    }
-    if failed:
-        receipt["status"] = status or "failed"
-        for key in ("code", "retryable", "exit_code", "timed_out"):
-            if key in payload:
-                receipt[key] = payload[key]
-        reason = payload.get("reason")
-        if isinstance(reason, str) and reason:
-            receipt["reason"] = reason[:2_000]
-            if len(reason) > 2_000:
-                receipt["reason_sha256"] = hashlib.sha256(reason.encode("utf-8")).hexdigest()
-    artifact = str(payload.get("artifact_id") or payload.get("artifact_path") or "")
-    if artifact:
-        receipt["artifact_id"] = Path(artifact).name
-    if execution_id:
-        receipt["execution_id"] = execution_id
-    return json.dumps(receipt, ensure_ascii=False, separators=(",", ":"))

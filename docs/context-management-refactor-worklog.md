@@ -92,8 +92,9 @@
   周期增加模型调用。
 - `ContextTail` 只允许完整 raw Assistant Tool Calls/Tool Results 组；删除 tail state、
   L1 compact、历史 receipt 和失败工具组特判。无真实工具调用的旧 receipt 组会被拒绝。
-- 保留 `render_tool_receipt` 作为 L0 Artifact 首次稳定投影的结构化元数据；它不改写
-  已进入模型的历史消息，也不会造成 L3 前水位下降。
+- L0 Artifact 继续通过 `render_tool_payload` 生成首次稳定投影，它不改写已进入模型的
+  历史消息，也不会造成 L3 前水位下降；最终审计删除了无生产调用的旧
+  `render_tool_receipt` 及其自指测试。
 - 删除 Run 的 Handoff 数据库字段、预算/API/UI 分类和旧调参项；检查点摘要改为
   Generation、消息边界与 raw tail 的组合，不再包含独立 memory/handoff。
 - 新增一次性 L3-only 迁移：取消无法安全续跑的旧 active Run，清理旧 tail state 与
@@ -139,8 +140,28 @@
 - 模型调用审计只包含 `tool_decision` 与恰好两次 `compaction`，没有 Session Memory、
   Handoff 或隐式 Run。
 - 验证：专项端到端测试通过；完整后端测试 450 passed、3 skipped；Ruff、Vulture
-  （90% confidence）和 `git diff --check` 通过。新增文件 258 行。
+  （90% confidence）和 `git diff --check` 通过。新增文件 260 行。
 
-## 待完成
+### 8. 最终结构、冗余、配置与文档审计
 
-1. 最终结构、冗余、测试与文档审计。
+- 对照 `pengchengneo/Claude-Code` 当前说明复核多级术语：`CACHED_MICROCOMPACT`、
+  `REACTIVE_COMPACT`、`CONTEXT_COLLAPSE` 和 Session Memory 是分别受 feature flag/
+  远程门控的能力，不代表每个外部会话固定串行执行所有层。本项目按已确认不变量保留
+  L0 稳定投影与 L3 Generation，明确不加入阈值前改写历史的 MicroCompact。
+- 删除无任何生产调用的 `render_tool_receipt` 及其自指测试；生产路径已不存在 receipt、
+  Session Memory、Run Handoff、L1/L2 compact 或被删除模块的 import。
+- 清理 `.env.example` 和本机 `.env` 中失效的 13K reserve、hot tail 与 memory 参数；
+  本机当前有效值为单工具投影 8K、L3 90%→35%、最近 raw 16K、压缩输出上限 12K。
+- 修复 L3 配置可设为“目标水位不低于触发水位”的缺陷；现在启动配置校验会明确拒绝，
+  不静默调换或修正。
+- README 与 ARCHITECTURE 补充现行不变量；旧四级/82%→30% 审阅文档和 Skill 演进记录
+  标记为历史资料，避免与当前运行时混淆。
+- 全部生产文件均不超过 600 行；最终改动继续净删代码，没有增加 fallback、旧格式双读
+  或第二套阈值实现。
+- 最终验证：后端 450 passed、3 skipped；前端 23 个文件、97 个测试通过；
+  TypeScript 构建、ESLint、Knip、Ruff、Vulture（90% confidence）和
+  `git diff --check` 全部通过。
+
+## 完成状态
+
+计划中的实现、逐步审查、冗余删除、独立提交、两次自动 L3 长业务验收和最终审计均已完成。

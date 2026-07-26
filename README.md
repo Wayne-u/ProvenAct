@@ -116,6 +116,8 @@ Zotero 按所选 collection 手动增量同步；内容未变化时不会重新�
 
 智能聊天不运行固定前置 RAG 或知识库查询规划器：普通消息由模型判断是否调用知识工具，普通闲聊和基于上文的改写可以直接回答；显式引用知识库或知识库文件夹时首轮必须调用知识工具。
 
+同一 Context Epoch 内的模型消息只追加，工具 Schema 保持固定。大型工具结果第一次进入模型前确定稳定投影，超出上限的完整内容写入可校验 Artifact。只有 L3 Generation 压缩会降低可见输入：默认在实际输入预算 90% 触发并回落到不高于 35%，同一 Run 可继续执行并产生多个 Epoch。长期目标、约束、决策和进度由 L3 语义状态维护，不另行周期调用 Session Memory 或 Handoff。
+
 ## OpenCode Go
 
 在“模型设置”中选择 `OpenCode Go`，填写订阅 API Key，并从模型建议中选择 GLM、Kimi、DeepSeek 或 MiMo 的 OpenAI Chat Completions 兼容型号。Base URL 固定为：

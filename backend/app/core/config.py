@@ -3,7 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -91,6 +91,12 @@ class Settings(BaseSettings):
     public_https: bool = False
     origin_token: str = ""
     run_background_worker: bool = True
+
+    @model_validator(mode="after")
+    def validate_context_watermarks(self) -> "Settings":
+        if self.context_compaction_target_ratio >= self.context_compaction_trigger_ratio:
+            raise ValueError("上下文压缩目标水位必须低于触发水位")
+        return self
 
     @property
     def database_url(self) -> str:

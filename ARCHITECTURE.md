@@ -40,6 +40,19 @@ checkpoints and decisions are persisted, so waiting does not occupy the worker
 and execution resumes from the original analyzed tool batch after a restart or user decision.
 Project rules live in `.my-rag/permissions.json`; invalid rules disable only Shell.
 
+## Context generations
+
+Tool results receive one immutable model projection on first exposure; oversized source bytes are
+stored in a checksummed Artifact. Within one Context Epoch, messages are append-only and the full
+tool Schema remains fixed. The prompt-lineage guard rejects message-prefix rewrites, Schema changes,
+or input-token decreases.
+
+Generation compaction is the only operation that lowers model-visible input. It triggers at 90% of
+the active profile's input budget and commits only at or below the 35% target. A Run remains the same
+durable operation while its Generation pointer and Context Epoch advance. L3 current state and
+rollups own long-term goals, constraints, decisions, progress, and verification; there is no separate
+periodic Session Memory, Run Handoff, or historical receipt compaction.
+
 ## Frontend
 
 - `frontend/src/app/`: application shell and route assembly.

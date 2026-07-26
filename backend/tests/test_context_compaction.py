@@ -3,8 +3,10 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, select
 
+from app.core.config import Settings
 from app.features.chat.context.pressure import ContextPressure
 from app.features.chat.context.compaction import maintain_context
 from app.features.chat.context.compaction import compaction_watermarks
@@ -25,6 +27,14 @@ from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.workspace.paths import Workspace
 from app.runtime.tools.state import ToolLoopState
 from app.runtime.context import stable_prefix_hash
+
+
+def test_context_compaction_target_must_be_below_trigger():
+    with pytest.raises(ValidationError, match="目标水位必须低于触发水位"):
+        Settings(
+            context_compaction_trigger_ratio=0.50,
+            context_compaction_target_ratio=0.60,
+        )
 
 
 def _conversation_with_turns(tmp_path: Path, count: int = 8) -> tuple[str, list[str]]:

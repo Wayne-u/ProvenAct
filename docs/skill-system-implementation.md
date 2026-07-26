@@ -1,5 +1,9 @@
 # Skill 系统实施记录
 
+> 历史记录：本文保留 Skill 演进过程，其中 Session Memory、Handoff、Receipt 和旧上下文
+> UI 的描述不代表当前运行时。现行上下文设计见
+> [`context-management-refactor-worklog.md`](context-management-refactor-worklog.md)。
+
 ## 固定决策
 
 - Skill 来源为项目 `.claude/skills` 和本机用户 Skill 目录。
