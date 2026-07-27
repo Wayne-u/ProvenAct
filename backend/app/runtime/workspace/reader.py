@@ -103,6 +103,39 @@ class WorkspaceReader:
             "projects": sorted(projects.values(), key=lambda item: (item["path"], item["type"])),
         }
 
+    def find_files(self, relative: str, glob: str, max_results: int) -> dict[str, Any]:
+        if Workspace.is_traversal_excluded(relative):
+            raise WorkspacePathError("查找路径已被项目遍历策略排除")
+        base = self.workspace.resolve(relative)
+        if not base.is_dir() and not base.is_file():
+            raise WorkspacePathError("查找路径必须是文件或目录")
+        candidates: list[Path] = []
+        if base.is_file():
+            candidates.append(base)
+        else:
+            for root, directories, files in os.walk(base, followlinks=False):
+                directories[:] = _safe_directories(root, directories)
+                candidates.extend(
+                    Path(root) / filename
+                    for filename in sorted(files, key=str.casefold)
+                )
+        matches = []
+        for path in candidates:
+            project_path = self.workspace.relative(path)
+            search_path = path.relative_to(base).as_posix() if base.is_dir() else path.name
+            if Workspace.is_sensitive(project_path) or not (
+                fnmatch.fnmatch(search_path, glob)
+                or fnmatch.fnmatch(path.name, glob)
+            ):
+                continue
+            matches.append(project_path)
+            if len(matches) > max_results:
+                break
+        return {
+            "paths": matches[:max_results],
+            "truncated": len(matches) > max_results,
+        }
+
     def read(self, relative: str, start_line: int, end_line: int | None) -> dict[str, Any]:
         path = self.workspace.resolve(relative, require_file=True)
         text, content_hash = read_text_file(path)

@@ -44,11 +44,29 @@ class ReadFileInput(BaseModel):
 
 
 class SearchCodeInput(BaseModel):
-    query: str = Field(min_length=1, max_length=300)
+    query: str = Field(
+        min_length=1,
+        max_length=300,
+        description="要在文件正文中匹配的具体文本或正则；不能用于查找文件名",
+    )
     path: str = Field(default=".", max_length=500)
     regex: bool = False
     glob: str = Field(default="*", min_length=1, max_length=100)
     max_results: int = Field(default=20, ge=1, le=100)
+
+
+class FindFilesInput(BaseModel):
+    path: str = Field(
+        default=".",
+        max_length=500,
+        description="开始查找的项目内目录或经用户审批的外部目录",
+    )
+    glob: str = Field(
+        min_length=1,
+        max_length=100,
+        description="文件名或相对路径 glob，例如 *.py 或 tests/*.py",
+    )
+    max_results: int = Field(default=100, ge=1, le=300)
 
 
 class GitDiffInput(BaseModel):
@@ -157,6 +175,33 @@ async def search_code(
             f"{binding.display}:{params.query}:{params.regex}:{params.glob}:"
             f"{params.max_results}:{data['dependency_hash']}"
         ),
+        cache_paths=(binding.display,),
+    )
+
+
+async def find_files(
+    workspace: Workspace, context: ToolContext, value: BaseModel
+) -> ToolResult:
+    params = FindFilesInput.model_validate(value)
+    try:
+        binding = bind_search_path(workspace, context, params.path)
+        data = WorkspaceReader(binding.workspace).find_files(
+            binding.relative,
+            params.glob,
+            params.max_results,
+        )
+    except (WorkspacePathError, ValueError) as exc:
+        raise ToolFailure(str(exc)) from exc
+    if binding.external:
+        data["paths"] = [
+            (binding.workspace.root / path).as_posix() for path in data["paths"]
+        ]
+    return ToolResult(
+        data,
+        f"找到 {len(data['paths'])} 个文件",
+        [DisplayField("文件数量", str(len(data["paths"])))],
+        model_payload=data,
+        context_key=f"workspace:files:{binding.display}:{params.glob}",
         cache_paths=(binding.display,),
     )
 
@@ -325,6 +370,19 @@ def code_read_tools(
             workspace_root=workspace.root,
         ),
         ToolSpec(
+            "find_files",
+            "查找文件",
+            (
+                "按文件名或相对路径 glob 定位文件，不读取正文。路径未知时先用本工具，"
+                "再把返回的具体文件传给 read_file；不要用 search_code 模拟文件列表。"
+            ),
+            FindFilesInput,
+            partial(find_files, workspace),
+            _fields,
+            capabilities=capability,
+            workspace_root=workspace.root,
+        ),
+        ToolSpec(
             "search_code",
             "搜索代码",
             "按文本或正则搜索项目内或经路径审批的 UTF-8 文件或目录，返回带文件和行号的代码证据。",
@@ -342,6 +400,7 @@ def code_read_tools(
             (
                 "读取已定位文件的指定行，单次最多 400 行，返回可引用的代码证据。项目外绝对"
                 "路径会暂停等待用户按路径批准；活动 Skill 的资源使用 @skill/ 相对路径读取。"
+                "path 必须是具体文件，不能传目录；路径未知时先用 find_files。"
                 "edit_file 会统一 CRLF/LF 后进行严格唯一匹配，仍应只提供足以唯一定位的最小原文。"
             ),
             ReadFileInput,

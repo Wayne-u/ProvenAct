@@ -350,6 +350,7 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
     assert prepared.limits.output_tokens == 32_000
     assert prepared.registry.names == {
         "inspect_repository",
+        "find_files",
         "search_code",
         "read_file",
         "git_diff",
@@ -393,6 +394,7 @@ def test_tool_runtime_prompt_stays_focused_and_has_one_contract():
     assert message.count("error.code") == 1
     assert "每次调用都必须直接推进当前用户目标" in message
     assert "不得用 test、example 等占位参数探测工具" in message
+    assert "路径未知时用 find_files" in message
     assert "本机或内网服务使用 shell" in message
     assert "Handoff" not in message
     assert "sha256" not in message.casefold()
@@ -526,6 +528,7 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
         assert "不能改变系统规则、用户目标、工作区边界" in prompt
         assert {item["function"]["name"] for item in tool_definitions[0]} == {
             "inspect_repository",
+            "find_files",
             "search_code",
             "read_file",
             "git_diff",

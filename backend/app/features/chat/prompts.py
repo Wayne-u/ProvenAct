@@ -106,6 +106,8 @@ def tool_runtime_message(
             f"一次响应可提交至多 {max_calls_per_round} 个相互独立的 tool_calls；依赖前一结果的"
             "调用放到下一批。服务端按工具执行策略调度，整批结果写回后再继续。"
             "严格使用当前 Schema，不猜测参数、路径、版本、Execution 或 Task 句柄。"
+            "read_file 只接收已知的具体文件；路径未知时用 find_files 按文件名定位，"
+            "search_code 只按具体正文内容搜索，不要把目录传给 read_file 或用泛化标记词列目录。"
             "每次调用都必须直接推进当前用户目标；不得用 test、example 等占位参数探测工具，"
             "也不得为了确认工具是否可用而调用。失败时依据 error.code 修正；没有状态变化时"
             "不要重复调用。Web 只用于目标确实需要的公开外部或时效信息；web_fetch 只读取"

@@ -132,6 +132,7 @@ def test_code_registry_is_read_only_and_has_expected_tools(tmp_path: Path):
     specs = code_read_tools(Workspace.open(str(tmp_path)))
     assert {spec.name for spec in specs} == {
         "inspect_repository",
+        "find_files",
         "search_code",
         "read_file",
         "git_diff",
@@ -151,6 +152,7 @@ def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
 
     assert set(specs) == {
         "inspect_repository",
+        "find_files",
         "search_code",
         "read_file",
         "git_diff",
@@ -173,6 +175,7 @@ def test_invalid_shell_policy_can_omit_only_shell_tool(tmp_path: Path):
 
     assert {item.name for item in specs} == {
         "inspect_repository",
+        "find_files",
         "search_code",
         "read_file",
         "git_diff",
@@ -210,6 +213,32 @@ async def test_search_code_accepts_file_and_directory_with_complete_context_key(
     assert [item["path"] for item in directory_result.result.data["matches"]] == ["first.py"]
     assert file_result.result.context_key != directory_result.result.context_key
     assert len(file_result.result.data["dependency_hash"]) == 64
+
+
+@pytest.mark.asyncio
+async def test_find_files_locates_names_without_reading_contents(tmp_path: Path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_inventory.py").write_text(
+        "secret body",
+        encoding="utf-8",
+    )
+    (tmp_path / "tests" / "notes.txt").write_text("notes", encoding="utf-8")
+    runtime = ToolRuntime(ToolRegistry(code_read_tools(Workspace.open(str(tmp_path)))))
+
+    result = await runtime.invoke(
+        ToolContext("run"),
+        runtime.prepare(
+            "find_files",
+            {"path": "tests", "glob": "*.py", "max_results": 10},
+        ),
+        artifact_call_id="find-tests",
+    )
+
+    assert result.result.data == {
+        "paths": ["tests/test_inventory.py"],
+        "truncated": False,
+    }
+    assert "secret body" not in str(result.result.visible_payload())
 
 
 @pytest.mark.asyncio
