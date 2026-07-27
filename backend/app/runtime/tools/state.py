@@ -16,6 +16,7 @@ class ToolActivity:
     arguments: dict[str, Any]
     invoked: InvokedTool | None = None
     error: str = ""
+    error_code: str = ""
     cached: bool = False
     progress_channel: str = ""
     progress_text: str = ""

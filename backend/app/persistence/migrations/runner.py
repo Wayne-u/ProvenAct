@@ -284,6 +284,7 @@ def migrate_database() -> None:
         "tool_executions": {
             "effect": "VARCHAR(24) NOT NULL DEFAULT 'mutating'",
             "side_effect_started": "BOOLEAN NOT NULL DEFAULT 0",
+            "error_code": "VARCHAR(40) NOT NULL DEFAULT ''",
         },
         "tool_approvals": {
             "decision": "VARCHAR(24) NOT NULL DEFAULT ''",

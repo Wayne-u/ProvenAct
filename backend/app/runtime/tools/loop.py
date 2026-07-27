@@ -25,6 +25,7 @@ from app.runtime.tools.contracts import (
     ToolDecisionClient,
     ToolResultKind,
 )
+from app.runtime.tools.denials import project_policy_denial
 from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.memo import RunToolMemo
 from app.runtime.tools.failures import render_failure_payload
@@ -370,22 +371,8 @@ async def run_tool_loop(
             cost = plan.spec.budget_cost if plan.spec else 1
             policy_decision = policy_decisions.get(plan.call_id)
             if policy_decision and policy_decision.action == "deny":
-                error = policy_decision.reason or "工具策略拒绝了本次调用"
-                await observer(
-                    ToolActivity("failed", plan.call_id, plan.name, plan.arguments, error=error)
-                )
                 tool_messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": plan.call_id,
-                        "content": render_failure_payload(
-                            ToolFailure(
-                                error,
-                                code=policy_decision.failure_code or "POLICY_DENIED",
-                                retryable=False,
-                            )
-                        ),
-                    }
+                    await project_policy_denial(plan, policy_decision, observer)
                 )
                 state.tool_calls_used += cost
                 continue
@@ -399,7 +386,10 @@ async def run_tool_loop(
                     )
                 error = str(failure)
                 await observer(
-                    ToolActivity("failed", plan.call_id, plan.name, plan.arguments, error=error)
+                    ToolActivity(
+                        "failed", plan.call_id, plan.name, plan.arguments,
+                        error=error, error_code=failure.code,
+                    )
                 )
                 tool_messages.append(
                     {

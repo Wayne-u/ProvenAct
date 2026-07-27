@@ -60,6 +60,7 @@ async def invoke_calls(
                         call.name,
                         call.arguments,
                         error=str(exc),
+                        error_code=exc.code,
                     )
                 )
                 outcomes[index] = InvocationOutcome(failure=exc)

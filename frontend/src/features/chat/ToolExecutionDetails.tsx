@@ -82,6 +82,7 @@ export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecut
           {running && progress && <pre className="tool-live-output">{progress}</pre>}
         </>}
         {tool.error && <p className="tool-error">{tool.error}</p>}
+        {tool.error_code && <code className="tool-error-code">{tool.error_code}</code>}
         {!shell && tool.artifact_available && <a className="tool-artifact-link" href={`/api/tool-executions/${tool.id}/output`} target="_blank" rel="noopener noreferrer" download={tool.artifact_media_type === 'application/pdf' ? true : undefined}><Download size={13} />{tool.artifact_media_type === 'application/pdf' ? '下载 PDF' : '打开完整输出'}{tool.artifact_byte_count ? ` · ${(tool.artifact_byte_count / 1024).toFixed(1)} KB` : ''}</a>}
         {tool.citations.length > 0 && (
           <section className="tool-field-section">

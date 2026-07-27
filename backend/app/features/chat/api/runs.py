@@ -24,6 +24,7 @@ from app.features.chat.runs.models import (
     ACTIVE_RUN_STATUSES,
     ConversationRun,
     RunEvent,
+    RuntimeTask,
     ToolExecution,
 )
 from app.features.chat.api.schemas import (
@@ -31,6 +32,7 @@ from app.features.chat.api.schemas import (
     RunAccepted,
     RunCreate,
     RunEventRead,
+    RuntimeTaskRead,
 )
 from app.features.chat.api.presenters import (
     TERMINAL_STATUSES,
@@ -38,7 +40,9 @@ from app.features.chat.api.presenters import (
     event_read,
     json_value,
     run_read,
+    runtime_task_read,
 )
+from app.features.chat.tasks.registry import task_registry
 from app.features.chat.runs.lifecycle import create_conversation_run
 from app.features.chat.runs.lifecycle import mark_run_canceled
 from app.features.chat.scope import (
@@ -132,6 +136,69 @@ def get_events(
         )
     )
     return [event_read(session, event) for event in events]
+
+
+@router.get("/runs/{run_id}/tasks", response_model=list[RuntimeTaskRead])
+def get_runtime_tasks(run_id: str, session: Session = Depends(get_session)):
+    active_project_run(session, run_id)
+    tasks = session.scalars(
+        select(RuntimeTask)
+        .where(RuntimeTask.run_id == run_id)
+        .order_by(RuntimeTask.created_at, RuntimeTask.id)
+    )
+    return [runtime_task_read(task) for task in tasks]
+
+
+@router.post(
+    "/runs/{run_id}/tasks/{task_id}/cancel",
+    response_model=RuntimeTaskRead,
+)
+async def cancel_runtime_task(
+    run_id: str,
+    task_id: str,
+    session: Session = Depends(get_session),
+):
+    active_project_run(session, run_id)
+    task = session.scalar(
+        select(RuntimeTask).where(
+            RuntimeTask.id == task_id,
+            RuntimeTask.run_id == run_id,
+        )
+    )
+    if not task:
+        raise HTTPException(404, "后台任务不存在")
+    await task_registry.cancel(run_id, task_id)
+    session.expire_all()
+    return runtime_task_read(session.get(RuntimeTask, task_id))
+
+
+@router.get(
+    "/runs/{run_id}/tasks/{task_id}/output",
+    response_class=FileResponse,
+)
+def get_runtime_task_output(
+    run_id: str,
+    task_id: str,
+    session: Session = Depends(get_session),
+):
+    active_project_run(session, run_id)
+    task = session.scalar(
+        select(RuntimeTask).where(
+            RuntimeTask.id == task_id,
+            RuntimeTask.run_id == run_id,
+        )
+    )
+    artifact_path = json_value(task.result_json, {}).get("artifact_path") if task else ""
+    if not artifact_path:
+        raise HTTPException(404, "后台任务输出不存在")
+    path = resolve_artifact(artifact_path)
+    if not path.is_file():
+        raise HTTPException(404, "后台任务输出不存在")
+    return FileResponse(
+        path,
+        media_type="text/plain; charset=utf-8",
+        filename=f"shell-task-{task.id}.log",
+    )
 
 
 @router.get("/tool-executions/{execution_id}/output", response_class=FileResponse)

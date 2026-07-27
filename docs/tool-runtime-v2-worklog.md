@@ -159,7 +159,7 @@
 
 ### 7. 目标相关性与无进展守卫
 
-- 提交：`feat(agent): guard anomalous and no-progress tool calls`（本提交）
+- 提交：`9196a63 feat(agent): guard anomalous and no-progress tool calls`
 - 新增两级守卫：正常调用只走确定性快路径；占位目标、保留示例 URL 或未经过中间写入的
   完全相同调用才进入语义复核。由此可拦截 `query=test` 一类诊断探针，而不会给所有工具
   调用增加模型延迟。
@@ -180,6 +180,25 @@
 - 验证：守卫、Prompt、循环错误投影与重复调用聚焦测试 38 passed；后端全量
   461 passed；Ruff 与 `git diff --check` 通过。全量测试仍只有基线第三方弃用警告。
 
+### 8. 后台任务 UI 与结构化失败轨迹
+
+- 提交：`feat(ui): expose runtime tasks and failure codes`（本提交）
+- 新增正式后台任务 API：按 Run 列表、精确取消和下载完整 Shell 输出。路由先验证活动项目
+  与 Run/Task 归属；任务摘要只公开状态、版本、退出码、耗时和 Artifact 可用性，不把完整
+  stdout/stderr 塞进 Run 响应。
+- 运行详情新增独立后台任务区。活动 Run 或未完成任务每秒刷新，历史 Run 仅在展开时读取；
+  展示真实 PowerShell 版本、生命周期、耗时、失败原因、取消操作和完整输出链接。
+- `ToolExecution.error_code` 被持久化并经 API 投影到工具详情，界面会显示
+  `OFF_GOAL_ACTION`、`NO_PROGRESS` 等稳定 code；数据库迁移为既有安装增加非空默认列。
+- 抽出 35 行 `denials.py` 统一生成策略拒绝观察事件与模型失败信封，避免为了增加 error
+  code 继续膨胀主循环；`loop.py` 从 599 行降到 589 行。后台任务组件 94 行，API 路由
+  378 行，迁移器 572 行，均低于 600 行。
+- 修复前端测试的共享 API mock：新增任务 API 后，旧 ChatPanel mock 缺少导出会让
+  `RuntimeTasks` 在 effect 中崩溃；所有相关 mock 现在显式声明新契约。
+- 验证：后台任务/输出/API/错误轨迹后端聚焦测试 19 passed，前端交互聚焦 20 passed；
+  后端全量 462 passed，前端 23 files / 99 tests，生产构建、ESLint、Knip、Ruff 与
+  `git diff --check` 通过。构建仅保留基线的 chunk 大小提示。
+
 ## Bug 记录
 
 | 状态 | 现象 | 根因 | 计划阶段 |
@@ -198,3 +217,6 @@
 | 已修复 | 模型会用 `test` 等占位参数发起无关网页查询 | 运行时只限制次数，不核对异常调用与目标关系 | 目标守卫 |
 | 已修复 | 相同读取可在没有状态变化时继续消耗轮次 | 只在第三次按权限处理，缺少带上下文的进展复核 | 目标守卫 |
 | 已修复 | 守卫拒绝统一投影为 POLICY_DENIED | PolicyEvaluation 无法携带具体失败类别 | 目标守卫 |
+| 已修复 | 后台 Shell 只能由模型查询，用户界面不可观察或取消 | 没有任务 REST 资源和独立 UI | 任务 UI |
+| 已修复 | 审计卡片只显示错误文本，结构化 code 丢失 | ToolActivity 与 ToolExecution 未持久化 code | 失败轨迹 |
+| 已修复 | 新任务组件导致 ChatPanel 单测运行时崩溃 | 共享 API mock 未声明新增导出 | 任务 UI |

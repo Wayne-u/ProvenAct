@@ -51,6 +51,7 @@ async def apply_after_tool(
                 tool_name,
                 arguments,
                 error=error,
+                error_code=exc.code,
             )
         )
         return (

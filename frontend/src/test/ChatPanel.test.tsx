@@ -25,6 +25,8 @@ vi.mock('../shared/api', () => ({
   createRun: vi.fn(),
   getRun: vi.fn(),
   getRunEvents: vi.fn().mockResolvedValue([]),
+  getRuntimeTasks: vi.fn().mockResolvedValue([]),
+  cancelRuntimeTask: vi.fn(),
   streamRun: vi.fn(),
 }))
 
@@ -155,7 +157,7 @@ describe('ChatPanel model selection', () => {
         tool: {
           id: 'tool-1', call_id: 'call-1', tool_name: 'read_file', display_name: '读取文件',
           status: 'error', summary: '', elapsed_ms: 0, parameters: [], results: [], citations: [],
-          error: '预算不足，未执行',
+          error: '预算不足，未执行', error_code: '',
         },
         created_at: '2026-07-14T00:00:01Z',
       }

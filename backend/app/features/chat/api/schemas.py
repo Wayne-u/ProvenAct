@@ -197,6 +197,23 @@ class ToolExecutionRead(BaseModel):
     artifact_media_type: str | None = None
     artifact_byte_count: int | None = None
     error: str | None = None
+    error_code: str = ""
+
+
+class RuntimeTaskRead(BaseModel):
+    id: str
+    call_id: str
+    kind: str
+    status: str
+    shell_version: str = ""
+    exit_code: int | None = None
+    elapsed_ms: int | None = None
+    timed_out: bool = False
+    artifact_available: bool = False
+    error: str = ""
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
 
 
 class RunEventRead(BaseModel):

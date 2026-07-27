@@ -8,6 +8,7 @@ from app.features.chat.api.schemas import (
     ConversationRunRead,
     DisplayFieldRead,
     RunEventRead,
+    RuntimeTaskRead,
     ToolApprovalRead,
     ToolExecutionRead,
 )
@@ -15,6 +16,7 @@ from app.features.chat.citations import mark_deleted_sources
 from app.features.chat.runs.models import (
     ConversationRun,
     RunEvent,
+    RuntimeTask,
     ToolApproval,
     ToolExecution,
     WorkspacePatch,
@@ -72,6 +74,26 @@ def tool_read(session: Session, execution: ToolExecution) -> ToolExecutionRead:
         artifact_media_type=result.get("artifact_media_type"),
         artifact_byte_count=result.get("artifact_byte_count"),
         error=execution.error,
+        error_code=execution.error_code,
+    )
+
+
+def runtime_task_read(task: RuntimeTask) -> RuntimeTaskRead:
+    result = json_value(task.result_json, {})
+    return RuntimeTaskRead(
+        id=task.id,
+        call_id=task.call_id,
+        kind=task.kind,
+        status=task.status,
+        shell_version=str(result.get("shell_version") or ""),
+        exit_code=result.get("exit_code"),
+        elapsed_ms=result.get("elapsed_ms"),
+        timed_out=bool(result.get("timed_out")),
+        artifact_available=bool(result.get("artifact_path")),
+        error=task.error or "",
+        created_at=task.created_at,
+        started_at=task.started_at,
+        finished_at=task.finished_at,
     )
 
 

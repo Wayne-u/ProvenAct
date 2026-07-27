@@ -352,6 +352,7 @@ def tool_observer(
                     raise RuntimeError(f"失败工具调用缺少计划审计：{activity.call_id}")
                 execution.status = "error"
                 execution.error = _cap_display(activity.error or "", _ERROR_MAX) or None
+                execution.error_code = activity.error_code
                 execution.elapsed_ms = int((time.perf_counter() - started) * 1000) if started else 0
                 execution.finished_at = utcnow()
                 if activity.counts_toward_budget and counts_toward_budget(activity.tool_name):

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, RunEvent } from '../../shared/types'
 import { ToolExecutionDetails } from './ToolExecutionDetails'
+import { RuntimeTasks } from './RuntimeTasks'
 import { citationKey } from './citations'
 
 const terminal = new Set(['canceled', 'succeeded', 'failed'])
@@ -145,6 +146,7 @@ export function RunDisclosure({
       <summary><ChevronRight size={14} /><span>{compactStatus(run, events, citationCount)}{run.scope.warnings.length ? ` · 范围警告 ${run.scope.warnings.length}` : ''}</span></summary>
       <div className="run-disclosure-body">
         {run.scope.warnings.length > 0 && <div className="scope-warning" role="alert">{run.scope.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
+        <RuntimeTasks runId={run.id} enabled={open || active} runActive={active} />
         <Timeline events={displayedEvents} />
         {!active && <div className="run-actions"><button type="button" disabled={actionBusy} onClick={onRestart}>重新回答</button></div>}
       </div>

@@ -5,11 +5,79 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.features.chat.context.models import ContextArtifact
-from app.features.chat.runs.models import ToolExecution
+from app.features.chat.runs.models import RuntimeTask, ToolExecution
 from app.main import app
 from app.persistence.database import SessionLocal
 from app.runtime.tools.artifacts import artifact_metadata, persist_binary_tool_output
 from tests.api_client import authenticate, create_project
+
+
+def test_runtime_task_api_lists_status_and_serves_output(tmp_path: Path):
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, tmp_path / "runtime-task-output-project")
+        conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        run = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "运行后台命令"},
+        ).json()["run"]
+        client.post(f"/api/runs/{run['id']}/cancel")
+
+        storage_key = f"runs/{run['id']}/tools/background-output.log"
+        path = get_settings().context_artifact_dir / storage_key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("background output", encoding="utf-8")
+        with SessionLocal() as session:
+            task = RuntimeTask(
+                run_id=run["id"],
+                call_id="background-output",
+                kind="shell",
+                status="succeeded",
+                result_json=json.dumps(
+                    {
+                        "shell_version": "7.6.3",
+                        "exit_code": 0,
+                        "elapsed_ms": 25,
+                        "artifact_path": storage_key,
+                    }
+                ),
+            )
+            session.add(task)
+            session.flush()
+            task_id = task.id
+            session.commit()
+
+        listed = client.get(f"/api/runs/{run['id']}/tasks")
+        assert listed.status_code == 200
+        assert listed.json() == [
+            {
+                "id": task_id,
+                "call_id": "background-output",
+                "kind": "shell",
+                "status": "succeeded",
+                "shell_version": "7.6.3",
+                "exit_code": 0,
+                "elapsed_ms": 25,
+                "timed_out": False,
+                "artifact_available": True,
+                "error": "",
+                "created_at": listed.json()[0]["created_at"],
+                "started_at": None,
+                "finished_at": None,
+            }
+        ]
+        output = client.get(f"/api/runs/{run['id']}/tasks/{task_id}/output")
+        assert output.status_code == 200
+        assert output.text == "background output"
+        canceled = client.post(f"/api/runs/{run['id']}/tasks/{task_id}/cancel")
+        assert canceled.status_code == 200
+        assert canceled.json()["status"] == "succeeded"
+
+        assert client.post(f"/api/projects/{project['id']}/archive").status_code == 200
+        assert client.delete(f"/api/projects/{project['id']}").status_code == 204
 
 
 def test_shell_output_endpoint_returns_the_complete_log(tmp_path: Path):

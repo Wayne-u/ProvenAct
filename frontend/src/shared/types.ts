@@ -362,6 +362,23 @@ export interface ToolExecution {
   artifact_media_type?: string | null
   artifact_byte_count?: number | null
   error: string | null
+  error_code: string
+}
+
+export interface RuntimeTask {
+  id: string
+  call_id: string
+  kind: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled' | 'interrupted'
+  shell_version: string
+  exit_code: number | null
+  elapsed_ms: number | null
+  timed_out: boolean
+  artifact_available: boolean
+  error: string
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
 }
 
 export interface ConversationRun {
