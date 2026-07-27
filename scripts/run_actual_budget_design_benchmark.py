@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+import argparse
+import secrets
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from acceptance.actual_budget_spec import (  # noqa: E402
+    MODEL_CONTEXT_WINDOW,
+    MODEL_NAME,
+    MODEL_PROVIDER,
+    REPOSITORY_SHA,
+    REPOSITORY_TAG,
+    REPOSITORY_URL,
+    SCHEMA_VERSION,
+    SUITES,
+    manifest_json,
+    new_run_id,
+    prompt_manifest,
+    run_root,
+    sha256_bytes,
+)
+from acceptance.actual_budget_workspace import (  # noqa: E402
+    ActualBudgetWorkspace,
+    require_success,
+    run_command,
+)
+
+
+def _version(command: list[str], label: str) -> str:
+    return require_success(run_command(command), label).splitlines()[0]
+
+
+def _skills() -> dict:
+    from app.core.config import get_settings
+
+    root = get_settings().user_skills_dir
+    result = {}
+    for spec in SUITES.values():
+        skill = root / spec.skill / "SKILL.md"
+        if not skill.is_file():
+            raise RuntimeError(f"缺少用户级 Skill：{spec.skill}")
+        content = skill.read_bytes()
+        result[spec.skill] = {
+            "source": str(skill),
+            "sha256": sha256_bytes(content),
+            "bytes": len(content),
+        }
+    return result
+
+
+def _preflight() -> dict:
+    remote = require_success(
+        run_command(
+            [
+                "git",
+                "ls-remote",
+                REPOSITORY_URL,
+                f"refs/tags/{REPOSITORY_TAG}",
+            ]
+        ),
+        "解析 Actual Budget tag",
+    )
+    resolved = remote.split()[0] if remote else ""
+    if resolved != REPOSITORY_SHA:
+        raise RuntimeError(f"{REPOSITORY_TAG} 解析为 {resolved}，不是固定 SHA")
+    node = _version(["node", "--version"], "检查 Node.js")
+    major = int(node.removeprefix("v").split(".", 1)[0])
+    if major < 22:
+        raise RuntimeError(f"Node.js 版本不足：{node}")
+    return {
+        "git": _version(["git", "--version"], "检查 Git"),
+        "node": node,
+        "npx": _version(["npx", "--version"], "检查 npx"),
+        "skills": _skills(),
+    }
+
+
+def _new_manifest(run_id: str, preflight: dict) -> dict:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "run_id": run_id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "repository": {
+            "url": REPOSITORY_URL,
+            "tag": REPOSITORY_TAG,
+            "sha": REPOSITORY_SHA,
+        },
+        "model": {
+            "provider": MODEL_PROVIDER,
+            "model": MODEL_NAME,
+            "context_window": MODEL_CONTEXT_WINDOW,
+        },
+        "preflight": preflight,
+        "suites": prompt_manifest(),
+        "my_rag_head": require_success(
+            run_command(["git", "rev-parse", "HEAD"], ROOT),
+            "读取 my-rag HEAD",
+        ),
+        "status": "prepared",
+    }
+
+
+def prepare(run_id: str | None) -> str:
+    run_id = run_id or new_run_id(secrets.token_hex(4))
+    root = run_root(run_id)
+    preflight = _preflight()
+    workspace = ActualBudgetWorkspace(root)
+    workspace_state = workspace.prepare()
+    manifest = _new_manifest(run_id, preflight)
+    manifest["workspace"] = workspace_state
+    (root / "manifest.json").write_text(
+        manifest_json(manifest),
+        encoding="utf-8",
+        newline="\n",
+    )
+    print(run_id)
+    return run_id
+
+
+def cleanup(run_id: str) -> None:
+    ActualBudgetWorkspace(run_root(run_id)).cleanup()
+
+
+def _unimplemented(command: str) -> None:
+    raise RuntimeError(f"{command} 将在后续 benchmark 实现阶段启用")
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(description="Actual Budget 设计长程 benchmark")
+    sub = result.add_subparsers(dest="command", required=True)
+    prepare_parser = sub.add_parser("prepare")
+    prepare_parser.add_argument("--run-id")
+    run_parser = sub.add_parser("run")
+    run_parser.add_argument("--run-id", required=True)
+    run_parser.add_argument("--suite", choices=(*SUITES, "all"), required=True)
+    resume_parser = sub.add_parser("resume")
+    resume_parser.add_argument("--run-id", required=True)
+    report_parser = sub.add_parser("report")
+    report_parser.add_argument("--run-id", required=True)
+    cleanup_parser = sub.add_parser("cleanup")
+    cleanup_parser.add_argument("--run-id", required=True)
+    sub.add_parser("all")
+    return result
+
+
+def main() -> int:
+    args = parser().parse_args()
+    try:
+        if args.command == "prepare":
+            prepare(args.run_id)
+        elif args.command == "cleanup":
+            cleanup(args.run_id)
+        elif args.command == "all":
+            run_id = prepare(None)
+            _unimplemented(f"run --run-id {run_id} --suite all")
+        else:
+            _unimplemented(args.command)
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

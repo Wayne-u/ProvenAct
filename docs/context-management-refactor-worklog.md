@@ -363,3 +363,19 @@
 
 历史重构、Fork/Revert 复验和真实 API 阶段一双 L3 压力验收已完成。开源项目真实业务
 验收仍按约定留在下一阶段；其根目录 `AGENTS.md` 读取能力已经就绪。
+
+### 17. Actual Budget 阶段二基线与隔离结构（2026-07-27）
+
+- 固定 Actual Budget `v26.7.0` 为
+  `111ea5f71ce97105376bd1472f2e1f3fa22139ad`，新增单一 benchmark CLI、三个设计
+  Suite 的自然产品 Prompt、根 `AGENTS.md` 产品交付契约和可哈希清单。
+- 外部运行目录严格限定在
+  `%LOCALAPPDATA%\LocalRAG\benchmarks\actual-budget\<run-id>`；一个 bare clone
+  派生 frontend-design、brand-guidelines 和 theme-factory 三个 detached worktree，
+  并禁用 origin push URL。Actual clone、依赖和原始证据不会进入 my-rag。
+- 每个 worktree 从上游规则追加精简的角色与架构约束，写入前验证 UTF-8 总大小不超过
+  32 KiB，再建立本地 fixture commit。主 Suite 明确要求被 UI 消费的 loot-core
+  预算后端垂直切片，辅助 Suite 分别限定到既有 onboarding 和 Budget Analysis。
+- `prepare` 预检固定 tag、Git、Node、npx 和三个用户级 Skill，不提供仓库、模型或
+  Skill fallback。路径、Prompt 清单和 AGENTS 组合已有独立单测；真实 API 调度、
+  证据、评分与报告将在后续提交接入同一入口。
