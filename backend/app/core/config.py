@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CHAT_MAX_OUTPUT_TOKENS = 32_000
+CHAT_TOOL_HARD_LIMIT = 256
 TokenBudget = Annotated[int, Field(ge=256)]
 
 
@@ -65,8 +66,16 @@ class Settings(BaseSettings):
         "standard": 32_000,
         "deep": 64_000,
     }
-    chat_tool_max_rounds: int = Field(default=64, ge=1, le=64)
-    chat_tool_max_calls: int = Field(default=64, ge=1, le=64)
+    chat_tool_max_rounds: int = Field(
+        default=64,
+        ge=1,
+        le=CHAT_TOOL_HARD_LIMIT,
+    )
+    chat_tool_max_calls: int = Field(
+        default=64,
+        ge=1,
+        le=CHAT_TOOL_HARD_LIMIT,
+    )
     chat_tool_max_calls_per_round: int = Field(default=8, ge=1, le=16)
     chat_tool_result_max_tokens: TokenBudget = 12_000
     chat_tool_result_batch_max_tokens: TokenBudget = 48_000

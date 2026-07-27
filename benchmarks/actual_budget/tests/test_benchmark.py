@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from benchmarks.actual_budget.spec import (  # noqa: E402
+    BENCHMARK_TOOL_LIMIT,
     MAX_AGENTS_BYTES,
     MODEL_CONTEXT_WINDOW,
     SUITES,
@@ -44,6 +45,7 @@ def test_manifest_locks_all_three_design_skills():
     assert manifest["theme"]["skill"] == "theme-factory"
     assert len(manifest["main"]["prompt_sha256"]) == 3
     assert MODEL_CONTEXT_WINDOW == 200_000
+    assert BENCHMARK_TOOL_LIMIT == 256
 
 
 def test_agents_contract_stays_under_project_instruction_limit():

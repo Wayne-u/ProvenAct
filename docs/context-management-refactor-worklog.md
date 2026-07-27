@@ -465,3 +465,13 @@
 - `AcceptanceApi` 现在只在 `BenchmarkServer.__enter__` 完成环境切换和后端启动后导入。
   回归测试用 guarded module 验证导入发生在隔离环境建立之后；未增加重试、密码改写或
   认证 fallback。
+
+### 25. 长程真实任务工具预算修复（2026-07-27）
+
+- 修复认证后的首个真实主 Run 在 96,806 tokens、epoch 0 因 64 次计费工具动作耗尽而
+  失败。Agent 已提交后端垂直切片并刚进入 UI 阶段，说明默认单 Run 安全预算适合普通
+  对话，但不足以承载两次 L3 的真实全栈 benchmark。
+- 普通产品默认值仍为 64；配置硬上限从 64 调整为 256，Actual benchmark 显式固定
+  `max_tool_calls=256` 与 `max_tool_rounds=256` 并写入清单。该上限仍受两小时 Run 超时、
+  doom-loop 检测、每轮调用上限和审批策略约束，不使用无限额度，也不靠重复 Prompt
+  续接失败任务。

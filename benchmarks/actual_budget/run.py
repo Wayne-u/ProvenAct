@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from benchmarks.actual_budget.spec import (  # noqa: E402
+    BENCHMARK_TOOL_LIMIT,
     MODEL_CONTEXT_WINDOW,
     MODEL_NAME,
     MODEL_PROVIDER,
@@ -97,6 +98,10 @@ def _new_manifest(run_id: str, preflight: dict) -> dict:
             "provider": MODEL_PROVIDER,
             "model": MODEL_NAME,
             "context_window": MODEL_CONTEXT_WINDOW,
+        },
+        "runtime": {
+            "max_tool_calls": BENCHMARK_TOOL_LIMIT,
+            "max_tool_rounds": BENCHMARK_TOOL_LIMIT,
         },
         "preflight": preflight,
         "suites": prompt_manifest(),
