@@ -19,7 +19,10 @@ from acceptance.actual_budget_spec import (  # noqa: E402
     run_root,
     validate_run_id,
 )
-from acceptance.actual_budget_workspace import ActualBudgetWorkspace  # noqa: E402
+from acceptance.actual_budget_workspace import (  # noqa: E402
+    ActualBudgetWorkspace,
+    platform_command,
+)
 from acceptance.actual_budget_runtime import benchmark_approval  # noqa: E402
 from acceptance.actual_budget_scoring import context_score, score_main  # noqa: E402
 
@@ -84,6 +87,16 @@ def test_benchmark_approval_only_allows_internal_opaque_execution():
         )
         == "once"
     )
+
+
+def test_windows_resolves_node_shims_without_shell_execution():
+    assert platform_command(["corepack", "yarn", "--version"], "nt") == [
+        "corepack.cmd",
+        "yarn",
+        "--version",
+    ]
+    assert platform_command(["npx", "--version"], "nt") == ["npx.cmd", "--version"]
+    assert platform_command(["git", "status"], "nt") == ["git", "status"]
     assert (
         benchmark_approval(
             {"risk_types": ["outside_workspace"], "targets": ["D:/other"]}

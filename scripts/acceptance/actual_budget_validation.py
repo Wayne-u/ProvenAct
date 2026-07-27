@@ -6,7 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .actual_budget_workspace import require_success, run_command
+from .actual_budget_workspace import platform_command, require_success, run_command
 
 
 MAIN_COMMANDS = (
@@ -159,7 +159,7 @@ def _validation_command(
     with log.open("w", encoding="utf-8") as stream:
         try:
             completed = subprocess.run(
-                command,
+                platform_command(command),
                 cwd=workspace,
                 stdout=stream,
                 stderr=subprocess.STDOUT,

@@ -415,3 +415,12 @@
 - 首次报告完成独立验证后保存原始验证证据；补录人工分不会重复运行昂贵测试，只有显式
   `--revalidate` 才重新执行。Skill 元数据在脱敏报告中仅保留名称、版本、SHA 和激活方式，
   不写入其外部绝对目录。
+
+### 20. Windows Node shim 预检修复（2026-07-27）
+
+- 阶段二首次 `prepare` 在创建外部目录前因 Python `shell=False` 无法把 `npx` 解析到
+  `npx.cmd` 而失败，没有产生 clone、worktree 或依赖。根因同样会影响后续 `corepack`
+  独立验证。
+- Windows 现在显式调用 `npx.cmd` 和 `corepack.cmd`，仍保持参数数组和
+  `shell=False`，不引入 shell 字符串解析。其它平台和 Git/Node 可执行文件保持原路径。
+- 增加平台命令映射测试；无效 run-id 对应目录不存在，不需要删除任何外部数据。

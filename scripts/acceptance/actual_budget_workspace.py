@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -23,11 +24,17 @@ from .actual_budget_spec import (
 RunCommand = Callable[[list[str], Path | None], subprocess.CompletedProcess[str]]
 
 
+def platform_command(command: list[str], platform: str = os.name) -> list[str]:
+    if platform == "nt" and command and command[0] in {"corepack", "npx"}:
+        return [command[0] + ".cmd", *command[1:]]
+    return command
+
+
 def run_command(
     command: list[str], cwd: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        command,
+        platform_command(command),
         cwd=cwd,
         capture_output=True,
         text=True,
