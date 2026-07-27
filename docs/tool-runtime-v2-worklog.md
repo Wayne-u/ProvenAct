@@ -82,7 +82,7 @@
 
 ### 3. 运行时持有文件版本
 
-- 提交：`refactor(tools): keep file versions inside runtime`（本提交）
+- 提交：`88935a6 refactor(tools): keep file versions inside runtime`
 - `read_file` 将规范化绝对资源键和内容版本写入 `ToolResult.resource_versions`，工具循环
   合并到 `ToolLoopState`；该状态随审批检查点序列化和恢复。
 - `edit_file` 的公开 Schema 删除 `sha256`，并禁止未知字段。修改现有文件时由运行时注入
@@ -98,12 +98,30 @@
   446 passed；Ruff 与 `git diff --check` 通过。分片 Vulture 仅报告基线中的 Protocol
   `**kwargs` 参数。
 
+### 4. 有序并发与共享/独占锁
+
+- 提交：`feat(tools): schedule independent calls concurrently`（本提交）
+- 新增 `scheduler.py` 只负责有界任务执行与取消，`batch.py` 负责连续并行批次、Run 缓存
+  和原顺序结果映射；主循环不承担调度细节，保持 595 行。
+- `parallel` 调用并发执行；`run` 与 `workspace` 是批次屏障。默认并发 4，配置
+  `RAG_CHAT_TOOL_PARALLELISM` 限定 1～8。修改型工具默认成为 Run 屏障，显式声明
+  `parallel` 会在注册时拒绝。
+- 模型上下文、引用、Artifact 投影和 after-tool 转换仍严格按原始 `tool_calls` 顺序处理，
+  与实际完成顺序解耦。写入完成后先失效相关 Run 缓存，才会调度屏障后的读取。
+- 工作区锁升级为可重入、写优先的共享/独占锁；读取工具持共享锁，`edit_file` 与 `shell`
+  持独占锁。锁注册表按活动/等待引用计数回收，取消等待者不会遗留条目。
+- 工具调度拆为 99 行的批次模块和 88 行的执行模块；工作区锁模块 101 行，Runtime
+  239 行，均保持职责单一。
+- 验证：并发、屏障、缓存、锁、取消与变更记录重点测试 53 passed，缓存/取消复验
+  37 passed；后端全量 450 passed；Ruff 与 `git diff --check` 通过。分片 Vulture 仍只
+  报告基线中的 Protocol `**kwargs` 参数。
+
 ## Bug 记录
 
 | 状态 | 现象 | 根因 | 计划阶段 |
 |---|---|---|---|
 | 已修复 | 策略拒绝仍标记为可重试 | 失败投影只有通用 code，`retryable` 固定为 true | 结构化错误 |
-| 待修复 | `ToolSpec.concurrency` 不生效 | 主循环逐个 `await runtime.invoke`，没有调度器 | 并发调度 |
+| 已修复 | `ToolSpec.concurrency` 不生效 | 主循环逐个 `await runtime.invoke`，没有调度器 | 并发调度 |
 | 已修复 | Prompt 声称严格串行且引用已删除 Handoff | 运行时演进后静态说明未同步删除 | Prompt/Catalog |
 | 已修复 | 模型需要复制并维护文件 SHA | 资源版本属于运行时状态却暴露成模型参数 | 资源版本 |
-| 待修复 | 工作区锁注册表只增不减 | 全局 `_locks` 没有引用计数和移除路径 | 共享/独占锁 |
+| 已修复 | 工作区锁注册表只增不减 | 全局 `_locks` 没有引用计数和移除路径 | 共享/独占锁 |

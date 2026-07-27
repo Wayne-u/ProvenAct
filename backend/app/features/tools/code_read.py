@@ -322,6 +322,7 @@ def code_read_tools(
             _fields,
             capabilities=capability,
             cache_scope="run",
+            workspace_root=workspace.root,
         ),
         ToolSpec(
             "search_code",
@@ -333,6 +334,7 @@ def code_read_tools(
             result_kind="evidence",
             capabilities=capability,
             cache_scope="run",
+            workspace_root=workspace.root,
         ),
         ToolSpec(
             "read_file",
@@ -350,6 +352,7 @@ def code_read_tools(
             cache_scope="run",
             cache_resolver=_project_cached_read,
             cache_aggregator=_combine_cached_reads,
+            workspace_root=workspace.root,
         ),
         ToolSpec(
             "git_diff",
@@ -361,5 +364,6 @@ def code_read_tools(
             result_kind="evidence",
             capabilities=capability,
             cache_scope="run",
+            workspace_root=workspace.root,
         ),
     ]

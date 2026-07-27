@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from app.runtime.tools.contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
 from app.runtime.tools.state import ToolActivity, ToolObserver
+from app.runtime.workspace.locks import workspace_lock, workspace_read_lock
 
 if TYPE_CHECKING:
     from app.runtime.tools.mutations import MutationRecorder
@@ -171,11 +172,14 @@ class ToolRuntime:
             preflight=dict(preflight_context or {}),
         )
 
-        if prepared.spec.effect == "mutating" and self.mutation_recorder:
+        async def execute_handler():
+            if prepared.spec.effect != "mutating" or not self.mutation_recorder:
+                return await prepared.spec.handler(
+                    invocation_context,
+                    prepared.parameters,
+                )
             async with self.mutation_recorder.record(
-                context.run_id,
-                artifact_call_id,
-                prepared.spec.name,
+                context.run_id, artifact_call_id, prepared.spec.name
             ) as changed_paths:
                 result = await prepared.spec.handler(
                     invocation_context,
@@ -187,11 +191,18 @@ class ToolRuntime:
                     key=str.casefold,
                 )
             )
-        else:
-            result = await prepared.spec.handler(
-                invocation_context,
-                prepared.parameters,
+            return result
+
+        if prepared.spec.workspace_root is not None:
+            lock = (
+                workspace_lock
+                if prepared.spec.concurrency == "workspace"
+                else workspace_read_lock
             )
+            async with lock(prepared.spec.workspace_root):
+                result = await execute_handler()
+        else:
+            result = await execute_handler()
         if result.terminal and not result.terminal_content.strip():
             raise RuntimeError(f"终止工具 {prepared.spec.name} 未提供最终内容")
         if self.artifact_writer and not result.artifact_path:

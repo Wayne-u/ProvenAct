@@ -154,4 +154,5 @@ def edit_file_tool(workspace: Workspace) -> ToolSpec:
         result_kind="file_change",
         capabilities=frozenset({"workspace_write"}),
         concurrency="workspace",
+        workspace_root=workspace.root,
     )

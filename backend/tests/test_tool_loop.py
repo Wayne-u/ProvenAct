@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -807,10 +808,13 @@ async def test_tool_loop_can_limit_each_model_round_to_one_call():
 
 
 @pytest.mark.asyncio
-async def test_one_model_round_executes_a_bounded_batch_serially_before_next_decision(
+async def test_one_model_round_executes_parallel_batch_in_original_result_order(
     monkeypatch,
 ):
     executed = []
+    completed = []
+    active = 0
+    max_active = 0
     result_budgets = []
     original_project = tool_loop_module.project_tool_result
 
@@ -821,7 +825,13 @@ async def test_one_model_round_executes_a_bounded_batch_serially_before_next_dec
     monkeypatch.setattr(tool_loop_module, "project_tool_result", capture_result_budget)
 
     async def read(_context, value):
+        nonlocal active, max_active
         executed.append(value.query)
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.04 if value.query == "A" else 0.01)
+        completed.append(value.query)
+        active -= 1
         return ToolResult({"query": value.query}, f"完成 {value.query}")
 
     runtime = ToolRuntime(
@@ -897,20 +907,127 @@ async def test_one_model_round_executes_a_bounded_batch_serially_before_next_dec
         observer=observe,
         narrative=narrative,
         max_calls_per_round=2,
+        max_parallel_tools=2,
         max_single_tool_result_tokens=250,
     )
 
     assert result.content == "全部完成"
     assert executed == ["A", "B"]
+    assert completed == ["B", "A"]
+    assert max_active == 2
     assert result_budgets[0] < result_budgets[1]
     assert narratives == ["本批依次读取两个目标。"]
     assert activities == [
         ("first", "planned"),
         ("second", "planned"),
         ("first", "started"),
-        ("first", "finished"),
         ("second", "started"),
+        ("first", "finished"),
         ("second", "finished"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("barrier_kind", ["run", "workspace"])
+async def test_non_parallel_tool_is_a_barrier_between_parallel_batches(
+    tmp_path,
+    barrier_kind,
+):
+    events = []
+    active = 0
+
+    async def parallel(_context, value):
+        nonlocal active
+        active += 1
+        events.append(f"start-{value.query}")
+        await asyncio.sleep(0.01)
+        events.append(f"end-{value.query}")
+        active -= 1
+        return ToolResult({"query": value.query}, value.query)
+
+    async def barrier(_context, value):
+        assert active == 0
+        events.append(f"start-{value.query}")
+        await asyncio.sleep(0)
+        events.append(f"end-{value.query}")
+        return ToolResult({"query": value.query}, value.query)
+
+    runtime = ToolRuntime(
+        ToolRegistry(
+            [
+                ToolSpec(
+                    "parallel",
+                    "并行",
+                    "",
+                    RequiredKnowledgeInput,
+                    parallel,
+                    lambda _value: [],
+                    workspace_root=tmp_path if barrier_kind == "workspace" else None,
+                ),
+                ToolSpec(
+                    "barrier",
+                    "屏障",
+                    "",
+                    RequiredKnowledgeInput,
+                    barrier,
+                    lambda _value: [],
+                    concurrency=barrier_kind,
+                    workspace_root=tmp_path if barrier_kind == "workspace" else None,
+                ),
+            ]
+        )
+    )
+
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            self.calls += 1
+            if self.calls > 1:
+                return {"content": "完成", "tool_calls": []}, {}
+            return {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": name,
+                        "function": {
+                            "name": tool,
+                            "arguments": json.dumps({"query": name}),
+                        },
+                    }
+                    for name, tool in (
+                        ("first", "parallel"),
+                        ("middle", "barrier"),
+                        ("last", "parallel"),
+                    )
+                ],
+            }, {}
+
+    async def observe(_activity):
+        return None
+
+    result = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "执行"}]),
+        runtime,
+        tool_context(),
+        max_rounds=2,
+        max_tool_calls=4,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert result.content == "完成"
+    assert events == [
+        "start-first",
+        "end-first",
+        "start-middle",
+        "end-middle",
+        "start-last",
+        "end-last",
     ]
 
 

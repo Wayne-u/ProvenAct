@@ -274,6 +274,7 @@ async def process_chat_run(run_id: str) -> None:
             tool_policy=tool_session.tool_policy,
             required_first_tool_names=tool_session.required_first_tool_names,
             max_calls_per_round=get_settings().chat_tool_max_calls_per_round,
+            max_parallel_tools=get_settings().chat_tool_parallelism,
             max_single_tool_result_tokens=get_settings().chat_tool_result_max_tokens,
             max_batch_tool_result_tokens=(
                 get_settings().chat_tool_result_batch_max_tokens

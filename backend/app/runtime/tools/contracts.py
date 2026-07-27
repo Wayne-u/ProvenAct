@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
@@ -93,18 +94,27 @@ class ToolSpec:
     effect: ToolEffect = "read_only"
     result_kind: ToolResultKind = "text"
     capabilities: frozenset[ToolCapability] = frozenset()
-    concurrency: ToolConcurrency = "parallel"
+    concurrency: ToolConcurrency | None = None
     budget_cost: int = 1
     cache_scope: ToolCacheScope = "none"
     exclusive_round: bool = False
+    workspace_root: Path | None = None
     cache_resolver: Callable[[BaseModel, InvokedTool, BaseModel], InvokedTool | None] | None = None
     cache_aggregator: (
         Callable[[list[tuple[BaseModel, InvokedTool]], BaseModel], InvokedTool | None] | None
     ) = None
 
     def __post_init__(self) -> None:
+        if self.concurrency is None:
+            object.__setattr__(
+                self,
+                "concurrency",
+                "run" if self.effect == "mutating" else "parallel",
+            )
         if self.budget_cost < 0:
             raise ValueError("工具预算成本不能为负数")
+        if self.effect == "mutating" and self.concurrency == "parallel":
+            raise ValueError("修改型工具不能并行执行")
         if self.effect == "mutating" and self.cache_scope != "none":
             raise ValueError("修改型工具不能启用运行内缓存")
         if (self.cache_resolver or self.cache_aggregator) and self.cache_scope != "run":

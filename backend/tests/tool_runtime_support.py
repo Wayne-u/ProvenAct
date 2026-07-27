@@ -13,6 +13,7 @@ def fake_spec(
     result_kind: str = "text",
     effect: str = "read_only",
     cache_scope: str = "none",
+    concurrency: str = "parallel",
 ):
     return type(
         "Spec",
@@ -25,6 +26,7 @@ def fake_spec(
             "cache_resolver": None,
             "cache_aggregator": None,
             "exclusive_round": False,
+            "concurrency": concurrency,
         },
     )()
 

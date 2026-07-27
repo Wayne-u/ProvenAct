@@ -142,4 +142,5 @@ def shell_tool(workspace: Workspace) -> ToolSpec:
         result_kind="execution",
         capabilities=frozenset({"process_execute"}),
         concurrency="workspace",
+        workspace_root=workspace.root,
     )

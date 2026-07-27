@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
+from app.runtime.tools.batch import BatchInvocation, execute_ready_batch
 from app.runtime.tools.planning import (
     assistant_tool_message,
     epoch_resume_error,
@@ -82,6 +82,7 @@ async def run_tool_loop(
     state_observer: StateObserver | None = None,
     approved_call_ids: frozenset[str] = frozenset(),
     rejected_call_ids: frozenset[str] = frozenset(),
+    max_parallel_tools: int = 4,
 ) -> ToolLoopOutcome:
     buffer = build_context_buffer(
         state,
@@ -363,6 +364,7 @@ async def run_tool_loop(
         terminal_tool = ""
         policy_detail = ""
         prior_invalid, round_invalid = set(state.invalid_call_fingerprints), set()
+        outcomes: dict[str, BatchInvocation] = {}
 
         for plan_index, plan in enumerate(allowed):
             cost = plan.spec.budget_cost if plan.spec else 1
@@ -408,10 +410,25 @@ async def run_tool_loop(
                 )
                 continue
 
-            await observer(ToolActivity("started", plan.call_id, plan.name, plan.arguments))
-            cached_epoch = memo.context_epoch(plan.cache_key)
-            invoked = memo.get(plan.cache_key, plan.spec, plan.prepared.parameters)
-            cache_hit = invoked is not None
+            if plan.call_id not in outcomes:
+                outcomes.update(
+                    await execute_ready_batch(
+                        allowed,
+                        plan_index,
+                        runtime=runtime,
+                        context=context,
+                        resource_versions=state.resource_versions,
+                        memo=memo,
+                        policy_decisions=policy_decisions,
+                        max_parallel=max_parallel_tools,
+                        observer=observer,
+                    )
+                )
+
+            invocation = outcomes.pop(plan.call_id)
+            outcome = invocation.outcome
+            cache_hit = invocation.cache_hit
+            cached_epoch = invocation.cached_epoch
             prior_epoch_read = (
                 cache_hit
                 and plan.name == "read_file"
@@ -431,40 +448,21 @@ async def run_tool_loop(
                     }
                 )
                 state.prior_epoch_read_notice_epoch = state.context_epoch
+            if outcome.failure:
+                state.tool_calls_used += cost
+                tool_messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": plan.call_id,
+                        "content": render_failure_payload(outcome.failure),
+                    }
+                )
+                continue
+            invoked = outcome.invoked
+            if invoked is None:
+                raise RuntimeError("工具运行时未返回结果")
             if not cache_hit:
                 state.tool_calls_used += cost
-                try:
-                    artifact_id = plan.call_id
-                    invoked = await runtime.invoke(
-                        replace(context, resource_versions=dict(state.resource_versions)),
-                        plan.prepared,
-                        artifact_call_id=artifact_id,
-                        progress_observer=observer,
-                        progress_call_id=plan.call_id,
-                        preflight_context=(
-                            policy_decision.execution_context if policy_decision else None
-                        ),
-                    )
-                except ToolFailure as exc:
-                    error = str(exc)
-                    await observer(
-                        ToolActivity("failed", plan.call_id, plan.name, plan.arguments, error=error)
-                    )
-                    tool_messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": plan.call_id,
-                            "content": render_failure_payload(exc),
-                        }
-                    )
-                    continue
-                except Exception as exc:
-                    await observer(
-                        ToolActivity(
-                            "failed", plan.call_id, plan.name, plan.arguments, error=str(exc)
-                        )
-                    )
-                    raise
                 for model_usage in invoked.result.model_usages:
                     add_model_usage(state, model_usage)
                 memo.invalidate_after(plan.spec, invoked.result.workspace_changes)
@@ -475,8 +473,6 @@ async def run_tool_loop(
                     invoked,
                     state.context_epoch,
                 )
-            if invoked is None:
-                raise RuntimeError("工具运行时未返回结果")
             state.resource_versions.update(invoked.result.resource_versions)
 
             for citation in invoked.result.citations:
