@@ -290,9 +290,13 @@ async def test_approval_pauses_before_side_effect_and_resumes_without_new_decisi
         policy=ApprovalPolicy(),
     )
     client = Client()
+    initial_state = ToolLoopState(
+        [{"role": "user", "content": "run"}],
+        resource_versions={"resource": "a" * 64},
+    )
     first = await run_tool_loop(
         client,
-        ToolLoopState([{"role": "user", "content": "run"}]),
+        initial_state,
         runtime,
         context(),
         **loop_kwargs(),
@@ -302,6 +306,7 @@ async def test_approval_pauses_before_side_effect_and_resumes_without_new_decisi
     assert invoked == 0
     assert client.calls == 1
     restored = ToolLoopState.from_dict(json.loads(json.dumps(first.state.to_dict())))
+    assert restored.resource_versions == initial_state.resource_versions
     second = await run_tool_loop(
         client,
         restored,

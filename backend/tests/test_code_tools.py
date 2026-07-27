@@ -1,4 +1,3 @@
-import hashlib
 from dataclasses import fields
 from pathlib import Path
 
@@ -28,8 +27,9 @@ async def test_read_file_tool_returns_controlled_model_payload(tmp_path: Path):
     assert invoked.result.data["path"] == "main.py"
     payload = invoked.result.visible_payload()
     assert payload["evidence"][0]["source_type"] == "code"
-    assert len(payload["sha256"]) == 64
+    assert "sha256" not in payload
     assert "content_hash" not in payload
+    assert len(next(iter(invoked.result.resource_versions.values()))) == 64
     assert invoked.result.context_key.endswith(":main.py:1:1")
     assert str(tmp_path) not in str(payload)
 
@@ -124,6 +124,7 @@ def test_tool_context_contains_only_orchestration_identity():
         "call_id",
         "progress_sink",
         "preflight",
+        "resource_versions",
     ]
 
 
@@ -220,6 +221,14 @@ async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
     runtime = ToolRuntime(
         ToolRegistry(chat_workspace_tools(Workspace.open(str(tmp_path)), shell_enabled=False))
     )
+    versions = {}
+    for path in ("overwrite.py", "replace.py"):
+        read = await runtime.invoke(
+            ToolContext("run"),
+            runtime.prepare("read_file", {"path": path}),
+            artifact_call_id=f"read-{path}",
+        )
+        versions.update(read.result.resource_versions)
 
     calls = [
         {
@@ -231,21 +240,19 @@ async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
             "operation": "overwrite",
             "path": "overwrite.py",
             "new_text": "new = 2\n",
-            "sha256": hashlib.sha256(overwrite.read_bytes()).hexdigest(),
         },
         {
             "operation": "replace",
             "path": "replace.py",
             "old_text": "left = 1",
             "new_text": "left = 10",
-            "sha256": hashlib.sha256(replace.read_bytes()).hexdigest(),
         },
     ]
     results = []
     for index, call in enumerate(calls):
         results.append(
             await runtime.invoke(
-                ToolContext("run"),
+                ToolContext("run", resource_versions=versions),
                 runtime.prepare("edit_file", call),
                 artifact_call_id=f"edit-{index}",
             )
@@ -262,8 +269,9 @@ async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
 
 
 @pytest.mark.asyncio
-async def test_edit_file_requires_current_hash_to_overwrite(tmp_path: Path):
-    (tmp_path / "module.py").write_text("value = 1\n", encoding="utf-8")
+async def test_edit_file_requires_current_runtime_version_to_overwrite(tmp_path: Path):
+    target = tmp_path / "module.py"
+    target.write_text("value = 1\n", encoding="utf-8")
     runtime = ToolRuntime(
         ToolRegistry(
             chat_workspace_tools(
@@ -283,12 +291,11 @@ async def test_edit_file_requires_current_hash_to_overwrite(tmp_path: Path):
                     "path": "module.py",
                     "old_text": "",
                     "new_text": "value = 2\n",
-                    "sha256": "",
                 },
             ),
             artifact_call_id="rewrite",
         )
-    with pytest.raises(ToolFailure, match="文件哈希已变化"):
+    with pytest.raises(ToolFailure, match="必须先用 read_file") as unread:
         await runtime.invoke(
             ToolContext("run"),
             runtime.prepare(
@@ -298,11 +305,32 @@ async def test_edit_file_requires_current_hash_to_overwrite(tmp_path: Path):
                     "path": "module.py",
                     "old_text": "",
                     "new_text": "value = 2\n",
-                    "sha256": "0" * 64,
+                },
+            ),
+            artifact_call_id="unread-rewrite",
+        )
+    assert unread.value.code == "RESOURCE_NOT_READ"
+
+    read = await runtime.invoke(
+        ToolContext("run"),
+        runtime.prepare("read_file", {"path": "module.py"}),
+        artifact_call_id="read",
+    )
+    target.write_text("value = 3\n", encoding="utf-8")
+    with pytest.raises(ToolFailure, match="文件版本已变化") as stale:
+        await runtime.invoke(
+            ToolContext("run", resource_versions=read.result.resource_versions),
+            runtime.prepare(
+                "edit_file",
+                {
+                    "operation": "overwrite",
+                    "path": "module.py",
+                    "new_text": "value = 2\n",
                 },
             ),
             artifact_call_id="stale-rewrite",
         )
+    assert stale.value.code == "RESOURCE_CHANGED"
 
 
 @pytest.mark.asyncio
@@ -322,7 +350,6 @@ async def test_edit_file_cannot_modify_shell_policy_file(tmp_path: Path):
             "path": ".my-rag/permissions.json",
             "old_text": "",
             "new_text": "{}",
-            "sha256": "",
         },
     )
 
@@ -343,8 +370,9 @@ def test_edit_file_schema_is_flat_and_explicit():
         "overwrite",
         "replace",
     }
-    assert "sha256" in schema["properties"]
+    assert "sha256" not in schema["properties"]
     assert "expected_sha256" not in schema["properties"]
+    assert schema["additionalProperties"] is False
 
 
 @pytest.mark.asyncio
@@ -352,9 +380,13 @@ async def test_replace_failure_keeps_original_file(tmp_path: Path):
     source = "left = 1\nright = 2\n"
     target = tmp_path / "module.py"
     target.write_text(source, encoding="utf-8")
-    current_hash = hashlib.sha256(target.read_bytes()).hexdigest()
     runtime = ToolRuntime(
         ToolRegistry(chat_workspace_tools(Workspace.open(str(tmp_path)), shell_enabled=False))
+    )
+    read = await runtime.invoke(
+        ToolContext("run"),
+        runtime.prepare("read_file", {"path": "module.py"}),
+        artifact_call_id="read-before-failed-replace",
     )
     prepared = runtime.prepare(
         "edit_file",
@@ -363,12 +395,15 @@ async def test_replace_failure_keeps_original_file(tmp_path: Path):
             "path": "module.py",
             "old_text": "missing = 2",
             "new_text": "right = 20",
-            "sha256": current_hash,
         },
     )
 
     with pytest.raises(ToolFailure, match="重新 read_file.*最小唯一片段"):
-        await runtime.invoke(ToolContext("run"), prepared, artifact_call_id="failed-replace")
+        await runtime.invoke(
+            ToolContext("run", resource_versions=read.result.resource_versions),
+            prepared,
+            artifact_call_id="failed-replace",
+        )
     assert target.read_text(encoding="utf-8") == source
 
 
@@ -404,8 +439,6 @@ async def test_auto_mode_reads_external_code_and_requests_external_write(tmp_pat
         artifact_call_id="read",
         preflight_context=read_decision.execution_context,
     )
-    current_hash = read_result.result.data["content_hash"]
-
     edit = runtime.prepare(
         "edit_file",
         {
@@ -413,7 +446,6 @@ async def test_auto_mode_reads_external_code_and_requests_external_write(tmp_pat
             "path": str(target),
             "old_text": "",
             "new_text": "value = 2\n",
-            "sha256": current_hash,
         },
     )
     edit_decision = (
@@ -423,7 +455,10 @@ async def test_auto_mode_reads_external_code_and_requests_external_write(tmp_pat
         )
     )["edit"]
     edit_result = await runtime.invoke(
-        ToolContext("external-code"),
+        ToolContext(
+            "external-code",
+            resource_versions=read_result.result.resource_versions,
+        ),
         edit,
         artifact_call_id="edit",
         preflight_context=edit_decision.execution_context,

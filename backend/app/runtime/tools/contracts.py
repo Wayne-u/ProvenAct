@@ -40,6 +40,7 @@ class ToolContext:
         compare=False,
     )
     preflight: dict[str, Any] = field(default_factory=dict)
+    resource_versions: dict[str, str] = field(default_factory=dict)
 
     async def report_progress(self, channel: str, text: str) -> None:
         if self.progress_sink and text:
@@ -67,6 +68,7 @@ class ToolResult:
     model_usages: list[dict[str, Any]] = field(default_factory=list)
     cache_paths: tuple[str, ...] = ()
     workspace_changes: tuple[str, ...] | None = None
+    resource_versions: dict[str, str] = field(default_factory=dict)
     is_error: bool = False
 
     def visible_payload(self) -> dict[str, Any]:

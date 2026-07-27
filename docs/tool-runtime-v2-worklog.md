@@ -66,7 +66,7 @@
 
 ### 2. 收敛 Prompt 并冻结工具协议
 
-- 提交：`refactor(agent): simplify prompt and version tool protocol`（本提交）
+- 提交：`bf495d8 refactor(agent): simplify prompt and version tool protocol`
 - 将散落在上下文预算器中的近百行工具操作手册替换为一个集中生成的运行时契约；
   契约正文小于 600 字，只保留批次依赖、Schema、结构化错误、权限边界和验证不变量。
 - 保留 Catalog 的既有正确边界：Run 创建时从能力、权限和网络快照生成一次工具集合，
@@ -80,6 +80,24 @@
   全量 446 passed；前端 23 个测试文件、97 tests、生产构建、ESLint、Knip、Ruff 与
   `git diff --check` 通过。构建仍只有基线记录的 chunk 大小提示。
 
+### 3. 运行时持有文件版本
+
+- 提交：`refactor(tools): keep file versions inside runtime`（本提交）
+- `read_file` 将规范化绝对资源键和内容版本写入 `ToolResult.resource_versions`，工具循环
+  合并到 `ToolLoopState`；该状态随审批检查点序列化和恢复。
+- `edit_file` 的公开 Schema 删除 `sha256`，并禁止未知字段。修改现有文件时由运行时注入
+  最近读取版本；模型可见的读取与修改结果均不再包含哈希。
+- 未读取直接修改返回 `RESOURCE_NOT_READ`；读取后文件被外部改变返回
+  `RESOURCE_CHANGED`。底层补丁器仍保留原子 compare-and-swap，但错误文案改为资源版本，
+  不再指导模型复制哈希。
+- 新增独立 `runtime/workspace/resources.py` 负责跨平台资源键，避免将路径规范化继续塞入
+  工具处理器。`loop.py` 为 599 行，仍满足单文件上限。
+- 删除测试模型调用中的旧 `sha256` 参数和旧哈希术语；覆盖 Schema、模型投影、正常读改、
+  外部路径、未读修改、受控冲突和审批恢复。
+- 验证：受影响工作区与审批测试 83 passed，重点复验 37 passed；后端全量
+  446 passed；Ruff 与 `git diff --check` 通过。分片 Vulture 仅报告基线中的 Protocol
+  `**kwargs` 参数。
+
 ## Bug 记录
 
 | 状态 | 现象 | 根因 | 计划阶段 |
@@ -87,4 +105,5 @@
 | 已修复 | 策略拒绝仍标记为可重试 | 失败投影只有通用 code，`retryable` 固定为 true | 结构化错误 |
 | 待修复 | `ToolSpec.concurrency` 不生效 | 主循环逐个 `await runtime.invoke`，没有调度器 | 并发调度 |
 | 已修复 | Prompt 声称严格串行且引用已删除 Handoff | 运行时演进后静态说明未同步删除 | Prompt/Catalog |
+| 已修复 | 模型需要复制并维护文件 SHA | 资源版本属于运行时状态却暴露成模型参数 | 资源版本 |
 | 待修复 | 工作区锁注册表只增不减 | 全局 `_locks` 没有引用计数和移除路径 | 共享/独占锁 |

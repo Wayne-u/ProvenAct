@@ -16,6 +16,7 @@ from ...runtime.workspace.authorized_paths import bind_file_path, bind_search_pa
 from ...runtime.workspace.git_reader import GitReader
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from ...runtime.workspace.reader import WorkspaceReader
+from ...runtime.workspace.resources import resource_key
 
 SkillFileBinding = Callable[[str], tuple[Workspace, str, str]]
 
@@ -88,6 +89,7 @@ async def read_file(
                 raise WorkspacePathError("当前运行没有可读取的 Skill")
             bound_workspace, relative, display = skill_file_binding(params.path)
             external = True
+            target = bound_workspace.root / relative
         else:
             binding = bind_file_path(workspace, context, params.path, write=False)
             bound_workspace, relative, display = (
@@ -96,6 +98,7 @@ async def read_file(
                 binding.display,
             )
             external = binding.external
+            target = binding.target
         data = WorkspaceReader(bound_workspace).read(
             relative,
             params.start_line,
@@ -107,7 +110,7 @@ async def read_file(
         data["path"] = display
         data["citation"]["path"] = display
     citation = data.pop("citation")
-    model_payload = {**data, "sha256": data["content_hash"]}
+    model_payload = dict(data)
     model_payload.pop("content_hash")
     return ToolResult(
         data,
@@ -120,6 +123,7 @@ async def read_file(
         model_payload=model_payload,
         context_key=f"workspace:file:{data['path']}:{data['start_line']}:{data['end_line']}",
         cache_paths=(display,),
+        resource_versions={resource_key(target): data["content_hash"]},
     )
 
 

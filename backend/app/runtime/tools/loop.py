@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from app.runtime.tools.planning import (
@@ -435,7 +436,7 @@ async def run_tool_loop(
                 try:
                     artifact_id = plan.call_id
                     invoked = await runtime.invoke(
-                        context,
+                        replace(context, resource_versions=dict(state.resource_versions)),
                         plan.prepared,
                         artifact_call_id=artifact_id,
                         progress_observer=observer,
@@ -476,6 +477,7 @@ async def run_tool_loop(
                 )
             if invoked is None:
                 raise RuntimeError("工具运行时未返回结果")
+            state.resource_versions.update(invoked.result.resource_versions)
 
             for citation in invoked.result.citations:
                 key = citation_key(citation)

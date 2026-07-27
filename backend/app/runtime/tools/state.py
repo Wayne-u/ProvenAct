@@ -75,6 +75,7 @@ class ToolLoopState:
     input_limit: int = 0
     tool_schema_tokens: int = 0
     tool_schema_hash: str = ""
+    resource_versions: dict[str, str] = field(default_factory=dict)
     context_epoch: int = 0
     epoch_resume_paths: list[str] = field(default_factory=list)
     prior_epoch_read_notice_epoch: int = -1

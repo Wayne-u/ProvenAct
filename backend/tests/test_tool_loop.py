@@ -28,6 +28,7 @@ def test_tool_context_only_carries_orchestration_state():
         "call_id",
         "progress_sink",
         "preflight",
+        "resource_versions",
     }
 
 

@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import shutil
@@ -37,7 +36,7 @@ def _tool_call(call_id: str, name: str, arguments: dict) -> dict:
 
 
 class WorkflowClient:
-    def __init__(self, expected_hash: str) -> None:
+    def __init__(self) -> None:
         self.responses = [
             _tool_call("inspect", "inspect_repository", {"include_git_status": False}),
             _tool_call(
@@ -54,7 +53,6 @@ class WorkflowClient:
                     "path": "calculator.py",
                     "old_text": "return left - right",
                     "new_text": "return left + right",
-                    "sha256": expected_hash,
                 },
             ),
             _tool_call("diff", "git_diff", {"scope": "working"}),
@@ -91,7 +89,6 @@ class RunCodeClient:
                     "path": "quicksort.py",
                     "old_text": "",
                     "new_text": source,
-                    "sha256": "",
                 },
             ),
             _tool_call(
@@ -106,7 +103,7 @@ class RunCodeClient:
         return self.responses.pop(0), {"input_tokens": 5, "output_tokens": 2}
 
 
-def _create_project(root: Path) -> str:
+def _create_project(root: Path) -> None:
     source = "def add(left, right):\n    return left - right\n"
     (root / "calculator.py").write_text(source, encoding="utf-8")
     (root / "pyproject.toml").write_text(
@@ -134,12 +131,11 @@ def _create_project(root: Path) -> str:
         cwd=root,
         check=True,
     )
-    return hashlib.sha256((root / "calculator.py").read_bytes()).hexdigest()
 
 
 @pytest.mark.asyncio
 async def test_chat_workspace_tools_complete_reviewed_and_tested_change(tmp_path: Path):
-    expected_hash = _create_project(tmp_path)
+    _create_project(tmp_path)
     workspace = Workspace.open(str(tmp_path))
     policy = default_shell_policy()
     registry = ToolRegistry(chat_workspace_tools(workspace, shell_enabled=True))
@@ -147,7 +143,7 @@ async def test_chat_workspace_tools_complete_reviewed_and_tested_change(tmp_path
         registry,
         policy=ShellPermissionPolicy(workspace, policy, policy_hash(policy)),
     )
-    client = WorkflowClient(expected_hash)
+    client = WorkflowClient()
     context = ToolContext("workflow-run")
     activities: list[tuple[str, str]] = []
 

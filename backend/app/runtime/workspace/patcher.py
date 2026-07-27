@@ -133,8 +133,7 @@ def _prepare(workspace: Workspace, operation: PatchOperation) -> _PreparedChange
     text, current_hash = read_text_file(target)
     if not operation.expected_sha256 or current_hash != operation.expected_sha256:
         raise WorkspacePathError(
-            f"文件哈希已变化：{operation.path}；"
-            "请重新 read_file 并使用新返回的 sha256，不要重试旧哈希"
+            f"文件版本已变化：{operation.path}；请重新 read_file 后再修改"
         )
     if operation.operation == "write":
         return _PreparedChange(

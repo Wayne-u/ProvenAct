@@ -543,7 +543,6 @@ async def test_permission_mode_controls_code_tool_external_write(
             "path": str(outside),
             "old_text": "",
             "new_text": "value = 1\n",
-            "sha256": "",
         },
     )
 
