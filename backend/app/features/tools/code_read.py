@@ -238,6 +238,7 @@ def _fields(value: BaseModel) -> list[DisplayField]:
         ("start_line", "起始行"),
         ("line_count", "行数"),
         ("query", "搜索词"),
+        ("glob", "文件模式"),
         ("scope", "范围"),
     ):
         current = getattr(value, name, None)

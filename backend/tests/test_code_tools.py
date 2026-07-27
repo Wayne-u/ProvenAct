@@ -238,6 +238,9 @@ async def test_find_files_locates_names_without_reading_contents(tmp_path: Path)
         "paths": ["tests/test_inventory.py"],
         "truncated": False,
     }
+    assert ("文件模式", "*.py") in [
+        (field.label, field.value) for field in result.parameters
+    ]
     assert "secret body" not in str(result.result.visible_payload())
 
 
