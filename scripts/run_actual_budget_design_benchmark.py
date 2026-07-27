@@ -143,6 +143,24 @@ def resume(run_id: str) -> dict:
     return run_suites(run_id, "all")
 
 
+def report(
+    run_id: str,
+    manual_scores: str | None = None,
+    *,
+    revalidate: bool = False,
+) -> dict:
+    from acceptance.actual_budget_report import generate_report
+
+    root = run_root(run_id)
+    ActualBudgetWorkspace(root).load()
+    return generate_report(
+        root,
+        ROOT,
+        manual_scores=manual_scores,
+        revalidate=revalidate,
+    )
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description="Actual Budget 设计长程 benchmark")
     sub = result.add_subparsers(dest="command", required=True)
@@ -155,6 +173,8 @@ def parser() -> argparse.ArgumentParser:
     resume_parser.add_argument("--run-id", required=True)
     report_parser = sub.add_parser("report")
     report_parser.add_argument("--run-id", required=True)
+    report_parser.add_argument("--manual-scores")
+    report_parser.add_argument("--revalidate", action="store_true")
     cleanup_parser = sub.add_parser("cleanup")
     cleanup_parser.add_argument("--run-id", required=True)
     sub.add_parser("all")
@@ -172,11 +192,18 @@ def main() -> int:
             run_suites(args.run_id, args.suite)
         elif args.command == "resume":
             resume(args.run_id)
+        elif args.command == "report":
+            report(
+                args.run_id,
+                args.manual_scores,
+                revalidate=args.revalidate,
+            )
         elif args.command == "all":
             run_id = prepare(None)
             run_suites(run_id, "all")
+            report(run_id)
         else:
-            raise RuntimeError("report 将在证据评分阶段启用")
+            raise RuntimeError(f"未知命令：{args.command}")
     except Exception as exc:
         print(str(exc), file=sys.stderr)
         return 1

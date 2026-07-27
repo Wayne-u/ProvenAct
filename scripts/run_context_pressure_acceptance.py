@@ -149,7 +149,7 @@ def _prompt() -> str:
 def _profile(api) -> dict:
     return api.clone_remote_profile(
         provider="opencode_go",
-        model_prefix="deepseek-v4",
+        model="deepseek-v4-flash",
         context_window=128_000,
         name="Context pressure 128K",
     )

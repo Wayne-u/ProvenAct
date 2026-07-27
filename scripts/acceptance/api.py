@@ -152,7 +152,7 @@ class AcceptanceApi:
         self,
         *,
         provider: str,
-        model_prefix: str,
+        model: str,
         context_window: int,
         name: str,
     ) -> dict:
@@ -161,13 +161,13 @@ class AcceptanceApi:
                 item
                 for item in self._enabled_remote_profiles()
                 if item["provider"] == provider
-                and item["model"].casefold().startswith(model_prefix.casefold())
+                and item["model"].casefold() == model.casefold()
             ),
             None,
         )
         if source is None:
             raise RuntimeError(
-                f"缺少启用且已配置密钥的远程模型：{provider}/{model_prefix}"
+                f"缺少启用且已配置密钥的远程模型：{provider}/{model}"
             )
         tested = self.json("POST", f"/model-profiles/{source['id']}/test")
         if not tested["ok"] or not tested["tools_supported"]:

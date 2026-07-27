@@ -14,9 +14,8 @@ REPOSITORY_URL = "https://github.com/actualbudget/actual.git"
 REPOSITORY_TAG = "v26.7.0"
 REPOSITORY_SHA = "111ea5f71ce97105376bd1472f2e1f3fa22139ad"
 MODEL_PROVIDER = "opencode_go"
-MODEL_PREFIX = "deepseek-v4"
 MODEL_NAME = "deepseek-v4-flash"
-MODEL_CONTEXT_WINDOW = 128_000
+MODEL_CONTEXT_WINDOW = 200_000
 MAX_AGENTS_BYTES = 32 * 1024
 RUN_ID_PATTERN = re.compile(r"^actual-budget-\d{8}T\d{6}Z-[a-f0-9]{8}$")
 

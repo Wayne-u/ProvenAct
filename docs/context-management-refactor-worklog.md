@@ -382,8 +382,9 @@
 
 ### 18. Actual Budget 真实 API 调度与证据采集（2026-07-27）
 
-- 通用验收 API 抽取固定远程 Profile 克隆能力；阶段一与阶段二共同使用真实
-  `opencode_go/deepseek-v4` 工具连通性测试和 128K Profile，不再复制数据库逻辑。
+- 通用验收 API 抽取固定远程 Profile 克隆能力；阶段一保持 128K 压力样本，阶段二按
+  用户最新要求使用真实 `opencode_go/deepseek-v4` 工具连通性测试和 200K Profile，
+  不再复制数据库逻辑。
 - `prepare` 会在三个隔离 worktree 中执行 Yarn 4.13 immutable install，并从 Actual
   自身 workspace 验证 Playwright、安装 Chromium；安装后只接受 clean tracked 状态。
 - 运行控制器使用外部 runtime 的 metadata 数据库、工作区快照和三个 Skill 副本启动
@@ -395,3 +396,22 @@
 - 原始证据按会话记录 Run、Generation、模型调用、prefix、缓存、Session Memory、
   Tool、截断 artifact、审批、AGENTS 快照、Skill 和语义 state/rollup/facts；只保存在
   benchmark 外部目录，后续报告层负责脱敏。
+
+### 19. Actual Budget 独立验证、评分与报告（2026-07-27）
+
+- 主 Suite 固定执行 typecheck、lint、全量 test、桌面/移动 budget Playwright 和浏览器
+  build；辅助 Suite 执行 typecheck、web test 和 build。命令输出只留在外部 evidence，
+  脱敏报告仅记录命令、退出码、耗时和日志名。
+- Git 证据以各 Suite fixture commit 为基线，记录产品 commits、changed paths、
+  diffstat、新增源码行数和 clean 状态。主样本硬性要求 desktop-client、loot-core
+  预算后端、core test 与 UI/E2E 同时存在；辅助样本检查指定主题色、字体和真实页面集成。
+- 上下文评分覆盖 0/1/2/3/4 次 L3、各自 trigger/target、稳定 prefix、epoch 内单调水位、
+  Session Memory 和最终 Generation 语义。缓存同时报告全量与稳定前缀首调用后的命中率，
+  不把供应商缓存率设为硬阈值。
+- 机器分固定为 80，人工截图量表为 20；默认不调用额外 Judge API。CLI 支持五项人工分，
+  总分、硬门槛和两个辅助 Skill 同时达标才判整体通过。
+- 固化了复跑、恢复、报告和安全清理文档；仓库内报告不包含原始 Prompt、回答、工具参数、
+  用户路径、环境变量或密钥。
+- 首次报告完成独立验证后保存原始验证证据；补录人工分不会重复运行昂贵测试，只有显式
+  `--revalidate` 才重新执行。Skill 元数据在脱敏报告中仅保留名称、版本、SHA 和激活方式，
+  不写入其外部绝对目录。

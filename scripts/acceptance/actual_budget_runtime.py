@@ -13,7 +13,7 @@ from pathlib import Path
 from .actual_budget_evidence import collect_conversation_evidence, save_evidence
 from .actual_budget_spec import (
     MODEL_CONTEXT_WINDOW,
-    MODEL_PREFIX,
+    MODEL_NAME,
     MODEL_PROVIDER,
     SUITES,
     SuiteSpec,
@@ -175,9 +175,9 @@ class ActualBudgetRunController:
                 return found
         profile = api.clone_remote_profile(
             provider=MODEL_PROVIDER,
-            model_prefix=MODEL_PREFIX,
+            model=MODEL_NAME,
             context_window=MODEL_CONTEXT_WINDOW,
-            name="Actual Budget benchmark 128K",
+            name="Actual Budget benchmark 200K",
         )
         self.state["profile"] = {
             key: profile[key]

@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from acceptance.actual_budget_spec import (  # noqa: E402
     MAX_AGENTS_BYTES,
+    MODEL_CONTEXT_WINDOW,
     SUITES,
     compose_agents,
     new_run_id,
@@ -20,6 +21,7 @@ from acceptance.actual_budget_spec import (  # noqa: E402
 )
 from acceptance.actual_budget_workspace import ActualBudgetWorkspace  # noqa: E402
 from acceptance.actual_budget_runtime import benchmark_approval  # noqa: E402
+from acceptance.actual_budget_scoring import context_score, score_main  # noqa: E402
 
 
 def test_manifest_locks_all_three_design_skills():
@@ -30,6 +32,7 @@ def test_manifest_locks_all_three_design_skills():
     assert manifest["brand"]["skill"] == "brand-guidelines"
     assert manifest["theme"]["skill"] == "theme-factory"
     assert len(manifest["main"]["prompt_sha256"]) == 3
+    assert MODEL_CONTEXT_WINDOW == 200_000
 
 
 def test_agents_contract_stays_under_project_instruction_limit():
@@ -93,3 +96,79 @@ def test_benchmark_approval_only_allows_internal_opaque_execution():
         )
         == "reject"
     )
+
+
+def _context_evidence(l3_count: int) -> dict:
+    return {
+        "runs": [],
+        "calls": [
+            {
+                "generation_id": f"g{index}",
+                "purpose": "tool_decision",
+                "input_tokens": 10_000 + index,
+                "cached_input_tokens": 8_000,
+                "prefix_hash": "a" * 64,
+            }
+            for index in range(l3_count + 1)
+        ],
+        "generations": [
+            {
+                "generation": index + 2,
+                "reason": "active_pressure",
+                "before_tokens": 80_000,
+                "trigger_tokens": 72_000,
+                "after_tokens": 20_000,
+                "target_tokens": 27_000,
+                "state": {"constraints": list(("financial", "theme", "undo"))},
+                "rollup": ["international local-first sync envelope tracking"],
+                "facts": [],
+            }
+            for index in range(l3_count)
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("l3_count", "expected"),
+    [(0, False), (1, False), (2, True), (3, True), (4, False)],
+)
+def test_context_score_accepts_only_two_or_three_l3(l3_count, expected):
+    _score, checks = context_score(_context_evidence(l3_count))
+
+    assert checks["two_or_three_l3"] is expected
+
+
+def test_main_score_rejects_frontend_only_delivery():
+    evidence = _context_evidence(2)
+    evidence["runs"] = [
+        {
+            "active_skill": {"skill": {"name": "frontend-design"}},
+            "project_instructions": {"sha256": "agents"},
+        }
+    ]
+    validation = {
+        "git": {
+            "changed_paths": ["packages/desktop-client/src/Budget.tsx"],
+            "patch": "+ aria-label focus reduced-motion <Trans theme",
+            "clean": True,
+            "commits": [{"sha": "1"}] * 3,
+            "added_file_lines": {},
+        },
+        "commands": [
+            {"label": label, "passed": True}
+            for label in (
+                "typecheck",
+                "lint",
+                "test",
+                "build-browser",
+                "e2e-desktop-budget",
+                "e2e-mobile-budget",
+            )
+        ],
+        "screenshots": [{"path": str(index)} for index in range(8)],
+    }
+
+    result = score_main(evidence, validation, "agents")
+
+    assert not result["hard_gates"]["backend_change"]
+    assert result["status"] == "failed"
