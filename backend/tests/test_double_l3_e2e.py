@@ -26,6 +26,7 @@ GOAL = "持续核对大型业务规则，保留 ALPHA 约束和每阶段里程�
 ALPHA = "ALPHA-CONSTRAINT-MUST-SURVIVE"
 MILESTONE_ONE = "MILESTONE-ONE-VERIFIED"
 MILESTONE_TWO = "MILESTONE-TWO-VERIFIED"
+FACT_ONLY = "FACT-ONLY-EXACT-VALUE-7C91"
 FINAL_ANSWER = "两次自动 L3 后，ALPHA 约束和两个业务里程碑仍完整保留。"
 
 
@@ -66,7 +67,7 @@ def _compact_decision(index: int) -> dict:
             "completed": completed,
             "verification": completed,
         },
-        "facts": [],
+        "facts": [{"kind": "finding", "text": FACT_ONLY}],
     }
     return {
         "content": "",
@@ -103,8 +104,10 @@ class _LongBusinessClient:
             assert "business-part-" in dialogue
             if self.compactions == 2:
                 existing = json.dumps(payload["existing_state"], ensure_ascii=False)
+                existing_facts = json.dumps(payload["existing_facts"], ensure_ascii=False)
                 assert ALPHA in existing
                 assert MILESTONE_ONE in existing
+                assert FACT_ONLY in existing_facts
             return _compact_decision(self.compactions), {
                 "input_tokens": 20_000,
                 "output_tokens": 500,
@@ -122,6 +125,7 @@ class _LongBusinessClient:
             assert ALPHA in prompt
             assert MILESTONE_ONE in prompt
             assert MILESTONE_TWO in prompt
+            assert FACT_ONLY in prompt
             return {"content": FINAL_ANSWER, "tool_calls": []}, {
                 "input_tokens": visible_tokens,
                 "output_tokens": 30,

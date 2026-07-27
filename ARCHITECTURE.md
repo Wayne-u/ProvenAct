@@ -58,9 +58,10 @@ Generation compaction is the only operation that lowers model-visible input. It 
 tokens remaining in the active profile's input budget and commits only at or below the lower of 30%
 or 48K tokens. Recent complete tool groups that do not fit this hard cap are folded into the same L3
 summary. A Run remains the same durable operation while its Generation pointer and Context Epoch
-advance. L3 current state and rollups own long-term goals, constraints, decisions, progress, and
-verification; there is no separate periodic Session Memory, Run Handoff, or historical receipt
-compaction.
+advance. L3 current state, rollups, and bounded facts own long-term goals, constraints, decisions,
+progress, verification, and exact values. All three remain model-visible and participate in the
+post-compaction hard-cap calculation; there is no separate periodic Session Memory, Run Handoff,
+or historical receipt compaction.
 
 ## Frontend
 

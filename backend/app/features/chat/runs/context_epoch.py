@@ -328,7 +328,16 @@ def _commit_epoch(
 ) -> ContextEpochResult:
     state_json = output.current_state.model_dump_json(exclude_none=True)
     rollup_json = json.dumps([output.rollup.model_dump()], ensure_ascii=False)
-    semantic = semantic_context_messages(state_json, rollup_json)
+    facts_json = (
+        json.dumps(
+            [{"kind": fact.kind, "text": fact.text} for fact in output.facts],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        if output.facts
+        else ""
+    )
+    semantic = semantic_context_messages(state_json, rollup_json, facts_json)
     next_initial = [*plan.fixed_messages, *semantic, plan.current_user]
     after_tokens = (
         serialized_tokens([*next_initial, *_group_messages(plan.tail_groups)])

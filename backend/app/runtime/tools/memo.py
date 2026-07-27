@@ -78,6 +78,21 @@ class RunToolMemo:
         entry = self.entries.get(key) if key else None
         return entry.context_epoch if entry else None
 
+    def prior_epoch_read_paths(self, current_epoch: int) -> list[str]:
+        return sorted(
+            {
+                path
+                for entry in self.entries.values()
+                if entry.spec_name == "read_file"
+                and entry.context_epoch < current_epoch
+                and isinstance(
+                    path := entry.parameters.model_dump(mode="json").get("path"),
+                    str,
+                )
+                and path
+            }
+        )
+
     def store(
         self,
         key: str | None,

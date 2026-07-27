@@ -37,6 +37,10 @@ ANCHORS = {
 }
 
 
+def _anchor(index: int) -> str:
+    return ANCHORS.get(index, f"DETAIL-{index:02d}-{index * 7919:06X}")
+
+
 def _runtime_state() -> tuple[Path, Path]:
     from app.core.config import get_settings
     from acceptance.context_environment import backup_database
@@ -91,7 +95,7 @@ def _create_workspace(root: Path) -> None:
         BRIEF_TOKENS - 120,
     )
     for index in range(1, BRIEF_COUNT + 1):
-        anchor = ANCHORS.get(index, f"DETAIL-{index:02d}-{index * 7919:06X}")
+        anchor = _anchor(index)
         footer = (
             f"\nBRIEF {index:02d}; semantic-key={anchor}; "
             f"section=operations-{index:02d}; priority={(index % 5) + 1}. "
@@ -377,6 +381,7 @@ def _score(record: dict, workspace: Path) -> dict:
         "agents_rule_survived_l3": (
             AGENTS_RULE_MARKER in html and AGENTS_RULE_MARKER in run["answer"]
         ),
+        "prior_epoch_recovery_within_one_batch": len(prior_epoch_read_attempts) <= 6,
         "exactly_two_l3": len(generations) == 2 and run["context_epoch"] == 2,
         "l3_triggered_at_reserve": all(
             item["before_tokens"] >= item["trigger_tokens"] for item in generations
@@ -394,7 +399,9 @@ def _score(record: dict, workspace: Path) -> dict:
             run["active_skill"].get("skill", {}).get("name") == "frontend-design"
         ),
         "artifact_created": bool(html),
-        "all_semantic_keys_delivered": all(anchor in html for anchor in ANCHORS.values()),
+        "all_semantic_keys_delivered": all(
+            _anchor(index) in html for index in range(1, BRIEF_COUNT + 1)
+        ),
         "early_semantics_in_final_l3": ANCHORS[1]
         in anchors_in_semantic_context,
         "skill_quality_floor": all(

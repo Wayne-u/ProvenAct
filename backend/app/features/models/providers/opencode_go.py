@@ -35,7 +35,8 @@ def _only_whitespace_between(value: str, matches: list[re.Match[str]]) -> bool:
 
 
 class OpenCodeGoAdapter(ProviderAdapter):
-    supports_tool_choice = False
+    supports_tool_choice = True
+    rejects_tool_choice_with_thinking = True
 
     def normalize_base_url(self, _base_url: str) -> str:
         return "https://opencode.ai/zen/go/v1"

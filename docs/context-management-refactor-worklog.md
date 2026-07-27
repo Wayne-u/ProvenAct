@@ -330,6 +330,35 @@
   `data/acceptance/context-pressure-20260727T042552Z/result.json`，全部 17 项原始检查
   通过。
 
+### 16. 旧 Epoch 恢复成本与精确 Facts 修复（2026-07-27）
+
+- 根因复审发现旧 Epoch 的“不要重读”只存在于标记为不可信的 tool result，模型会把每个
+  回执理解成单文件状态并继续下一批。现在 tool result 只陈述“未重新读盘”的事实；每个
+  Epoch 首次精确缓存命中时追加一次内部 user 恢复控制消息，携带 4K 字符固定预算内的
+  既有路径账本。通知 epoch 随检查点序列化，不改写 L3 前消息或固定 system 前缀。
+- 阶段一评分新增 `prior_epoch_recovery_within_one_batch`，本 Prompt 最多允许一批 6 个
+  旧路径尝试；真实源读取、旧 Epoch 尝试和交付验证读取继续分开计数。
+- 首次两次复验均在恢复控制尚未可达的第一次 L3 失败：OpenCode Go
+  `deepseek-v4-flash` 返回 6 个 `read_file`，而不是请求中唯一声明的 `commit_context`。
+  小型真实 API 探针确认当前接口在 thinking 关闭时接受命名和 `required` tool choice，
+  thinking 开启时组合请求返回 400。Provider 能力因此改为支持 tool choice、但思考
+  模式下省略；压缩仍严格要求唯一 `commit_context`，没有解析或重试兜底。
+- 随后的样本将旧 Epoch 尝试从 22 降至 0，但交付物把早期 semantic-key 猜错。数据库中
+  `ContextFact` 已精确保留这些值，问题是 facts 只进入下一次压缩输入，未进入后续业务
+  模型。现在 L3 state、rollup 和 active facts 一同作为语义 system 上下文；facts 明确
+  标记为不可执行的连续性数据，并在预览、普通 Run、活动 L3 和手动 L3 中统一计入真实
+  Token 与回落硬上限。
+- 最终有效样本使用相同自然 Prompt、AGENTS 规则、`frontend-design` Skill 和 128K
+  Profile。Run 成功完成，14 次模型调用、29 个计费工具调用；22 份简报各真实读取一次，
+  旧 Epoch 重读尝试为 0，17,711 字节 HTML 包含全部 semantic-key 和 AGENTS 标记。
+- 正好两次自动 L3：81,333 → 9,555 tokens、86,092 → 24,561 tokens；均在 72,160
+  触发线后且低于 27,648 硬上限。三个 Epoch 内输入单调增长、各只有一个
+  `prefix_hash`，无 Session Memory。严格 18 项评分全部通过，结果位于
+  `data/acceptance/context-pressure-20260727T045741Z/result.json`。
+- 验证：语义、provider、工具循环和双 L3 定向测试 77 passed；后端全量 438 passed；
+  Ruff、Vulture（90% confidence）与 `git diff --check` 通过。相关生产文件均不超过
+  600 行。
+
 ## 完成状态
 
 历史重构、Fork/Revert 复验和真实 API 阶段一双 L3 压力验收已完成。开源项目真实业务

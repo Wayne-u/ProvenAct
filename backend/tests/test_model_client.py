@@ -228,13 +228,13 @@ async def test_tool_decision_does_not_unload_rag_before_local_generation(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_provider_without_native_required_omits_tool_choice(monkeypatch):
+async def test_opencode_go_sends_required_tool_choice_when_thinking_is_off(monkeypatch):
     profile = ModelProfile(
         name="OpenCode Go",
         kind="chat",
         provider="opencode_go",
         base_url="https://opencode.ai/zen/go/v1",
-        model="glm-test",
+        model="deepseek-v4-flash",
     )
     message = SimpleNamespace(model_dump=lambda **_kwargs: {"content": "直接回答"})
     response = SimpleNamespace(
@@ -256,4 +256,15 @@ async def test_provider_without_native_required_omits_tool_choice(monkeypatch):
 
     call = openai_client.chat.completions.create.await_args.kwargs
     assert call["tools"]
-    assert "tool_choice" not in call
+    assert call["tool_choice"] == "required"
+
+    await ModelClient(profile).tool_decision_with_usage(
+        [{"role": "user", "content": "查资料"}],
+        [{"type": "function", "function": {"name": "search"}}],
+        thinking_effort="medium",
+        tool_choice="required",
+    )
+
+    thinking_call = openai_client.chat.completions.create.await_args.kwargs
+    assert "tool_choice" not in thinking_call
+    assert thinking_call["extra_body"]["thinking"]["type"] == "enabled"

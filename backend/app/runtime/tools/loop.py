@@ -36,6 +36,7 @@ from app.runtime.tools.policy import (
     merge_policy_evaluations,
 )
 from app.runtime.tools.projection import (
+    prior_epoch_read_control,
     project_prior_epoch_read,
     project_tool_result,
     result_token_budget,
@@ -412,6 +413,19 @@ async def run_tool_loop(
                 and cached_epoch is not None
                 and cached_epoch < state.context_epoch
             )
+            if (
+                prior_epoch_read
+                and state.prior_epoch_read_notice_epoch != state.context_epoch
+            ):
+                internal_messages.append(
+                    {
+                        "role": "user",
+                        "content": prior_epoch_read_control(
+                            memo.prior_epoch_read_paths(state.context_epoch)
+                        ),
+                    }
+                )
+                state.prior_epoch_read_notice_epoch = state.context_epoch
             if not cache_hit:
                 state.tool_calls_used += cost
                 try:

@@ -164,6 +164,7 @@ async def test_prior_epoch_exact_read_cache_does_not_reinject_file_content():
                 2: "brief.txt",
                 3: "next.txt",
                 4: "brief.txt",
+                5: "brief.txt",
             }
             if self.calls in paths:
                 return {
@@ -200,7 +201,7 @@ async def test_prior_epoch_exact_read_cache_does_not_reinject_file_content():
         ToolLoopState([{"role": "user", "content": "完成全部任务"}]),
         runtime,
         tool_context(),
-        max_rounds=5,
+        max_rounds=6,
         max_tool_calls=3,
         max_output_tokens=1_000,
         max_tool_result_tokens=50_000,
@@ -230,6 +231,14 @@ async def test_prior_epoch_exact_read_cache_does_not_reinject_file_content():
     payload = json.loads(duplicate["content"])
     assert payload["status"] == "already_completed_before_context_compaction"
     assert "large-content" not in duplicate["content"]
+    notices = [
+        message
+        for message in client.final_messages
+        if message["role"] == "user" and "运行时恢复控制" in message["content"]
+    ]
+    assert len(notices) == 1
+    assert '"brief.txt"' in notices[0]["content"]
+    assert "不要继续枚举或重读既有路径" in notices[0]["content"]
     assert result.state.epoch_resume_paths == []
     assert result.tool_calls_used == 2
 

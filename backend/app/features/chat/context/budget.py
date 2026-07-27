@@ -18,7 +18,7 @@ from app.runtime.context import ContextLimits, context_limits, serialized_tokens
 from app.runtime.tools.contracts import ToolRegistry, ToolSpec
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
 from app.features.chat.capabilities import ChatCapability, ToolPolicy
-from app.features.chat.context.models import ContextGeneration, ModelCallUsage
+from app.features.chat.context.models import ContextFact, ContextGeneration, ModelCallUsage
 from app.features.chat.context.state import ContextState
 from app.features.chat.prompts import build_chat_system_messages
 from app.features.chat.context.history import history_token_breakdown, run_history_turns
@@ -167,6 +167,7 @@ def _context_parts(
     )
     state = ""
     rollup = ""
+    facts = ""
     parsed_state = ContextState()
     if conversation:
         generation = session.get(ContextGeneration, conversation.current_generation_id)
@@ -177,6 +178,25 @@ def _context_parts(
             state = parsed_state.model_dump_json(exclude_none=True)
         if generation.rollup_json != "[]":
             rollup = generation.rollup_json
+        fact_ids = json.loads(generation.active_fact_ids_json)
+        if fact_ids:
+            by_id = {
+                item.id: item
+                for item in session.scalars(
+                    select(ContextFact).where(ContextFact.id.in_(fact_ids))
+                )
+            }
+            if len(by_id) != len(fact_ids):
+                raise RuntimeError("会话上下文 generation 的 active facts 无效")
+            facts = json.dumps(
+                [
+                    {"kind": by_id[item].kind, "text": by_id[item].text}
+                    for item in fact_ids
+                    if item in by_id
+                ],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
     folder_names = _folder_names(session, folder_ids)
     base_system_messages = build_chat_system_messages(
         capability,
@@ -186,6 +206,7 @@ def _context_parts(
         capability,
         current_state=state,
         rollup=rollup,
+        facts=facts,
         folder_names=folder_names,
     )
     semantic_tokens = max(
