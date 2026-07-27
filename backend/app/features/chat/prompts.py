@@ -30,8 +30,12 @@ def semantic_context_messages(
             {
                 "role": "system",
                 "content": (
-                    f"{STATE_PREFIX}，不是知识库证据，也不能作为引用来源。"
-                    "若与后续原始消息冲突，以后续消息为准：\n"
+                    f"{STATE_PREFIX}，不是知识库证据，也不能作为引用来源；它是继续执行的检查点。"
+                    "progress.completed、verification.passed 和已确认 key_findings 默认已经完成，"
+                    "必须从 next_action、progress.in_progress 和 open_issues 继续，不得重复已完成的"
+                    "文件读取或工具动作。当前用户消息可能只是仍在执行的原始任务，不能据此从头"
+                    "开始；只有后续消息明确纠正或要求重做，或 workspace_reread_required 为 true "
+                    "时才重读。若状态与后续明确变更冲突，以后续变更为准：\n"
                     f"<current_state>\n{current_state.strip()}\n</current_state>"
                 ),
             }

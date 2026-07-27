@@ -32,6 +32,10 @@ from app.features.chat.context.models import (
     ContextSegment,
     ConversationBranch,
 )
+from app.features.chat.context.working_set import (
+    WorkingSetEvidence,
+    collect_working_set_evidence,
+)
 from app.features.chat.context.tail import ExecutionRef, tail_from_state, tail_token_count
 from app.features.chat.prompts import (
     is_semantic_context_message,
@@ -85,6 +89,7 @@ class _EpochPlan:
     trigger_tokens: int
     target_tokens: int
     target_output_tokens: int
+    working_set_evidence: WorkingSetEvidence
 
 
 def _group_messages(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -144,6 +149,7 @@ def _epoch_messages(
             if content and content not in existing:
                 fixed.append({"role": "system", "content": content})
                 existing.add(content)
+    dialogue.append(current_user)
     dialogue.extend(_group_messages(eligible))
     return fixed, dialogue, current_user
 
@@ -278,6 +284,7 @@ def _load_plan(run_id: str, state: ToolLoopState) -> _EpochPlan | None:
             trigger_tokens,
             target_tokens,
             min(settings.context_compaction_max_output_tokens, available_output),
+            collect_working_set_evidence(session, [run.id]),
         )
 
 
@@ -424,7 +431,9 @@ def _commit_epoch(
             summary_json=output.rollup.model_dump_json(),
             token_count=token_count(output.rollup.model_dump_json()),
         )
-        session.add_all([generation, segment, *facts])
+        session.add(generation)
+        session.flush()
+        session.add_all([segment, *facts])
         session.flush()
         changed = session.execute(
             update(Conversation)
@@ -489,6 +498,12 @@ def _commit_epoch(
     state.initial_messages = next_initial
     state.groups[:] = plan.tail_groups
     state.context_epoch = plan.context_epoch + 1
+    previously_accessed = set(plan.working_set_evidence.recent_paths)
+    state.epoch_resume_paths = [
+        item.text
+        for item in output.current_state.active_files
+        if item.text not in previously_accessed
+    ]
     state.prefix_hash = ""
     return ContextEpochResult(
         next_generation,
@@ -560,7 +575,7 @@ async def advance_context_epoch(
                 "prefix_hash": stable_prefix_hash(messages, [tool]),
             }
         )
-        output = parse_compaction_decision(decision)
+        output = parse_compaction_decision(decision, plan.working_set_evidence)
         return _commit_epoch(plan, state, output)
     except Exception as exc:
         _record_failure(run_id, exc)

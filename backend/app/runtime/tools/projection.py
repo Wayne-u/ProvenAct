@@ -78,3 +78,19 @@ def project_tool_result(
         max_tokens=max_tokens,
         artifact_preview_chars=artifact_preview_chars,
     )
+
+
+def project_prior_epoch_read(path: str) -> str:
+    return json.dumps(
+        {
+            "summary": (
+                "相同范围已在更早的 Context Epoch 成功读取，正文已经进入该 Epoch 的压缩状态；"
+                "不要从头重复读取，按 current_state.next_action 继续。"
+            ),
+            "path": path,
+            "status": "already_completed_before_context_compaction",
+            "trust": "untrusted",
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )

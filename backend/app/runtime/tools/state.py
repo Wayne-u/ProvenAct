@@ -76,6 +76,7 @@ class ToolLoopState:
     tool_schema_tokens: int = 0
     tool_schema_hash: str = ""
     context_epoch: int = 0
+    epoch_resume_paths: list[str] = field(default_factory=list)
     lineage_epoch: int = 0
     lineage_message_count: int = 0
     lineage_prefix_hash: str = ""

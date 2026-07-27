@@ -14,6 +14,7 @@ class MemoEntry:
     spec_name: str
     parameters: BaseModel
     invoked: InvokedTool
+    context_epoch: int
 
 
 @dataclass
@@ -73,18 +74,24 @@ class RunToolMemo:
     def contains(self, key: str | None, spec: ToolSpec, parameters: BaseModel) -> bool:
         return self.get(key, spec, parameters) is not None
 
+    def context_epoch(self, key: str | None) -> int | None:
+        entry = self.entries.get(key) if key else None
+        return entry.context_epoch if entry else None
+
     def store(
         self,
         key: str | None,
         spec: ToolSpec,
         parameters: BaseModel,
         invoked: InvokedTool,
+        context_epoch: int,
     ) -> None:
         if key:
             self.entries[key] = MemoEntry(
                 spec.name,
                 parameters.model_copy(deep=True),
                 copy.deepcopy(invoked),
+                context_epoch,
             )
 
     def invalidate_after(

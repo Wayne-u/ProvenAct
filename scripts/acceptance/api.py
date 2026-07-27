@@ -165,11 +165,15 @@ class AcceptanceApi:
         content: str,
         *,
         references: list[dict] | None = None,
+        requested_skill: str | None = None,
+        skill_arguments: str = "",
     ) -> dict:
         payload = {
             "content": content,
             "thinking_effort": "off",
             "references": references or [],
+            "requested_skill": requested_skill,
+            "skill_arguments": skill_arguments,
         }
         return self.json(
             "POST",

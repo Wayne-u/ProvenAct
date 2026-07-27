@@ -4,6 +4,7 @@ from typing import Any
 
 from app.runtime.tools.planning import (
     assistant_tool_message,
+    epoch_resume_error,
     group_kind,
     invalid_stop_detail,
     keep_budgeted_plans,
@@ -34,7 +35,11 @@ from app.runtime.tools.policy import (
     canonical_call_fingerprint,
     merge_policy_evaluations,
 )
-from app.runtime.tools.projection import project_tool_result, result_token_budget
+from app.runtime.tools.projection import (
+    project_prior_epoch_read,
+    project_tool_result,
+    result_token_budget,
+)
 from app.runtime.tools.prompt_lineage import record_prompt_request
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import (
@@ -190,6 +195,30 @@ async def run_tool_loop(
             append_group(
                 state, buffer, assistant, results, context_keys=set(), kind="control"
             )
+            if state_observer:
+                await state_observer(state, buffer.tool_tokens)
+                buffer = build_context_buffer(
+                    state,
+                    max_context_tokens=state_context_capacity(state, max_context_tokens),
+                    max_tool_tokens=max_tool_result_tokens,
+                )
+            buffer.ensure_within_limits()
+            continue
+        resume_error = epoch_resume_error(plans, state.epoch_resume_paths)
+        if resume_error:
+            assistant, results = await rejected_tool_group(
+                decision,
+                calls,
+                runtime,
+                context,
+                memo,
+                observer,
+                resume_error,
+            )
+            append_group(
+                state, buffer, assistant, results, context_keys=set(), kind="control"
+            )
+            state.round_index += 1
             if state_observer:
                 await state_observer(state, buffer.tool_tokens)
                 buffer = build_context_buffer(
@@ -374,8 +403,15 @@ async def run_tool_loop(
                 continue
 
             await observer(ToolActivity("started", plan.call_id, plan.name, plan.arguments))
+            cached_epoch = memo.context_epoch(plan.cache_key)
             invoked = memo.get(plan.cache_key, plan.spec, plan.prepared.parameters)
             cache_hit = invoked is not None
+            prior_epoch_read = (
+                cache_hit
+                and plan.name == "read_file"
+                and cached_epoch is not None
+                and cached_epoch < state.context_epoch
+            )
             if not cache_hit:
                 state.tool_calls_used += cost
                 try:
@@ -413,7 +449,13 @@ async def run_tool_loop(
                 for model_usage in invoked.result.model_usages:
                     add_model_usage(state, model_usage)
                 memo.invalidate_after(plan.spec, invoked.result.workspace_changes)
-                memo.store(plan.cache_key, plan.spec, plan.prepared.parameters, invoked)
+                memo.store(
+                    plan.cache_key,
+                    plan.spec,
+                    plan.prepared.parameters,
+                    invoked,
+                    state.context_epoch,
+                )
             if invoked is None:
                 raise RuntimeError("工具运行时未返回结果")
 
@@ -443,13 +485,17 @@ async def run_tool_loop(
             tool_message = {
                 "role": "tool",
                 "tool_call_id": plan.call_id,
-                "content": project_tool_result(
-                    runtime,
-                    context,
-                    invoked,
-                    call_id=plan.call_id,
-                    max_tokens=result_tokens,
-                    artifact_preview_chars=artifact_preview_chars,
+                "content": (
+                    project_prior_epoch_read(str(plan.arguments.get("path") or ""))
+                    if prior_epoch_read
+                    else project_tool_result(
+                        runtime,
+                        context,
+                        invoked,
+                        call_id=plan.call_id,
+                        max_tokens=result_tokens,
+                        artifact_preview_chars=artifact_preview_chars,
+                    )
                 ),
             }
             (
@@ -474,6 +520,12 @@ async def run_tool_loop(
             internal_messages.extend(transition_messages)
             if transition_failed:
                 continue
+            path = str(plan.arguments.get("path") or "")
+            if (
+                plan.name in {"read_file", "edit_file"}
+                and path in state.epoch_resume_paths
+            ):
+                state.epoch_resume_paths.remove(path)
             await observe_finished_durably(
                 observer,
                 ToolActivity(

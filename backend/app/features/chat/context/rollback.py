@@ -14,6 +14,7 @@ from app.features.chat.context.models import (
     RunCheckpoint,
 )
 from app.features.chat.context.state import ContextState, SourceText
+from app.features.chat.context.working_set import WorkingSetEvidence, select_working_set
 from app.features.chat.context.reconciliation import (
     CODE_REVERT_CORRECTION,
     CONTEXT_REVERT_CORRECTION,
@@ -115,7 +116,11 @@ def record_revert_correction(
     state.verification.pending.append(correction)
     active = [item.text for item in state.active_files]
     state.active_files = [
-        SourceText(text=path) for path in list(dict.fromkeys([*unique_paths, *active]))[:5]
+        SourceText(text=path)
+        for path in select_working_set(
+            active,
+            WorkingSetEvidence(changed_paths=tuple(unique_paths)),
+        )
     ]
     state.workspace_reread_required = bool(unique_paths)
     state.workspace_reread_paths = unique_paths[:5]

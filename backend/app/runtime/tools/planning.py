@@ -214,6 +214,28 @@ def assistant_tool_message(decision: dict[str, Any], plans: list[ToolCallPlan]) 
     return message
 
 
+def epoch_resume_error(
+    plans: list[ToolCallPlan],
+    pending_paths: list[str],
+) -> str:
+    if not pending_paths:
+        return ""
+    allowed = set(pending_paths)
+    if plans and all(
+        plan.prepared
+        and not plan.error
+        and plan.name in {"read_file", "edit_file"}
+        and plan.arguments.get("path") in allowed
+        for plan in plans
+    ):
+        return ""
+    return (
+        "压缩后必须先从 active_files 中尚未处理的路径恢复任务；"
+        "本批只允许对以下路径调用 read_file 或 edit_file："
+        + "、".join(pending_paths)
+    )
+
+
 async def rejected_tool_group(
     decision: dict[str, Any],
     calls: list[dict[str, Any]],

@@ -185,15 +185,9 @@ def loop_state_observer(
 ):
     async def observe(state: ToolLoopState, _current_tokens: int) -> None:
         persist_active_context(run_id, state)
+        persist_loop_metrics(run_id, state)
         await advance_context_epoch(run_id, client, state)
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            if not run or run.status in {"canceling", "canceled"}:
-                return
-            set_loop_usage(run, state)
-            store_call_usages(session, run, state)
-            run.tool_calls_used = max(run.tool_calls_used, state.tool_calls_used)
-            session.commit()
+        persist_loop_metrics(run_id, state)
 
     return observe
 

@@ -41,7 +41,7 @@ class ContextState(BaseModel):
     progress: ProgressState = Field(default_factory=ProgressState)
     open_issues: list[SourceText] = Field(default_factory=list)
     verification: VerificationState = Field(default_factory=VerificationState)
-    active_files: list[SourceText] = Field(default_factory=list, max_length=5)
+    active_files: list[SourceText] = Field(default_factory=list)
     workspace_reread_required: bool = False
     workspace_reread_paths: list[str] = Field(default_factory=list, max_length=5)
     next_action: SourceText | None = None
@@ -64,7 +64,6 @@ class ContextRollup(BaseModel):
     completed: list[str] = Field(default_factory=list)
     open_issues: list[str] = Field(default_factory=list)
     verification: list[str] = Field(default_factory=list)
-    active_files: list[str] = Field(default_factory=list, max_length=5)
 
 
 class CompactionFact(BaseModel):
@@ -120,7 +119,7 @@ class ContextStateDraft(BaseModel):
     progress: ProgressDraft = Field(default_factory=ProgressDraft)
     open_issues: list[str] = Field(default_factory=list)
     verification: VerificationDraft = Field(default_factory=VerificationDraft)
-    active_files: list[str] = Field(default_factory=list, max_length=5)
+    active_files: list[str] = Field(default_factory=list)
     workspace_reread_required: bool = False
     workspace_reread_paths: list[str] = Field(default_factory=list, max_length=5)
     next_action: str | None = None

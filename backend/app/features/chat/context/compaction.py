@@ -26,6 +26,7 @@ from app.features.skills.storage import load_skill_content
 from app.features.skills.tools import skill_tools
 from app.features.chat.context.pressure import ContextPressure, measure_chat_context_pressure
 from app.features.chat.context.models import ContextFact, ContextGeneration
+from app.features.chat.context.working_set import collect_working_set_evidence
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.context.history import (
     run_history_turn,
@@ -305,6 +306,10 @@ async def maintain_context(
             if active_fact_ids
             else []
         )
+        working_set_evidence = collect_working_set_evidence(
+            session,
+            [turn.run_id for turn in eligible],
+        )
         messages = compaction_messages(
             generation,
             eligible,
@@ -347,7 +352,7 @@ async def maintain_context(
         tool_choice="required",
     )
     try:
-        output = parse_compaction_decision(decision)
+        output = parse_compaction_decision(decision, working_set_evidence)
     except ContextCompactionError as exc:
         raise ContextCompactionError(
             f"{exc}（finish_reason={usage.get('finish_reason', '')}, "

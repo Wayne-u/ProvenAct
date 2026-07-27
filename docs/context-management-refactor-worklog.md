@@ -202,7 +202,72 @@
   TypeScript 构建、ESLint、Knip、Ruff、Vulture（90% confidence）和
   `git diff --check` 全部通过。
 
+### 11. 真实 API 双 L3 压力验收（2026-07-27，暂停）
+
+- 使用浏览器相同 HTTP API、OpenCode Go `deepseek-v4-flash`、真实 `read_file` 和
+  `frontend-design` 手动激活运行；没有替换 ModelClient。200K Profile 首次运行的活动
+  水位为 37.7K → 68.2K → 98.6K → 129.1K → 159.6K，L3 前单调上升，普通调用
+  `prefix_hash` 保持一致。
+- 200K 运行在首次 L3 提交时发现真实外键缺陷：模型已返回合法压缩状态，但
+  `ContextFact` 与其新 `ContextGeneration` 同批 flush。活动路径现已与手动 L3 对齐，
+  先落库 Generation 再写 Segment/Fact；现有活动 Epoch 测试增加非空 Fact 覆盖。
+- 为控制成本，后续使用同一真实模型的隔离 128K Profile：有效输入 92,160，固定剩余
+  20K 后触发线 72,160，目标 27,648。第二次运行在 81.1K 触发，但模型返回 12 个
+  `active_files`，超过 Schema 的 5 项上限并导致 Run 失败；当前工作树已加入确定性上限
+  规范化，相关压缩测试 14 项通过。是否改为基于真实访问序列的 LRU/MRU 尚未实施。
+- 第三次运行连续两次将约 81–82K 压到约 8.5–8.7K，证明固定触发余量和压缩后硬上限
+  生效；`frontend-design` 在 Run 中持续激活，所有真实 epoch 内固定前缀一致，未产生
+  Session Memory 调用。
+- 长期任务语义没有通过：活动压缩 Prompt 未向摘要模型提供当前用户消息，摘要器依据
+  已读取工具结果把原始 22 份任务误写成“只处理 1–12”。随后 Agent 重复读取前 12 份，
+  最终产生 60 次成功和 12 次被拒绝/失败的 `read_file`，缺失 13–22，累计触发 5 次
+  L3；在产生更多无效成本前已通过正式取消 API 停止 Run。
+- 审计还发现 `ModelCallUsage.generation_id` 在 L3 后批量持久化时会把触发压缩前的最后
+  一次普通调用归到新 Generation，造成报表内的伪锯齿；实时 Run 水位和运行时
+  prompt-lineage 校验仍显示每个真实 epoch 内单调增长。该归属缺陷尚未修复。
+- 脱敏记录：
+  `data/acceptance/context-pressure-20260727T024200Z/result.json`、
+  `data/acceptance/context-pressure-20260727T025033Z/result.json` 和
+  `data/acceptance/context-pressure-20260727T025310Z/result.json`。
+- 按要求暂停：未进入 Actual Budget 真实业务阶段，当前阶段一未通过，因此未提交本轮
+  工作树修改。
+
+### 12. Token 工作集与阶段一复验（2026-07-27）
+
+- 删除 `active_files` 的 5 文件 Schema/运行时硬限制，改为 1K token 工作集预算；未溢出
+  时完全保持摘要模型顺序，只有溢出时才按已修改文件、真实访问 MRU、模型原顺序选择，
+  不在 L3 前改写历史或引入 MicroCompact。
+- `active_files` 只承担下一动作工作集，完整已读历史进入 progress、rollup 和 file facts；
+  `ContextRollup.active_files` 因与 current state 重复而删除。Revert 继续单独保留最多 5 个
+  `workspace_reread_paths`，这是即时重读清单，不是长期工作集限制。
+- 活动 L3 摘要输入现包含当前用户消息；压缩后的语义消息明确以 completed/passed/
+  key_findings 为检查点，从 next_action/in_progress/open_issues 继续。L3 后只允许先处理
+  尚未访问的 active files；精确重复读取旧 Epoch 的同一文件时返回短缓存回执，不重新
+  注入已被压缩的完整正文。
+- 修复两项真实运行缺陷：新 Generation 先 flush 后再写 Fact，避免外键失败；触发 L3 前
+  先持久化普通调用 usage，压缩调用才归入新 Generation，避免报表产生伪锯齿。
+- 重新执行浏览器同路径 HTTP API、OpenCode Go `deepseek-v4-flash`、真实工具和用户级
+  `frontend-design` Skill 的 22 文件任务。Run 成功完成，21 次模型调用、35 个计费工具
+  调用，生成 25,058 字节 `delivery/index.html`，全部 22 个 semantic-key 均在最终
+  manifest 中。
+- 正好发生两次自动 L3：81,061 → 8,738 tokens、83,636 → 20,266 tokens，均在固定
+  72,160 触发线之后，且低于 27,648 硬上限；第二次 L3 后继续单调增长到 36,097，未
+  触发第三次压缩。
+- 第一次 L3 后模型曾尝试重复读取旧文件，运行时用短控制结果拒绝，未执行或重新注入
+  正文；随后按检查点读取 13–22 并完成交付。每个真实 Epoch 内 tool-decision 输入单调
+  增长且只有一个 `prefix_hash`，没有阈值前锯齿或稳定前缀恶化。
+- 第二次 L3 的精简 state/rollup 没有重复枚举所有 key，但 `active_fact_ids` 完整继承
+  22 个事实，包含最早 `ALPHA-LEDGER-7F31` 和最后 `OMEGA-RELEASE-C9D0`；最终产物也
+  包含全部 key。Run 全程没有 Session Memory 调用，Skill 保持激活。
+- 运行时载入的旧验收评分器把交付文件读取也计入“必须恰好 22 次”，并把完成全部简报
+  后的只读验证 shell 误判为绕过读取，因此原始 wrapper 标记 failed；对同一不可变轨迹
+  按完整语义层（state + rollup + active facts）和读取集合复评后，14 项检查全部通过。
+  记录位于 `data/acceptance/context-pressure-20260727T033629Z/result.json`。
+- 最终验证：上下文、回滚和工具循环定向测试 57 passed；后端全量 437 passed；Ruff、
+  Vulture（90% confidence）、脚本编译和 `git diff --check` 通过。所有生产文件不超过
+  600 行。按阶段约定，本轮未进入开源项目真实业务验收。
+
 ## 完成状态
 
-计划中的实现、逐步审查、冗余删除、独立提交、两次自动 L3 长业务验收、Fork/Revert
-复验和最终审计均已完成。
+历史重构、Fork/Revert 复验和真实 API 阶段一双 L3 压力验收已完成。开源项目真实业务
+验收仍按约定留在下一阶段。

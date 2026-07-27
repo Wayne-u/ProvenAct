@@ -4,25 +4,35 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, select
 
-from app.features.chat.context.models import ContextGeneration, ModelCallUsage
+from app.features.chat.context.models import ContextFact, ContextGeneration, ModelCallUsage
 from app.features.chat.context.store import initialize_conversation_context
+from app.features.chat.context.working_set import (
+    WORKING_SET_TOKEN_BUDGET,
+    WorkingSetEvidence,
+    collect_working_set_evidence,
+    select_working_set,
+)
 from app.features.chat.runs.context_epoch import active_context_tokens
-from app.features.chat.runs.models import ConversationRun, RunEvent
+from app.features.chat.runs.audit import tool_argument_audit_json
+from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
 from app.features.chat.runs.tool_session import loop_state_observer
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
+from app.ingestion.chunking import token_count
 from app.runtime.tools.prompt_lineage import record_prompt_request, tool_schema_hash
 from app.runtime.tools.state import ToolLoopState
 
 
 def _compaction_decision(source_message_id: str) -> dict:
+    active_files = [f"file-{index}.txt" for index in range(12)]
     payload = {
         "current_state": {
             "version": 1,
             "goal": "继续完成长任务",
             "progress": {"completed": ["已处理旧工具结果"]},
             "verification": {},
+            "active_files": active_files,
             "next_action": "继续下一批工具",
         },
         "rollup": {
@@ -30,7 +40,13 @@ def _compaction_decision(source_message_id: str) -> dict:
             "source_message_ids": [source_message_id],
             "completed": ["已处理旧工具结果"],
         },
-        "facts": [],
+        "facts": [
+            {
+                "kind": "finding",
+                "text": "旧工具结果包含必须保留的事实",
+                "source_message_id": source_message_id,
+            }
+        ],
     }
     return {
         "content": "",
@@ -80,6 +96,26 @@ def _tool_group(
     }
 
 
+def test_working_set_uses_priority_only_when_token_budget_overflows():
+    model_paths = [
+        f"src/{index:03d}-{'-'.join(f'{part:04x}' for part in range(80))}.py"
+        for index in range(30)
+    ]
+    changed = "src/changed-but-not-verified.py"
+    selected = select_working_set(
+        [*model_paths, changed, "src/most-recent-read.py"],
+        WorkingSetEvidence(
+            changed_paths=(changed,),
+            recent_paths=("src/most-recent-read.py",),
+        ),
+    )
+
+    assert selected[0] == changed
+    assert selected[1] == "src/most-recent-read.py"
+    assert len(selected) < len(model_paths) + 2
+    assert token_count(json.dumps(selected, ensure_ascii=False)) <= WORKING_SET_TOKEN_BUDGET
+
+
 @pytest.mark.asyncio
 async def test_active_l3_switches_generation_without_switching_run(monkeypatch, tmp_path):
     init_database()
@@ -127,8 +163,40 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
             status="running",
         )
         session.add(run)
+        session.flush()
+        session.add_all(
+            [
+                ToolExecution(
+                    run_id=run.id,
+                    call_id="read-file-10",
+                    tool_name="read_file",
+                    arguments_json=tool_argument_audit_json(
+                        {"path": "file-10.txt"},
+                        [{"label": "文件", "value": "file-10.txt"}],
+                    ),
+                    result_json="{}",
+                    status="completed",
+                ),
+                ToolExecution(
+                    run_id=run.id,
+                    call_id="edit-file-11",
+                    tool_name="edit_file",
+                    arguments_json=tool_argument_audit_json(
+                        {"path": "file-11.txt"},
+                        [{"label": "文件", "value": "file-11.txt"}],
+                    ),
+                    result_json="{}",
+                    status="completed",
+                ),
+            ]
+        )
         session.commit()
         ids = run.id, conversation.id, project.id, parent.id, user.id
+
+    with SessionLocal() as session:
+        evidence = collect_working_set_evidence(session, [ids[0]])
+        assert evidence.changed_paths == ("file-11.txt",)
+        assert set(evidence.recent_paths) == {"file-10.txt", "file-11.txt"}
 
     large_result = ",".join(f"item-{index}" for index in range(18_000))
     state = ToolLoopState(
@@ -151,6 +219,15 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
         input_limit=100_000,
         tool_schema_tokens=1_000,
         tool_schema_hash=tool_schema_hash([]),
+        call_usages=[
+            {
+                "purpose": "tool_decision",
+                "input_tokens": 20_000,
+                "output_tokens": 100,
+                "cached_input_tokens": 0,
+                "prefix_hash": "parent-prefix",
+            }
+        ],
     )
     before = active_context_tokens(state)
     monkeypatch.setattr(
@@ -168,6 +245,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
             assert kwargs["tool_choice"] == "required"
             assert "old-result" in messages[-1]["content"]
             assert "recent-result" in messages[-1]["content"]
+            assert "完成长任务" in messages[-1]["content"]
             return _compaction_decision(ids[4]), {
                 "input_tokens": 20_000,
                 "output_tokens": 500,
@@ -182,6 +260,10 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
     assert state.groups == []
     assert active_context_tokens(state) < before
     assert any("<current_state>" in message["content"] for message in state.initial_messages)
+    assert any(
+        "不得重复已完成的文件读取或工具动作" in message["content"]
+        for message in state.initial_messages
+    )
     assert any(
         message == {
             "role": "system",
@@ -217,17 +299,30 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
         assert generation.after_tokens == run.context_used_tokens
         assert generation.trigger_tokens == before - 1
         assert generation.target_tokens == 48_000
+        active_files = json.loads(generation.current_state_json)["active_files"]
+        assert len(active_files) == 12
+        assert active_files[0]["text"] == "file-0.txt"
+        fact = session.scalar(
+            select(ContextFact).where(ContextFact.created_generation_id == generation.id)
+        )
+        assert fact is not None
+        assert fact.source_run_id == run.id
         assert json.loads(generation.raw_tail_message_ids_json) == [
             run.user_message_id,
             run.assistant_message_id,
         ]
-        usage = session.scalar(
-            select(ModelCallUsage).where(
-                ModelCallUsage.run_id == run.id,
-                ModelCallUsage.purpose == "compaction",
+        usages = list(
+            session.scalars(
+                select(ModelCallUsage)
+                .where(
+                    ModelCallUsage.run_id == run.id,
+                )
+                .order_by(ModelCallUsage.call_index)
             )
         )
-        assert usage is not None
+        assert [item.purpose for item in usages] == ["tool_decision", "compaction"]
+        assert usages[0].generation_id == ids[3]
+        assert usages[1].generation_id == generation.id
         finished = session.scalar(
             select(RunEvent).where(
                 RunEvent.run_id == run.id,
@@ -236,6 +331,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
         )
         assert finished is not None
         session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
+        session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
         session.delete(run)
         session.execute(delete(Message).where(Message.conversation_id == ids[1]))
         session.execute(delete(ContextGeneration).where(
