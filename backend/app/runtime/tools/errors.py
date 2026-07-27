@@ -7,6 +7,7 @@ ToolErrorCode = Literal[
     "INVALID_ARGUMENT",
     "RESOURCE_NOT_READ",
     "RESOURCE_CHANGED",
+    "CAPABILITY_UNAVAILABLE",
     "WRONG_TRANSPORT",
     "POLICY_DENIED",
     "TIMEOUT",
@@ -36,4 +37,3 @@ class ToolFailure(ValueError):
         self.code = code
         self.retryable = retryable
         self.details = dict(details or {})
-

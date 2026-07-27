@@ -531,6 +531,8 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
             "read_tool_output",
             "task_status",
             "task_cancel",
+            "web_search",
+            "web_fetch",
             "invoke_skill",
             "install_skill",
             "run_skill_script",

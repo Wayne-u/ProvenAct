@@ -88,6 +88,14 @@ def _parameters(value: BaseModel) -> list[DisplayField]:
 def web_search_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
     async def execute(_context: ToolContext, value: BaseModel) -> ToolResult:
         params = WebSearchInput.model_validate(value)
+        unavailable = snapshot.search_unavailable_reason()
+        if unavailable:
+            raise ToolFailure(
+                unavailable,
+                code="CAPABILITY_UNAVAILABLE",
+                retryable=False,
+                details={"capability": "web_search", "configuration": unavailable},
+            )
         if contains_secret(params.query):
             raise ToolFailure(
                 "查询中疑似包含 API Key、Token 或 JWT，已拒绝发送",
@@ -95,7 +103,15 @@ def web_search_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
             )
         api_key = read_secret(snapshot.credential_ref)
         if not api_key:
-            raise RuntimeError("当前搜索供应商的 API Key 已被清除或不可用")
+            raise ToolFailure(
+                "搜索供应商的 API Key 已被清除",
+                code="CAPABILITY_UNAVAILABLE",
+                retryable=False,
+                details={
+                    "capability": "web_search",
+                    "configuration": "重新配置搜索供应商 API Key",
+                },
+            )
         requested_excludes = tuple(
             sorted({*params.exclude_domains, *snapshot.blocked_domains})
         )
@@ -173,12 +189,15 @@ def web_search_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
             context_key=_context_key(params, snapshot),
         )
 
+    unavailable = snapshot.search_unavailable_reason()
+    availability = f"当前 Run 不可执行：{unavailable}。" if unavailable else ""
     return ToolSpec(
         name="web_search",
         display_name="搜索网页",
         description=(
             "搜索公开网页并返回可引用的标题、URL 与摘要。适合查找当前或外部信息；"
             "需要阅读正文时再调用 web_fetch。不要在查询中包含密钥或私人数据。"
+            f"{availability}"
         ),
         input_model=WebSearchInput,
         handler=execute,
@@ -191,9 +210,6 @@ def web_search_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
 
 
 def network_tools(snapshot: RunNetworkSnapshot) -> list[ToolSpec]:
-    tools = [web_search_tool(snapshot)] if snapshot.search_available else []
-    if snapshot.fetch_available:
-        from .web_fetch import web_fetch_tool
+    from .web_fetch import web_fetch_tool
 
-        tools.append(web_fetch_tool(snapshot))
-    return tools
+    return [web_search_tool(snapshot), web_fetch_tool(snapshot)]

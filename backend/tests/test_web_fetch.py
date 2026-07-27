@@ -171,4 +171,6 @@ async def test_web_fetch_classifies_private_address_as_wrong_transport(monkeypat
     assert failure.value.details == {
         "web_code": "private_web_address",
         "status_code": 422,
+        "expected_transport": "public_http",
+        "recommended_tool": "shell",
     }

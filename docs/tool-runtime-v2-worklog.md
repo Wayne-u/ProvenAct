@@ -118,7 +118,7 @@
 
 ### 5. 持久化后台 Shell 任务
 
-- 提交：`feat(tasks): add persistent background shell registry`（本提交）
+- 提交：`10a36e3 feat(tasks): add persistent background shell registry`
 - 新增通用 `TaskRegistry` 与 `runtime_tasks` 持久化记录；任务状态为 queued、running、
   succeeded、failed、canceled 或 interrupted，服务启动时不会把遗留任务误报为运行中。
 - `shell` 增加 `background` 参数。后台调用立即返回真实 UUID 任务句柄；新增
@@ -137,6 +137,22 @@
   WorkspacePatch 和结果回读；后端全量 454 passed；Ruff 与 `git diff --check` 通过。
   全量测试仍只有基线记录的 Starlette/httpx 第三方弃用警告。
 
+### 6. Web 工具显式暴露与传输边界
+
+- 提交：`feat(web): expose stable network tools and transport hints`（本提交）
+- `web_search` 与 `web_fetch` 现在始终进入 Run Catalog，不再因为项目开关或供应商配置
+  而从 Schema 中消失；工具集合仍由 Run 创建时的网络快照冻结。
+- 工具描述携带当前 Run 的可用性。联网、搜索、网页读取、供应商或 API Key 未配置时，
+  调用返回不可重试的 `CAPABILITY_UNAVAILABLE` 及具体配置原因，不再变成模糊运行时异常。
+- `web_fetch` 明确只负责公开 HTTP/HTTPS；localhost、内网和云元数据地址返回
+  `WRONG_TRANSPORT`，并以结构化字段声明 `expected_transport=public_http`、
+  `recommended_tool=shell`。工作区文件则在工具描述中指向 `read_file`。
+- 删除 `network_tools()` 中按可用性拼接工具列表的条件分支；可用性判断集中在不可变网络
+  快照，Catalog 构造和执行共用同一事实来源。
+- 修改后的 Web 搜索、读取与网络快照模块分别为 215、296、79 行，均低于 600 行。
+- 验证：Web、Chat、权限和会话 API 聚焦测试 88 passed；后端全量 455 passed；Ruff 与
+  `git diff --check` 通过。全量测试仍只有基线记录的第三方弃用警告。
+
 ## Bug 记录
 
 | 状态 | 现象 | 根因 | 计划阶段 |
@@ -150,3 +166,5 @@
 | 已修复 | 取消 queued 任务可能被启动协程覆盖为 running | 状态写入发生在取消调度之后 | 后台任务 |
 | 已修复 | Prompt 只声称 PowerShell 7，无法核对实际小版本 | 版本信息没有从 preflight 投影到结果 | 后台任务 |
 | 已修复 | 后台 Shell 等到锁后可能无法关联变更审计 | 创建调用先完成，Recorder 仍只接受 running | 后台任务 |
+| 已修复 | 联网未配置时 Web Schema 从 Catalog 消失 | Catalog 构造把可见性与可执行性混为一谈 | Web 暴露 |
+| 已修复 | 私网 URL 只报禁止访问，模型不知道正确传输工具 | 错误缺少 expected transport 和工具指向 | Web 暴露 |

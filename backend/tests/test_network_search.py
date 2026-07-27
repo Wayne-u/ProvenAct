@@ -26,6 +26,31 @@ from tests.api_client import authenticate, create_project
 
 
 @pytest.mark.asyncio
+async def test_network_tools_remain_visible_when_project_network_is_disabled():
+    specs = {spec.name: spec for spec in network_tools(RunNetworkSnapshot())}
+
+    assert set(specs) == {"web_search", "web_fetch"}
+    assert "当前 Run 不可执行：项目联网功能未启用" in specs["web_search"].description
+    assert "当前 Run 不可执行：项目联网功能未启用" in specs["web_fetch"].description
+
+    with pytest.raises(ToolFailure) as search_failure:
+        await specs["web_search"].handler(
+            ToolContext("run"),
+            specs["web_search"].validate({"query": "agent runtimes"}),
+        )
+    with pytest.raises(ToolFailure) as fetch_failure:
+        await specs["web_fetch"].handler(
+            ToolContext("run", "call"),
+            specs["web_fetch"].validate({"url": "https://example.com"}),
+        )
+
+    assert search_failure.value.code == "CAPABILITY_UNAVAILABLE"
+    assert search_failure.value.retryable is False
+    assert fetch_failure.value.code == "CAPABILITY_UNAVAILABLE"
+    assert fetch_failure.value.retryable is False
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("provider_name", ["tavily", "brave"])
 async def test_search_provider_contract_maps_requests_and_results(provider_name: str):
     captured: dict[str, object] = {}

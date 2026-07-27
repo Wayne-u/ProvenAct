@@ -179,6 +179,14 @@ def _text_result(
 def web_fetch_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
     async def execute(context: ToolContext, value: BaseModel) -> ToolResult:
         params = WebFetchInput.model_validate(value)
+        unavailable = snapshot.fetch_unavailable_reason()
+        if unavailable:
+            raise ToolFailure(
+                unavailable,
+                code="CAPABILITY_UNAVAILABLE",
+                retryable=False,
+                details={"capability": "web_fetch", "configuration": unavailable},
+            )
         if contains_secret(params.url) or url_has_sensitive_query(params.url):
             raise ToolFailure(
                 "URL 中疑似包含密钥、Token 或认证参数，已拒绝发送",
@@ -197,7 +205,11 @@ def web_fetch_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
                     str(exc),
                     code="WRONG_TRANSPORT",
                     retryable=False,
-                    details=details,
+                    details={
+                        **details,
+                        "expected_transport": "public_http",
+                        "recommended_tool": "shell",
+                    },
                 ) from exc
             if exc.code == "web_timeout":
                 raise ToolFailure(
@@ -264,12 +276,15 @@ def web_fetch_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
             content_hash=content_hash,
         )
 
+    unavailable = snapshot.fetch_unavailable_reason()
+    availability = f"当前 Run 不可执行：{unavailable}。" if unavailable else ""
     return ToolSpec(
         name="web_fetch",
         display_name="读取网页",
         description=(
             "读取一个公开 HTTP/HTTPS 页面、文本或带文本层 PDF。仅发送无认证 GET；"
-            "长正文会保存为 Artifact，可用 read_tool_output 继续分页读取。"
+            "本机或内网服务使用 shell，工作区文件使用 read_file。长正文会保存为 Artifact，"
+            f"可用 read_tool_output 继续分页读取。{availability}"
         ),
         input_model=WebFetchInput,
         handler=execute,

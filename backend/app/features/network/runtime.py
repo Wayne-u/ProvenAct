@@ -25,19 +25,31 @@ class RunNetworkSnapshot(BaseModel):
     provider_configured: bool = False
     policy_hash: str = Field(default="", max_length=64)
 
+    def search_unavailable_reason(self) -> str:
+        if not self.enabled:
+            return "项目联网功能未启用"
+        if not self.search_enabled:
+            return "项目网页搜索未启用"
+        if not self.provider_enabled:
+            return "搜索供应商未启用"
+        if not self.provider_configured or not self.credential_ref:
+            return "搜索供应商未配置 API Key"
+        return ""
+
+    def fetch_unavailable_reason(self) -> str:
+        if not self.enabled:
+            return "项目联网功能未启用"
+        if not self.fetch_enabled:
+            return "项目网页读取未启用"
+        return ""
+
     @property
     def search_available(self) -> bool:
-        return (
-            self.enabled
-            and self.search_enabled
-            and self.provider_enabled
-            and self.provider_configured
-            and bool(self.credential_ref)
-        )
+        return not self.search_unavailable_reason()
 
     @property
     def fetch_available(self) -> bool:
-        return self.enabled and self.fetch_enabled
+        return not self.fetch_unavailable_reason()
 
 
 def create_run_network_snapshot(session: Session, project_id: str) -> RunNetworkSnapshot:
