@@ -95,7 +95,7 @@ def tool_runtime_message(
         else "本轮不能修改或执行代码，不得声称已经完成这些动作。"
     )
     execution = (
-        "shell 是工作区内的非交互 PowerShell 7；遵守返回状态，退出码 0 "
+        "shell 使用工作区内的非交互 pwsh，版本由 preflight 实测并在结果返回；遵守返回状态，退出码 0 "
         "只证明进程成功，仍需核对业务结果。"
         if can_execute
         else ""

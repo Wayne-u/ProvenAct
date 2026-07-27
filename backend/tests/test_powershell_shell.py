@@ -1,5 +1,6 @@
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -54,7 +55,21 @@ async def test_powershell_analyzer_tracks_commands_cwd_paths_and_redirections(tm
     assert [connector.kind for connector in plan.connectors] == ["Semi", "Semi"]
     assert any(path.resolved.endswith("/sub/result.txt") and path.write for path in plan.paths)
     assert Path(plan.shell_path).name.casefold() == "pwsh.exe"
-    assert int(plan.shell_version.split(".", 1)[0]) >= 7
+    detected_version = subprocess.run(
+        [
+            plan.shell_path,
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$PSVersionTable.PSVersion.ToString()",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert plan.shell_version == detected_version
     assert plan.opaque is False
     assert verify_shell_plan(plan)
 

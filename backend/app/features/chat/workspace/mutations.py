@@ -81,7 +81,13 @@ class WorkspaceMutationRecorder:
             self._store = WorkspaceSnapshotStore(self.workspace, self.store_root)
         return self._store
 
-    def _execution_id(self, run_id: str, call_id: str, tool_name: str) -> str:
+    def _execution_id(
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+        allowed_statuses: frozenset[str],
+    ) -> str:
         with SessionLocal() as session:
             execution = session.scalar(
                 select(ToolExecution).where(
@@ -93,7 +99,7 @@ class WorkspaceMutationRecorder:
                 not execution
                 or execution.tool_name != tool_name
                 or execution.effect != "mutating"
-                or execution.status != "running"
+                or execution.status not in allowed_statuses
             ):
                 raise RuntimeError("修改型工具缺少可关联的运行审计记录")
             return execution.id
@@ -149,12 +155,44 @@ class WorkspaceMutationRecorder:
 
     @asynccontextmanager
     async def record(self, run_id: str, call_id: str, tool_name: str):
+        async with self._record(
+            run_id,
+            call_id,
+            tool_name,
+            frozenset({"running"}),
+        ) as changed_paths:
+            yield changed_paths
+
+    @asynccontextmanager
+    async def record_background_task(
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+    ):
+        async with self._record(
+            run_id,
+            call_id,
+            tool_name,
+            frozenset({"running", "completed"}),
+        ) as changed_paths:
+            yield changed_paths
+
+    @asynccontextmanager
+    async def _record(
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+        allowed_statuses: frozenset[str],
+    ):
         async with workspace_lock(self.workspace.root):
             execution_id = await _durable_thread_call(
                 self._execution_id,
                 run_id,
                 call_id,
                 tool_name,
+                allowed_statuses,
             )
             before = await _durable_thread_call(self.store.capture)
             changed_paths: set[str] = set()

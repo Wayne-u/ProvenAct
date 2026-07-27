@@ -21,6 +21,7 @@ from .features.auth.service import (
     router as auth_router,
 )
 from .features.chat.api.router import router as chat_router
+from .features.chat.tasks.registry import task_registry
 from .features.files.router import router as files_router
 from .features.network.router import router as network_router
 from .features.projects.router import router as project_router
@@ -47,6 +48,7 @@ def _error(message: str, status: int, code: str, request_id: str | None = None) 
 async def lifespan(_app: FastAPI):
     init_database()
     load_bundled_skills()
+    await task_registry.start()
     if settings.run_background_worker:
         await worker.start()
     if settings.rag_auto_start:
@@ -57,6 +59,7 @@ async def lifespan(_app: FastAPI):
         await rag_runtime.stop()
         if settings.run_background_worker:
             await worker.stop()
+        await task_registry.stop()
 
 
 app = FastAPI(

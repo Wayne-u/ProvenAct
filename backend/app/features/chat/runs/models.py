@@ -143,6 +143,25 @@ class ToolExecution(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class RuntimeTask(Base):
+    __tablename__ = "runtime_tasks"
+    __table_args__ = (UniqueConstraint("run_id", "call_id", name="uq_run_runtime_task"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("conversation_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    call_id: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    result_json: Mapped[str] = mapped_column(Text, default="{}")
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class WorkspacePatch(Base):
     __tablename__ = "workspace_patches"
     __table_args__ = (

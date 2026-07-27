@@ -17,6 +17,7 @@ from ...runtime.tools.contracts import (
 )
 from ...runtime.tools.errors import ToolFailure
 from ...runtime.workspace.paths import Workspace
+from .shell_tasks import shell_result_data, start_shell_task
 
 
 _UNQUOTED_VIRTUAL_PATH = re.compile(
@@ -29,6 +30,10 @@ class ShellInput(BaseModel):
     command: str = Field(min_length=1, max_length=100_000)
     cwd: str = Field(default=".", min_length=1, max_length=500)
     timeout_seconds: int = Field(default=120, ge=1, le=600)
+    background: bool = Field(
+        default=False,
+        description="长任务设为 true，立即返回 task_id；随后使用 task_status",
+    )
 
     @field_validator("command")
     @classmethod
@@ -66,6 +71,29 @@ async def run_shell(
         raise RuntimeError("Shell 命令与 preflight 计划不一致")
     if not context.call_id:
         raise RuntimeError("Shell 调用缺少产物标识")
+    if params.background:
+        task_id = start_shell_task(
+            workspace,
+            context,
+            plan,
+            params.timeout_seconds,
+        )
+        data = {
+            "task_id": task_id,
+            "status": "queued",
+            "kind": "shell",
+            "shell_version": plan.shell_version,
+        }
+        return ToolResult(
+            data,
+            "Shell 后台任务已创建",
+            [
+                DisplayField("任务", task_id),
+                DisplayField("状态", "queued"),
+            ],
+            model_payload=data,
+            context_key=f"runtime:task:{task_id}:queued",
+        )
 
     async with ShellOutputCapture(
         context.run_id,
@@ -83,18 +111,7 @@ async def run_shell(
             raise ToolFailure(str(exc)) from exc
         artifact_path = capture.artifact_path
 
-    data = {
-        "command": result.command,
-        "cwd": plan.cwd,
-        "exit_code": result.exit_code,
-        "stdout_tail": result.stdout_tail,
-        "stderr_tail": result.stderr_tail,
-        "elapsed_ms": result.elapsed_ms,
-        "timed_out": result.timed_out,
-        "truncated": result.truncated,
-        "artifact_path": artifact_path,
-        "result_scope": "process_exit_only",
-    }
+    data = shell_result_data(result, plan, artifact_path)
     summary = "Shell 命令执行超时" if result.timed_out else f"Shell 命令退出码 {result.exit_code}"
     return ToolResult(
         data,
@@ -118,6 +135,7 @@ def _fields(value: BaseModel) -> list[DisplayField]:
         DisplayField("命令", params.command),
         DisplayField("工作目录", params.cwd),
         DisplayField("超时", f"{params.timeout_seconds} 秒"),
+        DisplayField("后台运行", "是" if params.background else "否"),
     ]
 
 
@@ -126,7 +144,8 @@ def shell_tool(workspace: Workspace) -> ToolSpec:
         "shell",
         "运行 Shell 命令",
         (
-            "在项目目录内以前台非交互 PowerShell 7 运行命令。支持管道、重定向和多个"
+            "在项目目录内以非交互 PowerShell 7 运行命令。长任务设置 background=true，"
+            "使用返回的 task_id 调用 task_status，不要猜测句柄。支持管道、重定向和多个"
             "顺序命令；依赖前一步成功时使用 &&，丢弃输出使用 $null，不要使用 /dev/null、"
             "ls -la 或 /workspace。返回真实退出码和输出尾部，完整输出保存为日志。退出码 0 只表示"
             "进程成功，仍须根据用户目标核对输出的业务正确性。源码修改必须使用 edit_file，"

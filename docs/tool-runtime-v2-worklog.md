@@ -100,7 +100,7 @@
 
 ### 4. 有序并发与共享/独占锁
 
-- 提交：`feat(tools): schedule independent calls concurrently`（本提交）
+- 提交：`5ad7b2c feat(tools): schedule independent calls concurrently`
 - 新增 `scheduler.py` 只负责有界任务执行与取消，`batch.py` 负责连续并行批次、Run 缓存
   和原顺序结果映射；主循环不承担调度细节，保持 595 行。
 - `parallel` 调用并发执行；`run` 与 `workspace` 是批次屏障。默认并发 4，配置
@@ -116,6 +116,27 @@
   37 passed；后端全量 450 passed；Ruff 与 `git diff --check` 通过。分片 Vulture 仍只
   报告基线中的 Protocol `**kwargs` 参数。
 
+### 5. 持久化后台 Shell 任务
+
+- 提交：`feat(tasks): add persistent background shell registry`（本提交）
+- 新增通用 `TaskRegistry` 与 `runtime_tasks` 持久化记录；任务状态为 queued、running、
+  succeeded、failed、canceled 或 interrupted，服务启动时不会把遗留任务误报为运行中。
+- `shell` 增加 `background` 参数。后台调用立即返回真实 UUID 任务句柄；新增
+  `task_status` 和 `task_cancel`，句柄只对同一会话可见，未知和跨会话句柄统一返回
+  `TASK_NOT_FOUND`，不泄漏任务存在性。
+- 后台 Shell 复用既有 PowerShell 分析计划、工作区独占锁、变更记录、完整输出 Artifact
+  和进程树终止机制；取消会等待进程树清理完成。状态查询可等待 0～30 秒，不依赖模型轮询
+  猜测输出句柄。
+- PowerShell 版本不再由 Prompt 静态声称。preflight 调用实际 `pwsh` 探测版本，前台和
+  后台结果都返回该版本；本机验收值为 `7.6.3`，自动化测试用独立进程再次探测并精确比对，
+  没有硬编码版本号。
+- 后台任务拆分为 232 行注册表和 157 行 Shell 适配器；没有把生命周期、数据库和输出逻辑
+  堆回工具处理器，所有新增生产文件低于 600 行。
+- 验证：任务、Shell、Prompt 和工具 Catalog 聚焦测试 100 passed；版本、会话隔离与任务
+  生命周期复验 21 passed；另以真实 PowerShell 后台执行验证完成态创建审计、文件写入、
+  WorkspacePatch 和结果回读；后端全量 454 passed；Ruff 与 `git diff --check` 通过。
+  全量测试仍只有基线记录的 Starlette/httpx 第三方弃用警告。
+
 ## Bug 记录
 
 | 状态 | 现象 | 根因 | 计划阶段 |
@@ -125,3 +146,7 @@
 | 已修复 | Prompt 声称严格串行且引用已删除 Handoff | 运行时演进后静态说明未同步删除 | Prompt/Catalog |
 | 已修复 | 模型需要复制并维护文件 SHA | 资源版本属于运行时状态却暴露成模型参数 | 资源版本 |
 | 已修复 | 工作区锁注册表只增不减 | 全局 `_locks` 没有引用计数和移除路径 | 共享/独占锁 |
+| 已修复 | 长 Shell 只能阻塞工具循环且没有可恢复句柄 | 工具协议没有独立任务生命周期 | 后台任务 |
+| 已修复 | 取消 queued 任务可能被启动协程覆盖为 running | 状态写入发生在取消调度之后 | 后台任务 |
+| 已修复 | Prompt 只声称 PowerShell 7，无法核对实际小版本 | 版本信息没有从 preflight 投影到结果 | 后台任务 |
+| 已修复 | 后台 Shell 等到锁后可能无法关联变更审计 | 创建调用先完成，Recorder 仍只接受 running | 后台任务 |

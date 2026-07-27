@@ -157,6 +157,8 @@ def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
         "read_tool_output",
         "edit_file",
         "shell",
+        "task_status",
+        "task_cancel",
     }
     assert specs["edit_file"].capabilities == frozenset({"workspace_write"})
     assert specs["shell"].capabilities == frozenset({"process_execute"})

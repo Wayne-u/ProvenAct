@@ -356,6 +356,8 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
         "edit_file",
         "shell",
         "read_tool_output",
+        "task_status",
+        "task_cancel",
     }
     assert "本轮未提供知识工具" in prompt
     assert "EXACT-L3-FACT-7C91" in prompt
@@ -366,7 +368,8 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
     assert "依据 error.code 修正" in prompt
     assert "修改前读取目标" in prompt
     assert "源码只用 edit_file 修改" in prompt
-    assert "非交互 PowerShell 7" in prompt
+    assert "非交互 pwsh" in prompt
+    assert "版本由 preflight 实测" in prompt
     assert "退出码 0 只证明进程成功" in prompt
     assert "过程说明、状态概括和最终回答" in prompt
     assert "Handoff" not in prompt
@@ -526,6 +529,8 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
             "edit_file",
             "shell",
             "read_tool_output",
+            "task_status",
+            "task_cancel",
             "invoke_skill",
             "install_skill",
             "run_skill_script",

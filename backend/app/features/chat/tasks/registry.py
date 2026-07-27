@@ -1,0 +1,232 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from sqlalchemy import select, update
+
+from app.features.chat.runs.models import ConversationRun, RuntimeTask
+from app.persistence.database import SessionLocal
+from app.persistence.models import utcnow
+from app.runtime.tools.errors import ToolFailure
+
+
+TaskStatus = Literal[
+    "queued",
+    "running",
+    "succeeded",
+    "failed",
+    "canceled",
+    "interrupted",
+]
+TaskWork = Callable[[], Awaitable["TaskCompletion"]]
+
+
+@dataclass(frozen=True)
+class TaskCompletion:
+    status: Literal["succeeded", "failed"]
+    result: dict[str, Any]
+    error: str = ""
+
+
+@dataclass
+class _ActiveTask:
+    task: asyncio.Task[None]
+    finished: asyncio.Event
+
+
+class TaskRegistry:
+    def __init__(self) -> None:
+        self._active: dict[str, _ActiveTask] = {}
+        self._stopping = False
+
+    async def start(self) -> None:
+        self._stopping = False
+        with SessionLocal.begin() as session:
+            session.execute(
+                update(RuntimeTask)
+                .where(RuntimeTask.status.in_({"queued", "running"}))
+                .values(
+                    status="interrupted",
+                    error="服务重启，后台任务已中断",
+                    finished_at=utcnow(),
+                )
+            )
+
+    async def stop(self) -> None:
+        self._stopping = True
+        active = list(self._active.values())
+        for item in active:
+            item.task.cancel()
+        await asyncio.gather(
+            *(item.task for item in active),
+            return_exceptions=True,
+        )
+        with SessionLocal.begin() as session:
+            session.execute(
+                update(RuntimeTask)
+                .where(RuntimeTask.status.in_({"queued", "running"}))
+                .values(
+                    status="interrupted",
+                    error="服务停止，后台任务已中断",
+                    finished_at=utcnow(),
+                )
+            )
+
+    def submit(self, run_id: str, call_id: str, kind: str, work: TaskWork) -> str:
+        with SessionLocal.begin() as session:
+            record = RuntimeTask(
+                run_id=run_id,
+                call_id=call_id,
+                kind=kind,
+            )
+            session.add(record)
+            session.flush()
+            task_id = record.id
+        finished = asyncio.Event()
+        task = asyncio.create_task(
+            self._run(task_id, work, finished),
+            name=f"runtime-task-{task_id}",
+        )
+        self._active[task_id] = _ActiveTask(task, finished)
+        task.add_done_callback(
+            lambda completed: self._discard(task_id, completed, finished)
+        )
+        return task_id
+
+    def _discard(
+        self,
+        task_id: str,
+        task: asyncio.Task[None],
+        finished: asyncio.Event,
+    ) -> None:
+        finished.set()
+        active = self._active.get(task_id)
+        if active and active.task is task:
+            self._active.pop(task_id, None)
+
+    async def _run(
+        self,
+        task_id: str,
+        work: TaskWork,
+        finished: asyncio.Event,
+    ) -> None:
+        self._update(task_id, status="running", started=True)
+        try:
+            completion = await work()
+        except asyncio.CancelledError:
+            status = "interrupted" if self._stopping else "canceled"
+            self._update(
+                task_id,
+                status=status,
+                error=(
+                    "服务停止，后台任务已中断"
+                    if self._stopping
+                    else "后台任务已取消"
+                ),
+                finished=True,
+            )
+            raise
+        except Exception as exc:
+            self._update(
+                task_id,
+                status="failed",
+                error=str(exc),
+                finished=True,
+            )
+        else:
+            self._update(
+                task_id,
+                status=completion.status,
+                result=completion.result,
+                error=completion.error,
+                finished=True,
+            )
+        finally:
+            finished.set()
+            self._active.pop(task_id, None)
+
+    @staticmethod
+    def _update(
+        task_id: str,
+        *,
+        status: TaskStatus,
+        result: dict[str, Any] | None = None,
+        error: str = "",
+        started: bool = False,
+        finished: bool = False,
+    ) -> None:
+        values: dict[str, Any] = {"status": status, "error": error or None}
+        if result is not None:
+            values["result_json"] = json.dumps(result, ensure_ascii=False)
+        if started:
+            values["started_at"] = utcnow()
+        if finished:
+            values["finished_at"] = utcnow()
+        with SessionLocal.begin() as session:
+            session.execute(
+                update(RuntimeTask).where(RuntimeTask.id == task_id).values(**values)
+            )
+
+    async def read(
+        self,
+        run_id: str,
+        task_id: str,
+        *,
+        wait_seconds: float = 0,
+    ) -> dict[str, Any]:
+        self._authorize(run_id, task_id)
+        active = self._active.get(task_id)
+        if active and wait_seconds:
+            try:
+                await asyncio.wait_for(active.finished.wait(), wait_seconds)
+            except TimeoutError:
+                pass
+        with SessionLocal() as session:
+            record = session.get(RuntimeTask, task_id)
+            if not record:
+                raise ToolFailure("后台任务不存在", code="TASK_NOT_FOUND")
+            return {
+                "task_id": record.id,
+                "kind": record.kind,
+                "status": record.status,
+                "result": json.loads(record.result_json or "{}"),
+                "error": record.error or "",
+                "created_at": record.created_at.isoformat(),
+                "started_at": record.started_at.isoformat() if record.started_at else None,
+                "finished_at": (
+                    record.finished_at.isoformat() if record.finished_at else None
+                ),
+            }
+
+    async def cancel(self, run_id: str, task_id: str) -> dict[str, Any]:
+        self._authorize(run_id, task_id)
+        active = self._active.get(task_id)
+        if active:
+            self._update(
+                task_id,
+                status="canceled",
+                error="后台任务已取消",
+                finished=True,
+            )
+            active.task.cancel()
+            await asyncio.gather(active.task, return_exceptions=True)
+        return await self.read(run_id, task_id)
+
+    @staticmethod
+    def _authorize(run_id: str, task_id: str) -> None:
+        with SessionLocal() as session:
+            current = session.get(ConversationRun, run_id)
+            owner = session.scalar(
+                select(ConversationRun)
+                .join(RuntimeTask, RuntimeTask.run_id == ConversationRun.id)
+                .where(RuntimeTask.id == task_id)
+            )
+            if not current or not owner or current.conversation_id != owner.conversation_id:
+                raise ToolFailure("后台任务不存在", code="TASK_NOT_FOUND")
+
+
+task_registry = TaskRegistry()

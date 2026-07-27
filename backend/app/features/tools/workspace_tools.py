@@ -4,6 +4,7 @@ from ..skills.tools import skill_file_binding
 from .code_change import edit_file_tool
 from .code_read import code_read_tools
 from .shell import shell_tool
+from .shell_tasks import shell_task_tools
 from .tool_output import tool_output_tool
 
 
@@ -22,5 +23,5 @@ def chat_workspace_tools(
         edit_file_tool(workspace),
     ]
     if shell_enabled:
-        tools.append(shell_tool(workspace))
+        tools.extend([shell_tool(workspace), *shell_task_tools()])
     return tools
