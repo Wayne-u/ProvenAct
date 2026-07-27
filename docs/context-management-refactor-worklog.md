@@ -379,3 +379,19 @@
 - `prepare` 预检固定 tag、Git、Node、npx 和三个用户级 Skill，不提供仓库、模型或
   Skill fallback。路径、Prompt 清单和 AGENTS 组合已有独立单测；真实 API 调度、
   证据、评分与报告将在后续提交接入同一入口。
+
+### 18. Actual Budget 真实 API 调度与证据采集（2026-07-27）
+
+- 通用验收 API 抽取固定远程 Profile 克隆能力；阶段一与阶段二共同使用真实
+  `opencode_go/deepseek-v4` 工具连通性测试和 128K Profile，不再复制数据库逻辑。
+- `prepare` 会在三个隔离 worktree 中执行 Yarn 4.13 immutable install，并从 Actual
+  自身 workspace 验证 Playwright、安装 Chromium；安装后只接受 clean tracked 状态。
+- 运行控制器使用外部 runtime 的 metadata 数据库、工作区快照和三个 Skill 副本启动
+  隔离后端。main 最多发送三个既定产品 Prompt，只有自动 L3 少于两次才继续下一轮；
+  每轮显式激活同一 Skill，辅助 Suite 各一轮。
+- Run ID、pending turn、context 水位采样和终态会持续写入外部状态，进程中断后从同一
+  Run 恢复，不重复提交 Prompt。自动审批仅接受无外部目标的 opaque execution，其余
+  请求明确拒绝并进入证据。
+- 原始证据按会话记录 Run、Generation、模型调用、prefix、缓存、Session Memory、
+  Tool、截断 artifact、审批、AGENTS 快照、Skill 和语义 state/rollup/facts；只保存在
+  benchmark 外部目录，后续报告层负责脱敏。

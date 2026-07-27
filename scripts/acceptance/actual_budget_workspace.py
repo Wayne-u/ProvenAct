@@ -107,6 +107,73 @@ class ActualBudgetWorkspace:
             raise RuntimeError(f"benchmark 工作区尚未 prepare：{self.root}")
         return json.loads(self.state_path.read_text(encoding="utf-8"))
 
+    def install_dependencies(self) -> dict:
+        state = self.load()
+        workspaces = state["workspaces"]
+        versions = {}
+        for key, item in workspaces.items():
+            workspace = Path(item["root"])
+            if key == "main":
+                yarn = require_success(
+                    self._run(["corepack", "yarn", "--version"], workspace),
+                    "检查 Actual Budget Yarn",
+                )
+                if yarn != "4.13.0":
+                    raise RuntimeError(f"Actual Budget Yarn 版本漂移：{yarn}")
+                versions["yarn"] = yarn
+            require_success(
+                self._run(
+                    ["corepack", "yarn", "install", "--immutable"],
+                    workspace,
+                ),
+                f"安装 {key} 依赖",
+            )
+            dirty = require_success(
+                self._run(["git", "status", "--porcelain"], workspace),
+                f"检查 {key} 安装后状态",
+            )
+            if dirty:
+                raise RuntimeError(f"{key} 安装依赖后产生 tracked 改动：{dirty}")
+        main = Path(workspaces["main"]["root"])
+        versions["playwright"] = require_success(
+            self._run(
+                [
+                    "corepack",
+                    "yarn",
+                    "workspace",
+                    "@actual-app/web",
+                    "run",
+                    "playwright",
+                    "--version",
+                ],
+                main,
+            ),
+            "检查 Actual Budget Playwright",
+        )
+        require_success(
+            self._run(
+                [
+                    "corepack",
+                    "yarn",
+                    "workspace",
+                    "@actual-app/web",
+                    "run",
+                    "playwright",
+                    "install",
+                    "chromium",
+                ],
+                main,
+            ),
+            "安装 Actual Budget Chromium",
+        )
+        state["dependencies"] = versions
+        self.state_path.write_text(
+            manifest_json(state),
+            encoding="utf-8",
+            newline="\n",
+        )
+        return versions
+
     def cleanup(self) -> None:
         expected = self.root.parent.resolve()
         if self.root.name in {"", ".", ".."}:

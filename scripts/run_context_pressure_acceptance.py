@@ -147,50 +147,11 @@ def _prompt() -> str:
 
 
 def _profile(api) -> dict:
-    from sqlalchemy import select
-    from app.persistence.database import SessionLocal
-    from app.persistence.models import ModelProfile
-
-    profiles = api.json("GET", "/model-profiles")
-    source = next(
-        (
-            item
-            for item in profiles
-            if item["kind"] == "chat"
-            and item["provider"] == "opencode_go"
-            and item["is_enabled"]
-            and item["has_api_key"]
-            and item["model"].casefold().startswith("deepseek-v4")
-        ),
-        None,
-    )
-    if not source:
-        raise RuntimeError("缺少可用的 OpenCode Go DeepSeek V4 真实模型")
-    tested = api.json("POST", f"/model-profiles/{source['id']}/test")
-    if not tested["ok"] or not tested["tools_supported"]:
-        raise RuntimeError("真实模型工具调用连通性测试失败")
-    with SessionLocal() as session:
-        row = session.scalar(
-            select(ModelProfile).where(ModelProfile.id == source["id"])
-        )
-        profile = ModelProfile(
-            id=str(uuid4()),
-            name="Context pressure 128K",
-            kind=row.kind,
-            provider=row.provider,
-            base_url=row.base_url,
-            model=row.model,
-            context_window=128_000,
-            max_output_tokens=row.max_output_tokens,
-            api_key_ref=row.api_key_ref,
-            is_enabled=True,
-            is_default=False,
-        )
-        session.add(profile)
-        session.commit()
-        profile_id = profile.id
-    return next(
-        item for item in api.json("GET", "/model-profiles") if item["id"] == profile_id
+    return api.clone_remote_profile(
+        provider="opencode_go",
+        model_prefix="deepseek-v4",
+        context_window=128_000,
+        name="Context pressure 128K",
     )
 
 

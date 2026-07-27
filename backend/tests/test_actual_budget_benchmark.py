@@ -19,6 +19,7 @@ from acceptance.actual_budget_spec import (  # noqa: E402
     validate_run_id,
 )
 from acceptance.actual_budget_workspace import ActualBudgetWorkspace  # noqa: E402
+from acceptance.actual_budget_runtime import benchmark_approval  # noqa: E402
 
 
 def test_manifest_locks_all_three_design_skills():
@@ -71,3 +72,24 @@ def test_cleanup_rejects_paths_outside_benchmark_root(tmp_path):
 
     with pytest.raises(RuntimeError, match="拒绝删除"):
         unsafe.cleanup()
+
+
+def test_benchmark_approval_only_allows_internal_opaque_execution():
+    assert (
+        benchmark_approval(
+            {"risk_types": ["opaque_execution"], "targets": []}
+        )
+        == "once"
+    )
+    assert (
+        benchmark_approval(
+            {"risk_types": ["outside_workspace"], "targets": ["D:/other"]}
+        )
+        == "reject"
+    )
+    assert (
+        benchmark_approval(
+            {"risk_types": ["network_access"], "targets": ["github.com"]}
+        )
+        == "reject"
+    )

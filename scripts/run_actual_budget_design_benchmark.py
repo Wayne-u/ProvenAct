@@ -113,8 +113,10 @@ def prepare(run_id: str | None) -> str:
     preflight = _preflight()
     workspace = ActualBudgetWorkspace(root)
     workspace_state = workspace.prepare()
+    dependencies = workspace.install_dependencies()
     manifest = _new_manifest(run_id, preflight)
     manifest["workspace"] = workspace_state
+    manifest["dependencies"] = dependencies
     (root / "manifest.json").write_text(
         manifest_json(manifest),
         encoding="utf-8",
@@ -128,8 +130,17 @@ def cleanup(run_id: str) -> None:
     ActualBudgetWorkspace(run_root(run_id)).cleanup()
 
 
-def _unimplemented(command: str) -> None:
-    raise RuntimeError(f"{command} 将在后续 benchmark 实现阶段启用")
+def run_suites(run_id: str, suite: str) -> dict:
+    from acceptance.actual_budget_runtime import ActualBudgetRunController
+
+    root = run_root(run_id)
+    ActualBudgetWorkspace(root).load()
+    keys = list(SUITES) if suite == "all" else [suite]
+    return ActualBudgetRunController(root, ROOT).run(keys)
+
+
+def resume(run_id: str) -> dict:
+    return run_suites(run_id, "all")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -157,11 +168,15 @@ def main() -> int:
             prepare(args.run_id)
         elif args.command == "cleanup":
             cleanup(args.run_id)
+        elif args.command == "run":
+            run_suites(args.run_id, args.suite)
+        elif args.command == "resume":
+            resume(args.run_id)
         elif args.command == "all":
             run_id = prepare(None)
-            _unimplemented(f"run --run-id {run_id} --suite all")
+            run_suites(run_id, "all")
         else:
-            _unimplemented(args.command)
+            raise RuntimeError("report 将在证据评分阶段启用")
     except Exception as exc:
         print(str(exc), file=sys.stderr)
         return 1

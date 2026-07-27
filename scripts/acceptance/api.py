@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from app.features.auth.service import digest  # noqa: E402
 from app.persistence.database import SessionLocal  # noqa: E402
-from app.persistence.models import AuthSession, User, utcnow  # noqa: E402
+from app.persistence.models import AuthSession, ModelProfile, User, utcnow  # noqa: E402
 
 
 TERMINAL_STATUSES = {"succeeded", "failed", "canceled"}
@@ -147,6 +147,52 @@ class AcceptanceApi:
         if profile is None:
             raise RuntimeError("没有启用且已配置密钥的 DeepSeek 远程模型")
         return profile, self.json("POST", f"/model-profiles/{profile['id']}/test")
+
+    def clone_remote_profile(
+        self,
+        *,
+        provider: str,
+        model_prefix: str,
+        context_window: int,
+        name: str,
+    ) -> dict:
+        source = next(
+            (
+                item
+                for item in self._enabled_remote_profiles()
+                if item["provider"] == provider
+                and item["model"].casefold().startswith(model_prefix.casefold())
+            ),
+            None,
+        )
+        if source is None:
+            raise RuntimeError(
+                f"缺少启用且已配置密钥的远程模型：{provider}/{model_prefix}"
+            )
+        tested = self.json("POST", f"/model-profiles/{source['id']}/test")
+        if not tested["ok"] or not tested["tools_supported"]:
+            raise RuntimeError("真实模型工具调用连通性测试失败")
+        with SessionLocal() as session:
+            row = session.get(ModelProfile, source["id"])
+            profile = ModelProfile(
+                id=str(uuid4()),
+                name=name,
+                kind=row.kind,
+                provider=row.provider,
+                base_url=row.base_url,
+                model=row.model,
+                context_window=context_window,
+                max_output_tokens=row.max_output_tokens,
+                api_key_ref=row.api_key_ref,
+                is_enabled=True,
+                is_default=False,
+            )
+            session.add(profile)
+            session.commit()
+            profile_id = profile.id
+        return next(
+            item for item in self.json("GET", "/model-profiles") if item["id"] == profile_id
+        )
 
     def create_conversation(self, project_id: str, profile_id: str, title: str) -> dict:
         return self.json(
