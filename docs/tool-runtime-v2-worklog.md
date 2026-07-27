@@ -182,7 +182,7 @@
 
 ### 8. 后台任务 UI 与结构化失败轨迹
 
-- 提交：`feat(ui): expose runtime tasks and failure codes`（本提交）
+- 提交：`29ac09a feat(ui): expose runtime tasks and failure codes`
 - 新增正式后台任务 API：按 Run 列表、精确取消和下载完整 Shell 输出。路由先验证活动项目
   与 Run/Task 归属；任务摘要只公开状态、版本、退出码、耗时和 Artifact 可用性，不把完整
   stdout/stderr 塞进 Run 响应。
@@ -198,6 +198,23 @@
 - 验证：后台任务/输出/API/错误轨迹后端聚焦测试 19 passed，前端交互聚焦 20 passed；
   后端全量 462 passed，前端 23 files / 99 tests，生产构建、ESLint、Knip、Ruff 与
   `git diff --check` 通过。构建仅保留基线的 chunk 大小提示。
+
+### 9. 可复跑的真实 API Benchmark
+
+- 提交：`feat(benchmark): add real tool runtime acceptance`（本提交）
+- 新增独立 `benchmarks/tool_runtime/`，不复用产品目录充当夹具。每次运行在
+  `%LOCALAPPDATA%/LocalRAG/benchmarks/tool-runtime/<run-id>` 创建隔离数据库、服务日志、
+  两个 Git 工作区、API 证据与报告。
+- 正常样本固定使用 `opencode_go/deepseek-v4-flash`、200K context、high thinking；
+  Prompt 明确要求同批两个独立 `read_file`、`edit_file`、后台 Shell、真实 task_id、
+  `task_status` 和测试输出核对。验证器检查事件顺序、无 Web 探针、任务成功及 PowerShell
+  版本与独立 `pwsh` 探测完全相等。
+- 冲突样本在首个 `read_file` 完成事件后由 benchmark 外部写入 `revision=2`，要求真实
+  Run 观察到 `RESOURCE_CHANGED`、重新读取、完成目标并保留并发字段。
+- CLI 只输出最终报告路径；本地原始证据可用于调试，仓库不接收数据库、密钥或临时工作区。
+  各模块 34～172 行，职责分别为规范、隔离服务、工作区、运行控制和验证。
+- 验证：benchmark 目录测试与任务 API 复验 6 passed；Ruff 与 `git diff --check` 通过。
+  真实 API 与浏览器执行结果在下一节记录。
 
 ## Bug 记录
 
