@@ -162,6 +162,30 @@
   TypeScript 构建、ESLint、Knip、Ruff、Vulture（90% confidence）和
   `git diff --check` 全部通过。
 
+### 9. Fork/Revert 复验与后端测试瘦身
+
+- 复查 Fork、单次源码撤销以及 context/code/both 三种回滚的服务实现，重点核对项目写
+  串行化、活动分支限制、检查点摘要校验、Workspace 两阶段回退、数据库提交失败反向
+  恢复、Artifact 克隆归属和提交失败清理；未发现需要修改生产代码的缺陷。
+- 后端定向复验 20 项通过，覆盖 Fork 后消息/Run/Artifact 重映射、源会话删除后的
+  Artifact 独立可读、代码与上下文分轴、CAS 冲突、检查点篡改、文件系统冲突以及数据库
+  提交失败；连同整理后的 ToolContext/ToolStop 共 26 项通过。
+- 前端 Fork/回滚入口、撤销按钮和代码改动展示 19 项通过，确认三种回滚模式、Fork
+  回调以及只展示可撤销源码，不把构建/二进制产物作为撤销目标。
+- 按长期跳过、重复覆盖、旧 Session Memory/Handoff 架构和纯实现细节四类清理测试：
+  删除真实网络 smoke、摘要哈希/公式、重复 workspace reader 和重复 ToolLoop 停止
+  用例；保留证据停滞与 terminal tool 两个独有停止契约。
+- 将剩余 ToolContext 不变量从混杂的 `test_run_runtime.py` 移入
+  `test_tool_context.py`；删除重复的 schema/迁移/预算快照与旧 Handoff 用例，并同步
+  移除失效的 `live` pytest marker。
+- 后端测试文件由 70 个降为 66 个，显式测试由 405 个降为 388 个，删除 17 个测试和
+  约 600 行测试代码；权限、安全、并发、迁移、恢复、Fork/Revert 与两次自动 L3 验收
+  均未删减。
+- 最终验证：后端 436 passed、无 skip；前端 23 个文件、97 个测试通过；TypeScript
+  构建、ESLint、Knip、Ruff、Vulture（90% confidence）和 `git diff --check`
+  全部通过。
+
 ## 完成状态
 
-计划中的实现、逐步审查、冗余删除、独立提交、两次自动 L3 长业务验收和最终审计均已完成。
+计划中的实现、逐步审查、冗余删除、独立提交、两次自动 L3 长业务验收、Fork/Revert
+复验和最终审计均已完成。
