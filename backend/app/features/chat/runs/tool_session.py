@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import serialized_tokens, stable_prefix_hash
+from app.runtime.tools.context import TOOL_CONTEXT_RESERVE_TOKENS
 from app.runtime.tools.contracts import ToolRegistry, ToolSpec
 from app.runtime.tools.state import ToolLoopState
 from app.runtime.workspace.paths import Workspace
@@ -308,7 +309,9 @@ def prepare_chat_tool_session(
     max_context_tokens = prepared.limits.input_tokens - prepared.tool_schema_tokens
     max_tool_result_tokens = max(
         0,
-        max_context_tokens - serialized_tokens(prepared.messages) - 64,
+        max_context_tokens
+        - serialized_tokens(prepared.messages)
+        - TOOL_CONTEXT_RESERVE_TOKENS,
     )
     return ChatToolSession(
         prepared.registry,

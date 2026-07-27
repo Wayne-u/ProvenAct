@@ -7,6 +7,8 @@ from app.runtime.context import serialized_tokens
 from app.runtime.tools.contracts import ToolResultKind
 from app.runtime.tools.state import ToolLoopState
 
+TOOL_CONTEXT_RESERVE_TOKENS = 64
+
 
 @dataclass(frozen=True)
 class ToolMessageGroup:
@@ -144,6 +146,16 @@ def build_context_buffer(
     max_context_tokens: int,
     max_tool_tokens: int,
 ) -> ToolContextBuffer:
+    if state.context_epoch > 0:
+        max_tool_tokens = max(
+            max_tool_tokens,
+            max(
+                0,
+                max_context_tokens
+                - serialized_tokens(state.initial_messages)
+                - TOOL_CONTEXT_RESERVE_TOKENS,
+            ),
+        )
     buffer = ToolContextBuffer(
         state.initial_messages,
         max_context_tokens=max_context_tokens,

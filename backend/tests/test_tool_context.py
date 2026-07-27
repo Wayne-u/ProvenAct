@@ -1,7 +1,12 @@
 import pytest
 
 from app.runtime.context import serialized_tokens
-from app.runtime.tools.context import ToolContextBuffer, ToolContextExhausted
+from app.runtime.tools.context import (
+    ToolContextBuffer,
+    ToolContextExhausted,
+    build_context_buffer,
+)
+from app.runtime.tools.state import ToolLoopState
 
 
 def _tool_group(call_id: str, content: str):
@@ -101,3 +106,38 @@ def test_tool_context_tokens_include_assistant_arguments_and_results():
     buffer.add_group(assistant, results, context_keys=set(), kind="text")
 
     assert buffer.tool_tokens == serialized_tokens([assistant, *results])
+
+
+def test_l3_recomputes_tool_capacity_from_compacted_initial_context():
+    assistant, results = _tool_group("call-1", "result" * 200)
+    state = ToolLoopState(
+        [{"role": "user", "content": "before-compaction" * 1_000}],
+        groups=[
+            {
+                "seq": 1,
+                "assistant": assistant,
+                "results": results,
+                "internal_messages": [],
+                "context_keys": [],
+                "kind": "text",
+            }
+        ],
+    )
+    before = build_context_buffer(
+        state,
+        max_context_tokens=10_000,
+        max_tool_tokens=1,
+    )
+    with pytest.raises(ToolContextExhausted, match="工具组超过"):
+        before.ensure_within_limits()
+
+    state.initial_messages = [{"role": "user", "content": "after L3"}]
+    state.context_epoch = 1
+    after = build_context_buffer(
+        state,
+        max_context_tokens=10_000,
+        max_tool_tokens=1,
+    )
+
+    after.ensure_within_limits()
+    assert after.tool_tokens > 1

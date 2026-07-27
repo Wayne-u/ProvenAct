@@ -519,3 +519,21 @@
   `awaiting_validation`，控制器不会在独立测试、diff 和页面验收之前自动发送 Prompt 2。
 - 该边界不改变模型、Skill、上下文或压缩逻辑，也不把 provider restart 计作新的业务
   Prompt。相关 benchmark 测试 21 passed，Ruff 与 `git diff --check` 通过。
+
+### 30. L3 后工具上下文容量修复（2026-07-27）
+
+- `actual-budget-20260727T072420Z-1417724b` 的显式 provider checkpoint restart
+  成功进入第一次 L3（`144,537 → 21,756`），随后在 epoch 1、39,275 tokens 和
+  13 次工具调用时错误触发 `tool_context_exhausted`，该样本已按
+  `invalidated_by_engine_bug` 保留。
+- 根因是累计工具上下文硬上限只按 Run 启动时的历史水位计算。L3 已释放大量输入空间，
+  但工具缓冲仍沿用压缩前的低上限，导致完整工具组总量仅 23,515 tokens 时失败。
+- 工具缓冲现在仅在已经进入新 context epoch 后，按压缩后的固定消息重新计算可用容量；
+  原始硬上限继续作为下限，单次/批次工具结果限制、完整工具组语义和模型输入硬上限均
+  不变。统一的 64-token 序列化预留也改为共享常量。
+- 最小回归覆盖“epoch 0 会拒绝同一工具组，L3 缩短固定上下文后可合法容纳”；工具上下文、
+  工具循环和活动压缩定向测试 27 passed，后端全量 442 passed。
+- 因本次修复直接涉及工具上下文和 L3，执行了必要的阶段一真实 API 回归：
+  14 次模型调用、26 次工具调用，恰好两次 L3（`81,320 → 9,668`、
+  `72,991 → 9,779`），18/18 检查通过，无 Session Memory、prefix 漂移或 epoch 内
+  锯齿。结果位于 `data/acceptance/context-pressure-20260727T080307Z/result.json`。
