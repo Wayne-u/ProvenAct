@@ -2,7 +2,8 @@
 
 ## 目标与不变量
 
-- 工具 Schema 是参数协议的唯一事实来源；同一 Run 内 Catalog 固定。
+- 工具 Schema 是参数协议的唯一事实来源；Run 的能力快照固定，只有 Skill 激活这一显式
+  协议转换可以把模型可见 Schema 单向收窄，不允许隐式扩张或双协议并存。
 - 可执行的 Web 工具保持可见，不按问题主题动态隐藏。
 - 独立只读调用可以受控并发，工作区写入与执行保持独占。
 - 并发完成顺序不改变模型上下文，结果按原始 `tool_calls` 顺序提交。
@@ -164,8 +165,8 @@
   完全相同调用才进入语义复核。由此可拦截 `query=test` 一类诊断探针，而不会给所有工具
   调用增加模型延迟。
 - 语义复核复用当前会话模型，只接收当前用户目标、候选调用、异常信号和最近四条受限工具
-  结果；固定关闭 thinking、最多 160 tokens、要求严格 JSON。工具结果被明确标为不可信，
-  瞬时超时等确有恢复依据的同参数重试允许通过。
+  结果；固定关闭 thinking、最多 160 tokens，并强制调用一次结构化决策工具。工具结果被
+  明确标为不可信，瞬时超时等确有恢复依据的同参数重试允许通过。
 - 复核结果按调用 fingerprint 写入 `ToolLoopState.guard_reviews` 并随审批检查点持久化，
   不会在恢复时重复调用模型。复核自身失败时 fail closed，并返回
   `GUARD_EVALUATION_FAILED`，不静默放行。
@@ -201,7 +202,7 @@
 
 ### 9. 可复跑的真实 API Benchmark
 
-- 提交：`feat(benchmark): add real tool runtime acceptance`（本提交）
+- 提交：`186325d feat(benchmark): add real tool runtime acceptance`
 - 新增独立 `benchmarks/tool_runtime/`，不复用产品目录充当夹具。每次运行在
   `%LOCALAPPDATA%/LocalRAG/benchmarks/tool-runtime/<run-id>` 创建隔离数据库、服务日志、
   两个 Git 工作区、API 证据与报告。
@@ -215,6 +216,62 @@
   各模块 34～172 行，职责分别为规范、隔离服务、工作区、运行控制和验证。
 - 验证：benchmark 目录测试与任务 API 复验 6 passed；Ruff 与 `git diff --check` 通过。
   真实 API 与浏览器执行结果在下一节记录。
+
+### 10. 用真实 Benchmark 反推运行时缺陷
+
+- `0081967 fix(agent): use tool protocol for guard decisions`
+  - 首轮真实 OpenCode 调用证明 `response_format=json_object` 不受当前供应商支持，守卫会
+    fail closed 为 `GUARD_EVALUATION_FAILED`。
+  - 删除该输出协议，改用关闭 thinking 的强制单工具决策；没有增加兼容 fallback。
+- `c1721c7 fix(tools): invalidate reads after resource conflicts`
+  - 首轮冲突样本证明 `RESOURCE_CHANGED` 虽被正确检测，但失败路径没有失效依赖文件的
+    Run memo，模型重读仍可能获得旧结果。
+  - 结构化失败现在携带 `changed_paths`，通用 memo 按依赖路径失效；外部写入一次后，
+    恢复序列稳定为“重读一次、编辑一次成功”。
+- `a389a32 test(benchmark): require bounded conflict recovery`
+  - 验收不再只检查最终文件，而是要求没有 `GUARD_EVALUATION_FAILED`、`NO_PROGRESS` 或
+    重复资源冲突，并限制恢复事件序列。
+- `efc4ab9 feat(tools): add explicit file discovery`
+  - 第二轮真实任务暴露工作区原语缺口：只有内容搜索和正文读取，没有主流 coding agent
+    常见的文件名发现，模型会把目录传给 `read_file`，再用 `query=test` 尝试发现测试。
+  - 新增只读、可并发的 `find_files`，明确 `find_files/search_code/read_file` 分别负责
+    路径发现、正文搜索和文件读取；不是针对测试目录的特化规则。
+- `b17ba8c fix(tools): expose file discovery pattern`
+  - 修复 `find_files` 审计卡片漏掉 glob，UI 现在能核对实际文件模式。
+- `2568441 test(benchmark): bound goal-aligned discovery`
+  - 冲突样本允许最多一次成功、目标相关的文件发现前置；核心五步恢复序列仍严格固定。
+- `966eccc fix(skills): narrow context after activation`
+  - 完整浏览器 E2E 发现自动激活 Skill 后仍同时注入 613 tokens 的 Skill 目录，并继续向
+    模型暴露 `invoke_skill` 等已不允许工具。
+  - 激活现在原子地清除目录 token、把 Schema 收窄到 Skill 声明工具并建立新的受控 prompt
+    lineage；这是删除重复上下文，不是为了字数而削弱关键系统约束。
+
+### 11. 最终验收
+
+- 最新真实 API 报告：
+  `%LOCALAPPDATA%/LocalRAG/benchmarks/tool-runtime/tool-runtime-20260727T183824Z-a1bd7f2a/report.json`
+  - `opencode_go/deepseek-v4-flash`，high thinking，正常与冲突任务均通过。
+  - 正常任务同批并发读取成立；零工具失败、零 Web 探针；编辑、后台测试和
+    `task_status` 成功。
+  - 冲突任务仅一次 `RESOURCE_CHANGED`；一次重读后编辑成功，最终为
+    `mode=stable` 与 `revision=2`。
+  - 独立 `pwsh` 探测和后台任务记录均为 PowerShell `7.6.3`，没有硬编码版本。
+  - 报告 SHA-256：
+    `9E53B528C2A257C1E6B3B3ED636BA66A4F823EF61C72A186A2BC134100D0FBD3`。
+- 真实浏览器 CLI 验收：
+  - 正常任务页展示“后台任务 / 已完成 / PowerShell 7.6.3 / 完整输出”。
+  - 冲突页展示 `find_files` 的 `config.txt` 模式、失败详情和
+    `RESOURCE_CHANGED` code，页面最终结果保留 `revision=2`。
+  - 两页 Console 均 0 error、0 warning，所检查 API 请求均为 HTTP 200。
+  - 截图保存在 `output/playwright/tool-runtime-final/`，SHA-256 分别为
+    `B4A042B0B17A1116F8AA4AD9C882128B634F27AD30DD70828ADD310007C1DF5C`
+    和 `30C3BBA40AF3DF4FDDE3BF4CC27A7E1BA83E123E5EC60B47B0F11434C7E686CE`。
+- 仓库 Playwright E2E：安装与 `@playwright/test` 匹配的 Chromium 1234 后，8/8 通过。
+- 最终质量门禁：
+  - 后端与 benchmark：467 passed，只有既有 Starlette/httpx 第三方弃用警告。
+  - 前端：23 files / 99 tests；生产 build、ESLint、Knip 全部通过。
+  - Ruff 与 `git diff --check` 通过。
+  - Vite 仍只报告基线已记录的 Mermaid/主包 chunk 大小提示。
 
 ## Bug 记录
 
@@ -237,3 +294,8 @@
 | 已修复 | 后台 Shell 只能由模型查询，用户界面不可观察或取消 | 没有任务 REST 资源和独立 UI | 任务 UI |
 | 已修复 | 审计卡片只显示错误文本，结构化 code 丢失 | ToolActivity 与 ToolExecution 未持久化 code | 失败轨迹 |
 | 已修复 | 新任务组件导致 ChatPanel 单测运行时崩溃 | 共享 API mock 未声明新增导出 | 任务 UI |
+| 已修复 | OpenCode 守卫持续返回 `GUARD_EVALUATION_FAILED` | 供应商不支持 `response_format=json_object` | 真实 Benchmark |
+| 已修复 | `RESOURCE_CHANGED` 后重读仍得到旧文件 | 失败路径未按文件依赖失效 Run memo | 真实 Benchmark |
+| 已修复 | 模型把目录传给 `read_file` 后用 `query=test` 探路 | 缺少独立文件名发现原语 | 文件发现 |
+| 已修复 | `find_files` 轨迹看不到实际 glob | 参数展示器未投影 glob | 文件发现 |
+| 已修复 | Skill 激活后目录和正文重复进入 Prompt | 激活只追加正文，没有清理目录和收窄 Schema | 浏览器 E2E |

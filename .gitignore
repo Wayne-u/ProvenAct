@@ -16,6 +16,8 @@ coverage/
 data/
 frontend/playwright-report/
 frontend/test-results/
+output/playwright/
+.playwright-cli/
 logs/
 hosting/public/index.html
 hosting/public/assets/
