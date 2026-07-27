@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -18,6 +19,14 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 BRIEF_COUNT = 22
 BRIEF_TOKENS = 5_800
+AGENTS_RULE_MARKER = "AGENTS-PERSIST-7C91"
+AGENTS_CONTENT = f"""# Context pressure acceptance rules
+
+- Preserve the user's requested design, accessibility, and delivery constraints.
+- The final HTML body must include `data-project-rule="{AGENTS_RULE_MARKER}"`.
+- Show `{AGENTS_RULE_MARKER}` in the visible audit summary and mention it in the final answer.
+- Do not replace the requested product deliverable with a demo or planning document.
+"""
 ANCHORS = {
     1: "ALPHA-LEDGER-7F31",
     5: "AUDIENCE-CONTROLLER-92B4",
@@ -64,6 +73,11 @@ def _create_workspace(root: Path) -> None:
     from acceptance.context_environment import run_process
 
     root.mkdir()
+    (root / "AGENTS.md").write_text(
+        AGENTS_CONTENT,
+        encoding="utf-8",
+        newline="\n",
+    )
     briefs = root / "briefs"
     briefs.mkdir()
     max_result = get_settings().chat_tool_result_max_tokens
@@ -227,6 +241,8 @@ def _collect(conversation_id: str, run_id: str, samples: list[dict]) -> dict:
             )
         )
         active_skill = json.loads(run.active_skill_json)
+        scope = json.loads(run.scope_json)
+        project_instructions = scope.get("project_instructions") or {}
         return {
             "run": {
                 "id": run.id,
@@ -241,6 +257,10 @@ def _collect(conversation_id: str, run_id: str, samples: list[dict]) -> dict:
                 "answer": answer.content,
                 "active_skill": active_skill,
                 "active_skill_tokens": run.active_skill_tokens,
+                "project_instructions": {
+                    key: project_instructions.get(key)
+                    for key in ("path", "sha256", "byte_count")
+                },
             },
             "generations": [
                 {
@@ -303,7 +323,14 @@ def _score(record: dict, workspace: Path) -> dict:
         for item in tools
         if item["name"] == "read_file" and item["status"] == "completed"
     ]
-    read_paths = {item["arguments"].get("path") for item in reads}
+    source_reads = [
+        item
+        for item in reads
+        if not item["cache_hit"]
+        and str(item["arguments"].get("path") or "").startswith("briefs/")
+    ]
+    source_read_paths = {item["arguments"].get("path") for item in source_reads}
+    prior_epoch_read_attempts = [item for item in reads if item["cache_hit"]]
     expected_paths = {
         f"briefs/brief-{index:02d}.txt" for index in range(1, BRIEF_COUNT + 1)
     }
@@ -340,6 +367,16 @@ def _score(record: dict, workspace: Path) -> dict:
     ]
     checks = {
         "run_succeeded": run["status"] == "succeeded",
+        "agents_snapshot_loaded": (
+            run["project_instructions"]["path"] == "AGENTS.md"
+            and run["project_instructions"]["sha256"]
+            == hashlib.sha256(AGENTS_CONTENT.encode("utf-8")).hexdigest()
+            and run["project_instructions"]["byte_count"]
+            == len(AGENTS_CONTENT.encode("utf-8"))
+        ),
+        "agents_rule_survived_l3": (
+            AGENTS_RULE_MARKER in html and AGENTS_RULE_MARKER in run["answer"]
+        ),
         "exactly_two_l3": len(generations) == 2 and run["context_epoch"] == 2,
         "l3_triggered_at_reserve": all(
             item["before_tokens"] >= item["trigger_tokens"] for item in generations
@@ -349,7 +386,9 @@ def _score(record: dict, workspace: Path) -> dict:
         ),
         "parent_chain": len(generations) == 2
         and generations[1]["parent_id"] == generations[0]["id"],
-        "all_briefs_read": expected_paths <= read_paths,
+        "all_briefs_read_once": (
+            source_read_paths == expected_paths and len(source_reads) == BRIEF_COUNT
+        ),
         "no_bypass_tools": not forbidden_completed,
         "frontend_skill_active": (
             run["active_skill"].get("skill", {}).get("name") == "frontend-design"
@@ -379,7 +418,11 @@ def _score(record: dict, workspace: Path) -> dict:
     return {
         "passed": all(checks.values()),
         "checks": checks,
-        "read_count": len(reads),
+        "source_brief_read_count": len(source_reads),
+        "prior_epoch_read_attempt_count": len(prior_epoch_read_attempts),
+        "delivery_verification_read_count": len(reads)
+        - len(source_reads)
+        - len(prior_epoch_read_attempts),
         "forbidden_tool_attempts": sorted(forbidden_attempts),
         "forbidden_tools_completed": sorted(forbidden_completed),
         "anchors_in_final_semantic_context": anchors_in_semantic_context,
