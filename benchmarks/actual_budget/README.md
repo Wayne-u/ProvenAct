@@ -29,7 +29,7 @@ python benchmarks/actual_budget/run.py cleanup --run-id <id>
 供应商在长 Run 中经客户端重试后仍返回 500 时，只有人工确认后才能执行一次：
 
 ```powershell
-python benchmarks/actual_budget/run.py resume --run-id <id> `
+python benchmarks/actual_budget/run.py resume --run-id <id> --suite main `
   --allow-provider-restart
 ```
 

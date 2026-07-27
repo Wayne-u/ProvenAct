@@ -163,11 +163,12 @@ def resume(
     run_id: str,
     benchmark_base: str | None = None,
     *,
+    suite: str = "all",
     allow_provider_restart: bool = False,
 ) -> dict:
     return run_suites(
         run_id,
-        "all",
+        suite,
         benchmark_base,
         allow_provider_restart=allow_provider_restart,
     )
@@ -205,6 +206,7 @@ def parser() -> argparse.ArgumentParser:
     resume_parser = sub.add_parser("resume")
     resume_parser.add_argument("--run-id", required=True)
     resume_parser.add_argument("--benchmark-base")
+    resume_parser.add_argument("--suite", choices=(*SUITES, "all"), default="all")
     resume_parser.add_argument("--allow-provider-restart", action="store_true")
     report_parser = sub.add_parser("report")
     report_parser.add_argument("--run-id", required=True)
@@ -232,6 +234,7 @@ def main() -> int:
             resume(
                 args.run_id,
                 args.benchmark_base,
+                suite=args.suite,
                 allow_provider_restart=args.allow_provider_restart,
             )
         elif args.command == "report":
