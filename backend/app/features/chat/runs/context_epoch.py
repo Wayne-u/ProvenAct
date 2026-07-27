@@ -114,7 +114,7 @@ def _split_groups(
     start = len(groups)
     for index in range(len(groups) - 1, -1, -1):
         group_tokens = serialized_tokens(_group_messages([groups[index]]))
-        if start < len(groups) and used + group_tokens > budget:
+        if used + group_tokens > budget:
             break
         start = index
         used += group_tokens
@@ -191,9 +191,26 @@ def _load_plan(run_id: str, state: ToolLoopState) -> _EpochPlan | None:
         - tail_tokens
         - COMPACTION_SERIALIZATION_RESERVE_TOKENS
     )
+    while available_output < MIN_COMPACTION_OUTPUT_TOKENS and tail:
+        eligible.append(tail.pop(0))
+        fixed, dialogue, current_user = _epoch_messages(
+            state.initial_messages,
+            eligible,
+        )
+        tail_tokens = serialized_tokens(_group_messages(tail))
+        fixed_tokens = (
+            serialized_tokens([*fixed, current_user])
+            + state.tool_schema_tokens
+        )
+        available_output = (
+            target_tokens
+            - fixed_tokens
+            - tail_tokens
+            - COMPACTION_SERIALIZATION_RESERVE_TOKENS
+        )
     if available_output < MIN_COMPACTION_OUTPUT_TOKENS:
         raise ContextCompactionError(
-            "固定指令、当前用户消息和最近完整工具组无法达到 "
+            "固定指令、当前用户消息和最小语义输出无法达到 "
             f"{target_tokens} token 的活动 L3 目标"
         )
     settings = get_settings()

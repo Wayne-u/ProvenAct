@@ -227,7 +227,8 @@ async def test_same_run_survives_two_automatic_l3_epochs(monkeypatch, tmp_path):
         assert all(item.source_run_id == run.id for item in generations)
         assert all(item.before_tokens >= item.trigger_tokens for item in generations)
         assert all(item.after_tokens <= item.target_tokens for item in generations)
-        assert all(item.target_ratio == 35 for item in generations)
+        assert all(item.target_tokens == 48_000 for item in generations)
+        assert all(item.target_ratio == 30 for item in generations)
         assert all(item.tool_schema_hash == run.tool_schema_hash for item in generations)
         assert generations[0].source_group_seq < generations[1].source_group_seq
         final_state = generations[1].current_state_json

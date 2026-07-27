@@ -17,10 +17,10 @@ const preview: ContextBudget = {
   active_run_id: null,
   generation_id: 'generation-2',
   context_epoch: 0,
-  compaction_trigger_tokens: 97200,
-  compaction_target_tokens: 37800,
-  compaction_trigger_ratio: 90,
-  compaction_target_ratio: 35,
+  compaction_trigger_tokens: 88000,
+  compaction_target_tokens: 32400,
+  compaction_trigger_ratio: 81.48,
+  compaction_target_ratio: 30,
   system_tokens: 1200,
   semantic_tokens: 300,
   dialogue_tokens: 1000,
@@ -90,8 +90,8 @@ describe('ContextPanel', () => {
     expect(screen.getByText('模型输出上限').closest('.context-budget-row')).toHaveTextContent('16K')
     expect(screen.getByText('工具启动最低余量').closest('.context-budget-row')).toHaveTextContent('10K')
     expect(screen.getByText('当前模型输入').closest('.context-budget-row')).toHaveTextContent('5.1K')
-    expect(screen.getByText('L3 触发水位（90%）').closest('.context-budget-row')).toHaveTextContent('97K')
-    expect(screen.getByText('L3 回落目标（35%）').closest('.context-budget-row')).toHaveTextContent('38K')
+    expect(screen.getByText('L3 触发线（剩余 20K）').closest('.context-budget-row')).toHaveTextContent('88K')
+    expect(screen.getByText('L3 回落硬上限').closest('.context-budget-row')).toHaveTextContent('32K')
     expect(screen.getByText('Context Epoch').closest('.context-budget-row')).toHaveTextContent('0')
     expect(screen.getByText('Skill 目录')).toBeInTheDocument()
     expect(screen.queryByText('Session Memory')).not.toBeInTheDocument()

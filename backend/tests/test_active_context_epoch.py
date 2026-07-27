@@ -145,7 +145,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
                     {"role": "user", "content": "活动 Skill 正文必须持续生效"}
                 ],
             ),
-            _tool_group(2, "recent-result", "最近完整结果"),
+            _tool_group(2, "recent-result", large_result),
         ],
         group_seq=2,
         input_limit=100_000,
@@ -155,7 +155,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
     before = active_context_tokens(state)
     monkeypatch.setattr(
         "app.features.chat.runs.context_epoch.compaction_watermarks",
-        lambda _limit: (before - 1, 35_000),
+        lambda _limit: (before - 1, 48_000),
     )
 
     class Client:
@@ -167,7 +167,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
             assert tools[0]["function"]["name"] == "commit_context"
             assert kwargs["tool_choice"] == "required"
             assert "old-result" in messages[-1]["content"]
-            assert "recent-result" not in messages[-1]["content"]
+            assert "recent-result" in messages[-1]["content"]
             return _compaction_decision(ids[4]), {
                 "input_tokens": 20_000,
                 "output_tokens": 500,
@@ -179,7 +179,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
     assert Client.calls == 1
     assert state.context_epoch == 1
     assert state.group_seq == 2
-    assert [group["seq"] for group in state.groups] == [2]
+    assert state.groups == []
     assert active_context_tokens(state) < before
     assert any("<current_state>" in message["content"] for message in state.initial_messages)
     assert any(
@@ -212,11 +212,11 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
         assert generation.reason == "active_pressure"
         assert generation.parent_generation_id == ids[3]
         assert generation.source_run_id == run.id
-        assert generation.source_group_seq == 1
+        assert generation.source_group_seq == 2
         assert generation.before_tokens == before
         assert generation.after_tokens == run.context_used_tokens
         assert generation.trigger_tokens == before - 1
-        assert generation.target_tokens == 35_000
+        assert generation.target_tokens == 48_000
         assert json.loads(generation.raw_tail_message_ids_json) == [
             run.user_message_id,
             run.assistant_message_id,

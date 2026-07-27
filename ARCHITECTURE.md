@@ -47,11 +47,13 @@ stored in a checksummed Artifact. Within one Context Epoch, messages are append-
 tool Schema remains fixed. The prompt-lineage guard rejects message-prefix rewrites, Schema changes,
 or input-token decreases.
 
-Generation compaction is the only operation that lowers model-visible input. It triggers at 90% of
-the active profile's input budget and commits only at or below the 35% target. A Run remains the same
-durable operation while its Generation pointer and Context Epoch advance. L3 current state and
-rollups own long-term goals, constraints, decisions, progress, and verification; there is no separate
-periodic Session Memory, Run Handoff, or historical receipt compaction.
+Generation compaction is the only operation that lowers model-visible input. It triggers with 20K
+tokens remaining in the active profile's input budget and commits only at or below the lower of 30%
+or 48K tokens. Recent complete tool groups that do not fit this hard cap are folded into the same L3
+summary. A Run remains the same durable operation while its Generation pointer and Context Epoch
+advance. L3 current state and rollups own long-term goals, constraints, decisions, progress, and
+verification; there is no separate periodic Session Memory, Run Handoff, or historical receipt
+compaction.
 
 ## Frontend
 

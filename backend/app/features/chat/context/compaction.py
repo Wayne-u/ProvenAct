@@ -194,18 +194,20 @@ def _active_turns(
 def compaction_watermarks(input_budget: int) -> tuple[int, int]:
     settings = get_settings()
     return (
-        int(input_budget * settings.context_compaction_trigger_ratio),
-        int(input_budget * settings.context_compaction_target_ratio),
+        max(0, input_budget - settings.context_compaction_trigger_reserve_tokens),
+        min(
+            int(input_budget * settings.context_compaction_target_ratio),
+            settings.context_compaction_target_max_tokens,
+        ),
     )
 
 
-def _protected_turns(turns: list[CompactionTurn]) -> int:
-    settings = get_settings()
+def _protected_turns(turns: list[CompactionTurn], token_budget: int) -> int:
     protected = 0
     used = 0
     for index in range(len(turns) - 1, -1, -1):
         tokens = serialized_tokens(turns[index].messages)
-        if protected >= 6 or used + tokens > settings.context_compaction_recent_raw_tokens:
+        if protected >= 6 or used + tokens > token_budget:
             break
         protected += 1
         used += tokens
@@ -258,7 +260,18 @@ async def maintain_context(
                 target_input_tokens,
             )
         turns = _active_turns(session, conversation, generation)
-        protected = _protected_turns(turns)
+        fixed_without_semantic = pressure.fixed_tokens - pressure.semantic_tokens
+        tail_budget = max(
+            0,
+            target_input_tokens
+            - fixed_without_semantic
+            - MIN_COMPACTION_OUTPUT_TOKENS
+            - COMPACTION_SERIALIZATION_RESERVE_TOKENS,
+        )
+        protected = _protected_turns(
+            turns,
+            min(settings.context_compaction_recent_raw_tokens, tail_budget),
+        )
         eligible = turns[:-protected] if protected else turns
         tail = turns[-protected:] if protected else []
         if not eligible:
@@ -304,7 +317,6 @@ async def maintain_context(
                 for message in turn.messages
             ]
         )
-        fixed_without_semantic = pressure.fixed_tokens - pressure.semantic_tokens
         minimum_after_tokens = (
             fixed_without_semantic
             + tail_tokens
@@ -313,7 +325,7 @@ async def maintain_context(
         )
         if minimum_after_tokens > target_input_tokens:
             raise ContextCompactionError(
-                "固定上下文、最近原始轮次和最小语义输出无法达到 "
+                "固定上下文和最小语义输出无法达到 "
                 f"{target_input_tokens} token 的 L3 目标"
             )
         target_output_tokens = min(

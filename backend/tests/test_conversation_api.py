@@ -146,10 +146,19 @@ def test_conversation_management(tmp_path: Path):
         assert budget["active_run_id"] is None
         assert budget["generation_id"]
         assert budget["context_epoch"] == 0
-        assert budget["compaction_trigger_tokens"] == int(budget["input_limit"] * 0.9)
-        assert budget["compaction_target_tokens"] == int(budget["input_limit"] * 0.35)
-        assert budget["compaction_trigger_ratio"] == 90
-        assert budget["compaction_target_ratio"] == 35
+        assert budget["compaction_trigger_tokens"] == budget["input_limit"] - 20_000
+        assert budget["compaction_target_tokens"] == min(
+            int(budget["input_limit"] * 0.30),
+            48_000,
+        )
+        assert budget["compaction_trigger_ratio"] == round(
+            budget["compaction_trigger_tokens"] / budget["input_limit"] * 100,
+            2,
+        )
+        assert budget["compaction_target_ratio"] == round(
+            budget["compaction_target_tokens"] / budget["input_limit"] * 100,
+            2,
+        )
         assert budget["used_tokens"] == (
             budget["system_tokens"]
             + budget["semantic_tokens"]
@@ -230,8 +239,11 @@ def test_conversation_management(tmp_path: Path):
         assert compact.status_code == 200
         assert compact.json()["status"] == "not_needed"
         assert compact.json()["generation"] == 1
-        assert compact.json()["trigger_tokens"] == int(budget["input_limit"] * 0.9)
-        assert compact.json()["target_tokens"] == int(budget["input_limit"] * 0.35)
+        assert compact.json()["trigger_tokens"] == budget["input_limit"] - 20_000
+        assert compact.json()["target_tokens"] == min(
+            int(budget["input_limit"] * 0.30),
+            48_000,
+        )
         updated = client.patch(
             f"/api/conversations/{conversation['id']}",
             json={

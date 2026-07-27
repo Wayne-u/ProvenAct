@@ -602,7 +602,7 @@ async def test_context_below_l3_watermark_keeps_append_only_raw_tail(tmp_path):
         @staticmethod
         async def tool_decision_with_usage(*_args, **_kwargs):
             CompactionClient.calls += 1
-            raise AssertionError("90% L3 水位以下不应调用压缩模型")
+            raise AssertionError("距离输入上限超过20K时不应调用压缩模型")
 
     before = serialized_tokens(
         [

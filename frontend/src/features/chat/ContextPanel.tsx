@@ -128,8 +128,8 @@ export function ContextPanel({ projectId, conversationId, profileId, references,
                 <BudgetRow label="安全预留" value={budget.safety_tokens} />
                 <BudgetRow label="工具启动最低余量" value={budget.tool_min_tokens} />
                 <BudgetRow label="当前模型输入" value={budget.model_visible_tokens} />
-                <BudgetRow label={`L3 触发水位（${budget.compaction_trigger_ratio}%）`} value={budget.compaction_trigger_tokens} />
-                <BudgetRow label={`L3 回落目标（${budget.compaction_target_ratio}%）`} value={budget.compaction_target_tokens} />
+                <BudgetRow label={`L3 触发线（剩余 ${tokenLabel(budget.input_limit - budget.compaction_trigger_tokens)}）`} value={budget.compaction_trigger_tokens} />
+                <BudgetRow label="L3 回落硬上限" value={budget.compaction_target_tokens} />
                 <BudgetRow label="Generation" value={budget.generation} />
                 <BudgetRow label="Context Epoch" value={budget.context_epoch} />
                 <BudgetRow label="主 Agent 缓存命中率" value={total ? Math.round(cached / total * 100) : 0} percent />
