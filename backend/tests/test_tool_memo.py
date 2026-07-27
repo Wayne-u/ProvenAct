@@ -12,6 +12,7 @@ from app.runtime.tools.contracts import (
     ToolSpec,
 )
 from app.runtime.tools.artifacts import artifact_writer, delete_run_artifacts
+from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolLoopState
@@ -368,6 +369,85 @@ async def test_workspace_change_only_invalidates_dependent_read_cache(
 
     assert result.stop_reason == "completed"
     assert read_invocations == expected_read_invocations
+
+
+@pytest.mark.asyncio
+async def test_resource_change_failure_invalidates_dependent_read_cache():
+    read_invocations = 0
+
+    async def read(_context, _value):
+        nonlocal read_invocations
+        read_invocations += 1
+        return ToolResult(
+            {"value": read_invocations},
+            "读取完成",
+            cache_paths=("target.txt",),
+        )
+
+    async def stale_write(_context, _value):
+        raise ToolFailure(
+            "文件版本已变化",
+            code="RESOURCE_CHANGED",
+            details={"changed_paths": ["target.txt"]},
+        )
+
+    registry = ToolRegistry(
+        [
+            ToolSpec(
+                "read",
+                "读取",
+                "读取数据",
+                MemoInput,
+                read,
+                lambda _value: [],
+                cache_scope="run",
+            ),
+            ToolSpec(
+                "write",
+                "写入",
+                "写入数据",
+                MemoInput,
+                stale_write,
+                lambda _value: [],
+                effect="mutating",
+            ),
+        ]
+    )
+    rounds = [
+        [tool_call("read-1", "read", "same")],
+        [tool_call("write-1", "write", "change")],
+        [tool_call("read-2", "read", "same")],
+    ]
+
+    class Client:
+        index = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            if self.index < len(rounds):
+                calls = rounds[self.index]
+                self.index += 1
+                return {"content": "", "tool_calls": calls}, {}
+            return {"content": "完成", "tool_calls": []}, {}
+
+    async def observe(_activity):
+        return None
+
+    result = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "处理外部文件变更"}]),
+        ToolRuntime(registry),
+        tool_context("resource-change-run"),
+        max_rounds=4,
+        max_tool_calls=4,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=2_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert result.stop_reason == "completed"
+    assert read_invocations == 2
 
 
 @pytest.mark.asyncio

@@ -92,7 +92,12 @@ async def edit_file(workspace: Workspace, context: ToolContext, value: BaseModel
         )[0]
     except WorkspacePathError as exc:
         if str(exc).startswith("文件版本已变化"):
-            raise ToolFailure(str(exc), code="RESOURCE_CHANGED") from exc
+            changed_path = display_paths.get(path.casefold(), path)
+            raise ToolFailure(
+                str(exc),
+                code="RESOURCE_CHANGED",
+                details={"changed_paths": [changed_path]},
+            ) from exc
         raise ToolFailure(str(exc)) from exc
     file = {
         "path": display_paths.get(result.path.casefold(), result.path),

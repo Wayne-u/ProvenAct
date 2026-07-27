@@ -119,7 +119,10 @@ class RunToolMemo:
         if workspace_changes is None:
             self.entries.clear()
             return
-        changed = tuple(path.replace("\\", "/").casefold() for path in workspace_changes)
+        self.invalidate_paths(workspace_changes)
+
+    def invalidate_paths(self, paths: tuple[str, ...]) -> None:
+        changed = tuple(path.replace("\\", "/").strip("/").casefold() for path in paths)
         if not changed:
             return
 

@@ -444,6 +444,9 @@ async def run_tool_loop(
                 state.prior_epoch_read_notice_epoch = state.context_epoch
             if outcome.failure:
                 state.tool_calls_used += cost
+                if outcome.failure.code == "RESOURCE_CHANGED":
+                    changed_paths = outcome.failure.details.get("changed_paths", [])
+                    memo.invalidate_paths(tuple(map(str, changed_paths)))
                 tool_messages.append(
                     {
                         "role": "tool",
