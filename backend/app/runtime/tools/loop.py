@@ -379,7 +379,11 @@ async def run_tool_loop(
                         "role": "tool",
                         "tool_call_id": plan.call_id,
                         "content": render_failure_payload(
-                            ToolFailure(error, code="POLICY_DENIED", retryable=False)
+                            ToolFailure(
+                                error,
+                                code=policy_decision.failure_code or "POLICY_DENIED",
+                                retryable=False,
+                            )
                         ),
                     }
                 )

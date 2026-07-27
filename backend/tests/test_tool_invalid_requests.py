@@ -13,6 +13,7 @@ from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.failures import render_failure_payload
 from app.runtime.tools.planning import ToolCallPlan, assistant_tool_message
 from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.policy import PolicyEvaluation
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolLoopState
 
@@ -56,6 +57,69 @@ def test_tool_failure_payload_preserves_retry_semantics():
 class RejectGuard:
     def evaluate(self, *_args, **_kwargs):
         raise AssertionError("无效工具请求不应进入权限或重复执行审批")
+
+
+@pytest.mark.asyncio
+async def test_typed_guard_denial_reaches_model_failure_payload():
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            self.calls += 1
+            if self.calls == 2:
+                return {"content": "已停止无关调用。", "tool_calls": []}, {}
+            return {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "off-goal",
+                        "type": "function",
+                        "function": {"name": "probe", "arguments": "{}"},
+                    }
+                ],
+            }, {}
+
+    class Guard:
+        def evaluate(self, *_args, **_kwargs):
+            return PolicyEvaluation(
+                "deny",
+                "占位调用不推进用户目标",
+                failure_code="OFF_GOAL_ACTION",
+            )
+
+    async def observe(_activity):
+        return None
+
+    result = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "修复真实问题"}]),
+        ToolRuntime(
+            ToolRegistry(
+                [ToolSpec("probe", "Probe", "", EmptyInput, _unused, lambda _value: [])]
+            ),
+            call_guard=Guard(),
+        ),
+        ToolContext("typed-guard-test"),
+        max_rounds=3,
+        max_tool_calls=3,
+        max_output_tokens=1000,
+        max_tool_result_tokens=2000,
+        max_context_tokens=10_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    failures = [
+        json.loads(message["content"])
+        for message in result.messages
+        if message["role"] == "tool"
+    ]
+    assert failures[0]["error"] == {
+        "code": "OFF_GOAL_ACTION",
+        "message": "占位调用不推进用户目标",
+        "retryable": False,
+        "details": {},
+    }
 
 
 @pytest.mark.asyncio

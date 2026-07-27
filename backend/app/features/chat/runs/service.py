@@ -31,6 +31,7 @@ from app.features.chat.runs.models import (
 )
 from app.features.chat.runs.events import add_event, narrative_observer, tool_observer
 from app.features.chat.runs.lifecycle import mark_run_canceled, mark_run_failed
+from app.features.chat.runs.goal_guard import GoalProgressGuard
 from app.features.chat.context.reconciliation import complete_workspace_reread
 from app.features.chat.scope import (
     RunScopeSnapshot,
@@ -244,16 +245,23 @@ async def process_chat_run(run_id: str) -> None:
         ),
         call_guard=SkillToolGuard(
             tool_session.state,
-            DoomLoopGuard(
-                doom_loop_action(
-                    run.permission_mode,
-                    policy_document.permission.doom_loop,
+            GoalProgressGuard(
+                tool_session.state,
+                client,
+                DoomLoopGuard(
+                    (
+                        doom_loop_action(
+                            run.permission_mode,
+                            policy_document.permission.doom_loop,
+                        )
+                        if policy_document
+                        else "deny"
+                    ),
+                    grant_patterns.get("doom_loop", ()),
+                    run.shell_policy_hash if policy_document else "",
                 ),
-                grant_patterns.get("doom_loop", ()),
-                run.shell_policy_hash,
-            )
-            if policy_document
-            else None,
+                frozenset(spec.name for spec in registry.specs if spec.repeatable),
+            ),
         ),
         mutation_recorder=WorkspaceMutationRecorder(workspace),
     )

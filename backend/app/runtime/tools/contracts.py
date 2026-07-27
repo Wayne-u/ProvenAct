@@ -103,6 +103,7 @@ class ToolSpec:
     cache_aggregator: (
         Callable[[list[tuple[BaseModel, InvokedTool]], BaseModel], InvokedTool | None] | None
     ) = None
+    repeatable: bool = False
 
     def __post_init__(self) -> None:
         if self.concurrency is None:

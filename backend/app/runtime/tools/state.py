@@ -62,6 +62,7 @@ class ToolLoopState:
     round_index: int = 0
     group_seq: int = 0
     call_fingerprint_counts: dict[str, int] = field(default_factory=dict)
+    guard_reviews: dict[str, dict[str, Any]] = field(default_factory=dict)
     invalid_call_fingerprints: list[str] = field(default_factory=list)
     pending_assistant: dict[str, Any] | None = None
     pending_calls: list[dict[str, Any]] = field(default_factory=list)

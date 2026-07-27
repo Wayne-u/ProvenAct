@@ -142,6 +142,7 @@ def shell_task_tools() -> list[ToolSpec]:
             _status_fields,
             result_kind="execution",
             capabilities=frozenset({"process_execute"}),
+            repeatable=True,
         ),
         ToolSpec(
             "task_cancel",

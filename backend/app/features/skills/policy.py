@@ -64,6 +64,8 @@ class SkillToolGuard:
             and self.state.skill_invocation_attempted
             else PolicyEvaluation("allow")
         )
+        if skill_decision.action == "deny":
+            return skill_decision
         evaluated = self.inner.evaluate(
             context,
             tool_name,

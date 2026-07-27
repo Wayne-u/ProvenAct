@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Literal, Protocol
 
 from app.runtime.tools.contracts import ToolContext
+from app.runtime.tools.errors import ToolErrorCode
 from app.runtime.tools.runtime import PreparedToolCall
 
 
@@ -38,10 +39,13 @@ class PolicyEvaluation:
     reason: str = ""
     requests: tuple[PermissionRequest, ...] = ()
     execution_context: dict[str, Any] = field(default_factory=dict)
+    failure_code: ToolErrorCode | None = None
 
     def __post_init__(self) -> None:
         if self.action == "approval" and not self.requests:
             raise ValueError("等待批准的策略评估必须包含权限请求")
+        if self.failure_code and self.action != "deny":
+            raise ValueError("只有拒绝决策可以包含 failure_code")
 
     @property
     def rule_key(self) -> str:
@@ -66,7 +70,7 @@ class PolicyEvaluation:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "action": self.action,
             "reason": self.reason,
             "rule_key": self.rule_key,
@@ -75,6 +79,9 @@ class PolicyEvaluation:
             "requests": [request.to_dict() for request in self.requests],
             "execution_context": self.execution_context,
         }
+        if self.failure_code:
+            payload["failure_code"] = self.failure_code
+        return payload
 
 
 def merge_policy_evaluations(*evaluations: PolicyEvaluation) -> PolicyEvaluation:
@@ -85,6 +92,7 @@ def merge_policy_evaluations(*evaluations: PolicyEvaluation) -> PolicyEvaluation
     requests: dict[str, PermissionRequest] = {}
     execution_context: dict[str, Any] = {}
     reasons: list[str] = []
+    failure_code: ToolErrorCode | None = None
     for evaluation in evaluations:
         if evaluation.reason and evaluation.reason not in reasons:
             reasons.append(evaluation.reason)
@@ -94,11 +102,14 @@ def merge_policy_evaluations(*evaluations: PolicyEvaluation) -> PolicyEvaluation
             if key in execution_context and execution_context[key] != value:
                 raise ValueError(f"工具 preflight 上下文冲突：{key}")
             execution_context[key] = value
+        if evaluation.action == "deny" and evaluation.failure_code:
+            failure_code = failure_code or evaluation.failure_code
     return PolicyEvaluation(
         action,
         "；".join(reasons),
         tuple(requests.values()),
         execution_context,
+        failure_code,
     )
 
 

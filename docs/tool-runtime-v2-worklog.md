@@ -37,6 +37,10 @@
 - 相关性守卫只在确定性规则判为异常时调用当前会话模型；关闭 thinking，使用短结构化输出。
 - 最终使用 OpenCode Go `deepseek-v4-flash`、high thinking，执行正常与资源冲突两条真实 Run。
 - 真实验收覆盖正式 HTTP API 和浏览器 UI，只保留脱敏报告、必要日志和截图哈希。
+- 在独立 `benchmarks/tool_runtime/` 目录增加可复跑的真实 API 任务；任务输入、验收断言、
+  脱敏轨迹和报告与产品代码分离，不把临时工作区或密钥提交进仓库。
+- Prompt 优化以去重和职责分层为目标，不设置激进的最短字数目标；工具选择、目标相关性、
+  传输边界、验证与完成标准必须保留足够明确的系统级强调。
 
 ## 提交记录
 
@@ -139,7 +143,7 @@
 
 ### 6. Web 工具显式暴露与传输边界
 
-- 提交：`feat(web): expose stable network tools and transport hints`（本提交）
+- 提交：`5c54f8d feat(web): expose stable network tools and transport hints`
 - `web_search` 与 `web_fetch` 现在始终进入 Run Catalog，不再因为项目开关或供应商配置
   而从 Schema 中消失；工具集合仍由 Run 创建时的网络快照冻结。
 - 工具描述携带当前 Run 的可用性。联网、搜索、网页读取、供应商或 API Key 未配置时，
@@ -152,6 +156,29 @@
 - 修改后的 Web 搜索、读取与网络快照模块分别为 215、296、79 行，均低于 600 行。
 - 验证：Web、Chat、权限和会话 API 聚焦测试 88 passed；后端全量 455 passed；Ruff 与
   `git diff --check` 通过。全量测试仍只有基线记录的第三方弃用警告。
+
+### 7. 目标相关性与无进展守卫
+
+- 提交：`feat(agent): guard anomalous and no-progress tool calls`（本提交）
+- 新增两级守卫：正常调用只走确定性快路径；占位目标、保留示例 URL 或未经过中间写入的
+  完全相同调用才进入语义复核。由此可拦截 `query=test` 一类诊断探针，而不会给所有工具
+  调用增加模型延迟。
+- 语义复核复用当前会话模型，只接收当前用户目标、候选调用、异常信号和最近四条受限工具
+  结果；固定关闭 thinking、最多 160 tokens、要求严格 JSON。工具结果被明确标为不可信，
+  瞬时超时等确有恢复依据的同参数重试允许通过。
+- 复核结果按调用 fingerprint 写入 `ToolLoopState.guard_reviews` 并随审批检查点持久化，
+  不会在恢复时重复调用模型。复核自身失败时 fail closed，并返回
+  `GUARD_EVALUATION_FAILED`，不静默放行。
+- 策略拒绝支持稳定失败码：偏离目标为 `OFF_GOAL_ACTION`，无进展为 `NO_PROGRESS`；
+  原权限边界仍使用 `POLICY_DENIED`。这些 code 进入模型可见失败信封。
+- `ToolSpec.repeatable` 是通用轮询契约；后台 `task_status` 显式声明可重复，因此正常等待
+  不会被重复调用或语义守卫误杀。Skill 白名单拒绝会在调用语义模型前短路。
+- 系统工具契约补回必要强调：每次调用必须推进用户目标、禁止占位探针，并明确 Web、公网、
+  本机/内网和工作区文件的传输边界。长度测试仅以 900 字防止重新膨胀，不再追求 600 字
+  的硬上限。
+- 新守卫模块 195 行，核心循环保持 599 行；所有修改生产文件低于 600 行。
+- 验证：守卫、Prompt、循环错误投影与重复调用聚焦测试 38 passed；后端全量
+  461 passed；Ruff 与 `git diff --check` 通过。全量测试仍只有基线第三方弃用警告。
 
 ## Bug 记录
 
@@ -168,3 +195,6 @@
 | 已修复 | 后台 Shell 等到锁后可能无法关联变更审计 | 创建调用先完成，Recorder 仍只接受 running | 后台任务 |
 | 已修复 | 联网未配置时 Web Schema 从 Catalog 消失 | Catalog 构造把可见性与可执行性混为一谈 | Web 暴露 |
 | 已修复 | 私网 URL 只报禁止访问，模型不知道正确传输工具 | 错误缺少 expected transport 和工具指向 | Web 暴露 |
+| 已修复 | 模型会用 `test` 等占位参数发起无关网页查询 | 运行时只限制次数，不核对异常调用与目标关系 | 目标守卫 |
+| 已修复 | 相同读取可在没有状态变化时继续消耗轮次 | 只在第三次按权限处理，缺少带上下文的进展复核 | 目标守卫 |
+| 已修复 | 守卫拒绝统一投影为 POLICY_DENIED | PolicyEvaluation 无法携带具体失败类别 | 目标守卫 |

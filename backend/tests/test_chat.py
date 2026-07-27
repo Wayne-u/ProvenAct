@@ -378,7 +378,7 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
     assert "本轮可使用知识工具" not in prompt
 
 
-def test_tool_runtime_prompt_stays_short_and_has_one_contract():
+def test_tool_runtime_prompt_stays_focused_and_has_one_contract():
     message = tool_runtime_message(
         max_calls_per_round=8,
         max_tool_calls=1024,
@@ -388,9 +388,12 @@ def test_tool_runtime_prompt_stays_short_and_has_one_contract():
         can_execute=True,
     )["content"]
 
-    assert len(message) < 600
+    assert len(message) < 900
     assert message.count("Schema") == 1
     assert message.count("error.code") == 1
+    assert "每次调用都必须直接推进当前用户目标" in message
+    assert "不得用 test、example 等占位参数探测工具" in message
+    assert "本机或内网服务使用 shell" in message
     assert "Handoff" not in message
     assert "sha256" not in message.casefold()
 
