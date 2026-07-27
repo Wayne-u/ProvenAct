@@ -3,6 +3,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app.core.config import get_settings
 from app.features.chat.context.tail import ContextTail, TailGroup, tail_token_count
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.context.models import ContextGeneration, ModelCallUsage
@@ -264,7 +265,10 @@ def test_conversation_management(tmp_path: Path):
         assert accepted.status_code == 202
         run_id = accepted.json()["run"]["id"]
         user_message_id = accepted.json()["user_message_id"]
-        assert accepted.json()["run"]["max_tool_calls"] == 64
+        assert (
+            accepted.json()["run"]["max_tool_calls"]
+            == get_settings().chat_tool_max_calls
+        )
         assert accepted.json()["run"]["cached_input_tokens"] == 0
         assert accepted.json()["run"]["model_calls"] == 0
         assert accepted.json()["run"]["peak_input_tokens"] == 0

@@ -13,7 +13,6 @@ sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from benchmarks.actual_budget.spec import (  # noqa: E402
-    BENCHMARK_TOOL_LIMIT,
     MODEL_CONTEXT_WINDOW,
     MODEL_NAME,
     MODEL_PROVIDER,
@@ -85,6 +84,9 @@ def _preflight() -> dict:
 
 
 def _new_manifest(run_id: str, preflight: dict) -> dict:
+    from app.core.config import get_settings
+
+    settings = get_settings()
     return {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
@@ -100,8 +102,8 @@ def _new_manifest(run_id: str, preflight: dict) -> dict:
             "context_window": MODEL_CONTEXT_WINDOW,
         },
         "runtime": {
-            "max_tool_calls": BENCHMARK_TOOL_LIMIT,
-            "max_tool_rounds": BENCHMARK_TOOL_LIMIT,
+            "max_tool_calls": settings.chat_tool_max_calls,
+            "max_tool_rounds": settings.chat_tool_max_rounds,
         },
         "preflight": preflight,
         "suites": prompt_manifest(),

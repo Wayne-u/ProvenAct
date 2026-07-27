@@ -14,7 +14,6 @@ from acceptance.context_environment import backup_database, wait_for_health
 
 from .evidence import collect_conversation_evidence, save_evidence
 from .spec import (
-    BENCHMARK_TOOL_LIMIT,
     MODEL_CONTEXT_WINDOW,
     MODEL_NAME,
     MODEL_PROVIDER,
@@ -76,8 +75,6 @@ def prepare_runtime(root: Path, repository_root: Path) -> dict[str, str]:
         "RAG_WORKSPACE_SNAPSHOT_DIR": str(runtime / "workspace-snapshots"),
         "RAG_ALLOWED_HOSTS": "localhost,127.0.0.1",
         "RAG_AUTO_START": "false",
-        "RAG_CHAT_TOOL_MAX_CALLS": str(BENCHMARK_TOOL_LIMIT),
-        "RAG_CHAT_TOOL_MAX_ROUNDS": str(BENCHMARK_TOOL_LIMIT),
     }
     os.environ.update(environment)
     get_settings.cache_clear()

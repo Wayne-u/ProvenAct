@@ -16,7 +16,6 @@ REPOSITORY_SHA = "111ea5f71ce97105376bd1472f2e1f3fa22139ad"
 MODEL_PROVIDER = "opencode_go"
 MODEL_NAME = "deepseek-v4-flash"
 MODEL_CONTEXT_WINDOW = 200_000
-BENCHMARK_TOOL_LIMIT = 256
 MAX_AGENTS_BYTES = 32 * 1024
 RUN_ID_PATTERN = re.compile(r"^actual-budget-\d{8}T\d{6}Z-[a-f0-9]{8}$")
 

@@ -475,3 +475,19 @@
   `max_tool_calls=256` 与 `max_tool_rounds=256` 并写入清单。该上限仍受两小时 Run 超时、
   doom-loop 检测、每轮调用上限和审批策略约束，不使用无限额度，也不靠重复 Prompt
   续接失败任务。
+
+### 26. 全局长程工具预算调整（2026-07-27）
+
+- 根据复审决定，取消 Actual benchmark 的 256 特化。全局单 Run
+  `chat_tool_max_calls` 与 `chat_tool_max_rounds` 默认值和硬上限统一为 1024；
+  每个模型决策最多 8 个工具的限制保持不变。
+- Benchmark 清单从实际全局 Settings 读取并记录两个值，不通过环境变量覆盖。两小时
+  Run 超时、doom-loop 检测、工具风险审批和单批限制继续提供有界保护。
+- 已同步当前本地 `.env` 与受版本控制的 `.env.example`，避免环境文件继续把新默认值
+  覆盖回 64。
+- 阶段一真实 API 回归成功，15 次模型调用、26 次工具调用，恰好两次 L3：
+  `81,326 → 9,738` 与 `72,761 → 10,198`；18/18 检查通过，无 Session Memory、
+  epoch 内锯齿或 prefix 漂移，AGENTS 与全部长期语义均保留。脱敏结果位于
+  `data/acceptance/context-pressure-20260727T064213Z/result.json`。
+- 定向配置、聊天和 benchmark 测试 38 passed；旧 API 测试中写死的 64 断言改为读取
+  当前 Settings 后，后端全量 441 passed。Ruff 与 `git diff --check` 通过。
