@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from benchmarks.actual_budget.spec import (  # noqa: E402
+    BENCHMARK_THINKING_EFFORT,
     MAX_AGENTS_BYTES,
     MODEL_CONTEXT_WINDOW,
     SUITES,
@@ -33,6 +34,7 @@ from benchmarks.actual_budget.runtime import (  # noqa: E402
     benchmark_approval,
 )
 from benchmarks.actual_budget.scoring import context_score, score_main  # noqa: E402
+from acceptance.api import AcceptanceApi  # noqa: E402
 
 
 def test_manifest_locks_all_three_design_skills():
@@ -44,6 +46,7 @@ def test_manifest_locks_all_three_design_skills():
     assert manifest["theme"]["skill"] == "theme-factory"
     assert len(manifest["main"]["prompt_sha256"]) == 3
     assert MODEL_CONTEXT_WINDOW == 200_000
+    assert BENCHMARK_THINKING_EFFORT == "high"
 
 
 def test_agents_contract_stays_under_project_instruction_limit():
@@ -122,6 +125,27 @@ def test_benchmark_approval_only_allows_internal_opaque_execution():
         )
         == "once"
     )
+
+
+def test_acceptance_api_forwards_explicit_high_thinking(monkeypatch):
+    api = object.__new__(AcceptanceApi)
+    payloads = []
+    monkeypatch.setattr(
+        api,
+        "json",
+        lambda method, path, **kwargs: payloads.append(
+            (method, path, kwargs["json"])
+        )
+        or {"run": {}},
+    )
+
+    api.create_conversation("project", "profile", "title", thinking_effort="high")
+    api.start_run("conversation", "prompt", thinking_effort="high")
+
+    assert [payload["thinking_effort"] for _, _, payload in payloads] == [
+        "high",
+        "high",
+    ]
 
 
 def test_api_module_loads_after_isolated_server_enters(tmp_path, monkeypatch):

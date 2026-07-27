@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from benchmarks.actual_budget.spec import (  # noqa: E402
+    BENCHMARK_THINKING_EFFORT,
     MODEL_CONTEXT_WINDOW,
     MODEL_NAME,
     MODEL_PROVIDER,
@@ -100,6 +101,7 @@ def _new_manifest(run_id: str, preflight: dict) -> dict:
             "provider": MODEL_PROVIDER,
             "model": MODEL_NAME,
             "context_window": MODEL_CONTEXT_WINDOW,
+            "thinking_effort": BENCHMARK_THINKING_EFFORT,
         },
         "runtime": {
             "max_tool_calls": settings.chat_tool_max_calls,

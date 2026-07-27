@@ -14,6 +14,7 @@ from acceptance.context_environment import backup_database, wait_for_health
 
 from .evidence import collect_conversation_evidence, save_evidence
 from .spec import (
+    BENCHMARK_THINKING_EFFORT,
     MODEL_CONTEXT_WINDOW,
     MODEL_NAME,
     MODEL_PROVIDER,
@@ -215,6 +216,7 @@ class ActualBudgetRunController:
                 project["id"],
                 profile["id"],
                 f"Actual Budget {spec.skill}",
+                thinking_effort=BENCHMARK_THINKING_EFFORT,
             )
             suite["project_id"] = project["id"]
             suite["conversation_id"] = conversation["id"]
@@ -265,6 +267,7 @@ class ActualBudgetRunController:
                 prompt,
                 requested_skill=spec.skill,
                 skill_arguments="Ocean Depths" if spec.key == "theme" else "",
+                thinking_effort=BENCHMARK_THINKING_EFFORT,
             )
             suite["pending_turn"] = {
                 "turn": turn_number,

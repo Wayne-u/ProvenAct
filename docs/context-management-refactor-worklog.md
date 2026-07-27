@@ -491,3 +491,12 @@
   `data/acceptance/context-pressure-20260727T064213Z/result.json`。
 - 定向配置、聊天和 benchmark 测试 38 passed；旧 API 测试中写死的 64 断言改为读取
   当前 Settings 后，后端全量 441 passed。Ruff 与 `git diff --check` 通过。
+
+### 27. Actual Budget 高思考模式（2026-07-27）
+
+- 按验收要求，Actual 三个 Suite 的 conversation 与每个 Run 均显式固定
+  `thinking_effort=high`，并写入 benchmark 清单。通用 `AcceptanceApi` 仅新增可选参数，
+  其它验收入口的既有默认值保持不变。
+- 已通过 API 正常取消按 `off` 启动的主 Run；该 Run 只有 4 次模型调用、9 次工具调用、
+  0 次 L3，不作为样本。后续仅在改动触及上下文、压缩、工具或长期语义引擎时重跑阶段一，
+  普通 benchmark 调度调整不再机械重复阶段一。

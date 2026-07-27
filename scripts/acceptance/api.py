@@ -194,14 +194,21 @@ class AcceptanceApi:
             item for item in self.json("GET", "/model-profiles") if item["id"] == profile_id
         )
 
-    def create_conversation(self, project_id: str, profile_id: str, title: str) -> dict:
+    def create_conversation(
+        self,
+        project_id: str,
+        profile_id: str,
+        title: str,
+        *,
+        thinking_effort: str = "medium",
+    ) -> dict:
         return self.json(
             "POST",
             f"/projects/{project_id}/conversations",
             json={
                 "title": title,
                 "chat_profile_id": profile_id,
-                "thinking_effort": "medium",
+                "thinking_effort": thinking_effort,
             },
         )
 
@@ -213,10 +220,11 @@ class AcceptanceApi:
         references: list[dict] | None = None,
         requested_skill: str | None = None,
         skill_arguments: str = "",
+        thinking_effort: str = "off",
     ) -> dict:
         payload = {
             "content": content,
-            "thinking_effort": "off",
+            "thinking_effort": thinking_effort,
             "references": references or [],
             "requested_skill": requested_skill,
             "skill_arguments": skill_arguments,

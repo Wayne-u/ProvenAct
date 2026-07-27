@@ -3,7 +3,8 @@
 该流程在 `D:\my-rag` 之外创建 Actual Budget `v26.7.0`
 （`111ea5f71ce97105376bd1472f2e1f3fa22139ad`）的三个隔离 worktree，通过真实
 API 分别运行 `frontend-design`、`brand-guidelines` 和 `theme-factory`。
-主样本固定使用 `opencode_go/deepseek-v4-flash` 的 200K Profile；L3 判定读取每次
+主样本固定使用 `opencode_go/deepseek-v4-flash` 的 200K Profile，并在每轮使用
+`high` thinking effort；L3 判定读取每次
 Generation 自身的 trigger 与 target，不使用写死的 token 水位。
 
 ## 运行
