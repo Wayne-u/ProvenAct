@@ -156,7 +156,18 @@ SUITES = {
 }
 
 
-def benchmark_base(local_app_data: str | None = None) -> Path:
+def benchmark_base(
+    local_app_data: str | None = None,
+    *,
+    base_path: str | None = None,
+) -> Path:
+    if base_path:
+        candidate = Path(base_path).resolve()
+        if candidate.name != "actual-budget" or candidate.parent.name != "benchmarks":
+            raise ValueError(
+                "benchmark base 必须以 benchmarks/actual-budget 结尾"
+            )
+        return candidate
     root = local_app_data or os.environ.get("LOCALAPPDATA")
     if not root:
         raise RuntimeError("缺少 LOCALAPPDATA，无法创建隔离 benchmark 目录")
@@ -176,9 +187,14 @@ def new_run_id(suffix: str) -> str:
     return f"actual-budget-{stamp}-{suffix}"
 
 
-def run_root(run_id: str, local_app_data: str | None = None) -> Path:
+def run_root(
+    run_id: str,
+    local_app_data: str | None = None,
+    *,
+    base_path: str | None = None,
+) -> Path:
     validate_run_id(run_id)
-    return benchmark_base(local_app_data) / run_id
+    return benchmark_base(local_app_data, base_path=base_path) / run_id
 
 
 def sha256_bytes(content: bytes) -> str:

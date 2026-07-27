@@ -437,3 +437,14 @@
 - 首次安全清理通过绝对路径与父目录校验后，仍被 Git pack 的 Windows 只读属性中断。
   清理器现在复用项目验收生命周期的同类处理：只在已校验的精确运行目录内移除只读属性，
   不扩大删除范围。
+
+### 22. Actual Budget 外部运行根目录迁移（2026-07-27）
+
+- 修复长路径后，第三次 `prepare` 成功创建三个固定基线 worktree，但在第三份依赖安装前
+  因 C 盘空间不足终止；模型仍未调用，也未形成可用样本。两份完整依赖各约 2.13 GiB，
+  说明 clone、依赖和证据应作为一个整体迁往空间充足的临时盘。
+- CLI 新增显式 `--benchmark-base`，并要求路径严格以
+  `benchmarks/actual-budget` 结尾；同一 Run 的所有命令必须传入相同根目录。默认
+  `%LOCALAPPDATA%` 行为不变，不添加路径猜测或自动切盘。
+- 本次真实样本将使用 `D:\LocalRAG\benchmarks\actual-budget`，避免三份隔离 worktree、
+  构建产物、Playwright 截图和原始模型证据占用系统盘。

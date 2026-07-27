@@ -107,9 +107,9 @@ def _new_manifest(run_id: str, preflight: dict) -> dict:
     }
 
 
-def prepare(run_id: str | None) -> str:
+def prepare(run_id: str | None, benchmark_base: str | None = None) -> str:
     run_id = run_id or new_run_id(secrets.token_hex(4))
-    root = run_root(run_id)
+    root = run_root(run_id, base_path=benchmark_base)
     preflight = _preflight()
     workspace = ActualBudgetWorkspace(root)
     workspace_state = workspace.prepare()
@@ -126,21 +126,25 @@ def prepare(run_id: str | None) -> str:
     return run_id
 
 
-def cleanup(run_id: str) -> None:
-    ActualBudgetWorkspace(run_root(run_id)).cleanup()
+def cleanup(run_id: str, benchmark_base: str | None = None) -> None:
+    ActualBudgetWorkspace(run_root(run_id, base_path=benchmark_base)).cleanup()
 
 
-def run_suites(run_id: str, suite: str) -> dict:
+def run_suites(
+    run_id: str,
+    suite: str,
+    benchmark_base: str | None = None,
+) -> dict:
     from acceptance.actual_budget_runtime import ActualBudgetRunController
 
-    root = run_root(run_id)
+    root = run_root(run_id, base_path=benchmark_base)
     ActualBudgetWorkspace(root).load()
     keys = list(SUITES) if suite == "all" else [suite]
     return ActualBudgetRunController(root, ROOT).run(keys)
 
 
-def resume(run_id: str) -> dict:
-    return run_suites(run_id, "all")
+def resume(run_id: str, benchmark_base: str | None = None) -> dict:
+    return run_suites(run_id, "all", benchmark_base)
 
 
 def report(
@@ -148,10 +152,11 @@ def report(
     manual_scores: str | None = None,
     *,
     revalidate: bool = False,
+    benchmark_base: str | None = None,
 ) -> dict:
     from acceptance.actual_budget_report import generate_report
 
-    root = run_root(run_id)
+    root = run_root(run_id, base_path=benchmark_base)
     ActualBudgetWorkspace(root).load()
     return generate_report(
         root,
@@ -166,18 +171,24 @@ def parser() -> argparse.ArgumentParser:
     sub = result.add_subparsers(dest="command", required=True)
     prepare_parser = sub.add_parser("prepare")
     prepare_parser.add_argument("--run-id")
+    prepare_parser.add_argument("--benchmark-base")
     run_parser = sub.add_parser("run")
     run_parser.add_argument("--run-id", required=True)
     run_parser.add_argument("--suite", choices=(*SUITES, "all"), required=True)
+    run_parser.add_argument("--benchmark-base")
     resume_parser = sub.add_parser("resume")
     resume_parser.add_argument("--run-id", required=True)
+    resume_parser.add_argument("--benchmark-base")
     report_parser = sub.add_parser("report")
     report_parser.add_argument("--run-id", required=True)
     report_parser.add_argument("--manual-scores")
     report_parser.add_argument("--revalidate", action="store_true")
+    report_parser.add_argument("--benchmark-base")
     cleanup_parser = sub.add_parser("cleanup")
     cleanup_parser.add_argument("--run-id", required=True)
-    sub.add_parser("all")
+    cleanup_parser.add_argument("--benchmark-base")
+    all_parser = sub.add_parser("all")
+    all_parser.add_argument("--benchmark-base")
     return result
 
 
@@ -185,23 +196,24 @@ def main() -> int:
     args = parser().parse_args()
     try:
         if args.command == "prepare":
-            prepare(args.run_id)
+            prepare(args.run_id, args.benchmark_base)
         elif args.command == "cleanup":
-            cleanup(args.run_id)
+            cleanup(args.run_id, args.benchmark_base)
         elif args.command == "run":
-            run_suites(args.run_id, args.suite)
+            run_suites(args.run_id, args.suite, args.benchmark_base)
         elif args.command == "resume":
-            resume(args.run_id)
+            resume(args.run_id, args.benchmark_base)
         elif args.command == "report":
             report(
                 args.run_id,
                 args.manual_scores,
                 revalidate=args.revalidate,
+                benchmark_base=args.benchmark_base,
             )
         elif args.command == "all":
-            run_id = prepare(None)
-            run_suites(run_id, "all")
-            report(run_id)
+            run_id = prepare(None, args.benchmark_base)
+            run_suites(run_id, "all", args.benchmark_base)
+            report(run_id, benchmark_base=args.benchmark_base)
         else:
             raise RuntimeError(f"未知命令：{args.command}")
     except Exception as exc:

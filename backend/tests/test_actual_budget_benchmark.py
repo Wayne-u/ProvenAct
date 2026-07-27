@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import sys
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -64,6 +64,15 @@ def test_run_id_and_root_are_strictly_bounded(tmp_path):
         validate_run_id("../actual-budget-20260727T120000Z-deadbeef")
     with pytest.raises(ValueError):
         validate_run_id("actual-budget-latest")
+
+
+def test_run_root_accepts_only_an_explicit_benchmark_base(tmp_path):
+    run_id = "actual-budget-20260727T120000Z-deadbeef"
+    base = tmp_path / "LocalRAG" / "benchmarks" / "actual-budget"
+
+    assert run_root(run_id, base_path=str(base)) == base.resolve() / run_id
+    with pytest.raises(ValueError, match="benchmarks/actual-budget"):
+        run_root(run_id, base_path=str(tmp_path / "arbitrary"))
 
 
 def test_new_run_id_requires_lowercase_hex_suffix():

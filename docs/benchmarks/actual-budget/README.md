@@ -25,6 +25,11 @@ python scripts/run_actual_budget_design_benchmark.py report --run-id <id>
 python scripts/run_actual_budget_design_benchmark.py cleanup --run-id <id>
 ```
 
+外部运行产物较大时，可为每条命令显式增加
+`--benchmark-base D:\LocalRAG\benchmarks\actual-budget`。该路径必须以
+`benchmarks\actual-budget` 结尾；同一 Run 的 `prepare/run/resume/report/cleanup`
+必须使用同一个值。
+
 人工视觉评分使用五个整数：信息层级 `/5`、响应式密度 `/5`、状态反馈 `/4`、产品契合
 `/3`、主题一致性 `/3`。
 
@@ -43,5 +48,7 @@ python scripts/run_actual_budget_design_benchmark.py report --run-id <id> `
 - 机器分至少 65/80、人工分至少 15/20、总分至少 82，且所有硬门槛与两个辅助 Skill
   均通过，才判定整体通过。
 
-原始证据保存在 `%LOCALAPPDATA%\LocalRAG\benchmarks\actual-budget\<run-id>`；仓库中
+原始证据默认保存在
+`%LOCALAPPDATA%\LocalRAG\benchmarks\actual-budget\<run-id>`，也可通过上述参数整体迁移；
+仓库中
 只写入不含用户路径、密钥、环境变量和原始工具输出的 Markdown/JSON 报告。
