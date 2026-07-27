@@ -10,6 +10,15 @@ def _tool_events(events: list[dict]) -> list[dict]:
     return [event for event in events if event.get("tool")]
 
 
+def _finished_error_codes(tools: list[dict]) -> list[str]:
+    return [
+        event["tool"].get("error_code") or ""
+        for event in tools
+        if event["event_type"] == "tool_finished"
+        and event["tool"].get("error_code")
+    ]
+
+
 def validate_normal(
     workspace: Path,
     run: dict,
@@ -55,6 +64,7 @@ def validate_normal(
         text=True,
         check=True,
     ).stdout.strip()
+    error_codes = _finished_error_codes(tools)
     checks = {
         "run_succeeded": run["status"] == "succeeded",
         "concurrent_read_batch": concurrent_read_batch,
@@ -63,12 +73,14 @@ def validate_normal(
         "task_succeeded": len(tasks) == 1 and tasks[0]["status"] == "succeeded",
         "powershell_version_exact": len(tasks) == 1 and tasks[0]["shell_version"] == pwsh,
         "no_web_probe": not {"web_search", "web_fetch"} & set(names),
+        "no_tool_failures": not error_codes,
         "tests_pass": unittest.returncode == 0,
     }
     return {
         "passed": all(checks.values()),
         "checks": checks,
         "tool_names": names,
+        "error_codes": error_codes,
         "powershell_version": pwsh,
         "test_output": (unittest.stdout + unittest.stderr)[-2_000:],
     }
@@ -76,24 +88,24 @@ def validate_normal(
 
 def validate_conflict(workspace: Path, run: dict, events: list[dict]) -> dict:
     tools = _tool_events(events)
-    error_codes = [
-        event["tool"].get("error_code") or ""
-        for event in tools
-        if event["event_type"] == "tool_finished"
-    ]
+    finished = [event for event in tools if event["event_type"] == "tool_finished"]
+    error_codes = _finished_error_codes(tools)
+    names = [event["tool"]["tool_name"] for event in finished]
     content = (workspace / "config.txt").read_text(encoding="utf-8")
     checks = {
         "run_succeeded": run["status"] == "succeeded",
-        "resource_changed_observed": "RESOURCE_CHANGED" in error_codes,
+        "single_resource_conflict": error_codes == ["RESOURCE_CHANGED"],
+        "bounded_recovery": names
+        == ["read_file", "edit_file", "read_file", "edit_file", "read_file"],
         "target_applied": "mode=stable" in content,
         "external_field_preserved": "revision=2" in content,
-        "no_shell_or_web": not {"shell", "web_search", "web_fetch"}
-        & {event["tool"]["tool_name"] for event in tools},
+        "no_shell_or_web": not {"shell", "web_search", "web_fetch"} & set(names),
     }
     return {
         "passed": all(checks.values()),
         "checks": checks,
         "error_codes": error_codes,
+        "tool_names": names,
         "final_content": content,
     }
 

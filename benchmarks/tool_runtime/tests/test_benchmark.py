@@ -87,13 +87,36 @@ def test_validation_requires_concurrency_version_and_conflict(tmp_path: Path, mo
         [
             {
                 "event_type": "tool_finished",
-                "tool": {
-                    "tool_name": "edit_file",
-                    "error_code": "RESOURCE_CHANGED",
-                },
+                "tool": {"tool_name": name, "error_code": code},
             }
+            for name, code in [
+                ("read_file", ""),
+                ("edit_file", "RESOURCE_CHANGED"),
+                ("read_file", ""),
+                ("edit_file", ""),
+                ("read_file", ""),
+            ]
         ],
     )
 
     assert normal_result["passed"] is True
     assert conflict_result["passed"] is True
+
+    noisy_conflict = validate_conflict(
+        conflict,
+        {"status": "succeeded"},
+        [
+            {
+                "event_type": "tool_finished",
+                "tool": {"tool_name": name, "error_code": code},
+            }
+            for name, code in [
+                ("read_file", ""),
+                ("edit_file", "RESOURCE_CHANGED"),
+                ("read_file", ""),
+                ("edit_file", "GUARD_EVALUATION_FAILED"),
+                ("read_file", ""),
+            ]
+        ],
+    )
+    assert noisy_conflict["passed"] is False
