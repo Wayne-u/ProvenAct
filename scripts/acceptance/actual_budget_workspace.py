@@ -197,6 +197,20 @@ class ActualBudgetWorkspace:
         )
         require_success(
             self._run(
+                [
+                    "git",
+                    "--git-dir",
+                    str(self.source),
+                    "config",
+                    "core.longpaths",
+                    "true",
+                ],
+                None,
+            ),
+            "启用 Actual Budget 长路径 checkout",
+        )
+        require_success(
+            self._run(
                 ["git", "--git-dir", str(self.source), "remote", "add", "origin", REPOSITORY_URL],
                 None,
             ),

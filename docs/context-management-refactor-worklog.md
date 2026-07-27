@@ -424,3 +424,13 @@
 - Windows 现在显式调用 `npx.cmd` 和 `corepack.cmd`，仍保持参数数组和
   `shell=False`，不引入 shell 字符串解析。其它平台和 Git/Node 可执行文件保持原路径。
 - 增加平台命令映射测试；无效 run-id 对应目录不存在，不需要删除任何外部数据。
+
+### 21. Actual Budget 长路径 checkout 修复（2026-07-27）
+
+- 第二次 `prepare` 已获取固定 commit，但在创建 main worktree 时，Actual 自带的长名称
+  Playwright snapshot 超过 Git for Windows 默认 checkout 路径限制而失败；没有进入
+  依赖安装或真实 API Run。
+- 隔离 bare clone 现在在创建 worktree 前设置本地 `core.longpaths=true`。该设置只作用于
+  本次外部 clone，不修改全局 Git 配置或 Actual 源码。
+- 失败目录固定为
+  `actual-budget-20260727T054245Z-86194cfb`，经安全清理后将使用新 run-id 重启。
