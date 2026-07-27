@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import stat
 from pathlib import Path
 
 import pytest
@@ -78,6 +79,24 @@ def test_cleanup_rejects_paths_outside_benchmark_root(tmp_path):
 
     with pytest.raises(RuntimeError, match="拒绝删除"):
         unsafe.cleanup()
+
+
+def test_cleanup_removes_readonly_files_inside_verified_run_root(tmp_path):
+    root = (
+        tmp_path
+        / "LocalRAG"
+        / "benchmarks"
+        / "actual-budget"
+        / "actual-budget-20260727T120000Z-deadbeef"
+    )
+    readonly = root / "source.git" / "objects" / "pack" / "fixture.idx"
+    readonly.parent.mkdir(parents=True)
+    readonly.write_text("fixture", encoding="utf-8")
+    readonly.chmod(stat.S_IREAD)
+
+    ActualBudgetWorkspace(root).cleanup()
+
+    assert not root.exists()
 
 
 def test_benchmark_approval_only_allows_internal_opaque_execution():

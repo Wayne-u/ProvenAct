@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,11 @@ from .actual_budget_spec import (
 
 
 RunCommand = Callable[[list[str], Path | None], subprocess.CompletedProcess[str]]
+
+
+def _remove_readonly(function, path: str, _error) -> None:
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
 
 
 def platform_command(command: list[str], platform: str = os.name) -> list[str]:
@@ -188,7 +194,7 @@ class ActualBudgetWorkspace:
         if expected.name != "actual-budget" or expected.parent.name != "benchmarks":
             raise RuntimeError(f"拒绝删除 benchmark 根目录之外的路径：{self.root}")
         if self.root.is_dir():
-            shutil.rmtree(self.root)
+            shutil.rmtree(self.root, onexc=_remove_readonly)
 
     def _prepare_source(self) -> None:
         require_success(
