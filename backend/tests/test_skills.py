@@ -806,12 +806,12 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
                         }
                     ],
                 }, {}
-            assert names == self.schema_names
+            assert names == {"read_file"}
             assert any(
                 "按顺序检查当前代码" in str(item.get("content") or "")
                 for item in messages
             )
-            assert any(
+            assert not any(
                 str(item.get("content") or "").startswith(
                     "以下是本次运行已启用 Skill"
                 )
@@ -847,7 +847,7 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
     assert not any(
         "按顺序检查当前代码" in item["content"] for item in state.initial_messages
     )
-    assert any(
+    assert not any(
         str(item.get("content") or "").startswith("以下是本次运行已启用 Skill")
         for item in state.initial_messages
     )
@@ -883,7 +883,9 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
     with SessionLocal() as session:
         stored = session.get(ConversationRun, run_id)
         assert stored.active_skill_tokens > 0
-        assert stored.skill_catalog_tokens > 0
+        assert stored.skill_catalog_tokens == 0
+        assert stored.tool_schema_tokens == state.tool_schema_tokens
+        assert stored.tool_schema_hash == state.tool_schema_hash
         assert '"invocation":"model"' in stored.active_skill_json
 
 

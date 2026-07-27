@@ -153,6 +153,9 @@ def _context_parts(
         if tool_allowlist is None
         else registry.names.intersection(tool_allowlist)
     )
+    effective_registry = ToolRegistry(
+        [spec for spec in registry.specs if spec.name in effective_names]
+    )
     tool_policy: ToolPolicy = (
         "required"
         if capability.tool_policy == "required"
@@ -283,13 +286,13 @@ def _context_parts(
         system_messages.append({"role": "system", "content": active_skill_message})
         active_skill_tokens = serialized_tokens(system_messages) - before_active_skill
     return _ChatContextParts(
-        registry=registry,
+        registry=effective_registry,
         tool_policy=tool_policy,
         required_first_tool_names=required_first_tool_names,
         system_messages=system_messages,
         system_tokens=base_system_tokens - semantic_tokens,
         semantic_tokens=semantic_tokens,
-        tool_schema_tokens=tool_schema_tokens(registry),
+        tool_schema_tokens=tool_schema_tokens(effective_registry),
         skill_catalog_tokens=skill_catalog_tokens,
         active_skill_tokens=active_skill_tokens,
     )

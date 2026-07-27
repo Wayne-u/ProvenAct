@@ -119,7 +119,13 @@ async def run_tool_loop(
                 finish_reason=finish_reason,
                 stop_reason=current_limit,
             )
-        definitions = runtime.definitions()
+        definitions = runtime.definitions(
+            allowed_names=(
+                set(state.tool_allowlist)
+                if state.tool_allowlist is not None
+                else None
+            )
+        )
         if tool_policy == "disabled" and definitions:
             raise RuntimeError("禁用工具的运行不应包含工具定义")
         current_choice = (

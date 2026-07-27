@@ -6,6 +6,7 @@ from app.core.config import get_settings
 from app.features.chat.context.budget import tool_schema_tokens
 from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.runtime import (
+    SKILL_CATALOG_PREFIX,
     SkillActivation,
     SkillCatalogSnapshot,
     activation_context_message,
@@ -15,6 +16,7 @@ from app.persistence.database import SessionLocal
 from app.runtime.context import serialized_tokens
 from app.runtime.tools.contracts import ToolRegistry
 from app.runtime.tools.errors import ToolFailure
+from app.runtime.tools.prompt_lineage import tool_schema_hash
 from app.runtime.tools.state import AfterToolTransition, ToolLoopState
 
 from .events import add_event
@@ -79,14 +81,29 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             content = load_skill_content(session, skill.sha256)
             activation_message = activation_context_message(activation, content)
             allowlist = skill_tool_allowlist(registry.names, activation, catalog)
-            schema_tokens = tool_schema_tokens(registry)
+            active_registry = ToolRegistry(
+                [spec for spec in registry.specs if spec.name in allowlist]
+            )
+            definitions = active_registry.definitions()
+            schema_tokens = tool_schema_tokens(active_registry)
+            schema_hash = tool_schema_hash(definitions)
+            initial_messages = [
+                message
+                for message in state.initial_messages
+                if not (
+                    message.get("role") == "system"
+                    and str(message.get("content") or "").startswith(
+                        SKILL_CATALOG_PREFIX
+                    )
+                )
+            ]
             input_limit = (
                 state.input_limit
                 or max_context_tokens + run.tool_schema_tokens
             )
             next_tokens = serialized_tokens(
                 _next_request_messages(
-                    state.initial_messages,
+                    initial_messages,
                     state,
                     assistant_message,
                     tool_message,
@@ -112,6 +129,9 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
                 .values(
                     active_skill_json=activation.model_dump_json(),
                     active_skill_tokens=active_tokens,
+                    skill_catalog_tokens=0,
+                    tool_schema_tokens=schema_tokens,
+                    tool_schema_hash=schema_hash,
                 )
             )
             if changed.rowcount != 1:
@@ -128,9 +148,16 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             )
             session.commit()
 
+        state.initial_messages[:] = initial_messages
         state.active_skill = activation.model_dump(mode="json")
         state.tool_allowlist = allowlist
         state.input_limit = input_limit
+        state.tool_schema_tokens = schema_tokens
+        state.tool_schema_hash = schema_hash
+        state.prefix_hash = ""
+        state.lineage_message_count = 0
+        state.lineage_prefix_hash = ""
+        state.lineage_input_tokens = 0
         state.round_index = -1
         return AfterToolTransition(internal_messages=(activation_message,))
 
