@@ -14,20 +14,34 @@ class ReviewModel:
         self.malformed = malformed
         self.calls: list[tuple[list[dict[str, str]], dict]] = []
 
-    async def complete_with_usage(self, messages, **kwargs):
+    async def tool_decision_with_usage(self, messages, tools, **kwargs):
         self.calls.append((messages, kwargs))
-        content = (
-            "not json"
+        calls = (
+            []
             if self.malformed
-            else json.dumps(
+            else [
                 {
-                    "action": self.action,
-                    "reason": "与用户目标无关" if self.action == "deny" else "直接推进目标",
-                },
-                ensure_ascii=False,
-            )
+                    "function": {
+                        "name": "commit_guard_decision",
+                        "arguments": json.dumps(
+                            {
+                                "action": self.action,
+                                "reason": (
+                                    "与用户目标无关"
+                                    if self.action == "deny"
+                                    else "直接推进目标"
+                                ),
+                            },
+                            ensure_ascii=False,
+                        ),
+                    }
+                }
+            ]
         )
-        return content, {"input_tokens": 8, "output_tokens": 4}
+        return {
+            "content": "",
+            "tool_calls": calls,
+        }, {"input_tokens": 8, "output_tokens": 4}
 
 
 def _guard(model: ReviewModel):
@@ -77,9 +91,8 @@ async def test_placeholder_web_query_is_reviewed_without_thinking():
     assert state.call_usages[0]["purpose"] == "tool_guard"
     messages, kwargs = model.calls[0]
     assert json.loads(messages[1]["content"])["user_goal"] == "修复登录接口的超时问题"
-    assert kwargs["thinking_enabled"] is False
     assert kwargs["thinking_effort"] == "off"
-    assert kwargs["response_format"] == {"type": "json_object"}
+    assert kwargs["tool_choice"] == "required"
 
 
 @pytest.mark.asyncio
