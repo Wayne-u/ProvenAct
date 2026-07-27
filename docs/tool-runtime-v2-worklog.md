@@ -42,17 +42,33 @@
 
 ### 0. 建立基线与工作记录
 
+- 提交：`b6ea5ec docs(runtime): start tool runtime v2 worklog`
 - 目的：在改造前固定架构、质量门禁和关键决策，后续每个提交在本文件追加真实结果。
 - 代码改动：无。
 - 删除：无。
 - 验证：见“基线”。
 
+### 1. 结构化工具失败
+
+- 提交：`refactor(tools): introduce typed tool failures`
+- 新增独立 `runtime/tools/errors.py`，用稳定错误码、重试语义和结构化详情替代字符串型
+  `ToolInputError`；功能工具、运行时与测试统一使用 `ToolFailure`。
+- 模型失败信封改为 `status + error{code,message,retryable,details}`。策略拒绝明确为
+  `POLICY_DENIED/retryable=false`，不再诱导模型重试权限边界。
+- Artifact 不存在、跨分支或不可读取归类为 `ARTIFACT_NOT_FOUND`；本机/私网网页地址归类
+  为 `WRONG_TRANSPORT`；网页超时归类为 `TIMEOUT`，并保留下载器错误码与状态码。
+- 删除旧 `ToolInputError` 类型、通用 `tool_request_failed/tool_policy_denied` code 和
+  固定 `retryable=true` 投影。
+- `loop.py` 仍低于 600 行（597 行）；新错误模块 36 行。
+- 验证：80 个受影响工具测试通过；错误、Web、工具循环与审批复验 44 passed；后端
+  全量 444 passed；Ruff 与 `git diff --check` 通过。分片 Vulture 只报告基线已记录的
+  Protocol `**kwargs` 误报。
+
 ## Bug 记录
 
 | 状态 | 现象 | 根因 | 计划阶段 |
 |---|---|---|---|
-| 待修复 | 策略拒绝仍标记为可重试 | 失败投影只有通用 code，`retryable` 固定为 true | 结构化错误 |
+| 已修复 | 策略拒绝仍标记为可重试 | 失败投影只有通用 code，`retryable` 固定为 true | 结构化错误 |
 | 待修复 | `ToolSpec.concurrency` 不生效 | 主循环逐个 `await runtime.invoke`，没有调度器 | 并发调度 |
 | 待修复 | Prompt 声称严格串行且引用已删除 Handoff | 运行时演进后静态说明未同步删除 | Prompt/Catalog |
 | 待修复 | 工作区锁注册表只增不减 | 全局 `_locks` 没有引用计数和移除路径 | 共享/独占锁 |
-

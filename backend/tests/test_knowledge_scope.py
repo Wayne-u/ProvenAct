@@ -5,7 +5,7 @@ import pytest
 from app.features.tools.knowledge import KnowledgeScope, _document, knowledge_tools
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Document, DocumentFolder, KnowledgeBase
-from app.runtime.tools.contracts import ToolInputError
+from app.runtime.tools.errors import ToolFailure
 
 
 def _document_row(knowledge_base_id: str, folder_id: str, name: str) -> Document:
@@ -54,9 +54,9 @@ def test_bound_knowledge_scope_rejects_other_folders_and_knowledge_bases():
         )
 
         assert _document(session, scopes, allowed.id)[0].id == allowed.id
-        with pytest.raises(ToolInputError, match="检索范围"):
+        with pytest.raises(ToolFailure, match="检索范围"):
             _document(session, scopes, outside_folder.id)
-        with pytest.raises(ToolInputError, match="运行范围"):
+        with pytest.raises(ToolFailure, match="运行范围"):
             _document(session, scopes, foreign.id)
 
         definitions = {

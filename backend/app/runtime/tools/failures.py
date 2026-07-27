@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import json
 
-def render_failure_payload(error: str, *, status: str = "failed") -> str:
-    code = "tool_policy_denied" if status == "denied" else "tool_request_failed"
+from app.runtime.tools.errors import ToolFailure
+
+
+def render_failure_payload(failure: ToolFailure) -> str:
+    status = "denied" if failure.code == "POLICY_DENIED" else "failed"
     return json.dumps(
         {
             "status": status,
-            "reason": error,
-            "retryable": True,
-            "code": code,
+            "error": {
+                "code": failure.code,
+                "message": str(failure),
+                "retryable": failure.retryable,
+                "details": failure.details,
+            },
         },
         ensure_ascii=False,
     )

@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+from typing import Any, Literal
+
+
+ToolErrorCode = Literal[
+    "INVALID_ARGUMENT",
+    "RESOURCE_NOT_READ",
+    "RESOURCE_CHANGED",
+    "WRONG_TRANSPORT",
+    "POLICY_DENIED",
+    "TIMEOUT",
+    "TASK_NOT_FOUND",
+    "ARTIFACT_NOT_FOUND",
+    "OFF_GOAL_ACTION",
+    "NO_PROGRESS",
+    "GUARD_EVALUATION_FAILED",
+    "EXECUTION_FAILED",
+]
+
+
+class ToolFailure(ValueError):
+    """A structured failure that can be returned to the model."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: ToolErrorCode = "INVALID_ARGUMENT",
+        retryable: bool = True,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        if not message.strip():
+            raise ValueError("工具失败必须包含消息")
+        super().__init__(message)
+        self.code = code
+        self.retryable = retryable
+        self.details = dict(details or {})
+

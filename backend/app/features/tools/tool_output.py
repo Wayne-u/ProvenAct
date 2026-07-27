@@ -11,10 +11,10 @@ from ...runtime.tools.artifacts import resolve_artifact
 from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
-    ToolInputError,
     ToolResult,
     ToolSpec,
 )
+from ...runtime.tools.errors import ToolFailure
 from ..chat.context.models import ContextArtifact
 from ..chat.runs.models import ConversationRun, ToolExecution
 
@@ -38,7 +38,11 @@ async def read_tool_output(context: ToolContext, value: BaseModel) -> ToolResult
             or source.conversation_id != current.conversation_id
             or source.branch_id != current.branch_id
         ):
-            raise ToolInputError("工具输出不存在或不属于当前会话分支")
+            raise ToolFailure(
+                "工具输出不存在或不属于当前会话分支",
+                code="ARTIFACT_NOT_FOUND",
+                retryable=False,
+            )
         result = json.loads(execution.result_json or "{}")
         storage_key = str(result.get("artifact_path") or "")
         artifact = session.scalar(
@@ -48,30 +52,38 @@ async def read_tool_output(context: ToolContext, value: BaseModel) -> ToolResult
             )
         ) if storage_key else None
         if not artifact:
-            raise ToolInputError("该工具调用没有可读取的完整 Artifact")
+            raise ToolFailure(
+                "该工具调用没有可读取的完整 Artifact",
+                code="ARTIFACT_NOT_FOUND",
+                retryable=False,
+            )
         if not (
             artifact.media_type.startswith("text/")
             or artifact.media_type == "application/json"
         ):
-            raise ToolInputError(
+            raise ToolFailure(
                 f"工具输出 Artifact 是 {artifact.media_type} 二进制文件，不能分页读取文本"
             )
         expected_sha = artifact.sha256
 
     path = resolve_artifact(storage_key)
     if not path.is_file():
-        raise ToolInputError("工具输出 Artifact 不存在")
+        raise ToolFailure(
+            "工具输出 Artifact 不存在",
+            code="ARTIFACT_NOT_FOUND",
+            retryable=False,
+        )
     raw = path.read_bytes()
     actual_sha = hashlib.sha256(raw).hexdigest()
     if actual_sha != expected_sha:
-        raise ToolInputError("工具输出 Artifact 校验失败")
+        raise ToolFailure("工具输出 Artifact 校验失败", retryable=False)
     try:
         content = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise ToolInputError("工具输出 Artifact 不是 UTF-8 文本") from exc
+        raise ToolFailure("工具输出 Artifact 不是 UTF-8 文本", retryable=False) from exc
     total = len(content)
     if params.offset > total:
-        raise ToolInputError("offset 超出工具输出范围")
+        raise ToolFailure("offset 超出工具输出范围")
     end = min(total, params.offset + params.max_chars)
     data = {
         "execution_id": params.execution_id,

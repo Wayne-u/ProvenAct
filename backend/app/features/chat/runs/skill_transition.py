@@ -13,7 +13,8 @@ from app.features.skills.runtime import (
 from app.features.skills.storage import load_skill_content
 from app.persistence.database import SessionLocal
 from app.runtime.context import serialized_tokens
-from app.runtime.tools.contracts import ToolInputError, ToolRegistry
+from app.runtime.tools.contracts import ToolRegistry
+from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.state import AfterToolTransition, ToolLoopState
 
 from .events import add_event
@@ -57,15 +58,18 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
                 return
 
             if state.active_skill is not None or run.active_skill_json != "{}":
-                raise ToolInputError("本次运行已经激活一个 Skill")
+                raise ToolFailure("本次运行已经激活一个 Skill", retryable=False)
             if state.skill_invocation_attempted:
-                raise ToolInputError("本次运行已经尝试激活 Skill")
+                raise ToolFailure("本次运行已经尝试激活 Skill", retryable=False)
             state.skill_invocation_attempted = True
             skill = catalog.get(str(invoked.result.data.get("skill") or ""))
             if not skill or not skill.model_invocable:
-                raise ToolInputError("Skill 不存在、已禁用或不允许模型调用")
+                raise ToolFailure(
+                    "Skill 不存在、已禁用或不允许模型调用",
+                    retryable=False,
+                )
             if skill.sha256 != invoked.result.data.get("sha256"):
-                raise ToolInputError("Skill 激活收据与运行快照不一致")
+                raise ToolFailure("Skill 激活收据与运行快照不一致", retryable=False)
 
             activation = SkillActivation(
                 skill=skill,
@@ -92,7 +96,7 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             remaining = input_limit - schema_tokens - next_tokens
             minimum = get_settings().chat_tool_min_tokens
             if remaining < minimum:
-                raise ToolInputError(
+                raise ToolFailure(
                     f"Skill 激活后仅剩 {max(0, remaining)} tokens，"
                     f"低于 {minimum} token 工具上下文要求"
                 )

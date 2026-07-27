@@ -18,10 +18,10 @@ from ...runtime.rag_runtime import RagUnavailable, rag_runtime
 from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
-    ToolInputError,
     ToolResult,
     ToolSpec,
 )
+from ...runtime.tools.errors import ToolFailure
 from ..rag.capabilities import retrieval_capability
 from ..rag.folders import scoped_document_ids
 from ..rag.retrieval import retrieve
@@ -86,7 +86,7 @@ def _allowed_document_ids(session: Session, scope: KnowledgeScope) -> set[str]:
 async def _wait_for_rag(session: Session, scope: KnowledgeScope) -> None:
     knowledge_base = session.get(KnowledgeBase, scope.knowledge_base_id)
     if not knowledge_base:
-        raise ToolInputError("知识库不存在")
+        raise ToolFailure("知识库不存在", retryable=False)
     if not retrieval_capability(session, knowledge_base).embedding_configured:
         raise RuntimeError("当前知识库未配置可用的 Embedding")
     try:
@@ -99,7 +99,7 @@ def _scope(scopes: tuple[KnowledgeScope, ...], knowledge_base_id: str) -> Knowle
     for scope in scopes:
         if scope.knowledge_base_id == knowledge_base_id:
             return scope
-    raise ToolInputError("知识库不属于当前运行范围")
+    raise ToolFailure("知识库不属于当前运行范围", retryable=False)
 
 
 def _document(
@@ -107,10 +107,10 @@ def _document(
 ) -> tuple[Document, KnowledgeScope]:
     document = session.get(Document, document_id)
     if not document or document.deleted_at is not None:
-        raise ToolInputError("文档不存在")
+        raise ToolFailure("文档不存在", retryable=False)
     scope = _scope(scopes, document.knowledge_base_id)
     if document_id not in _allowed_document_ids(session, scope):
-        raise ToolInputError("文档不属于当前检索范围")
+        raise ToolFailure("文档不属于当前检索范围", retryable=False)
     return document, scope
 
 
@@ -187,7 +187,7 @@ async def search_knowledge(
     for document_id in params.document_ids:
         document, _ = _document(session, scopes, document_id)
         if document.knowledge_base_id != scope.knowledge_base_id:
-            raise ToolInputError("限定文档不属于指定知识库")
+            raise ToolFailure("限定文档不属于指定知识库", retryable=False)
     trace = await retrieve(
         session,
         scope.knowledge_base_id,
@@ -252,7 +252,7 @@ async def search_document(
     documents = [item[0] for item in located]
     knowledge_scopes = {item[1] for item in located}
     if len(knowledge_scopes) != 1:
-        raise ToolInputError("单次文档检索只能限定同一知识库中的文档")
+        raise ToolFailure("单次文档检索只能限定同一知识库中的文档")
     scope = knowledge_scopes.pop()
     await _wait_for_rag(session, scope)
     if params.mode == "semantic":

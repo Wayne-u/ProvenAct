@@ -9,7 +9,8 @@ from app.features.tools.code_read import code_read_tools
 from app.features.tools.shell_permission import ShellPermissionPolicy
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.projects.shell_policy import default_shell_policy, policy_hash
-from app.runtime.tools.contracts import ToolContext, ToolInputError, ToolRegistry
+from app.runtime.tools.contracts import ToolContext, ToolRegistry
+from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
@@ -272,7 +273,7 @@ async def test_edit_file_requires_current_hash_to_overwrite(tmp_path: Path):
         )
     )
 
-    with pytest.raises(ToolInputError, match="目标已存在"):
+    with pytest.raises(ToolFailure, match="目标已存在"):
         await runtime.invoke(
             ToolContext("run"),
             runtime.prepare(
@@ -287,7 +288,7 @@ async def test_edit_file_requires_current_hash_to_overwrite(tmp_path: Path):
             ),
             artifact_call_id="rewrite",
         )
-    with pytest.raises(ToolInputError, match="文件哈希已变化"):
+    with pytest.raises(ToolFailure, match="文件哈希已变化"):
         await runtime.invoke(
             ToolContext("run"),
             runtime.prepare(
@@ -325,7 +326,7 @@ async def test_edit_file_cannot_modify_shell_policy_file(tmp_path: Path):
         },
     )
 
-    with pytest.raises(ToolInputError, match="项目设置"):
+    with pytest.raises(ToolFailure, match="项目设置"):
         await runtime.invoke(ToolContext("run"), prepared, artifact_call_id="call")
 
 
@@ -366,7 +367,7 @@ async def test_replace_failure_keeps_original_file(tmp_path: Path):
         },
     )
 
-    with pytest.raises(ToolInputError, match="重新 read_file.*最小唯一片段"):
+    with pytest.raises(ToolFailure, match="重新 read_file.*最小唯一片段"):
         await runtime.invoke(ToolContext("run"), prepared, artifact_call_id="failed-replace")
     assert target.read_text(encoding="utf-8") == source
 
@@ -446,7 +447,7 @@ async def test_external_code_path_cannot_execute_without_matching_preflight(
     runtime = _approved_workspace_runtime(Workspace.open(str(root)))
     prepared = runtime.prepare("read_file", {"path": str(outside)})
 
-    with pytest.raises(ToolInputError, match="缺少本次调用的有效审批"):
+    with pytest.raises(ToolFailure, match="缺少本次调用的有效审批"):
         await runtime.invoke(
             ToolContext("external-denied"),
             prepared,

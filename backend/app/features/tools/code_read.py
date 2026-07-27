@@ -8,10 +8,10 @@ from pydantic import BaseModel, Field
 from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
-    ToolInputError,
     ToolResult,
     ToolSpec,
 )
+from ...runtime.tools.errors import ToolFailure
 from ...runtime.workspace.authorized_paths import bind_file_path, bind_search_path
 from ...runtime.workspace.git_reader import GitReader
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
@@ -102,7 +102,7 @@ async def read_file(
             params.start_line + params.line_count - 1,
         )
     except (ValueError, WorkspacePathError) as exc:
-        raise ToolInputError(str(exc)) from exc
+        raise ToolFailure(str(exc)) from exc
     if external:
         data["path"] = display
         data["citation"]["path"] = display
@@ -137,7 +137,7 @@ async def search_code(
             max_results=params.max_results,
         )
     except (WorkspacePathError, ValueError) as exc:
-        raise ToolInputError(str(exc)) from exc
+        raise ToolFailure(str(exc)) from exc
     if binding.external:
         for item in [*data["matches"], *data["citations"]]:
             item["path"] = (binding.workspace.root / item["path"]).as_posix()
@@ -164,7 +164,7 @@ async def git_diff(
     try:
         result = await GitReader(workspace).diff(params.scope, params.max_files)
     except ValueError as exc:
-        raise ToolInputError(str(exc)) from exc
+        raise ToolFailure(str(exc)) from exc
     data = {
         "scope": params.scope,
         "files": result.files,

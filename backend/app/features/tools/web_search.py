@@ -12,10 +12,10 @@ from ...core.credentials import read_secret
 from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
-    ToolInputError,
     ToolResult,
     ToolSpec,
 )
+from ...runtime.tools.errors import ToolFailure
 from ..network.domains import DomainPolicyError, host_is_blocked, normalize_domains
 from ..network.runtime import RunNetworkSnapshot
 from ..network.search_providers import SearchProviderError, SearchRequest, search_provider
@@ -89,7 +89,10 @@ def web_search_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
     async def execute(_context: ToolContext, value: BaseModel) -> ToolResult:
         params = WebSearchInput.model_validate(value)
         if contains_secret(params.query):
-            raise ToolInputError("查询中疑似包含 API Key、Token 或 JWT，已拒绝发送")
+            raise ToolFailure(
+                "查询中疑似包含 API Key、Token 或 JWT，已拒绝发送",
+                retryable=False,
+            )
         api_key = read_secret(snapshot.credential_ref)
         if not api_key:
             raise RuntimeError("当前搜索供应商的 API Key 已被清除或不可用")
@@ -110,7 +113,7 @@ def web_search_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
             response = await search_provider(snapshot.search_provider).search(request, api_key)
         except SearchProviderError as exc:
             if exc.status_code == 422:
-                raise ToolInputError(str(exc)) from exc
+                raise ToolFailure(str(exc)) from exc
             raise RuntimeError(str(exc)) from exc
         retrieved_at = datetime.now(timezone.utc).isoformat()
         rows: list[dict[str, object]] = []

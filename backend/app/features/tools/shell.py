@@ -12,10 +12,10 @@ from ...runtime.execution.shell_output import ShellOutputCapture
 from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
-    ToolInputError,
     ToolResult,
     ToolSpec,
 )
+from ...runtime.tools.errors import ToolFailure
 from ...runtime.workspace.paths import Workspace
 
 
@@ -80,7 +80,7 @@ async def run_shell(
                 output_sink=capture.write,
             )
         except ValueError as exc:
-            raise ToolInputError(str(exc)) from exc
+            raise ToolFailure(str(exc)) from exc
         artifact_path = capture.artifact_path
 
     data = {

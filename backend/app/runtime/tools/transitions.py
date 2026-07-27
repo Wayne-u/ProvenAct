@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.runtime.tools.contracts import ToolInputError
+from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.failures import render_failure_payload
 from app.runtime.tools.state import (
     AfterTool,
@@ -42,7 +42,7 @@ async def apply_after_tool(
                 False,
             )
         return transition or "", tool_message, [], False
-    except ToolInputError as exc:
+    except ToolFailure as exc:
         error = str(exc)
         await observer(
             ToolActivity(
@@ -58,7 +58,7 @@ async def apply_after_tool(
             {
                 "role": "tool",
                 "tool_call_id": call_id,
-                "content": render_failure_payload(error),
+                "content": render_failure_payload(exc),
             },
             [],
             True,

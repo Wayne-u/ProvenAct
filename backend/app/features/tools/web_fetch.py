@@ -16,10 +16,10 @@ from ...runtime.tools.artifacts import (
 from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
-    ToolInputError,
     ToolResult,
     ToolSpec,
 )
+from ...runtime.tools.errors import ToolFailure
 from ..network.downloader import WebAccessError, download_public_url
 from ..network.runtime import RunNetworkSnapshot
 from ..network.search_providers import canonicalize_web_url
@@ -180,7 +180,10 @@ def web_fetch_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
     async def execute(context: ToolContext, value: BaseModel) -> ToolResult:
         params = WebFetchInput.model_validate(value)
         if contains_secret(params.url) or url_has_sensitive_query(params.url):
-            raise ToolInputError("URL 中疑似包含密钥、Token 或认证参数，已拒绝发送")
+            raise ToolFailure(
+                "URL 中疑似包含密钥、Token 或认证参数，已拒绝发送",
+                retryable=False,
+            )
         try:
             download = await download_public_url(
                 params.url,
@@ -188,8 +191,22 @@ def web_fetch_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
                 accepted_mime_types=WEB_FETCH_MIME_TYPES,
             )
         except WebAccessError as exc:
+            details = {"web_code": exc.code, "status_code": exc.status_code}
+            if exc.code in {"private_web_address", "metadata_address_forbidden"}:
+                raise ToolFailure(
+                    str(exc),
+                    code="WRONG_TRANSPORT",
+                    retryable=False,
+                    details=details,
+                ) from exc
+            if exc.code == "web_timeout":
+                raise ToolFailure(
+                    str(exc),
+                    code="TIMEOUT",
+                    details=details,
+                ) from exc
             if exc.status_code < 500:
-                raise ToolInputError(str(exc)) from exc
+                raise ToolFailure(str(exc), details=details) from exc
             raise RuntimeError(str(exc)) from exc
         final_url = canonicalize_web_url(download.final_url)
         fallback_title = urlsplit(final_url).hostname or "网页"
@@ -202,7 +219,7 @@ def web_fetch_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
                 fallback_title=fallback_title,
             )
         except WebContentError as exc:
-            raise ToolInputError(str(exc)) from exc
+            raise ToolFailure(str(exc)) from exc
         content_hash = hashlib.sha256(download.content).hexdigest()
         if parsed.scanned_pdf:
             artifact_path = persist_binary_tool_output(

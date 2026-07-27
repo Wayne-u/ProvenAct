@@ -22,9 +22,9 @@ from app.runtime.tools.context import (
 from app.runtime.tools.contracts import (
     ToolContext,
     ToolDecisionClient,
-    ToolInputError,
     ToolResultKind,
 )
+from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.memo import RunToolMemo
 from app.runtime.tools.failures import render_failure_payload
 from app.runtime.tools.groups import append_group
@@ -292,7 +292,7 @@ async def run_tool_loop(
                     occurrences[plan.call_id],
                 )
                 for plan in allowed
-                if plan.prepared and not plan.error
+                if plan.prepared and not plan.failure
             ],
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
@@ -302,7 +302,8 @@ async def run_tool_loop(
         )
         tool_policy_decisions = await runtime.preflight(
             context,
-            [(plan.call_id, plan.prepared) for plan in allowed if plan.prepared and not plan.error],
+            [(plan.call_id, plan.prepared) for plan in allowed
+             if plan.prepared and not plan.failure],
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
             expected_contexts=(
@@ -374,19 +375,22 @@ async def run_tool_loop(
                     {
                         "role": "tool",
                         "tool_call_id": plan.call_id,
-                        "content": render_failure_payload(error, status="denied"),
+                        "content": render_failure_payload(
+                            ToolFailure(error, code="POLICY_DENIED", retryable=False)
+                        ),
                     }
                 )
                 state.tool_calls_used += cost
                 continue
-            if plan.error or not plan.prepared:
-                error = plan.error
+            if plan.failure or not plan.prepared:
+                failure = plan.failure or ToolFailure("工具调用缺少有效执行计划")
                 truncated = finish_reason == "length"
                 if truncated:
-                    error = (
+                    failure = ToolFailure(
                         "模型输出达到上限，工具参数被截断；请将实现拆成更小文件或调用，"
-                        "下一轮重新生成完整 JSON"
+                        "下一轮重新生成完整 JSON",
                     )
+                error = str(failure)
                 await observer(
                     ToolActivity("failed", plan.call_id, plan.name, plan.arguments, error=error)
                 )
@@ -394,7 +398,7 @@ async def run_tool_loop(
                     {
                         "role": "tool",
                         "tool_call_id": plan.call_id,
-                        "content": render_failure_payload(error),
+                        "content": render_failure_payload(failure),
                     }
                 )
                 state.tool_calls_used += cost
@@ -440,7 +444,7 @@ async def run_tool_loop(
                             policy_decision.execution_context if policy_decision else None
                         ),
                     )
-                except ToolInputError as exc:
+                except ToolFailure as exc:
                     error = str(exc)
                     await observer(
                         ToolActivity("failed", plan.call_id, plan.name, plan.arguments, error=error)
@@ -449,7 +453,7 @@ async def run_tool_loop(
                         {
                             "role": "tool",
                             "tool_call_id": plan.call_id,
-                            "content": render_failure_payload(error),
+                            "content": render_failure_payload(exc),
                         }
                     )
                     continue

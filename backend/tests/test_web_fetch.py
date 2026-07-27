@@ -2,10 +2,12 @@ import pytest
 
 from app.features.network.downloader import WebDownload
 from app.features.network.runtime import RunNetworkSnapshot
+from app.features.network.downloader import WebAccessError
 from app.features.network.web_content import ParsedWebContent, parse_web_content
 from app.features.tools.web_fetch import web_fetch_tool
 from app.runtime.tools.artifacts import delete_run_artifacts, resolve_artifact
-from app.runtime.tools.contracts import ToolContext, ToolInputError
+from app.runtime.tools.contracts import ToolContext
+from app.runtime.tools.errors import ToolFailure
 
 
 @pytest.mark.parametrize(
@@ -140,9 +142,33 @@ async def test_web_fetch_rejects_authenticated_url_before_network(monkeypatch):
     spec = web_fetch_tool(
         RunNetworkSnapshot(enabled=True, fetch_enabled=True, policy_hash="a" * 64)
     )
-    with pytest.raises(ToolInputError, match="认证参数"):
+    with pytest.raises(ToolFailure, match="认证参数"):
         await spec.handler(
             ToolContext("run", "call"),
             spec.validate({"url": "https://example.com/report?api_key=secret"}),
         )
     assert called is False
+
+
+@pytest.mark.asyncio
+async def test_web_fetch_classifies_private_address_as_wrong_transport(monkeypatch):
+    async def download(*_args, **_kwargs):
+        raise WebAccessError(422, "private_web_address", "禁止访问本机或内网地址")
+
+    monkeypatch.setattr("app.features.tools.web_fetch.download_public_url", download)
+    spec = web_fetch_tool(
+        RunNetworkSnapshot(enabled=True, fetch_enabled=True, policy_hash="a" * 64)
+    )
+
+    with pytest.raises(ToolFailure) as failure:
+        await spec.handler(
+            ToolContext("run", "call"),
+            spec.validate({"url": "http://localhost:8898/index.html"}),
+        )
+
+    assert failure.value.code == "WRONG_TRANSPORT"
+    assert failure.value.retryable is False
+    assert failure.value.details == {
+        "web_code": "private_web_address",
+        "status_code": 422,
+    }

@@ -41,10 +41,10 @@ from app.persistence.models import utcnow
 from app.runtime.tools.contracts import (
     InvokedTool,
     ToolContext,
-    ToolInputError,
     ToolRegistry,
     ToolResult,
 )
+from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.artifacts import delete_run_artifacts
@@ -867,7 +867,7 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
         read_spec.validate({"path": "@skill/reference.md"}),
     )
     assert read_result.model_payload["content"].splitlines() == ["第一行", "第二行"]
-    with pytest.raises(ToolInputError, match="需要具体的 Skill 文件"):
+    with pytest.raises(ToolFailure, match="需要具体的 Skill 文件"):
         await read_spec.handler(
             ToolContext(run_id),
             read_spec.validate({"path": "@skill/"}),
@@ -932,7 +932,7 @@ async def test_model_skill_budget_rejection_does_not_commit_activation(tmp_path:
         tool_schema_tokens=1_000,
     )
 
-    with pytest.raises(ToolInputError, match="低于 10000"):
+    with pytest.raises(ToolFailure, match="低于 10000"):
         skill_after_tool(run_id, registry)(
             InvokedTool("invoke_skill", "Skill", [], result),
             state,

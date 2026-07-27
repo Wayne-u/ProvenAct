@@ -8,10 +8,10 @@ from pydantic import BaseModel, Field, model_validator
 from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
-    ToolInputError,
     ToolResult,
     ToolSpec,
 )
+from ...runtime.tools.errors import ToolFailure
 from ...runtime.workspace.authorized_paths import bind_edit_paths
 from ...runtime.workspace.patcher import PatchOperation, apply_workspace_patch
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
@@ -69,7 +69,11 @@ async def edit_file(workspace: Workspace, context: ToolContext, value: BaseModel
         )
         path = paths[0]
         if path.casefold() == POLICY_RELATIVE_PATH.casefold():
-            raise ToolInputError(".my-rag/permissions.json 只能通过项目设置修改")
+            raise ToolFailure(
+                ".my-rag/permissions.json 只能通过项目设置修改",
+                code="POLICY_DENIED",
+                retryable=False,
+            )
         result = (
             await apply_workspace_patch(
                 edit_workspace,
@@ -87,7 +91,7 @@ async def edit_file(workspace: Workspace, context: ToolContext, value: BaseModel
             )
         )[0]
     except WorkspacePathError as exc:
-        raise ToolInputError(str(exc)) from exc
+        raise ToolFailure(str(exc)) from exc
     file = {
         "path": display_paths.get(result.path.casefold(), result.path),
         "operation": "overwrite" if result.operation == "write" else result.operation,

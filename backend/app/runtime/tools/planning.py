@@ -6,11 +6,11 @@ from typing import Any
 
 from app.runtime.tools.contracts import (
     ToolContext,
-    ToolInputError,
     ToolResultKind,
     ToolSpec,
     ToolStopReason,
 )
+from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.failures import render_failure_payload
 from app.runtime.tools.memo import RunToolMemo
 from app.runtime.tools.runtime import PreparedToolCall, ToolRuntime
@@ -54,7 +54,7 @@ class ToolCallPlan:
     call_id: str
     name: str
     arguments: dict[str, Any]
-    error: str
+    failure: ToolFailure | None
     prepared: PreparedToolCall | None
     cache_key: str | None
     cached: bool
@@ -65,10 +65,14 @@ class ToolCallPlan:
 
     @property
     def fingerprint_arguments(self) -> dict[str, Any]:
-        if self.prepared and not self.error:
+        if self.prepared and not self.failure:
             return self.arguments
         return {
-            "invalid_request": self.error,
+            "invalid_request": (
+                {"code": self.failure.code, "message": str(self.failure)}
+                if self.failure
+                else None
+            ),
             "argument_fields": sorted(self.arguments),
         }
 
@@ -102,7 +106,9 @@ async def keep_required_plans(
     rejected_error: str,
 ) -> list[ToolCallPlan]:
     required = [
-        plan for plan in plans if plan.prepared and not plan.error and plan.name in required_names
+        plan
+        for plan in plans
+        if plan.prepared and not plan.failure and plan.name in required_names
     ]
     if not required:
         for plan in plans:
@@ -112,7 +118,7 @@ async def keep_required_plans(
                     plan.call_id,
                     plan.name,
                     plan.arguments,
-                    error=plan.error or missing_error,
+                    error=str(plan.failure) if plan.failure else missing_error,
                     counts_toward_budget=False,
                 )
             )
@@ -127,7 +133,7 @@ async def keep_required_plans(
                 plan.call_id,
                 plan.name,
                 plan.arguments,
-                error=plan.error or rejected_error,
+                error=str(plan.failure) if plan.failure else rejected_error,
                 counts_toward_budget=False,
             )
         )
@@ -173,21 +179,23 @@ def plan_tool_call(
     name = str(function.get("name") or "")
     if not call_id or not name:
         raise RuntimeError("模型返回了不完整的工具调用")
-    error = ""
+    failure = None
     try:
         arguments = json.loads(function.get("arguments") or "{}")
         if not isinstance(arguments, dict):
             arguments = {}
-            error = "工具参数必须是 JSON 对象"
+            failure = ToolFailure("工具参数必须是 JSON 对象")
     except (json.JSONDecodeError, TypeError):
         arguments = {}
-        error = "工具参数不是有效 JSON；请按当前工具 schema 重新生成完整 JSON 对象"
+        failure = ToolFailure(
+            "工具参数不是有效 JSON；请按当前工具 schema 重新生成完整 JSON 对象"
+        )
     prepared = None
-    if not error:
+    if not failure:
         try:
             prepared = runtime.prepare(name, arguments)
-        except ToolInputError as exc:
-            error = str(exc)
+        except ToolFailure as exc:
+            failure = exc
     cache_key = memo.key(context, prepared.spec, prepared.parameters) if prepared else None
     if prepared:
         arguments = prepared.arguments
@@ -196,7 +204,7 @@ def plan_tool_call(
         call_id,
         name,
         arguments,
-        error,
+        failure,
         prepared,
         cache_key,
         memo.contains(cache_key, prepared.spec, prepared.parameters) if prepared else False,
@@ -223,7 +231,7 @@ def epoch_resume_error(
     allowed = set(pending_paths)
     if plans and all(
         plan.prepared
-        and not plan.error
+        and not plan.failure
         and plan.name in {"read_file", "edit_file"}
         and plan.arguments.get("path") in allowed
         for plan in plans
@@ -264,7 +272,7 @@ async def rejected_tool_group(
             {
                 "role": "tool",
                 "tool_call_id": plan.call_id,
-                "content": render_failure_payload(error),
+                "content": render_failure_payload(ToolFailure(error)),
             }
         )
     return assistant, results

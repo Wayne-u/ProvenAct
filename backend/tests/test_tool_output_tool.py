@@ -16,7 +16,8 @@ from app.runtime.tools.artifacts import (
     persist_binary_tool_output,
     persist_large_tool_output,
 )
-from app.runtime.tools.contracts import ToolContext, ToolInputError
+from app.runtime.tools.contracts import ToolContext
+from app.runtime.tools.errors import ToolFailure
 from tests.context_test_utils import activate_conversation, message_pair
 
 
@@ -121,7 +122,7 @@ async def test_read_tool_output_pages_and_verifies_artifact(tmp_path: Path):
     (get_settings().context_artifact_dir / storage_key).write_text(
         "corrupt", encoding="utf-8"
     )
-    with pytest.raises(ToolInputError, match="校验失败"):
+    with pytest.raises(ToolFailure, match="校验失败"):
         await read_tool_output(
             ToolContext(current_id),
             ReadToolOutputInput(execution_id=execution_id),
@@ -157,7 +158,7 @@ async def test_read_tool_output_rejects_other_conversation(tmp_path: Path):
         session.add(run)
         session.commit()
         other_run_id = run.id
-    with pytest.raises(ToolInputError, match="不属于当前会话分支"):
+    with pytest.raises(ToolFailure, match="不属于当前会话分支"):
         await read_tool_output(
             ToolContext(other_run_id),
             ReadToolOutputInput(execution_id=execution_id),
@@ -190,7 +191,7 @@ async def test_read_tool_output_rejects_binary_artifact_with_media_type(tmp_path
             )
         )
         session.commit()
-    with pytest.raises(ToolInputError, match="二进制文件"):
+    with pytest.raises(ToolFailure, match="二进制文件"):
         await read_tool_output(
             ToolContext(current_id),
             ReadToolOutputInput(execution_id=execution_id),

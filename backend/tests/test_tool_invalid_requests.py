@@ -9,6 +9,8 @@ from app.runtime.tools.contracts import (
     ToolResult,
     ToolSpec,
 )
+from app.runtime.tools.errors import ToolFailure
+from app.runtime.tools.failures import render_failure_payload
 from app.runtime.tools.planning import ToolCallPlan, assistant_tool_message
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.runtime import ToolRuntime
@@ -26,6 +28,29 @@ class PairInput(BaseModel):
 
 async def _unused(_context, _value):
     return ToolResult({}, "unused")
+
+
+def test_tool_failure_payload_preserves_retry_semantics():
+    denied = json.loads(
+        render_failure_payload(
+            ToolFailure(
+                "当前策略拒绝执行",
+                code="POLICY_DENIED",
+                retryable=False,
+                details={"rule": "workspace"},
+            )
+        )
+    )
+
+    assert denied == {
+        "status": "denied",
+        "error": {
+            "code": "POLICY_DENIED",
+            "message": "当前策略拒绝执行",
+            "retryable": False,
+            "details": {"rule": "workspace"},
+        },
+    }
 
 
 class RejectGuard:
@@ -96,7 +121,12 @@ async def test_repeated_malformed_tool_request_stops_without_approval():
     failures = [
         json.loads(message["content"]) for message in result.messages if message["role"] == "tool"
     ]
-    assert all("当前工具 schema" in failure["reason"] for failure in failures)
+    assert all(
+        failure["error"]["code"] == "INVALID_ARGUMENT"
+        and failure["error"]["retryable"] is True
+        and "当前工具 schema" in failure["error"]["message"]
+        for failure in failures
+    )
 
 
 @pytest.mark.asyncio
@@ -225,7 +255,7 @@ def test_large_tool_arguments_remain_exact_in_followup_context():
         "type": "function",
         "function": {"name": "edit_file", "arguments": arguments},
     }
-    plan = ToolCallPlan(raw, "large-call", "edit_file", {}, "", None, None, False)
+    plan = ToolCallPlan(raw, "large-call", "edit_file", {}, None, None, None, False)
 
     message = assistant_tool_message({"content": "", "tool_calls": [raw]}, [plan])
 

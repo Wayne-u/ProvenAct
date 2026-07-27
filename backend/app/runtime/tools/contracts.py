@@ -6,6 +6,8 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
 
+from app.runtime.tools.errors import ToolFailure
+
 
 ToolEffect = Literal["read_only", "mutating"]
 ToolResultKind = Literal["text", "evidence", "file_change", "execution", "control"]
@@ -25,10 +27,6 @@ ToolStopReason = Literal[
     "policy_stop",
     "approval_required",
 ]
-
-
-class ToolInputError(ValueError):
-    """A model-correctable tool request error."""
 
 
 @dataclass(frozen=True)
@@ -126,7 +124,7 @@ class ToolSpec:
             details = "; ".join(
                 f"{'.'.join(map(str, item['loc']))}: {item['msg']}" for item in exc.errors()
             )
-            raise ToolInputError(f"工具参数无效：{details}") from exc
+            raise ToolFailure(f"工具参数无效：{details}") from exc
 
 
 class ToolRegistry:
@@ -140,7 +138,7 @@ class ToolRegistry:
         spec = self._specs.get(name)
         if not spec:
             available = "、".join(sorted(self._specs)) or "无"
-            raise ToolInputError(
+            raise ToolFailure(
                 f"工具 {name or '<empty>'} 不在当前运行白名单中；可用工具：{available}"
             )
         return spec

@@ -13,10 +13,10 @@ from app.persistence.models import Conversation
 from app.runtime.tools.contracts import (
     DisplayField,
     ToolContext,
-    ToolInputError,
     ToolResult,
     ToolSpec,
 )
+from app.runtime.tools.errors import ToolFailure
 from app.runtime.execution.command_executor import CommandExecutor, CommandRequest
 from app.runtime.execution.shell_output import ShellOutputCapture
 from app.runtime.tools.artifacts import tool_working_directory
@@ -79,7 +79,7 @@ class RunSkillScriptInput(BaseModel):
 def _run(session: Session, run_id: str) -> ConversationRun:
     run = session.get(ConversationRun, run_id)
     if not run:
-        raise ToolInputError("当前运行不存在")
+        raise ToolFailure("当前运行不存在", retryable=False)
     return run
 
 
@@ -88,11 +88,14 @@ async def _invoke_skill(run_id: str, _context: ToolContext, value: BaseModel) ->
     with SessionLocal() as session:
         run = _run(session, run_id)
         if run.active_skill_json != "{}":
-            raise ToolInputError("本次运行已经激活一个 Skill")
+            raise ToolFailure("本次运行已经激活一个 Skill", retryable=False)
         catalog = SkillCatalogSnapshot.model_validate_json(run.skill_catalog_json)
         skill = catalog.get(params.skill)
         if not skill or not skill.model_invocable:
-            raise ToolInputError("Skill 不存在、已禁用或不允许模型调用")
+            raise ToolFailure(
+                "Skill 不存在、已禁用或不允许模型调用",
+                retryable=False,
+            )
     return ToolResult(
         {
             "skill": skill.name,
@@ -125,10 +128,10 @@ async def _install_skill(
     with SessionLocal() as session:
         run = _run(session, run_id)
         if run.active_skill_json == "{}":
-            raise ToolInputError("必须先激活 skill-installer")
+            raise ToolFailure("必须先激活 skill-installer", retryable=False)
         activation = SkillActivation.model_validate_json(run.active_skill_json)
         if activation.skill.name not in {"skill-creator", "skill-installer"}:
-            raise ToolInputError("install_skill 只能由 Skill 管理流程使用")
+            raise ToolFailure("install_skill 只能由 Skill 管理流程使用", retryable=False)
         conversation = session.get(Conversation, run.conversation_id)
         if not conversation:
             raise RuntimeError("当前运行的会话不存在")
@@ -161,7 +164,10 @@ async def _install_skill(
         github_source = None
     if github_source:
         if not network.fetch_available:
-            raise ToolInputError("当前运行未启用网页抓取，不能从 GitHub 安装 Skill")
+            raise ToolFailure(
+                "当前运行未启用网页抓取，不能从 GitHub 安装 Skill",
+                retryable=False,
+            )
         try:
             async with github_skill_directories(
                 params.source,
@@ -169,9 +175,9 @@ async def _install_skill(
             ) as sources:
                 install_sources(sources)
         except (GitHubSkillSourceError, WebAccessError) as exc:
-            raise ToolInputError(str(exc)) from exc
+            raise ToolFailure(str(exc)) from exc
     elif "://" in params.source:
-        raise ToolInputError("安装来源只支持 GitHub HTTPS URL 或工作区相对目录")
+        raise ToolFailure("安装来源只支持 GitHub HTTPS URL 或工作区相对目录")
     else:
         with SessionLocal() as session:
             try:
@@ -185,13 +191,13 @@ async def _install_skill(
                     )
                 )
             except SkillInstallError as exc:
-                raise ToolInputError(str(exc)) from exc
+                raise ToolFailure(str(exc)) from exc
             session.commit()
     if not installed:
         detail = "；".join(
             f"{item['skill']}：{item['reason']}" for item in rejected[:8]
         )
-        raise ToolInputError(detail or "没有可安装的 Skill")
+        raise ToolFailure(detail or "没有可安装的 Skill")
 
     scope_label = "用户" if params.scope == "user" else "项目"
     installed_names = [item.record.name for item in installed]
@@ -262,7 +268,7 @@ def _active_skill(run_id: str) -> SkillActivation:
     with SessionLocal() as session:
         run = _run(session, run_id)
         if run.active_skill_json == "{}":
-            raise ToolInputError("当前运行尚未激活 Skill")
+            raise ToolFailure("当前运行尚未激活 Skill", retryable=False)
         return SkillActivation.model_validate_json(run.active_skill_json)
 
 
@@ -272,28 +278,28 @@ def _script_argument(
     value: str,
 ) -> str:
     if "\x00" in value:
-        raise ToolInputError("脚本参数包含空字符")
+        raise ToolFailure("脚本参数包含空字符")
     if value.startswith("@skill/"):
         try:
             return str(safe_skill_resource(activation, value.removeprefix("@skill/")))
         except (OSError, ValueError) as exc:
-            raise ToolInputError(str(exc)) from exc
+            raise ToolFailure(str(exc)) from exc
     if value.startswith("@workspace/"):
         try:
             return str(workspace.resolve(value.removeprefix("@workspace/")))
         except WorkspacePathError as exc:
-            raise ToolInputError(str(exc)) from exc
+            raise ToolFailure(str(exc)) from exc
     path = Path(value)
     if path.is_absolute():
         try:
             resolved = path.resolve(strict=True)
         except OSError as exc:
-            raise ToolInputError(f"脚本输入路径不存在：{value}") from exc
+            raise ToolFailure(f"脚本输入路径不存在：{value}") from exc
         if not resolved.is_file() and not resolved.is_dir():
-            raise ToolInputError(f"脚本输入路径不存在：{value}")
+            raise ToolFailure(f"脚本输入路径不存在：{value}")
         return str(resolved)
     if "/" in value or "\\" in value:
-        raise ToolInputError("相对路径参数必须使用 @workspace/ 或 @skill/ 前缀")
+        raise ToolFailure("相对路径参数必须使用 @workspace/ 或 @skill/ 前缀")
     return value
 
 
@@ -308,16 +314,16 @@ async def _run_skill_script(
         raise RuntimeError("Skill 脚本调用缺少 call_id")
     activation = _active_skill(run_id)
     if not params.path.startswith("@skill/scripts/"):
-        raise ToolInputError("Skill 脚本路径必须以 @skill/scripts/ 开头")
+        raise ToolFailure("Skill 脚本路径必须以 @skill/scripts/ 开头")
     try:
         script = safe_skill_resource(
             activation,
             params.path.removeprefix("@skill/"),
         )
     except (OSError, ValueError) as exc:
-        raise ToolInputError(str(exc)) from exc
+        raise ToolFailure(str(exc)) from exc
     if script.suffix.casefold() != ".py":
-        raise ToolInputError("run_skill_script 只执行当前 Skill 的 Python 脚本")
+        raise ToolFailure("run_skill_script 只执行当前 Skill 的 Python 脚本")
     arguments = tuple(
         _script_argument(activation, workspace, item)
         for item in params.arguments

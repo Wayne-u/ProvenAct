@@ -20,7 +20,8 @@ from app.features.network.search_providers import (
 from app.features.tools.web_search import network_tools, web_search_tool
 from app.main import app
 from app.persistence.database import SessionLocal
-from app.runtime.tools.contracts import ToolContext, ToolInputError
+from app.runtime.tools.contracts import ToolContext
+from app.runtime.tools.errors import ToolFailure
 from tests.api_client import authenticate, create_project
 
 
@@ -186,7 +187,7 @@ async def test_web_search_rejects_secrets_and_filters_project_domains(monkeypatc
     monkeypatch.setattr("app.features.tools.web_search.read_secret", lambda _ref: "secret")
     monkeypatch.setattr("app.features.tools.web_search.search_provider", lambda _name: Provider())
     spec = web_search_tool(snapshot)
-    with pytest.raises(ToolInputError, match="Token"):
+    with pytest.raises(ToolFailure, match="Token"):
         await spec.handler(
             ToolContext("run"),
             spec.validate({"query": "Bearer abcdefghijklmnopqrstuvwxyz"}),
