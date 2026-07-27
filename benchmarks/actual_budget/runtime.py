@@ -137,9 +137,16 @@ class BenchmarkServer:
 
 
 class ActualBudgetRunController:
-    def __init__(self, root: Path, repository_root: Path) -> None:
+    def __init__(
+        self,
+        root: Path,
+        repository_root: Path,
+        *,
+        allow_provider_restart: bool = False,
+    ) -> None:
         self.root = root
         self.repository_root = repository_root
+        self.allow_provider_restart = allow_provider_restart
         self.state_path = root / "runtime" / "benchmark-state.json"
         self.state = self._load_state()
 
@@ -221,6 +228,9 @@ class ActualBudgetRunController:
             suite["project_id"] = project["id"]
             suite["conversation_id"] = conversation["id"]
             self.save()
+        if suite["status"] == "failed":
+            if not self._recover_provider_failure(api, suite):
+                return
         for index, prompt in enumerate(spec.prompts, start=1):
             if len(suite["turns"]) >= index:
                 continue
@@ -247,6 +257,37 @@ class ActualBudgetRunController:
         evidence = collect_conversation_evidence(suite["conversation_id"])
         save_evidence(self.root / "evidence" / f"{spec.key}.json", evidence)
         self.save()
+
+    def _recover_provider_failure(self, api, suite: dict) -> bool:
+        if not self.allow_provider_restart or suite.get("provider_restarts", 0):
+            return False
+        turns = suite.get("turns") or []
+        if not turns:
+            return False
+        failed = turns[-1]
+        if (
+            failed.get("status") != "failed"
+            or "Error code: 500" not in (failed.get("error") or "")
+        ):
+            return False
+        restarted = api.restart_run(failed["run_id"])
+        turns.pop()
+        suite.setdefault("segments", []).append(
+            {
+                **failed,
+                "recovery": "explicit_provider_restart",
+            }
+        )
+        suite["provider_restarts"] = 1
+        suite["pending_turn"] = {
+            "turn": failed["turn"],
+            "run_id": restarted["id"],
+            "status": restarted["status"],
+            "restart_of_run_id": failed["run_id"],
+        }
+        suite["status"] = "pending"
+        self.save()
+        return True
 
     def _run_turn(
         self,

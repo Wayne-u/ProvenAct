@@ -144,17 +144,33 @@ def run_suites(
     run_id: str,
     suite: str,
     benchmark_base: str | None = None,
+    *,
+    allow_provider_restart: bool = False,
 ) -> dict:
     from benchmarks.actual_budget.runtime import ActualBudgetRunController
 
     root = run_root(run_id, base_path=benchmark_base)
     ActualBudgetWorkspace(root).load()
     keys = list(SUITES) if suite == "all" else [suite]
-    return ActualBudgetRunController(root, ROOT).run(keys)
+    return ActualBudgetRunController(
+        root,
+        ROOT,
+        allow_provider_restart=allow_provider_restart,
+    ).run(keys)
 
 
-def resume(run_id: str, benchmark_base: str | None = None) -> dict:
-    return run_suites(run_id, "all", benchmark_base)
+def resume(
+    run_id: str,
+    benchmark_base: str | None = None,
+    *,
+    allow_provider_restart: bool = False,
+) -> dict:
+    return run_suites(
+        run_id,
+        "all",
+        benchmark_base,
+        allow_provider_restart=allow_provider_restart,
+    )
 
 
 def report(
@@ -189,6 +205,7 @@ def parser() -> argparse.ArgumentParser:
     resume_parser = sub.add_parser("resume")
     resume_parser.add_argument("--run-id", required=True)
     resume_parser.add_argument("--benchmark-base")
+    resume_parser.add_argument("--allow-provider-restart", action="store_true")
     report_parser = sub.add_parser("report")
     report_parser.add_argument("--run-id", required=True)
     report_parser.add_argument("--manual-scores")
@@ -212,7 +229,11 @@ def main() -> int:
         elif args.command == "run":
             run_suites(args.run_id, args.suite, args.benchmark_base)
         elif args.command == "resume":
-            resume(args.run_id, args.benchmark_base)
+            resume(
+                args.run_id,
+                args.benchmark_base,
+                allow_provider_restart=args.allow_provider_restart,
+            )
         elif args.command == "report":
             report(
                 args.run_id,

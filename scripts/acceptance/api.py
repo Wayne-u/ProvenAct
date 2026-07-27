@@ -266,6 +266,9 @@ class AcceptanceApi:
             time.sleep(0.5)
         raise TimeoutError(f"运行 {run_id} 在 {timeout:.0f} 秒内未结束")
 
+    def restart_run(self, run_id: str) -> dict:
+        return self.json("POST", f"/runs/{run_id}/restart")
+
     def wait_for_shell_start(self, run_id: str, timeout: float = 90) -> dict:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:

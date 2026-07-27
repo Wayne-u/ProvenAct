@@ -134,18 +134,62 @@ def test_acceptance_api_forwards_explicit_high_thinking(monkeypatch):
         api,
         "json",
         lambda method, path, **kwargs: payloads.append(
-            (method, path, kwargs["json"])
+            (method, path, kwargs.get("json"))
         )
         or {"run": {}},
     )
 
     api.create_conversation("project", "profile", "title", thinking_effort="high")
     api.start_run("conversation", "prompt", thinking_effort="high")
+    api.restart_run("failed-run")
 
-    assert [payload["thinking_effort"] for _, _, payload in payloads] == [
+    assert [payload["thinking_effort"] for _, _, payload in payloads if payload] == [
         "high",
         "high",
     ]
+    assert payloads[-1][:2] == ("POST", "/runs/failed-run/restart")
+
+
+def test_provider_restart_requires_explicit_flag_and_is_bounded(tmp_path):
+    suite = {
+        "status": "failed",
+        "turns": [
+            {
+                "turn": 1,
+                "run_id": "failed-run",
+                "status": "failed",
+                "error": "Error code: 500 - Internal server error",
+            }
+        ],
+    }
+
+    class RestartApi:
+        def __init__(self):
+            self.calls = []
+
+        def restart_run(self, run_id):
+            self.calls.append(run_id)
+            return {"id": "restarted-run", "status": "queued"}
+
+    api = RestartApi()
+    disabled = ActualBudgetRunController(tmp_path / "disabled", ROOT)
+    assert disabled._recover_provider_failure(api, dict(suite)) is False
+    enabled = ActualBudgetRunController(
+        tmp_path / "enabled",
+        ROOT,
+        allow_provider_restart=True,
+    )
+    recovered = {
+        **suite,
+        "turns": [dict(suite["turns"][0])],
+    }
+
+    assert enabled._recover_provider_failure(api, recovered) is True
+    assert recovered["provider_restarts"] == 1
+    assert recovered["pending_turn"]["run_id"] == "restarted-run"
+    assert recovered["segments"][0]["run_id"] == "failed-run"
+    assert enabled._recover_provider_failure(api, recovered) is False
+    assert api.calls == ["failed-run"]
 
 
 def test_api_module_loads_after_isolated_server_enters(tmp_path, monkeypatch):

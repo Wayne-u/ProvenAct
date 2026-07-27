@@ -500,3 +500,13 @@
 - 已通过 API 正常取消按 `off` 启动的主 Run；该 Run 只有 4 次模型调用、9 次工具调用、
   0 次 L3，不作为样本。后续仅在改动触及上下文、压缩、工具或长期语义引擎时重跑阶段一，
   普通 benchmark 调度调整不再机械重复阶段一。
+
+### 28. 显式供应商 500 checkpoint 恢复（2026-07-27）
+
+- 两个独立 high-thinking 主样本分别在 99,787 与 137,760 tokens 收到
+  `opencode_go` HTTP 500，均已耗尽 SDK 自带重试；本地工具预算、prefix 和水位正常，
+  两次都尚未进入 L3。
+- 经人工确认，benchmark 新增显式 `resume --allow-provider-restart`。它仅对记录为
+  provider 500 的失败段生效，每个 Suite 最多一次，调用既有 run restart API，保留
+  对话、workspace、Skill 和 thinking 设置，并把失败段单独写入状态。默认路径没有
+  自动重试或模型 fallback；再次失败时不会误发后续产品 Prompt。

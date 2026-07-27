@@ -26,6 +26,15 @@ python benchmarks/actual_budget/run.py report --run-id <id>
 python benchmarks/actual_budget/run.py cleanup --run-id <id>
 ```
 
+供应商在长 Run 中经客户端重试后仍返回 500 时，只有人工确认后才能执行一次：
+
+```powershell
+python benchmarks/actual_budget/run.py resume --run-id <id> `
+  --allow-provider-restart
+```
+
+该开关每个 Suite 最多使用一次，并记录失败段；默认 `run`/`resume` 不会自动重试。
+
 外部运行产物较大时，可为每条命令显式增加
 `--benchmark-base D:\LocalRAG\benchmarks\actual-budget`。该路径必须以
 `benchmarks\actual-budget` 结尾；同一 Run 的 `prepare/run/resume/report/cleanup`
