@@ -97,6 +97,15 @@ def _tool_group(
 
 
 def test_working_set_uses_priority_only_when_token_budget_overflows():
+    under_budget = ["src/future.py", "src/recent.py"]
+    assert select_working_set(
+        under_budget,
+        WorkingSetEvidence(
+            changed_paths=("src/not-proposed.py",),
+            recent_paths=("src/recent.py",),
+        ),
+    ) == under_budget
+
     model_paths = [
         f"src/{index:03d}-{'-'.join(f'{part:04x}' for part in range(80))}.py"
         for index in range(30)

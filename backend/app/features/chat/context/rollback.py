@@ -118,7 +118,7 @@ def record_revert_correction(
     state.active_files = [
         SourceText(text=path)
         for path in select_working_set(
-            active,
+            [*unique_paths, *active],
             WorkingSetEvidence(changed_paths=tuple(unique_paths)),
         )
     ]

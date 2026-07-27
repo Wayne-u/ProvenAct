@@ -36,26 +36,24 @@ def collect_working_set_evidence(
 ) -> WorkingSetEvidence:
     if not run_ids:
         return WorkingSetEvidence()
-    executions = list(
-        session.scalars(
-            select(ToolExecution)
-            .where(
-                ToolExecution.run_id.in_(run_ids),
-                ToolExecution.tool_name.in_(_PATH_TOOLS),
-                ToolExecution.status == "completed",
-            )
-            .order_by(ToolExecution.created_at, ToolExecution.id)
+    executions = session.execute(
+        select(ToolExecution.tool_name, ToolExecution.arguments_json)
+        .where(
+            ToolExecution.run_id.in_(run_ids),
+            ToolExecution.tool_name.in_(_PATH_TOOLS),
+            ToolExecution.status == "completed",
         )
+        .order_by(ToolExecution.created_at, ToolExecution.id)
     )
     changed = []
     accessed = []
-    for execution in executions:
-        path = parse_tool_argument_audit(execution.arguments_json).arguments.get("path")
+    for tool_name, arguments_json in executions:
+        path = parse_tool_argument_audit(arguments_json).arguments.get("path")
         if not isinstance(path, str) or not path.strip():
             continue
         path = path.strip()
         accessed.append(path)
-        if execution.tool_name == "edit_file":
+        if tool_name == "edit_file":
             changed.append(path)
     return WorkingSetEvidence(
         changed_paths=_most_recent(changed),

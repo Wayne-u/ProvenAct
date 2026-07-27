@@ -582,6 +582,9 @@ async def test_single_axis_rollback_records_workspace_context_divergence(
             correction = "\n".join(item["text"] for item in state["open_issues"])
             assert state["workspace_reread_required"] is True
             assert state["workspace_reread_paths"] == ["modify.py"]
+            assert "modify.py" in {
+                item["text"] for item in state["active_files"]
+            }
             profile = session.get(ModelProfile, ids["profile"])
             prepared = prepare_chat_context(
                 session,
