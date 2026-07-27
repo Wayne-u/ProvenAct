@@ -7,10 +7,12 @@ from pathlib import Path
 import pytest
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from acceptance.actual_budget_spec import (  # noqa: E402
+from benchmarks.actual_budget.spec import (  # noqa: E402
     MAX_AGENTS_BYTES,
     MODEL_CONTEXT_WINDOW,
     SUITES,
@@ -20,12 +22,12 @@ from acceptance.actual_budget_spec import (  # noqa: E402
     run_root,
     validate_run_id,
 )
-from acceptance.actual_budget_workspace import (  # noqa: E402
+from benchmarks.actual_budget.workspace import (  # noqa: E402
     ActualBudgetWorkspace,
     platform_command,
 )
-from acceptance.actual_budget_runtime import benchmark_approval  # noqa: E402
-from acceptance.actual_budget_scoring import context_score, score_main  # noqa: E402
+from benchmarks.actual_budget.runtime import benchmark_approval  # noqa: E402
+from benchmarks.actual_budget.scoring import context_score, score_main  # noqa: E402
 
 
 def test_manifest_locks_all_three_design_skills():

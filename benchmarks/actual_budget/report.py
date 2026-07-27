@@ -4,13 +4,13 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .actual_budget_scoring import (
+from .scoring import (
     cache_metrics,
     read_json,
     score_auxiliary,
     score_main,
 )
-from .actual_budget_validation import validate_suite
+from .validation import validate_suite
 
 
 def _manual_scores(value: str | None) -> dict | None:
@@ -248,9 +248,7 @@ def generate_report(
             )
         ),
     }
-    destination = (
-        repository_root / "docs" / "benchmarks" / "actual-budget"
-    )
+    destination = repository_root / "benchmarks" / "actual_budget" / "results"
     destination.mkdir(parents=True, exist_ok=True)
     json_path = destination / f"{manifest['run_id']}.json"
     markdown_path = destination / f"{manifest['run_id']}.md"

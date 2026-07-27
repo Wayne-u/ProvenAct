@@ -448,3 +448,11 @@
   `%LOCALAPPDATA%` 行为不变，不添加路径猜测或自动切盘。
 - 本次真实样本将使用 `D:\LocalRAG\benchmarks\actual-budget`，避免三份隔离 worktree、
   构建产物、Playwright 截图和原始模型证据占用系统盘。
+
+### 23. Actual Budget benchmark 目录收敛（2026-07-27）
+
+- Actual 专用入口、运行时、workspace、证据、评分、验证、报告、测试和 README 全部迁入
+  `benchmarks/actual_budget`；通用 `scripts/acceptance` 不再承载产品专用模块，
+  `backend/tests` 也不再混入 benchmark harness 测试。
+- 脱敏结果改写到 `benchmarks/actual_budget/results`。全局上下文重构工作文档继续留在
+  `docs`，因为它记录的不只是 Actual benchmark。

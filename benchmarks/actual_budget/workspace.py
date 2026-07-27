@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .actual_budget_spec import (
+from .spec import (
     MAX_AGENTS_BYTES,
     REPOSITORY_SHA,
     REPOSITORY_TAG,

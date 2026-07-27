@@ -7,11 +7,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from acceptance.actual_budget_spec import (  # noqa: E402
+from benchmarks.actual_budget.spec import (  # noqa: E402
     MODEL_CONTEXT_WINDOW,
     MODEL_NAME,
     MODEL_PROVIDER,
@@ -26,7 +27,7 @@ from acceptance.actual_budget_spec import (  # noqa: E402
     run_root,
     sha256_bytes,
 )
-from acceptance.actual_budget_workspace import (  # noqa: E402
+from benchmarks.actual_budget.workspace import (  # noqa: E402
     ActualBudgetWorkspace,
     require_success,
     run_command,
@@ -135,7 +136,7 @@ def run_suites(
     suite: str,
     benchmark_base: str | None = None,
 ) -> dict:
-    from acceptance.actual_budget_runtime import ActualBudgetRunController
+    from benchmarks.actual_budget.runtime import ActualBudgetRunController
 
     root = run_root(run_id, base_path=benchmark_base)
     ActualBudgetWorkspace(root).load()
@@ -154,7 +155,7 @@ def report(
     revalidate: bool = False,
     benchmark_base: str | None = None,
 ) -> dict:
-    from acceptance.actual_budget_report import generate_report
+    from benchmarks.actual_budget.report import generate_report
 
     root = run_root(run_id, base_path=benchmark_base)
     ActualBudgetWorkspace(root).load()

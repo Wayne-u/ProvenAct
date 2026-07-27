@@ -6,7 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .actual_budget_workspace import platform_command, require_success, run_command
+from .workspace import platform_command, require_success, run_command
 
 
 MAIN_COMMANDS = (

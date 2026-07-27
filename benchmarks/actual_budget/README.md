@@ -9,11 +9,11 @@ Generation 自身的 trigger 与 target，不使用写死的 token 水位。
 ## 运行
 
 ```powershell
-python scripts/run_actual_budget_design_benchmark.py prepare
-python scripts/run_actual_budget_design_benchmark.py run --run-id <id> --suite main
-python scripts/run_actual_budget_design_benchmark.py run --run-id <id> --suite brand
-python scripts/run_actual_budget_design_benchmark.py run --run-id <id> --suite theme
-python scripts/run_actual_budget_design_benchmark.py report --run-id <id>
+python benchmarks/actual_budget/run.py prepare
+python benchmarks/actual_budget/run.py run --run-id <id> --suite main
+python benchmarks/actual_budget/run.py run --run-id <id> --suite brand
+python benchmarks/actual_budget/run.py run --run-id <id> --suite theme
+python benchmarks/actual_budget/run.py report --run-id <id>
 ```
 
 `resume` 会从已持久化的 pending Run 继续，不重复提交 Prompt。`all` 依次执行准备、
@@ -22,7 +22,7 @@ python scripts/run_actual_budget_design_benchmark.py report --run-id <id>
 原始 clone、日志、截图和证据后，才执行：
 
 ```powershell
-python scripts/run_actual_budget_design_benchmark.py cleanup --run-id <id>
+python benchmarks/actual_budget/run.py cleanup --run-id <id>
 ```
 
 外部运行产物较大时，可为每条命令显式增加
@@ -34,7 +34,7 @@ python scripts/run_actual_budget_design_benchmark.py cleanup --run-id <id>
 `/3`、主题一致性 `/3`。
 
 ```powershell
-python scripts/run_actual_budget_design_benchmark.py report --run-id <id> `
+python benchmarks/actual_budget/run.py report --run-id <id> `
   --manual-scores 5,5,4,3,3
 ```
 
