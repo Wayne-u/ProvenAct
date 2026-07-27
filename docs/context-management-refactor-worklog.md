@@ -456,3 +456,12 @@
   `backend/tests` 也不再混入 benchmark harness 测试。
 - 脱敏结果改写到 `benchmarks/actual_budget/results`。全局上下文重构工作文档继续留在
   `docs`，因为它记录的不只是 Actual benchmark。
+
+### 24. 隔离 API 认证导入时序修复（2026-07-27）
+
+- 首个主 Run 在模型调用前收到一次 401；全新数据库的单独复现一度通过，但新 Run 的显式
+  认证预检再次稳定失败。对比发现 `AcceptanceApi` 在进入隔离服务端前导入，模块级
+  `SessionLocal` 绑定到主数据库，认证会话与隔离服务端不在同一个数据库。
+- `AcceptanceApi` 现在只在 `BenchmarkServer.__enter__` 完成环境切换和后端启动后导入。
+  回归测试用 guarded module 验证导入发生在隔离环境建立之后；未增加重试、密码改写或
+  认证 fallback。

@@ -152,9 +152,9 @@ class ActualBudgetRunController:
         _save(self.state_path, self.state)
 
     def run(self, suite_keys: list[str]) -> dict:
-        from acceptance.api import AcceptanceApi
-
         with BenchmarkServer(self.root, self.repository_root) as server:
+            from acceptance.api import AcceptanceApi
+
             api = AcceptanceApi(server.api_root)
             try:
                 profile = self._profile(api)

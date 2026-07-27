@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import stat
 import sys
+from types import ModuleType
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,11 @@ from benchmarks.actual_budget.workspace import (  # noqa: E402
     ActualBudgetWorkspace,
     platform_command,
 )
-from benchmarks.actual_budget.runtime import benchmark_approval  # noqa: E402
+from benchmarks.actual_budget import runtime  # noqa: E402
+from benchmarks.actual_budget.runtime import (  # noqa: E402
+    ActualBudgetRunController,
+    benchmark_approval,
+)
 from benchmarks.actual_budget.scoring import context_score, score_main  # noqa: E402
 
 
@@ -117,6 +122,47 @@ def test_benchmark_approval_only_allows_internal_opaque_execution():
         )
         == "once"
     )
+
+
+def test_api_module_loads_after_isolated_server_enters(tmp_path, monkeypatch):
+    entered = False
+
+    class FakeServer:
+        def __init__(self, *_args):
+            self.api_root = "http://benchmark.invalid/api"
+
+        def __enter__(self):
+            nonlocal entered
+            entered = True
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    class FakeApi:
+        def __init__(self, _base_url):
+            pass
+
+        def close(self):
+            pass
+
+    class GuardedApiModule(ModuleType):
+        def __getattr__(self, name):
+            if name == "AcceptanceApi":
+                assert entered
+                return FakeApi
+            raise AttributeError(name)
+
+    monkeypatch.setattr(runtime, "BenchmarkServer", FakeServer)
+    monkeypatch.setitem(
+        sys.modules,
+        "acceptance.api",
+        GuardedApiModule("acceptance.api"),
+    )
+    controller = ActualBudgetRunController(tmp_path, ROOT)
+    monkeypatch.setattr(controller, "_profile", lambda _api: {})
+
+    controller.run([])
 
 
 def test_windows_resolves_node_shims_without_shell_execution():
