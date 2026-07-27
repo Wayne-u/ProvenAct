@@ -12,6 +12,7 @@ from app.persistence.models import (
     utcnow,
 )
 from app.features.projects.models import Project
+from app.features.projects.instructions import project_instructions_message
 from app.features.projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from app.features.projects.locking import claim_project_write
 from app.features.chat.runs.models import (
@@ -60,7 +61,13 @@ from app.features.chat.api.schemas import (
     ConversationUpdate,
     MessageRead,
 )
-from app.features.chat.scope import ScopeError, knowledge_tool_scopes, resolve_run_scope
+from app.features.chat.scope import (
+    RunScopeSnapshot,
+    ScopeError,
+    knowledge_tool_scopes,
+    public_scope_snapshot,
+    resolve_run_scope,
+)
 from app.features.chat.runs.lifecycle import delete_conversation_runs
 
 router = APIRouter(tags=["conversations"])
@@ -216,6 +223,11 @@ def get_context_preview(
             if conversation
             else None
         )
+        instruction_scope = (
+            RunScopeSnapshot.model_validate_json(active_run.scope_json)
+            if active_run
+            else resolved.snapshot
+        )
         skill_catalog = (
             SkillCatalogSnapshot.model_validate_json(active_run.skill_catalog_json)
             if active_run
@@ -269,6 +281,9 @@ def get_context_preview(
             knowledge_required=resolved.snapshot.knowledge_explicit,
             workspace_paths=tuple(resolved.snapshot.workspace_paths),
             extra_tools=tuple(extra_tools),
+            project_instructions_message=project_instructions_message(
+                instruction_scope.project_instructions
+            ),
             skill_catalog_message=catalog_message["content"] if catalog_message else "",
             active_skill_message=(
                 activation_system_message(
@@ -330,7 +345,13 @@ def get_context_preview(
         total_cached_input_tokens=preview.total_cached_input_tokens,
         agent_input_tokens=preview.agent_input_tokens,
         agent_cached_input_tokens=preview.agent_cached_input_tokens,
-        scope=resolved.snapshot.model_dump(mode="json"),
+        scope=public_scope_snapshot(
+            resolved.snapshot.model_copy(
+                update={
+                    "project_instructions": instruction_scope.project_instructions,
+                }
+            )
+        ),
     )
 
 

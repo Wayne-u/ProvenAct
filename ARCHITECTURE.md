@@ -40,6 +40,13 @@ checkpoints and decisions are persisted, so waiting does not occupy the worker
 and execution resumes from the original analyzed tool batch after a restart or user decision.
 Project rules live in `.my-rag/permissions.json`; invalid rules disable only Shell.
 
+The exact project-root `AGENTS.md` is loaded as a bounded UTF-8 regular file and snapshotted into
+the Run scope. Its fixed system message participates in preview and execution token budgets and is
+preserved across checkpoints, retries, forks, and L3 generations without rereading the workspace.
+Public Run payloads expose only its path, digest, and byte count. Project instructions can guide
+code, architecture, tests, and workflow, but cannot expand tool, workspace, network, approval, or
+credential authority.
+
 ## Context generations
 
 Tool results receive one immutable model projection on first exposure; oversized source bytes are

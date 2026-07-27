@@ -184,6 +184,7 @@ async def process_chat_run(run_id: str) -> None:
             workspace=workspace,
             knowledge_required=scope.knowledge_explicit,
             workspace_paths=tuple(scope.workspace_paths),
+            project_instructions=scope.project_instructions,
         )
         registry = tool_session.registry
         approvals = list(session.scalars(select(ToolApproval).where(ToolApproval.run_id == run.id)))

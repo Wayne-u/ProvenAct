@@ -118,6 +118,8 @@ Zotero 按所选 collection 手动增量同步；内容未变化时不会重新�
 
 同一 Context Epoch 内的模型消息只追加，工具 Schema 保持固定。大型工具结果第一次进入模型前确定稳定投影，超出上限的完整内容写入可校验 Artifact。只有 L3 Generation 压缩会降低可见输入：默认在实际输入预算仅剩 20K 时触发，压缩后不超过输入预算的 30% 与 48K 中的较低值；放不进硬上限的最近完整工具组会并入本次语义摘要。同一 Run 可继续执行并产生多个 Epoch。长期目标、约束、决策和进度由 L3 语义状态维护，不另行周期调用 Session Memory 或 Handoff。
 
+项目根目录可放置精确命名的 `AGENTS.md`，作为该项目的代码、架构、测试和工作流约束。每个 Run 创建时会固定一份内容快照，后续恢复和 L3 压缩继续使用同一版本；嵌套目录、其他大小写或单数文件名不会被自动加载。文件必须是普通 UTF-8 文本且不超过 32 KiB。
+
 ## OpenCode Go
 
 在“模型设置”中选择 `OpenCode Go`，填写订阅 API Key，并从模型建议中选择 GLM、Kimi、DeepSeek 或 MiMo 的 OpenAI Chat Completions 兼容型号。Base URL 固定为：

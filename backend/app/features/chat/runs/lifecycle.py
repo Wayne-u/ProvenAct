@@ -16,6 +16,7 @@ from app.features.chat.scope import (
     resolve_run_scope,
 )
 from app.features.projects.locking import claim_project_write
+from app.features.projects.instructions import project_instructions_message
 from app.features.projects.models import Project
 from app.features.projects.shell_policy import (
     ShellPolicyFileError,
@@ -168,6 +169,9 @@ def create_conversation_run(
                 *available_skill_tools,
             ]
         ),
+        project_instructions_message=project_instructions_message(
+            snapshot.project_instructions
+        ),
         skill_catalog_message=catalog_message["content"] if catalog_message else "",
         active_skill_message=(
             activation_system_message(
@@ -242,6 +246,20 @@ def create_conversation_run(
     from .events import add_event
 
     add_event(session, run.id, "accepted", "运行已创建", status="queued")
+    if snapshot.project_instructions:
+        add_event(
+            session,
+            run.id,
+            "project_instructions_loaded",
+            snapshot.project_instructions.path,
+            fields=[
+                {"label": "SHA-256", "value": snapshot.project_instructions.sha256},
+                {
+                    "label": "字节数",
+                    "value": str(snapshot.project_instructions.byte_count),
+                },
+            ],
+        )
     if active_skill:
         add_event(
             session,

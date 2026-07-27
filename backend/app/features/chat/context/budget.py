@@ -127,6 +127,7 @@ def _context_parts(
     knowledge_required: bool,
     workspace_paths: tuple[str, ...] = (),
     extra_tools: tuple[ToolSpec, ...] = (),
+    project_instructions_message: str = "",
     skill_catalog_message: str = "",
     active_skill_message: str = "",
     tool_allowlist: frozenset[str] | None = None,
@@ -323,6 +324,10 @@ def _context_parts(
                 ),
             }
         )
+    if project_instructions_message:
+        system_messages.append(
+            {"role": "system", "content": project_instructions_message}
+        )
     base_system_tokens = serialized_tokens(system_messages)
     skill_catalog_tokens = 0
     if skill_catalog_message:
@@ -371,6 +376,7 @@ def preview_chat_context(
     workspace_paths: tuple[str, ...] = (),
     conversation: Conversation | None = None,
     extra_tools: tuple[ToolSpec, ...] = (),
+    project_instructions_message: str = "",
     skill_catalog_message: str = "",
     active_skill_message: str = "",
     tool_allowlist: frozenset[str] | None = None,
@@ -385,6 +391,7 @@ def preview_chat_context(
         knowledge_required=knowledge_required,
         workspace_paths=workspace_paths,
         extra_tools=extra_tools,
+        project_instructions_message=project_instructions_message,
         skill_catalog_message=skill_catalog_message,
         active_skill_message=active_skill_message,
         tool_allowlist=tool_allowlist,
@@ -504,6 +511,7 @@ def prepare_chat_context(
     workspace_paths: tuple[str, ...] = (),
     current_message_id: str | None = None,
     extra_tools: tuple[ToolSpec, ...] = (),
+    project_instructions_message: str = "",
     skill_catalog_message: str = "",
     active_skill_message: str = "",
     tool_allowlist: frozenset[str] | None = None,
@@ -517,6 +525,7 @@ def prepare_chat_context(
         knowledge_required=knowledge_required,
         workspace_paths=workspace_paths,
         extra_tools=extra_tools,
+        project_instructions_message=project_instructions_message,
         skill_catalog_message=skill_catalog_message,
         active_skill_message=active_skill_message,
         tool_allowlist=tool_allowlist,

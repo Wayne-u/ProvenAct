@@ -12,6 +12,11 @@ from sqlalchemy.orm import Session
 from ...persistence.models import DocumentFolder, KnowledgeBase
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from ..projects.models import Project, ProjectKnowledgeBase
+from ..projects.instructions import (
+    ProjectInstructionsError,
+    ProjectInstructionsSnapshot,
+    load_project_instructions,
+)
 from ..rag.capabilities import retrieval_capability
 from ..tools.knowledge import KnowledgeScope
 from .api.schemas import (
@@ -70,6 +75,7 @@ class RunScopeSnapshot(BaseModel):
     knowledge_bases: list[KnowledgeScopeSnapshot] = Field(default_factory=list)
     knowledge_explicit: bool = False
     warnings: list[str] = Field(default_factory=list)
+    project_instructions: ProjectInstructionsSnapshot | None = None
 
     @model_validator(mode="after")
     def validate_values(self) -> "RunScopeSnapshot":
@@ -287,6 +293,16 @@ def reference_snapshots(snapshot: RunScopeSnapshot) -> list[dict[str, object]]:
     return result
 
 
+def public_scope_snapshot(snapshot: RunScopeSnapshot) -> dict[str, object]:
+    result = snapshot.model_dump(mode="json", exclude={"project_instructions"})
+    if snapshot.project_instructions:
+        result["project_instructions"] = snapshot.project_instructions.model_dump(
+            mode="json",
+            exclude={"content"},
+        )
+    return result
+
+
 def snapshot_references(snapshot: RunScopeSnapshot) -> list[RunReference]:
     references: list[RunReference] = [
         WorkspacePathReference(kind="workspace_path", path=path)
@@ -342,6 +358,10 @@ def resolve_run_scope(
     if not project:
         raise ScopeError(404, "project_not_found", "项目不存在")
     workspace = _project_workspace(project)
+    try:
+        project_instructions = load_project_instructions(workspace)
+    except ProjectInstructionsError as exc:
+        raise ScopeError(422, "invalid_project_instructions", str(exc)) from exc
     workspace_paths = _workspace_paths(workspace, references)
     mounted = _mounted_knowledge_bases(session, project.id)
     explicit = any(
@@ -361,5 +381,6 @@ def resolve_run_scope(
             knowledge_bases=knowledge_bases,
             knowledge_explicit=explicit,
             warnings=warnings,
+            project_instructions=project_instructions,
         ),
     )

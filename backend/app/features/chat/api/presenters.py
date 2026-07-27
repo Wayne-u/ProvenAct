@@ -20,7 +20,7 @@ from app.features.chat.runs.models import (
     WorkspacePatch,
 )
 from app.features.chat.runs.audit import parse_tool_argument_audit
-from app.features.chat.scope import RunScopeSnapshot
+from app.features.chat.scope import RunScopeSnapshot, public_scope_snapshot
 from app.features.chat.workspace.revert import (
     aggregate_workspace_patches,
     revertable_change_count,
@@ -174,7 +174,7 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         model_profile_id=run.model_profile_id,
         thinking_effort=run.thinking_effort,
         permission_mode=run.permission_mode,
-        scope=RunScopeSnapshot.model_validate_json(run.scope_json).model_dump(mode="json"),
+        scope=public_scope_snapshot(RunScopeSnapshot.model_validate_json(run.scope_json)),
         workspace_root=run.workspace_root,
         max_tool_calls=run.max_tool_calls,
         tool_calls_used=run.tool_calls_used,

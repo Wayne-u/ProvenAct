@@ -9,6 +9,7 @@ from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.features.models.client import ModelClient
 from app.features.projects.models import Project
+from app.features.projects.instructions import project_instructions_message
 from app.features.projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.tools.web_search import network_tools
@@ -129,6 +130,9 @@ def _request_context(
         knowledge_required=resolved.snapshot.knowledge_explicit,
         workspace_paths=tuple(resolved.snapshot.workspace_paths),
         extra_tools=(*workspace_specs, *network_specs, *skill_specs),
+        project_instructions_message=project_instructions_message(
+            resolved.snapshot.project_instructions
+        ),
         skill_catalog_message=catalog_message["content"] if catalog_message else "",
         active_skill_message=(
             activation_system_message(

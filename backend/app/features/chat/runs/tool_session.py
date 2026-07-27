@@ -32,6 +32,10 @@ from app.features.skills.storage import load_skill_content
 from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.tools import skill_tools
 from app.features.chat.runs.models import ConversationRun
+from app.features.projects.instructions import (
+    ProjectInstructionsSnapshot,
+    project_instructions_message,
+)
 
 from .context_epoch import advance_context_epoch, persist_active_context
 
@@ -203,6 +207,7 @@ def prepare_chat_tool_session(
     workspace: Workspace,
     knowledge_required: bool,
     workspace_paths: tuple[str, ...],
+    project_instructions: ProjectInstructionsSnapshot | None,
 ) -> ChatToolSession:
     folder_ids = [
         folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
@@ -271,6 +276,9 @@ def prepare_chat_tool_session(
         knowledge_required=knowledge_required,
         workspace_paths=workspace_paths,
         extra_tools=tuple([*workspace_specs, *network_specs, *skill_specs]),
+        project_instructions_message=project_instructions_message(
+            project_instructions
+        ),
         skill_catalog_message=catalog_message["content"] if catalog_message else "",
         active_skill_message=(
             activation_system_message(
