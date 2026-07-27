@@ -1,0 +1,58 @@
+# Tool Runtime V2 工作记录
+
+## 目标与不变量
+
+- 工具 Schema 是参数协议的唯一事实来源；同一 Run 内 Catalog 固定。
+- 可执行的 Web 工具保持可见，不按问题主题动态隐藏。
+- 独立只读调用可以受控并发，工作区写入与执行保持独占。
+- 并发完成顺序不改变模型上下文，结果按原始 `tool_calls` 顺序提交。
+- 文件版本由运行时持有，模型不再复制 SHA-256。
+- 工具错误、后台任务、Artifact 和轨迹状态使用明确且互不混淆的结构化协议。
+- 不保留旧工具名、旧参数或双协议 fallback；协议升级明确结束不兼容的活动 Run。
+- 每一步先复现、再实现、删除被替代代码、验证、记录并独立提交。
+- 非必要生产文件不超过 600 行，避免继续膨胀现有边界文件。
+
+## 基线
+
+- 分支：`codex/light-context-management`
+- 起点：`0180feb fix(context): refresh tool capacity after l3`
+- 工作区：干净
+- 活动 Run：无 queued、running 或 awaiting-approval
+- `runtime/tools/loop.py`：593 行
+- `features/chat/context/budget.py`：594 行
+- 后端：442 passed，1 个既有第三方弃用警告
+- 前端：23 个测试文件、97 个测试通过
+- TypeScript/Vite build、ESLint、Knip、Ruff、`git diff --check`：通过
+- Vulture 扫描整个 `backend/app` 在本机触发 `MemoryError`。按一级包分片后只报告
+  `ToolDecisionClient` Protocol 的 `tools` 与 `**kwargs` 为未使用参数；这是既有接口
+  签名，不属于死代码。后续对修改包分片运行，并结合生产引用搜索审查。
+- 前端生产构建存在既有 Mermaid/主包大于 500 KB 的提示，本轮基线不把它误记为失败。
+
+## 已确认的实施决策
+
+- 直接继续当前分支，每个阶段独立提交。
+- 默认单 Run 工具并发为 4，可配置范围 1～8。
+- 完整实现后台 Shell Task Registry；服务重启会终止进程树并标记 `interrupted`。
+- 破坏性 Schema 升级明确终止旧协议非终态 Run，不维护双实现。
+- 相关性守卫只在确定性规则判为异常时调用当前会话模型；关闭 thinking，使用短结构化输出。
+- 最终使用 OpenCode Go `deepseek-v4-flash`、high thinking，执行正常与资源冲突两条真实 Run。
+- 真实验收覆盖正式 HTTP API 和浏览器 UI，只保留脱敏报告、必要日志和截图哈希。
+
+## 提交记录
+
+### 0. 建立基线与工作记录
+
+- 目的：在改造前固定架构、质量门禁和关键决策，后续每个提交在本文件追加真实结果。
+- 代码改动：无。
+- 删除：无。
+- 验证：见“基线”。
+
+## Bug 记录
+
+| 状态 | 现象 | 根因 | 计划阶段 |
+|---|---|---|---|
+| 待修复 | 策略拒绝仍标记为可重试 | 失败投影只有通用 code，`retryable` 固定为 true | 结构化错误 |
+| 待修复 | `ToolSpec.concurrency` 不生效 | 主循环逐个 `await runtime.invoke`，没有调度器 | 并发调度 |
+| 待修复 | Prompt 声称严格串行且引用已删除 Handoff | 运行时演进后静态说明未同步删除 | Prompt/Catalog |
+| 待修复 | 工作区锁注册表只增不减 | 全局 `_locks` 没有引用计数和移除路径 | 共享/独占锁 |
+
