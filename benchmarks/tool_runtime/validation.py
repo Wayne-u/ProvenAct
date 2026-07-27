@@ -91,12 +91,14 @@ def validate_conflict(workspace: Path, run: dict, events: list[dict]) -> dict:
     finished = [event for event in tools if event["event_type"] == "tool_finished"]
     error_codes = _finished_error_codes(tools)
     names = [event["tool"]["tool_name"] for event in finished]
+    recovery = ["read_file", "edit_file", "read_file", "edit_file", "read_file"]
+    prelude = names[: -len(recovery)]
     content = (workspace / "config.txt").read_text(encoding="utf-8")
     checks = {
         "run_succeeded": run["status"] == "succeeded",
         "single_resource_conflict": error_codes == ["RESOURCE_CHANGED"],
-        "bounded_recovery": names
-        == ["read_file", "edit_file", "read_file", "edit_file", "read_file"],
+        "bounded_discovery": prelude in ([], ["find_files"]),
+        "bounded_recovery": names[-len(recovery) :] == recovery,
         "target_applied": "mode=stable" in content,
         "external_field_preserved": "revision=2" in content,
         "no_shell_or_web": not {"shell", "web_search", "web_fetch"} & set(names),

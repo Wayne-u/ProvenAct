@@ -90,6 +90,7 @@ def test_validation_requires_concurrency_version_and_conflict(tmp_path: Path, mo
                 "tool": {"tool_name": name, "error_code": code},
             }
             for name, code in [
+                ("find_files", ""),
                 ("read_file", ""),
                 ("edit_file", "RESOURCE_CHANGED"),
                 ("read_file", ""),
