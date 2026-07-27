@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import stat
 import sys
+import json
 from types import ModuleType
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from benchmarks.actual_budget.runtime import (  # noqa: E402
     ActualBudgetRunController,
     benchmark_approval,
 )
+from benchmarks.actual_budget.run import parser as benchmark_parser  # noqa: E402
 from benchmarks.actual_budget.scoring import context_score, score_main  # noqa: E402
 from acceptance.api import AcceptanceApi  # noqa: E402
 
@@ -190,6 +192,58 @@ def test_provider_restart_requires_explicit_flag_and_is_bounded(tmp_path):
     assert recovered["segments"][0]["run_id"] == "failed-run"
     assert enabled._recover_provider_failure(api, recovered) is False
     assert api.calls == ["failed-run"]
+
+
+def test_turn_limit_is_positive(tmp_path):
+    with pytest.raises(ValueError, match="大于 0"):
+        ActualBudgetRunController(tmp_path, ROOT, max_new_turns=0)
+
+
+def test_cli_accepts_one_turn_validation_boundary():
+    args = benchmark_parser().parse_args(
+        [
+            "resume",
+            "--run-id",
+            "actual-budget-20260727T120000Z-deadbeef",
+            "--suite",
+            "main",
+            "--max-new-turns",
+            "1",
+        ]
+    )
+
+    assert args.max_new_turns == 1
+
+
+def test_turn_limit_pauses_main_suite_for_validation(tmp_path, monkeypatch):
+    workspace = tmp_path / "worktree"
+    workspace.mkdir()
+    (tmp_path / "workspace.json").write_text(
+        json.dumps({"workspaces": {"main": {"root": str(workspace)}}}),
+        encoding="utf-8",
+    )
+    controller = ActualBudgetRunController(tmp_path, ROOT, max_new_turns=1)
+    controller.state["suites"]["main"] = {
+        "workspace": str(workspace),
+        "project_id": "project",
+        "conversation_id": "conversation",
+        "turns": [],
+        "samples": [],
+        "status": "pending",
+    }
+
+    def succeed(_api, suite, _spec, _prompt, turn_number):
+        suite["turns"].append({"turn": turn_number, "status": "succeeded"})
+
+    monkeypatch.setattr(controller, "_run_turn", succeed)
+    monkeypatch.setattr(controller, "_l3_count", lambda _conversation_id: 0)
+    monkeypatch.setattr(runtime, "collect_conversation_evidence", lambda _id: {})
+
+    controller._run_suite(object(), {}, SUITES["main"])
+
+    suite = controller.state["suites"]["main"]
+    assert len(suite["turns"]) == 1
+    assert suite["status"] == "awaiting_validation"
 
 
 def test_api_module_loads_after_isolated_server_enters(tmp_path, monkeypatch):

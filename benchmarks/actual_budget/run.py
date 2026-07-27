@@ -146,6 +146,7 @@ def run_suites(
     benchmark_base: str | None = None,
     *,
     allow_provider_restart: bool = False,
+    max_new_turns: int | None = None,
 ) -> dict:
     from benchmarks.actual_budget.runtime import ActualBudgetRunController
 
@@ -156,6 +157,7 @@ def run_suites(
         root,
         ROOT,
         allow_provider_restart=allow_provider_restart,
+        max_new_turns=max_new_turns,
     ).run(keys)
 
 
@@ -165,12 +167,14 @@ def resume(
     *,
     suite: str = "all",
     allow_provider_restart: bool = False,
+    max_new_turns: int | None = None,
 ) -> dict:
     return run_suites(
         run_id,
         suite,
         benchmark_base,
         allow_provider_restart=allow_provider_restart,
+        max_new_turns=max_new_turns,
     )
 
 
@@ -203,11 +207,13 @@ def parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--run-id", required=True)
     run_parser.add_argument("--suite", choices=(*SUITES, "all"), required=True)
     run_parser.add_argument("--benchmark-base")
+    run_parser.add_argument("--max-new-turns", type=int)
     resume_parser = sub.add_parser("resume")
     resume_parser.add_argument("--run-id", required=True)
     resume_parser.add_argument("--benchmark-base")
     resume_parser.add_argument("--suite", choices=(*SUITES, "all"), default="all")
     resume_parser.add_argument("--allow-provider-restart", action="store_true")
+    resume_parser.add_argument("--max-new-turns", type=int)
     report_parser = sub.add_parser("report")
     report_parser.add_argument("--run-id", required=True)
     report_parser.add_argument("--manual-scores")
@@ -229,13 +235,19 @@ def main() -> int:
         elif args.command == "cleanup":
             cleanup(args.run_id, args.benchmark_base)
         elif args.command == "run":
-            run_suites(args.run_id, args.suite, args.benchmark_base)
+            run_suites(
+                args.run_id,
+                args.suite,
+                args.benchmark_base,
+                max_new_turns=args.max_new_turns,
+            )
         elif args.command == "resume":
             resume(
                 args.run_id,
                 args.benchmark_base,
                 suite=args.suite,
                 allow_provider_restart=args.allow_provider_restart,
+                max_new_turns=args.max_new_turns,
             )
         elif args.command == "report":
             report(

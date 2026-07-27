@@ -143,10 +143,14 @@ class ActualBudgetRunController:
         repository_root: Path,
         *,
         allow_provider_restart: bool = False,
+        max_new_turns: int | None = None,
     ) -> None:
+        if max_new_turns is not None and max_new_turns < 1:
+            raise ValueError("max_new_turns 必须大于 0")
         self.root = root
         self.repository_root = repository_root
         self.allow_provider_restart = allow_provider_restart
+        self.max_new_turns = max_new_turns
         self.state_path = root / "runtime" / "benchmark-state.json"
         self.state = self._load_state()
 
@@ -231,6 +235,7 @@ class ActualBudgetRunController:
         if suite["status"] == "failed":
             if not self._recover_provider_failure(api, suite):
                 return
+        completed_new_turns = 0
         for index, prompt in enumerate(spec.prompts, start=1):
             if len(suite["turns"]) >= index:
                 continue
@@ -241,17 +246,30 @@ class ActualBudgetRunController:
             self._run_turn(api, suite, spec, prompt, index)
             if suite["turns"][-1]["status"] != "succeeded":
                 break
+            completed_new_turns += 1
             if spec.key == "main" and self._l3_count(suite["conversation_id"]) > 3:
+                break
+            if (
+                self.max_new_turns is not None
+                and completed_new_turns >= self.max_new_turns
+            ):
                 break
         l3_count = self._l3_count(suite["conversation_id"])
         suite["l3_count"] = l3_count
+        has_remaining_prompts = len(suite["turns"]) < len(spec.prompts)
         suite["status"] = (
             "failed"
             if any(turn["status"] != "succeeded" for turn in suite["turns"])
-            else "inconclusive_length"
-            if spec.key == "main" and l3_count < 2
             else "context_efficiency_failed"
             if spec.key == "main" and l3_count > 3
+            else "awaiting_validation"
+            if (
+                has_remaining_prompts
+                and self.max_new_turns is not None
+                and completed_new_turns >= self.max_new_turns
+            )
+            else "inconclusive_length"
+            if spec.key == "main" and l3_count < 2
             else "completed"
         )
         evidence = collect_conversation_evidence(suite["conversation_id"])

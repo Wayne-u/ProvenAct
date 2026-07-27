@@ -510,3 +510,12 @@
   provider 500 的失败段生效，每个 Suite 最多一次，调用既有 run restart API，保留
   对话、workspace、Skill 和 thinking 设置，并把失败段单独写入状态。默认路径没有
   自动重试或模型 fallback；再次失败时不会误发后续产品 Prompt。
+
+### 29. 真实业务 Prompt 验收边界（2026-07-27）
+
+- `run` 与 `resume` 新增显式 `--max-new-turns`，用于把一次控制器调用限制在指定数量的
+  新业务 Prompt；参数必须为正数，默认行为保持不变。
+- 主样本恢复时固定使用 `--max-new-turns 1`。恢复的 Prompt 1 成功后，Suite 标为
+  `awaiting_validation`，控制器不会在独立测试、diff 和页面验收之前自动发送 Prompt 2。
+- 该边界不改变模型、Skill、上下文或压缩逻辑，也不把 provider restart 计作新的业务
+  Prompt。相关 benchmark 测试 21 passed，Ruff 与 `git diff --check` 通过。
