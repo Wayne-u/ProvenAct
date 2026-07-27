@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.persistence.database import Base
 from app.persistence.models import TimestampMixin, uid, utcnow
 from app.features.chat.context.tail import EMPTY_CONTEXT_TAIL
+from app.runtime.tools.contracts import TOOL_PROTOCOL_VERSION
 
 ACTIVE_RUN_STATUSES = (
     "queued",
@@ -46,6 +47,10 @@ class ConversationRun(Base, TimestampMixin):
     network_policy_hash: Mapped[str] = mapped_column(String(64), default="")
     tool_schema_tokens: Mapped[int] = mapped_column(Integer, default=0)
     tool_schema_hash: Mapped[str] = mapped_column(String(64), default="")
+    tool_protocol_version: Mapped[int] = mapped_column(
+        Integer,
+        default=TOOL_PROTOCOL_VERSION,
+    )
     skill_catalog_json: Mapped[str] = mapped_column(Text, default='{"version":2,"skills":[]}')
     skill_catalog_tokens: Mapped[int] = mapped_column(Integer, default=0)
     active_skill_json: Mapped[str] = mapped_column(Text, default="{}")

@@ -189,6 +189,7 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         active_skill=active_skill,
         tool_schema_tokens=run.tool_schema_tokens,
         tool_schema_hash=run.tool_schema_hash,
+        tool_protocol_version=run.tool_protocol_version,
         skill_catalog_tokens=run.skill_catalog_tokens,
         active_skill_tokens=run.active_skill_tokens,
         context_tail_tokens=run.context_tail_tokens,

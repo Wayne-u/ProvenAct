@@ -41,6 +41,7 @@ from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile, utcnow
 from app.runtime.tools.artifacts import delete_run_artifacts
 from app.runtime.tools.prompt_lineage import tool_schema_hash
+from app.runtime.tools.contracts import TOOL_PROTOCOL_VERSION
 
 from .models import ConversationRun, RunEvent, ToolApproval, ToolExecution, WorkspacePatch
 
@@ -235,6 +236,7 @@ def create_conversation_run(
         network_policy_hash=network_snapshot.policy_hash,
         tool_schema_tokens=prepared_context.tool_schema_tokens,
         tool_schema_hash=tool_schema_hash(prepared_context.registry.definitions()),
+        tool_protocol_version=TOOL_PROTOCOL_VERSION,
         skill_catalog_json=skill_catalog.model_dump_json(),
         skill_catalog_tokens=prepared_context.skill_catalog_tokens,
         active_skill_json=active_skill.model_dump_json() if active_skill else "{}",

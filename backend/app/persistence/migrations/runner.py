@@ -15,6 +15,8 @@ from .context_runtime import (
     migrate_l3_context_runtime,
     migrate_tool_arguments,
 )
+from .cutovers import cancel_runs
+from .tool_runtime import migrate_tool_protocol_v2
 
 SHELL_TOOL_CUTOVER = "20260716_shell_tool_cutover_v1"
 SHELL_PREFLIGHT_CUTOVER = "20260717_shell_preflight_v2"
@@ -153,36 +155,12 @@ def _cancel_obsolete_execution_checkpoints(connection) -> int:
     obsolete = [
         row for row in rows if _checkpoint_uses_obsolete_execution_tool(row["tool_checkpoint_json"])
     ]
-    _cancel_cutover_runs(
+    cancel_runs(
         connection,
         obsolete,
         "运行使用已移除的旧执行工具，请重新发送任务",
     )
     return len(obsolete)
-
-
-def _cancel_cutover_runs(connection, rows, reason: str) -> None:
-    for row in rows:
-        connection.exec_driver_sql(
-            "UPDATE conversation_runs SET status = 'canceled', stage = 'canceled', "
-            "current_activity = ?, error = ?, tool_checkpoint_json = '{}', "
-            "finished_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (reason, reason, row["id"]),
-        )
-        connection.exec_driver_sql(
-            "UPDATE messages SET status = 'canceled', error = ? WHERE id = ?",
-            (reason, row["assistant_message_id"]),
-        )
-        connection.exec_driver_sql(
-            "UPDATE tool_approvals SET status = 'canceled', decision = 'cutover', "
-            "decided_at = CURRENT_TIMESTAMP WHERE run_id = ? AND status = 'pending'",
-            (row["id"],),
-        )
-        connection.exec_driver_sql(
-            "UPDATE tool_executions SET status = 'error', error = ? "
-            "WHERE run_id = ? AND status IN ('planned', 'queued', 'running')",
-            (reason, row["id"]),
-        )
 
 
 def _checkpoint_schema_version(raw: str) -> int | None:
@@ -206,7 +184,7 @@ def _cutover_shell_preflight_v2(connection) -> int:
         for row in rows
         if _checkpoint_schema_version(row["tool_checkpoint_json"]) not in {None, 2}
     ]
-    _cancel_cutover_runs(
+    cancel_runs(
         connection,
         obsolete,
         "运行使用旧版审批检查点，已取消；请重新发送任务",
@@ -275,6 +253,7 @@ def migrate_database() -> None:
             "network_policy_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
             "tool_schema_tokens": "INTEGER NOT NULL DEFAULT 0",
             "tool_schema_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
+            "tool_protocol_version": "INTEGER NOT NULL DEFAULT 1",
             "skill_catalog_json": (
                 "TEXT NOT NULL DEFAULT '{\"version\":2,\"skills\":[]}'"
             ),
@@ -390,6 +369,7 @@ def migrate_database() -> None:
                     connection.exec_driver_sql(
                         f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
                     )
+        migrate_tool_protocol_v2(connection)
         migrate_context_generations(connection)
         migrate_context_runtime(connection)
         migrate_l3_context_runtime(connection)
@@ -407,7 +387,7 @@ def migrate_database() -> None:
                 "AND (skill_catalog_json LIKE '%\"version\":1%' "
                 "OR active_skill_json != '{}')"
             ).mappings()
-            _cancel_cutover_runs(
+            cancel_runs(
                 connection,
                 rows,
                 "运行使用旧版 Skill 快照，已取消；请重新发送任务",

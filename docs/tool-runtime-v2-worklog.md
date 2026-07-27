@@ -50,7 +50,7 @@
 
 ### 1. 结构化工具失败
 
-- 提交：`refactor(tools): introduce typed tool failures`
+- 提交：`efa6357 refactor(tools): introduce typed tool failures`
 - 新增独立 `runtime/tools/errors.py`，用稳定错误码、重试语义和结构化详情替代字符串型
   `ToolInputError`；功能工具、运行时与测试统一使用 `ToolFailure`。
 - 模型失败信封改为 `status + error{code,message,retryable,details}`。策略拒绝明确为
@@ -64,11 +64,27 @@
   全量 444 passed；Ruff 与 `git diff --check` 通过。分片 Vulture 只报告基线已记录的
   Protocol `**kwargs` 误报。
 
+### 2. 收敛 Prompt 并冻结工具协议
+
+- 提交：`refactor(agent): simplify prompt and version tool protocol`（本提交）
+- 将散落在上下文预算器中的近百行工具操作手册替换为一个集中生成的运行时契约；
+  契约正文小于 600 字，只保留批次依赖、Schema、结构化错误、权限边界和验证不变量。
+- 保留 Catalog 的既有正确边界：Run 创建时从能力、权限和网络快照生成一次工具集合，
+  以 `tool_schema_hash` 固定；可执行的 `web_search` 与 `web_fetch` 始终进入该快照，
+  不按用户问题的语义动态隐藏。
+- 新增工具协议版本 2，并持久化到 Run/API。数据库升级只取消旧协议的非终态 Run，
+  已完成历史 Run 保留原版本和审计信息；不维护双协议分支。
+- 抽出通用迁移 cutover 更新器，删除 `runner.py` 与上下文迁移中的重复取消逻辑。
+- `context/budget.py` 从 594 行降至 518 行；`migrations/runner.py` 为 571 行。
+- 验证：Prompt、协议迁移、Conversation API、Web 固定 Catalog 共 36 passed；后端
+  全量 446 passed；前端 23 个测试文件、97 tests、生产构建、ESLint、Knip、Ruff 与
+  `git diff --check` 通过。构建仍只有基线记录的 chunk 大小提示。
+
 ## Bug 记录
 
 | 状态 | 现象 | 根因 | 计划阶段 |
 |---|---|---|---|
 | 已修复 | 策略拒绝仍标记为可重试 | 失败投影只有通用 code，`retryable` 固定为 true | 结构化错误 |
 | 待修复 | `ToolSpec.concurrency` 不生效 | 主循环逐个 `await runtime.invoke`，没有调度器 | 并发调度 |
-| 待修复 | Prompt 声称严格串行且引用已删除 Handoff | 运行时演进后静态说明未同步删除 | Prompt/Catalog |
+| 已修复 | Prompt 声称严格串行且引用已删除 Handoff | 运行时演进后静态说明未同步删除 | Prompt/Catalog |
 | 待修复 | 工作区锁注册表只增不减 | 全局 `_locks` 没有引用计数和移除路径 | 共享/独占锁 |

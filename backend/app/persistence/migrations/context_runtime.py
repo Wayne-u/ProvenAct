@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import inspect
 
+from .cutovers import cancel_runs
 from ...ingestion.chunking import token_count
 
 
@@ -30,27 +31,7 @@ def _cancel_active_runs(connection) -> None:
             ACTIVE_STATUSES,
         ).mappings()
     )
-    for run in rows:
-        connection.exec_driver_sql(
-            "UPDATE conversation_runs SET status = 'canceled', stage = 'canceled', "
-            "current_activity = ?, error = ?, tool_checkpoint_json = '{}', "
-            "finished_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (reason, reason, run["id"]),
-        )
-        connection.exec_driver_sql(
-            "UPDATE messages SET status = 'canceled', error = ? WHERE id = ?",
-            (reason, run["assistant_message_id"]),
-        )
-        connection.exec_driver_sql(
-            "UPDATE tool_approvals SET status = 'canceled', decision = 'cutover', "
-            "decided_at = CURRENT_TIMESTAMP WHERE run_id = ? AND status = 'pending'",
-            (run["id"],),
-        )
-        connection.exec_driver_sql(
-            "UPDATE tool_executions SET status = 'error', error = ? "
-            "WHERE run_id = ? AND status IN ('planned', 'queued', 'running')",
-            (reason, run["id"]),
-        )
+    cancel_runs(connection, rows, reason)
 
 
 def _raw_tail(raw: str) -> tuple[str, int]:

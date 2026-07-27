@@ -262,6 +262,7 @@ def fork_from_checkpoint(
             network_policy_hash=item.network_policy_hash,
             tool_schema_tokens=item.tool_schema_tokens,
             tool_schema_hash=item.tool_schema_hash,
+            tool_protocol_version=item.tool_protocol_version,
             skill_catalog_json=item.skill_catalog_json,
             skill_catalog_tokens=item.skill_catalog_tokens,
             active_skill_json=item.active_skill_json,

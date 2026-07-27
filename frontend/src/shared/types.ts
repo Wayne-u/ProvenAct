@@ -398,6 +398,7 @@ export interface ConversationRun {
   active_skill: ActiveSkill | null
   tool_schema_tokens: number
   tool_schema_hash: string
+  tool_protocol_version: number
   skill_catalog_tokens: number
   active_skill_tokens: number
   context_tail_tokens: number
