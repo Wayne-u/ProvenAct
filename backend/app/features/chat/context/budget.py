@@ -26,6 +26,7 @@ from app.features.chat.prompts import (
     tool_runtime_message,
 )
 from app.features.chat.context.history import history_token_breakdown, run_history_turns
+from app.features.tasks.context import active_service_system_message
 
 
 @dataclass(frozen=True)
@@ -235,6 +236,13 @@ def _context_parts(
             )
         )
     system_messages.append(agent_mode_message(agent_mode))
+    if conversation:
+        active_services = active_service_system_message(
+            session,
+            conversation.project_id,
+        )
+        if active_services:
+            system_messages.append({"role": "system", "content": active_services})
     system_messages.extend(prompt_messages[1:])
     if workspace_paths:
         system_messages.append(

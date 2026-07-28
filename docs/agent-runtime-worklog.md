@@ -656,3 +656,35 @@ Context Epoch 分支和预算特殊情况，复杂度与正确性风险明显高
 - Tool Protocol/Checkpoint 迁移、Chat 恢复、审批并发和 Context Compaction：
   34 passed，12.99 秒。
 - Ruff 与 `git diff --check`：通过。
+
+## 19. `feat(context): surface active detached services`
+
+### 做了什么
+
+- 在新 Run 组装上下文时查询同一 Project 下仍处于 queued/running 的 `detached_service`，
+  以有界结构化快照追加到第一条 system message 之后。
+- 快照只包含真实 `task_id`、状态、PID 和动态探测到的 PowerShell 版本；普通
+  `shell_join` 不进入快照，仍只由所属 Run 自动等待和恢复。
+- 明确告诉模型快照不是持续状态流：只有当前任务确实依赖服务或用户要求管理时才调用
+  `task_status`/`task_cancel`，不得为了观察进度反复轮询。
+- Context Preview 与真实 Run 共用同一上下文组装路径，因此动态快照的 token 会进入预算，
+  不会出现预览少算、执行超额。
+
+### 为什么
+
+detached service 属于 Project 而非历史 Run。后续新 Run 如果完全不知道已有服务，模型容易
+重复启动服务或靠猜测、搜索和轮询恢复状态；把项目运行态一次性放在稳定前缀之后，可以让模型
+在首次工具调用前获得必要事实，同时不让用户 prompt 暴露工具能力。
+
+### 删除
+
+- 不增加周期性模型轮询、任务状态事件注入或自动重试。
+- 不把 `shell_join`、命令正文、输出内容或 Conversation 历史复制进动态快照。
+- 第一条 system message、ToolSpec、协议版本和 canonical stable-prefix 均未修改。
+
+### 验证
+
+- Chat、Plan、Context Compaction 与 Runtime Task：48 passed，12.30 秒。
+- canonical stable-prefix 快照继续保持
+  `1c235f89a6f85a6859d87ca9258ba3700debdf77df7d1bd50ca79429cff2404e`。
+- Ruff、Python compileall 与 `git diff --check`：通过。

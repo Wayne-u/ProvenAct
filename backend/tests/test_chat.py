@@ -33,6 +33,7 @@ from app.features.projects.shell_policy import (
 )
 from app.features.tools.knowledge import KnowledgeScope
 from app.features.tools.workspace_tools import chat_workspace_tools
+from app.features.tasks.models import RuntimeTask
 from app.persistence.database import SessionLocal, engine, init_database
 from app.persistence.models import (
     Conversation,
@@ -43,7 +44,7 @@ from app.persistence.models import (
     utcnow,
 )
 from app.runtime.execution.shell_executor import ShellExecutionResult
-from app.runtime.context import serialized_tokens
+from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.features.rag.runtime import rag_runtime
 from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.workspace.paths import Workspace
@@ -392,6 +393,87 @@ def test_tool_runtime_prompt_stays_focused_and_has_one_contract():
     assert "只按结构化错误修正该调用" in BASE_PROMPT
     assert "Handoff" not in message
     assert "sha256" not in message.casefold()
+
+
+def test_active_detached_service_is_dynamic_post_prefix_context(tmp_path):
+    init_database()
+    with SessionLocal() as session:
+        profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        project = _project(session, tmp_path, "service-context")
+        service_conversation = _conversation(session, project, profile)
+        service_user, service_assistant = _messages(
+            session,
+            service_conversation,
+            "启动服务",
+        )
+        service_run = ConversationRun(
+            conversation_id=service_conversation.id,
+            branch_id=service_conversation.current_branch_id,
+            generation_id=service_conversation.current_generation_id,
+            user_message_id=service_user.id,
+            assistant_message_id=service_assistant.id,
+            model_profile_id=profile.id,
+            scope_json="{}",
+            workspace_root=project.root_path,
+            status="succeeded",
+            stage="succeeded",
+        )
+        session.add(service_run)
+        session.flush()
+        active_task = RuntimeTask(
+            run_id=service_run.id,
+            call_id="service-call",
+            kind="detached_service",
+            status="running",
+            result_json=json.dumps(
+                {
+                    "pid": 3210,
+                    "shell_version": "7.6.3",
+                }
+            ),
+        )
+        ignored_join = RuntimeTask(
+            run_id=service_run.id,
+            call_id="join-call",
+            kind="shell_join",
+            status="running",
+        )
+        session.add_all([active_task, ignored_join])
+        session.flush()
+
+        conversation = _conversation(session, project, profile)
+        prepared = prepare_chat_context(
+            session,
+            knowledge_scopes=(),
+            conversation=conversation,
+            profile=profile,
+            current_content="继续开发",
+            folder_ids=[],
+            extra_tools=tuple(
+                chat_workspace_tools(
+                    Workspace.open(str(tmp_path)),
+                )
+            ),
+        )
+
+    dynamic = [
+        message
+        for message in prepared.messages[1:]
+        if "active_detached_services" in str(message.get("content") or "")
+    ]
+    assert len(dynamic) == 1
+    assert active_task.id in dynamic[0]["content"]
+    assert ignored_join.id not in dynamic[0]["content"]
+    assert '"shell_version":"7.6.3"' in dynamic[0]["content"]
+    assert "不要为了观察进度反复调用 task_status" in dynamic[0]["content"]
+    prefix_hash = stable_prefix_hash(
+        prepared.messages,
+        prepared.registry.definitions(),
+    )
+    assert prefix_hash == stable_prefix_hash(
+        [prepared.messages[0]],
+        prepared.registry.definitions(),
+    )
 
 
 def test_history_does_not_reserve_unused_soft_tool_budget(monkeypatch):
