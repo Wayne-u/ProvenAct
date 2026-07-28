@@ -550,3 +550,42 @@ join 任务也统一显示，但仍由等待中的 Run 自动恢复。
 - ProjectTasks、RunDisclosure、ChatPanel 与 App 前端测试：36 passed，4.35 秒。
 - TypeScript + Vite production build、ESLint、Knip、Ruff、Python compileall 与
   `git diff --check`：通过。
+
+## 16. `refactor(runtime): remove model guard and clarify shell ownership`
+
+### 做了什么
+
+- 删除 `GoalProgressGuard` 的二次模型审查。工具调用现在保持主流 Agent 的直接循环：
+  主模型生成调用后只经过 Schema、Skill allowlist、Doom Loop、权限/Plan preflight 和执行
+  策略，不再为占位词或第二次相同调用额外请求一次模型。
+- 保留确定性的第三次重复调用 Doom Loop 策略；参数错误、权限、路径版本和任务句柄仍由各自
+  的确定性边界拒绝。
+- 修复上一阶段发现的 Shell 审计所有权缺陷：`ToolExecutionProfile` 现在明确声明访问锁与
+  修改审计由 Runtime 还是 handler 持有。Shell 的 profile 参与统一批次兼容性判断，但其
+  跨 25 秒让出边界的锁和审计只由 Shell handler 延续。
+- `WorkspaceMutationRecorder` 从通用 `ToolContext` 移除，通过构建 Shell ToolSpec 时注入；
+  `ToolContext` 恢复为纯编排身份与 preflight 状态。
+- 增加长写 Shell 让出后的精确审计测试，确认同一 ToolExecution 只产生一条目标文件 Patch。
+
+### 为什么
+
+额外的模型守卫会增加延迟、成本和新的 500/解析失败面，且它本身无法比负责生成调用的主模型
+提供更强的确定性保证。明显占位调用应由稳定行为契约预防，真实重复失控由计数策略阻断。
+同时，长 Shell 的审计跨越 handler 返回点，必须只有一个明确所有者，否则通用 Runtime 与
+后台任务可能重复记录同一修改。
+
+### 删除
+
+- 删除 `features/chat/runs/goal_guard.py`、全部 Goal Guard 单测、`repeatable` ToolSpec 字段
+  和仅供该守卫使用的 `GUARD_EVALUATION_FAILED`。
+- 删除 Runtime 向 `ToolContext` 注入 Mutation Recorder 的路径。
+- 不增加备用审核模型、规则关键词黑名单或 guard 失败 fallback。
+- 第一条 system message、ToolSpec 定义输出、协议版本和稳定前缀均未修改。
+
+### 验证
+
+- Chat、Plan、Skills、审批、错误调用、Runtime Task 与 PowerShell：95 passed，
+  1 个第三方弃用警告，36.64 秒。
+- Tool Loop、代码工具、Mutation Recorder 与 PowerShell/Shell 并发：78 passed，
+  29.99 秒。
+- 新增长写 Shell 单审计回归在 Runtime Task 套件中通过；Ruff：通过。

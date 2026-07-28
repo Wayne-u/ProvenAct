@@ -15,7 +15,6 @@ ToolErrorCode = Literal[
     "ARTIFACT_NOT_FOUND",
     "OFF_GOAL_ACTION",
     "NO_PROGRESS",
-    "GUARD_EVALUATION_FAILED",
     "EXECUTION_FAILED",
 ]
 

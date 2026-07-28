@@ -193,7 +193,6 @@ class ToolRuntime:
             call_id=artifact_call_id,
             progress_sink=report if progress_observer else None,
             preflight=dict(preflight_context or {}),
-            mutation_recorder=self.mutation_recorder,
         )
         profile = execution_profile or prepared.spec.resolve_execution(
             prepared.parameters,
@@ -244,8 +243,10 @@ class ToolRuntime:
             return result
 
         async def execute_with_access():
-            async with workspace_access_lock(profile):
-                return await execute_handler()
+            if profile.acquires_runtime_access:
+                async with workspace_access_lock(profile):
+                    return await execute_handler()
+            return await execute_handler()
 
         if profile.access == "path_write":
             execution_task = asyncio.create_task(execute_with_access())

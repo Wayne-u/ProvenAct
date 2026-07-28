@@ -17,6 +17,7 @@ from app.runtime.tools.execution_profile import (
     workspace_read_profile,
     workspace_write_profile,
 )
+from app.runtime.tools.mutations import MutationRecorder
 from app.runtime.workspace.locks import workspace_access_lock
 from app.runtime.workspace.paths import Workspace
 
@@ -155,6 +156,7 @@ async def start_join_shell_task(
     context: ToolContext,
     plan: ShellPlan,
     timeout_seconds: int | None,
+    mutation_recorder: MutationRecorder | None = None,
 ) -> tuple[str, dict]:
     if not context.call_id:
         raise RuntimeError("Shell 调用缺少产物标识")
@@ -182,8 +184,8 @@ async def start_join_shell_task(
                 return result, capture.artifact_path
 
         async with workspace_access_lock(profile):
-            if profile.records_workspace_mutation and context.mutation_recorder:
-                async with context.mutation_recorder.record_background_task(
+            if profile.access == "workspace_write" and mutation_recorder:
+                async with mutation_recorder.record_background_task(
                     context.run_id,
                     context.call_id,
                     "shell",
@@ -304,7 +306,6 @@ def shell_task_tools() -> list[ToolSpec]:
             _status_fields,
             result_kind="execution",
             capabilities=frozenset({"process_execute"}),
-            repeatable=True,
         ),
         ToolSpec(
             "task_cancel",

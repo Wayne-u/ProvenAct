@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from functools import partial
 import re
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
@@ -22,6 +23,9 @@ from ...runtime.tools.execution_profile import (
 from ...runtime.workspace.paths import Workspace
 from ..tasks.registry import task_registry
 from .shell_tasks import start_join_shell_task, start_shell_task
+
+if TYPE_CHECKING:
+    from ...runtime.tools.mutations import MutationRecorder
 
 
 _UNQUOTED_VIRTUAL_PATH = re.compile(
@@ -65,6 +69,7 @@ async def run_shell(
     workspace: Workspace,
     context: ToolContext,
     value: BaseModel,
+    mutation_recorder: "MutationRecorder | None" = None,
 ) -> ToolResult:
     params = ShellInput.model_validate(value)
     plan = _validated_plan(params, context.preflight)
@@ -103,6 +108,7 @@ async def run_shell(
         context,
         plan,
         params.timeout_seconds,
+        mutation_recorder,
     )
     if state["status"] in {"queued", "running"}:
         data = {
@@ -165,7 +171,12 @@ def _shell_execution(workspace: Workspace, value: BaseModel, preflight: dict):
     )
     return ToolExecutionProfile(
         effect=profile.effect,
+        access=profile.access,
+        workspace_root=profile.workspace_root,
+        paths=profile.paths,
         batchable=profile.batchable,
+        access_lock="handler",
+        mutation_audit="handler",
     )
 
 
@@ -182,7 +193,10 @@ def _fields(value: BaseModel) -> list[DisplayField]:
     ]
 
 
-def shell_tool(workspace: Workspace) -> ToolSpec:
+def shell_tool(
+    workspace: Workspace,
+    mutation_recorder: "MutationRecorder | None" = None,
+) -> ToolSpec:
     return ToolSpec(
         "shell",
         "运行 Shell 命令",
@@ -196,9 +210,13 @@ def shell_tool(workspace: Workspace) -> ToolSpec:
             "不透明命令和权限规则可能需要批准。"
         ),
         ShellInput,
-        partial(run_shell, workspace),
+        partial(run_shell, workspace, mutation_recorder=mutation_recorder),
         _fields,
-        execution=ToolExecutionProfile(effect="mutating"),
+        execution=ToolExecutionProfile(
+            effect="mutating",
+            access_lock="handler",
+            mutation_audit="handler",
+        ),
         execution_resolver=partial(_shell_execution, workspace),
         result_kind="execution",
         capabilities=frozenset({"process_execute"}),

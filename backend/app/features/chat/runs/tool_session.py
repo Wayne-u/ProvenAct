@@ -15,6 +15,7 @@ from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.runtime.tools.context import TOOL_CONTEXT_RESERVE_TOKENS
 from app.runtime.tools.contracts import ToolRegistry, ToolSpec
 from app.runtime.tools.state import ToolLoopState
+from app.runtime.tools.mutations import MutationRecorder
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
 from app.features.tools.workspace_tools import chat_workspace_tools
@@ -209,6 +210,7 @@ def prepare_chat_tool_session(
     knowledge_required: bool,
     workspace_paths: tuple[str, ...],
     project_instructions: ProjectInstructionsSnapshot | None,
+    mutation_recorder: MutationRecorder,
 ) -> ChatToolSession:
     folder_ids = [
         folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
@@ -216,6 +218,7 @@ def prepare_chat_tool_session(
     workspace_specs = chat_workspace_tools(
         workspace,
         skill_run_id=run.id,
+        mutation_recorder=mutation_recorder,
     )
     network_specs = network_tools(parse_run_network_snapshot(run.network_snapshot_json))
     catalog = SkillCatalogSnapshot.model_validate_json(run.skill_catalog_json)

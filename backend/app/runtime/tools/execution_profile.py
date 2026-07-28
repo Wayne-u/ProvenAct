@@ -7,6 +7,8 @@ from typing import Literal
 
 
 ToolEffect = Literal["read_only", "mutating"]
+MutationAuditOwner = Literal["runtime", "handler"]
+AccessLockOwner = Literal["runtime", "handler"]
 ToolAccessMode = Literal[
     "none",
     "path_read",
@@ -27,6 +29,8 @@ class ToolExecutionProfile:
     workspace_root: Path | None = None
     paths: tuple[Path, ...] = ()
     batchable: bool = True
+    access_lock: AccessLockOwner = "runtime"
+    mutation_audit: MutationAuditOwner = "runtime"
 
     def __post_init__(self) -> None:
         workspace_access = self.access in {"workspace_read", "workspace_write"}
@@ -54,7 +58,14 @@ class ToolExecutionProfile:
 
     @property
     def records_workspace_mutation(self) -> bool:
-        return self.access in {"path_write", "workspace_write"}
+        return (
+            self.access in {"path_write", "workspace_write"}
+            and self.mutation_audit == "runtime"
+        )
+
+    @property
+    def acquires_runtime_access(self) -> bool:
+        return self.access != "none" and self.access_lock == "runtime"
 
 
 def parallel_profile() -> ToolExecutionProfile:

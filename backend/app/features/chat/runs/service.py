@@ -31,7 +31,6 @@ from app.features.chat.runs.models import (
 )
 from app.features.chat.runs.events import add_event, narrative_observer, tool_observer
 from app.features.chat.runs.lifecycle import mark_run_canceled, mark_run_failed
-from app.features.chat.runs.goal_guard import GoalProgressGuard
 from app.features.chat.context.reconciliation import complete_workspace_reread
 from app.features.chat.scope import (
     RunScopeSnapshot,
@@ -219,6 +218,7 @@ async def process_chat_run(run_id: str) -> None:
         )
         knowledge_scopes = knowledge_tool_scopes(scope, profile.id)
         thinking_effort = run.thinking_effort
+        mutation_recorder = WorkspaceMutationRecorder(workspace)
         tool_session = prepare_chat_tool_session(
             session,
             run=run,
@@ -230,6 +230,7 @@ async def process_chat_run(run_id: str) -> None:
             knowledge_required=scope.knowledge_explicit,
             workspace_paths=tuple(scope.workspace_paths),
             project_instructions=scope.project_instructions,
+            mutation_recorder=mutation_recorder,
         )
         registry = tool_session.registry
         approvals = list(session.scalars(select(ToolApproval).where(ToolApproval.run_id == run.id)))
@@ -289,25 +290,20 @@ async def process_chat_run(run_id: str) -> None:
         ),
         call_guard=SkillToolGuard(
             tool_session.state,
-            GoalProgressGuard(
-                tool_session.state,
-                client,
-                DoomLoopGuard(
-                    (
-                        doom_loop_action(
-                            run.permission_mode,
-                            policy_document.permission.doom_loop,
-                        )
-                        if policy_document
-                        else "deny"
-                    ),
-                    grant_patterns.get("doom_loop", ()),
-                    run.shell_policy_hash if policy_document else "",
+            DoomLoopGuard(
+                (
+                    doom_loop_action(
+                        run.permission_mode,
+                        policy_document.permission.doom_loop,
+                    )
+                    if policy_document
+                    else "deny"
                 ),
-                frozenset(spec.name for spec in registry.specs if spec.repeatable),
+                grant_patterns.get("doom_loop", ()),
+                run.shell_policy_hash if policy_document else "",
             ),
         ),
-        mutation_recorder=WorkspaceMutationRecorder(workspace),
+        mutation_recorder=mutation_recorder,
     )
     try:
         loop = await run_tool_loop(

@@ -21,3 +21,10 @@ class MutationRecorder(Protocol):
         tool_name: str,
         receipts: tuple[WorkspaceMutationReceipt, ...],
     ) -> tuple[str, ...]: ...
+
+    def record_background_task(
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+    ) -> AbstractAsyncContextManager[set[str]]: ...

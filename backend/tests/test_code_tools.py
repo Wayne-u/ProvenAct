@@ -172,7 +172,6 @@ def test_tool_context_contains_only_orchestration_identity():
         "preflight",
         "resource_versions",
         "agent_mode",
-        "mutation_recorder",
     ]
 
 

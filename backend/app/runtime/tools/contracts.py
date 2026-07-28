@@ -43,7 +43,6 @@ class ToolContext:
     preflight: dict[str, Any] = field(default_factory=dict)
     resource_versions: dict[str, str] = field(default_factory=dict)
     agent_mode: AgentMode = "default"
-    mutation_recorder: Any | None = field(default=None, repr=False, compare=False)
 
     async def report_progress(self, channel: str, text: str) -> None:
         if self.progress_sink and text:
@@ -109,8 +108,6 @@ class ToolSpec:
     cache_aggregator: (
         Callable[[list[tuple[BaseModel, InvokedTool]], BaseModel], InvokedTool | None] | None
     ) = None
-    repeatable: bool = False
-
     def __post_init__(self) -> None:
         if self.budget_cost < 0:
             raise ValueError("工具预算成本不能为负数")

@@ -13,17 +13,20 @@ from app.features.chat.runs.models import (
     WorkspacePatch,
 )
 from app.features.chat.runs.service import _park_run_for_join_tasks
+from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
 from app.features.projects.models import Project
 from app.features.tasks.models import RuntimeTask
 from app.features.tasks.registry import TaskCompletion, TaskRegistry, task_registry
 from app.features.tools.shell_tasks import start_join_shell_task, start_shell_task
+from app.features.tools.shell import shell_tool
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.execution.powershell_analyzer import PowerShellAnalyzer
 from app.runtime.execution.shell_executor import ShellExecutionResult
 from app.runtime.tools.artifacts import delete_run_artifacts
-from app.runtime.tools.contracts import ToolContext
+from app.runtime.tools.contracts import ToolContext, ToolRegistry
 from app.runtime.tools.errors import ToolFailure
+from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.runtime.workspace.locks import workspace_lock
@@ -497,3 +500,77 @@ async def test_foreground_shell_yields_without_restarting_and_keeps_its_lock(
 
     assert completed["status"] == "succeeded"
     assert completed["result"]["stdout_tail"] == "same-process"
+
+
+@pytest.mark.asyncio
+async def test_yielded_mutating_shell_has_one_handler_owned_audit(
+    monkeypatch,
+    tmp_path,
+):
+    run_id = _conversation_runs()[0]
+    await task_registry.start()
+    workspace = Workspace.open(str(tmp_path))
+    call_id = "yielded-mutation"
+    command = "Set-Content result.txt done"
+    plan = await PowerShellAnalyzer().analyze(workspace, command)
+    recorder = WorkspaceMutationRecorder(workspace)
+    with SessionLocal.begin() as session:
+        execution = ToolExecution(
+            run_id=run_id,
+            call_id=call_id,
+            tool_name="shell",
+            effect="mutating",
+            side_effect_started=True,
+            status="running",
+        )
+        session.add(execution)
+        session.flush()
+        execution_id = execution.id
+    release = asyncio.Event()
+
+    async def controlled_run(_executor, current_workspace, current_plan, **_kwargs):
+        await release.wait()
+        (current_workspace.root / "result.txt").write_text("done", encoding="utf-8")
+        return ShellExecutionResult(
+            current_plan.command,
+            0,
+            "",
+            "",
+            50,
+            False,
+            False,
+        )
+
+    monkeypatch.setattr(
+        "app.features.tools.shell_tasks.PowerShellExecutor.run",
+        controlled_run,
+    )
+    monkeypatch.setattr(
+        "app.features.tools.shell_tasks.get_settings",
+        lambda: type("Settings", (), {"shell_foreground_yield_seconds": 0.01})(),
+    )
+    runtime = ToolRuntime(
+        ToolRegistry([shell_tool(workspace, recorder)]),
+        mutation_recorder=recorder,
+    )
+    prepared = runtime.prepare("shell", {"command": command})
+    invoked = await runtime.invoke(
+        ToolContext(run_id),
+        prepared,
+        artifact_call_id=call_id,
+        preflight_context={"shell_plan": plan.model_dump(mode="json")},
+    )
+    task_id = invoked.result.data["task_id"]
+    release.set()
+    completed = await task_registry.read(run_id, task_id, wait_seconds=2)
+
+    with SessionLocal() as session:
+        patches = list(
+            session.scalars(
+                select(WorkspacePatch).where(
+                    WorkspacePatch.tool_execution_id == execution_id
+                )
+            )
+        )
+    assert completed["status"] == "succeeded"
+    assert [patch.path for patch in patches] == ["result.txt"]
