@@ -1,9 +1,12 @@
+import json
+
 from sqlalchemy import inspect
 
 from app.features.chat.runs.models import ConversationRun
 from app.features.projects.models import Project
 from app.persistence.migrations import runner as migrations
 from app.persistence.migrations.tool_runtime import (
+    CHECKPOINT_V5_MIGRATION_ID,
     MIGRATION_ID,
     WAITING_TASK_INDEX_MIGRATION_ID,
     WORKSPACE_RECEIPT_MIGRATION_ID,
@@ -172,6 +175,85 @@ def test_active_run_index_includes_waiting_task(isolated_migration_database):
             (WAITING_TASK_INDEX_MIGRATION_ID,),
         ).scalar_one()
     assert "'waiting_task'" in definition
+    assert migrated == 1
+
+
+def test_tool_checkpoint_v5_removes_retired_state_fields(
+    isolated_migration_database,
+):
+    test_db = isolated_migration_database
+    migrations.migrate_database()
+    with test_db.session_factory() as session:
+        profile = ModelProfile(
+            name="checkpoint-v5",
+            kind="chat",
+            provider="openai_compatible",
+            base_url="https://example.test/v1",
+            model="test-model",
+        )
+        project = Project(
+            name="checkpoint-v5",
+            root_path=str(test_db.root),
+            root_key=f"{str(test_db.root).casefold()}-checkpoint-v5",
+        )
+        session.add_all([profile, project])
+        session.flush()
+        conversation = Conversation(
+            project_id=project.id,
+            chat_profile_id=profile.id,
+        )
+        activate_conversation(session, conversation)
+        user, assistant = message_pair(conversation, "checkpoint")
+        session.add_all([user, assistant])
+        session.flush()
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
+            generation_id=conversation.current_generation_id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            model_profile_id=profile.id,
+            scope_json="{}",
+            workspace_root=str(test_db.root),
+            status="awaiting_approval",
+            stage="awaiting_approval",
+            tool_protocol_version=4,
+        )
+        session.add(run)
+        session.commit()
+        run_id = run.id
+    with test_db.engine.begin() as connection:
+        connection.exec_driver_sql(
+            "DELETE FROM schema_migrations WHERE version = ?",
+            (CHECKPOINT_V5_MIGRATION_ID,),
+        )
+        checkpoint = (
+            '{"version":4,"state":{"initial_messages":[],"guard_reviews":'
+            '{"old":{}},"prior_epoch_read_notice_epoch":3},'
+            '"tool_names":[],"tool_policy":"disabled","max_rounds":1,'
+            '"max_tool_calls":1,"max_output_tokens":1,'
+            '"max_tool_result_tokens":0,"max_context_tokens":1}'
+        )
+        connection.exec_driver_sql(
+            "UPDATE conversation_runs SET tool_checkpoint_json = ? WHERE id = ?",
+            (checkpoint, run_id),
+        )
+
+    migrations.migrate_database()
+
+    with test_db.engine.connect() as connection:
+        raw = connection.exec_driver_sql(
+            "SELECT tool_checkpoint_json FROM conversation_runs WHERE id = ?",
+            (run_id,),
+        ).scalar_one()
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (CHECKPOINT_V5_MIGRATION_ID,),
+        ).scalar_one()
+    checkpoint = json.loads(raw)
+    assert checkpoint["version"] == 5
+    assert "guard_reviews" not in checkpoint["state"]
+    assert "prior_epoch_read_notice_epoch" not in checkpoint["state"]
     assert migrated == 1
 
 

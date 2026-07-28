@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from sqlalchemy import inspect
 
 from .cutovers import cancel_runs
@@ -8,6 +10,7 @@ from .cutovers import cancel_runs
 MIGRATION_ID = "20260728_tool_protocol_v4"
 WORKSPACE_RECEIPT_MIGRATION_ID = "20260728_workspace_patch_receipts_v1"
 WAITING_TASK_INDEX_MIGRATION_ID = "20260729_active_run_includes_waiting_task"
+CHECKPOINT_V5_MIGRATION_ID = "20260729_tool_checkpoint_v5"
 
 
 def migrate_tool_protocol_v4(connection) -> None:
@@ -123,4 +126,45 @@ def migrate_waiting_task_index(connection) -> None:
     connection.exec_driver_sql(
         "INSERT INTO schema_migrations (version) VALUES (?)",
         (WAITING_TASK_INDEX_MIGRATION_ID,),
+    )
+
+
+def migrate_tool_checkpoints_v5(connection) -> None:
+    migrated = connection.exec_driver_sql(
+        "SELECT 1 FROM schema_migrations WHERE version = ?",
+        (CHECKPOINT_V5_MIGRATION_ID,),
+    ).first()
+    if migrated:
+        return
+    if "conversation_runs" in inspect(connection).get_table_names():
+        rows = connection.exec_driver_sql(
+            "SELECT id, tool_checkpoint_json FROM conversation_runs "
+            "WHERE tool_checkpoint_json != '{}'"
+        ).mappings()
+        for row in rows:
+            checkpoint = json.loads(row["tool_checkpoint_json"])
+            if checkpoint.get("version") != 4 or not isinstance(
+                checkpoint.get("state"), dict
+            ):
+                raise RuntimeError(
+                    f"Run {row['id']} 包含无法迁移的工具检查点"
+                )
+            state = checkpoint["state"]
+            state.pop("guard_reviews", None)
+            state.pop("prior_epoch_read_notice_epoch", None)
+            checkpoint["version"] = 5
+            connection.exec_driver_sql(
+                "UPDATE conversation_runs SET tool_checkpoint_json = ? WHERE id = ?",
+                (
+                    json.dumps(
+                        checkpoint,
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ),
+                    row["id"],
+                ),
+            )
+    connection.exec_driver_sql(
+        "INSERT INTO schema_migrations (version) VALUES (?)",
+        (CHECKPOINT_V5_MIGRATION_ID,),
     )

@@ -17,6 +17,7 @@ from .context_runtime import (
 )
 from .cutovers import cancel_runs
 from .tool_runtime import (
+    migrate_tool_checkpoints_v5,
     migrate_tool_protocol_v4,
     migrate_waiting_task_index,
     migrate_workspace_patch_receipts,
@@ -380,6 +381,7 @@ def migrate_database() -> None:
                         f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
                     )
         migrate_tool_protocol_v4(connection)
+        migrate_tool_checkpoints_v5(connection)
         migrate_workspace_patch_receipts(connection)
         migrate_waiting_task_index(connection)
         migrate_context_generations(connection)

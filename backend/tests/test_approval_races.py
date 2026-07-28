@@ -1,3 +1,4 @@
+import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -177,7 +178,7 @@ def test_approval_and_cancel_are_serialized_without_server_error(tmp_path: Path)
         barrier.wait()
         with SessionLocal() as session:
             try:
-                return cancel_run(str(ids["run"]), session).status
+                return asyncio.run(cancel_run(str(ids["run"]), session)).status
             except HTTPException as exc:
                 return f"http-{exc.status_code}"
 

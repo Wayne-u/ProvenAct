@@ -43,7 +43,7 @@ from .context_epoch import advance_context_epoch, persist_active_context
 
 
 class _Checkpoint(BaseModel):
-    version: Literal[4] = 4
+    version: Literal[5] = 5
     state: dict[str, Any]
     tool_names: tuple[str, ...]
     tool_policy: Literal["disabled", "auto", "required"]

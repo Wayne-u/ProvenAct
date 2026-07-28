@@ -627,3 +627,32 @@ Context Epoch 分支和预算特殊情况，复杂度与正确性风险明显高
 - Chat、Plan、Skills、审批/取消、任务输出、Workspace Revert 与 Runtime Task：
   84 passed，1 个第三方弃用警告，17.70 秒。
 - Ruff：通过；Plan 套件继续验证 canonical stable-prefix 哈希未变化。
+
+## 18. `refactor(context): migrate lean tool checkpoints`
+
+### 做了什么
+
+- 将内部工具循环 checkpoint 从 v4 升级为 v5，并通过一次性数据库迁移删除已经失效的
+  `guard_reviews` 与 `prior_epoch_read_notice_epoch` 状态。
+- 新写入的 `ToolLoopState` 不再序列化这两个字段；审批和 `waiting_task` Run 恢复时直接按
+  v5 严格校验，不在反序列化路径保留旧字段兼容分支。
+- 迁移原地保留 pending calls、审批 preflight、usage、Skill 和 Context Epoch 等仍然有效
+  的状态，只删除已不存在功能的私有元数据。
+
+### 为什么
+
+模型守卫和 Run 级结果 memo 已删除，但它们的状态字段仍会进入每次 checkpoint，既浪费空间，
+也让恢复契约继续依赖已不存在的功能。直接删字段会使当前 v4 审批/后台等待 Run 恢复失败，
+因此需要明确的一次性数据迁移，而不是长期 fallback。
+
+### 删除
+
+- 删除 `ToolLoopState.guard_reviews` 和 `prior_epoch_read_notice_epoch`。
+- 不保留接受 v4/v5 两套 checkpoint 的运行时分支；迁移完成后只有 v5。
+- Tool Protocol 仍为 v4；第一条 system message、ToolSpec 和 canonical stable-prefix 均未修改。
+
+### 验证
+
+- Tool Protocol/Checkpoint 迁移、Chat 恢复、审批并发和 Context Compaction：
+  34 passed，12.99 秒。
+- Ruff 与 `git diff --check`：通过。

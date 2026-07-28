@@ -62,7 +62,6 @@ class ToolLoopState:
     round_index: int = 0
     group_seq: int = 0
     call_fingerprint_counts: dict[str, int] = field(default_factory=dict)
-    guard_reviews: dict[str, dict[str, Any]] = field(default_factory=dict)
     invalid_call_fingerprints: list[str] = field(default_factory=list)
     pending_assistant: dict[str, Any] | None = None
     pending_calls: list[dict[str, Any]] = field(default_factory=list)
@@ -79,7 +78,6 @@ class ToolLoopState:
     resource_versions: dict[str, str] = field(default_factory=dict)
     context_epoch: int = 0
     epoch_resume_paths: list[str] = field(default_factory=list)
-    prior_epoch_read_notice_epoch: int = -1
     lineage_epoch: int = 0
     lineage_message_count: int = 0
     lineage_prefix_hash: str = ""
