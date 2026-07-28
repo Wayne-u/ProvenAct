@@ -16,7 +16,6 @@ from app.features.chat.citations import mark_deleted_sources
 from app.features.chat.runs.models import (
     ConversationRun,
     RunEvent,
-    RuntimeTask,
     ToolApproval,
     ToolExecution,
     WorkspacePatch,
@@ -28,6 +27,7 @@ from app.features.chat.workspace.revert import (
     revertable_change_count,
 )
 from app.features.projects.models import Project
+from app.features.tasks.models import RuntimeTask
 from app.persistence.models import Conversation
 
 

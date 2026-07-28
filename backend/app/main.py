@@ -21,16 +21,16 @@ from .features.auth.service import (
     router as auth_router,
 )
 from .features.chat.api.router import router as chat_router
-from .features.chat.tasks.registry import task_registry
 from .features.files.router import router as files_router
 from .features.network.router import router as network_router
 from .features.projects.router import router as project_router
+from .features.projects.workspace_routes import router as workspace_router
 from .features.rag.router import router as rag_router
+from .features.rag.runtime import rag_runtime
 from .features.skills.router import router as skill_router
 from .features.skills.loader import load_bundled_skills
+from .features.tasks.registry import task_registry
 from .persistence.database import init_database
-from .runtime.rag_runtime import rag_runtime
-from .runtime.workspace.router import router as workspace_router
 from .runtime.worker import worker
 
 settings = get_settings()

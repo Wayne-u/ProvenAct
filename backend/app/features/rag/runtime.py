@@ -7,10 +7,10 @@ from typing import Literal
 
 from sqlalchemy import select
 
-from ..features.models.client import ModelClient
-from ..features.rag.local_reranker import reranker
-from ..persistence.database import SessionLocal
-from ..persistence.models import ModelProfile
+from app.features.models.client import ModelClient
+from app.features.rag.local_reranker import reranker
+from app.persistence.database import SessionLocal
+from app.persistence.models import ModelProfile
 
 logger = logging.getLogger(__name__)
 RagState = Literal[

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from ...persistence.database import get_session
-from ...runtime.file_manager import reveal_in_file_manager
+from app.core.os_integration import reveal_in_file_manager
 from .models import Project
 from .schemas import (
     MountedKnowledgeBaseRead,

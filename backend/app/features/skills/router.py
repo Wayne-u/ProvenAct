@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.persistence.database import get_session
 from app.features.projects.service import ProjectError
-from app.runtime.file_manager import reveal_in_file_manager
+from app.core.os_integration import reveal_in_file_manager
 
 from .schemas import SkillDetailRead, SkillStateUpdate, SkillSummaryRead
 from .service import (

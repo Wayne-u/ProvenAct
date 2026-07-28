@@ -338,3 +338,33 @@ Plan Mode 是独立 Run，而不是同一 Run 内的隐藏状态切换。模式�
 - 所有 `benchmarks/actual_budget/*.py` 均少于 600 行；最大文件 `runtime.py` 为 551 行，
   仍保持单一的长程 Run 编排职责，没有为了行数机械拆分。
 - 真实 Actual Budget API 长程 Run 将在本提交后使用新的 run-id 执行，并在独立验收提交中记录。
+
+## 10. `refactor(architecture): align feature and runtime boundaries`
+
+### 做了什么
+
+- 将后台任务 Registry 和 `RuntimeTask` ORM 从 Chat Run 领域迁到独立的
+  `features/tasks/`；表名、字段、Run API 和任务行为保持不变。
+- 将 RAG 启停编排迁到 `features/rag/runtime.py`，将 Workspace HTTP 路由迁到项目领域，
+  将跨功能的系统文件管理器调用迁到 `core/os_integration.py`。
+- 更新应用装配、测试和模型元数据注册；底层 `runtime/` 只保留可复用的工具、进程和工作区
+  原语。
+
+### 为什么
+
+项目级常驻任务不能继续依附单个 Chat Run，RAG 生命周期和 FastAPI 路由也不应由通用
+Runtime 所有。先做不改变行为的领域整理，可以让后续 detached service 和事件接口落在稳定
+边界内，而不是继续向旧目录堆逻辑。
+
+### 删除
+
+- 删除空的 `features/chat/tasks` 包和旧 import 路径。
+- 不增加兼容转发模块或旧路径 facade。
+- 不按文件行数拆分职责仍然单一的模块。
+
+### 验证
+
+- 结构移动前稳定前缀基线：2 passed；移动后稳定前缀、RAG Runtime、后台任务和输出 API：
+  14 passed。
+- Ruff：通过；Python compileall：通过。
+- 本阶段没有修改 `prompts.py`、ToolSpec 或工具协议，v3 stable-prefix 输入字节保持不变。

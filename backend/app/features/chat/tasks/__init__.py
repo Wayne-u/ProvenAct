@@ -1,1 +1,0 @@
-"""Persistent background task lifecycle."""

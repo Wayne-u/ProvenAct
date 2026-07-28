@@ -19,7 +19,7 @@ from app.features.chat.scope import (
 from app.features.projects.models import Project, ProjectKnowledgeBase
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import DocumentFolder, KnowledgeBase, ModelProfile
-from app.runtime.rag_runtime import rag_runtime
+from app.features.rag.runtime import rag_runtime
 from app.runtime.workspace.paths import Workspace
 
 

@@ -24,7 +24,6 @@ from app.features.chat.runs.models import (
     ACTIVE_RUN_STATUSES,
     ConversationRun,
     RunEvent,
-    RuntimeTask,
     ToolExecution,
 )
 from app.features.chat.api.schemas import (
@@ -42,7 +41,8 @@ from app.features.chat.api.presenters import (
     run_read,
     runtime_task_read,
 )
-from app.features.chat.tasks.registry import task_registry
+from app.features.tasks.models import RuntimeTask
+from app.features.tasks.registry import task_registry
 from app.features.chat.runs.lifecycle import create_conversation_run
 from app.features.chat.runs.lifecycle import mark_run_canceled
 from app.features.chat.scope import (

@@ -4,7 +4,7 @@ import pytest
 
 from app.features.models.client import ModelClient
 from app.persistence.database import init_database
-from app.runtime.rag_runtime import RagRuntime, RagUnavailable
+from app.features.rag.runtime import RagRuntime, RagUnavailable
 
 
 @pytest.mark.asyncio
@@ -39,10 +39,10 @@ async def test_rag_runtime_warms_in_background_and_stays_ready(monkeypatch):
     monkeypatch.setattr(ModelClient, "embeddings", embeddings)
     monkeypatch.setattr(ModelClient, "unload", unload)
     monkeypatch.setattr(
-        "app.runtime.rag_runtime.reranker.warmup",
+        "app.features.rag.runtime.reranker.warmup",
         lambda: warmup_order.append("reranker"),
     )
-    monkeypatch.setattr("app.runtime.rag_runtime.reranker.unload", lambda: None)
+    monkeypatch.setattr("app.features.rag.runtime.reranker.unload", lambda: None)
 
     runtime = RagRuntime()
     runtime.start_background()
@@ -75,9 +75,9 @@ async def test_rag_runtime_failure_does_not_raise_from_background_start(monkeypa
 
     monkeypatch.setattr(ModelClient, "embeddings", fail)
     monkeypatch.setattr(ModelClient, "unload", unload)
-    monkeypatch.setattr("app.runtime.rag_runtime.reranker.warmup", lambda: None)
+    monkeypatch.setattr("app.features.rag.runtime.reranker.warmup", lambda: None)
     monkeypatch.setattr(
-        "app.runtime.rag_runtime.reranker.unload",
+        "app.features.rag.runtime.reranker.unload",
         lambda: unloaded.append("reranker"),
     )
     runtime = RagRuntime()

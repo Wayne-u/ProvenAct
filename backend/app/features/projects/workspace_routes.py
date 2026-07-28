@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query
 
-from .browser import browse_directories, local_roots
-from .paths import WorkspacePathError
+from app.runtime.workspace.browser import browse_directories, local_roots
+from app.runtime.workspace.paths import WorkspacePathError
 
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])

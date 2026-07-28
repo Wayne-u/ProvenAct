@@ -12,7 +12,7 @@ from app.main import app
 from app.persistence.database import SessionLocal
 from app.ingestion.chunking import token_count
 from app.persistence.models import Conversation, Message
-from app.runtime.rag_runtime import rag_runtime
+from app.features.rag.runtime import rag_runtime
 from tests.api_client import authenticate, create_project
 
 

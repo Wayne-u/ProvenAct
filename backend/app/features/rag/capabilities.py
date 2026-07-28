@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...persistence.models import KnowledgeBase, ModelProfile
-from ...runtime.rag_runtime import RagUnavailable, rag_runtime
+from .runtime import RagUnavailable, rag_runtime
 from ..files.schemas import KnowledgeBaseRead
 
 

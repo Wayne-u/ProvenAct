@@ -5,7 +5,8 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.features.chat.context.models import ContextArtifact
-from app.features.chat.runs.models import RuntimeTask, ToolExecution
+from app.features.chat.runs.models import ToolExecution
+from app.features.tasks.models import RuntimeTask
 from app.main import app
 from app.persistence.database import SessionLocal
 from app.runtime.tools.artifacts import artifact_metadata, persist_binary_tool_output

@@ -44,7 +44,7 @@ from app.persistence.models import (
 )
 from app.runtime.execution.shell_executor import ShellExecutionResult
 from app.runtime.context import serialized_tokens
-from app.runtime.rag_runtime import rag_runtime
+from app.features.rag.runtime import rag_runtime
 from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 

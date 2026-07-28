@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from ...core.config import get_settings
 from ...persistence.database import get_session
 from ...persistence.models import Document, KnowledgeBase
-from ...runtime.file_manager import reveal_in_file_manager
+from app.core.os_integration import reveal_in_file_manager
 from ..files.active_operations import (
     begin_zotero_sync,
     end_zotero_sync,

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from ...core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
 from ...persistence.database import get_session
 from ...persistence.models import Conversation, KnowledgeBase, ModelProfile
-from ...runtime.rag_runtime import rag_runtime
+from .runtime import rag_runtime
 from ..models.client import ModelClient
 from ..models.credentials import delete_api_key, read_api_key, save_api_key
 from ..models.providers import provider_adapter

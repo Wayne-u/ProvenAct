@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, ValidationError
 
-from app.features.chat.tasks.registry import TaskCompletion, task_registry
+from app.features.tasks.registry import TaskCompletion, task_registry
 from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
 from app.runtime.execution.powershell_analyzer import verify_shell_plan
 from app.runtime.execution.powershell_effects import is_strictly_read_only

@@ -8,12 +8,12 @@ from sqlalchemy import select
 
 from app.features.chat.runs.models import (
     ConversationRun,
-    RuntimeTask,
     ToolExecution,
     WorkspacePatch,
 )
-from app.features.chat.tasks.registry import TaskCompletion, TaskRegistry, task_registry
 from app.features.projects.models import Project
+from app.features.tasks.models import RuntimeTask
+from app.features.tasks.registry import TaskCompletion, TaskRegistry, task_registry
 from app.features.tools.shell_tasks import start_shell_task
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, ModelProfile

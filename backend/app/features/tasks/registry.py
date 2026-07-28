@@ -8,7 +8,8 @@ from typing import Any, Literal
 
 from sqlalchemy import select, update
 
-from app.features.chat.runs.models import ConversationRun, RuntimeTask
+from app.features.chat.runs.models import ConversationRun
+from app.features.tasks.models import RuntimeTask
 from app.persistence.database import SessionLocal
 from app.persistence.models import utcnow
 from app.runtime.tools.errors import ToolFailure

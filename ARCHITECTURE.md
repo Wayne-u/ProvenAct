@@ -20,11 +20,16 @@ Every knowledge base owns a `children` table for Vector/FTS candidates and a `pa
 - `backend/app/features/files/`: folders, tags, versions, directory imports and trash.
 - `backend/app/features/rag/`: deterministic retrieval and evaluation.
 - `backend/app/features/chat/`: persistent conversations, runs, events, and intelligent chat.
-- `backend/app/features/tools/` and `backend/app/runtime/`: scoped knowledge tools, context budgets,
-  shared tool execution, inference coordination and background work.
+- `backend/app/features/tasks/`: project-owned background task records and lifecycle.
+- `backend/app/features/tools/`: concrete Agent tool adapters.
+- `backend/app/runtime/`: reusable tool execution, process, inference, and workspace primitives;
+  it does not own product HTTP routes or RAG lifecycle.
 - `backend/app/migrations/file_management.py`: offline, idempotent file-management migration.
 
 Product capabilities belong under `backend/app/features/<feature>/` and expose a focused router. Knowledge tools receive immutable scope identifiers and cannot read documents outside the selected scope.
+Cross-feature operating-system integration belongs in `backend/app/core/`; HTTP workspace browsing
+belongs to the project feature, while path validation and filesystem operations remain runtime
+primitives.
 
 ## Tool execution boundaries
 

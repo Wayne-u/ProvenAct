@@ -20,7 +20,7 @@ os.environ["RAG_LOCAL_EMBEDDING_ENABLED"] = "true"
 
 @pytest.fixture(autouse=True)
 def allow_rag_requests(monkeypatch):
-    from app.runtime.rag_runtime import rag_runtime
+    from app.features.rag.runtime import rag_runtime
 
     async def ready() -> None:
         return None
