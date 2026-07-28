@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from functools import partial
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -12,7 +13,10 @@ from ...runtime.tools.contracts import (
     ToolSpec,
 )
 from ...runtime.tools.errors import ToolFailure
-from ...runtime.tools.execution_profile import workspace_write_profile
+from ...runtime.tools.execution_profile import (
+    ToolExecutionProfile,
+    path_write_profile,
+)
 from ...runtime.workspace.authorized_paths import bind_edit_paths
 from ...runtime.workspace.patcher import PatchOperation, apply_workspace_patch
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
@@ -51,6 +55,28 @@ class EditFileInput(BaseModel):
         elif self.old_text:
             raise ValueError("create.old_text 必须为空字符串")
         return self
+
+
+def _edit_execution(
+    workspace: Workspace,
+    value: BaseModel,
+    _preflight: dict,
+):
+    params = EditFileInput.model_validate(value)
+    requested = Path(params.path).expanduser()
+    if requested.is_absolute():
+        target = requested.resolve(strict=False)
+        root = target.parent
+        while not root.exists() and root != root.parent:
+            root = root.parent
+    else:
+        relative = workspace.validate_relative(params.path)
+        root = workspace.root
+        target = (root / relative).resolve(strict=False)
+    paths = [target]
+    if params.operation == "create":
+        paths.append(target.parent)
+    return path_write_profile(root, *paths)
 
 
 async def edit_file(workspace: Workspace, context: ToolContext, value: BaseModel) -> ToolResult:
@@ -126,6 +152,7 @@ async def edit_file(workspace: Workspace, context: ToolContext, value: BaseModel
         model_payload={**data, "files": [model_file]},
         context_key="workspace:edit",
         workspace_changes=(file["path"],),
+        workspace_mutations=(result.mutation,),
         resource_versions={target_key: result.sha256},
     )
 
@@ -156,7 +183,8 @@ def edit_file_tool(workspace: Workspace) -> ToolSpec:
         EditFileInput,
         partial(edit_file, workspace),
         _fields,
-        execution=workspace_write_profile(workspace.root),
+        execution=ToolExecutionProfile(effect="mutating"),
+        execution_resolver=partial(_edit_execution, workspace),
         result_kind="file_change",
         capabilities=frozenset({"workspace_write"}),
     )

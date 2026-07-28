@@ -8,6 +8,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.execution_profile import ToolExecutionProfile, parallel_profile
+from app.runtime.workspace.mutations import WorkspaceMutationReceipt
 
 
 ToolResultKind = Literal["text", "evidence", "file_change", "execution", "control"]
@@ -67,6 +68,7 @@ class ToolResult:
     model_usages: list[dict[str, Any]] = field(default_factory=list)
     cache_paths: tuple[str, ...] = ()
     workspace_changes: tuple[str, ...] | None = None
+    workspace_mutations: tuple[WorkspaceMutationReceipt, ...] = ()
     resource_versions: dict[str, str] = field(default_factory=dict)
     is_error: bool = False
 

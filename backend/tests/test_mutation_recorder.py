@@ -10,6 +10,7 @@ from sqlalchemy import delete, select
 
 from app.features.chat.runs.models import ConversationRun, ToolExecution, WorkspacePatch
 from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
+from app.features.tools.code_change import edit_file_tool
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
@@ -19,7 +20,9 @@ from app.runtime.tools.execution_profile import workspace_write_profile
 from app.runtime.tools.runtime import ToolRuntime
 from tests.context_test_utils import activate_conversation, message_pair
 from app.runtime.workspace.patcher import PatchOperation, apply_workspace_patch
+from app.runtime.workspace import patcher
 from app.runtime.workspace.paths import Workspace
+from app.runtime.workspace.resources import resource_key
 
 
 class MutationInput(BaseModel):
@@ -89,6 +92,109 @@ def _cleanup(run_id: str, ids: dict[str, str]) -> None:
         session.execute(delete(Project).where(Project.id == ids["project"]))
         session.execute(delete(ModelProfile).where(ModelProfile.id == ids["profile"]))
         session.commit()
+
+
+@pytest.mark.asyncio
+async def test_parallel_edit_receipts_are_attributed_to_exact_executions(
+    tmp_path: Path,
+    monkeypatch,
+):
+    workspace_root = tmp_path / "parallel-edits"
+    workspace_root.mkdir()
+    first = workspace_root / "first.txt"
+    second = workspace_root / "second.txt"
+    first.write_text("first\n", encoding="utf-8")
+    second.write_text("second\n", encoding="utf-8")
+    workspace = Workspace.open(str(workspace_root))
+    run_id, first_execution_id, ids = _run(workspace, "parallel-edit")
+    with SessionLocal.begin() as session:
+        first_execution = session.get(ToolExecution, first_execution_id)
+        first_execution.call_id = "call-first"
+        first_execution.tool_name = "edit_file"
+        second_execution = ToolExecution(
+            run_id=run_id,
+            call_id="call-second",
+            tool_name="edit_file",
+            effect="mutating",
+            side_effect_started=True,
+            status="running",
+        )
+        session.add(second_execution)
+        session.flush()
+        second_execution_id = second_execution.id
+
+    original_apply = patcher._apply_workspace_patch
+    barrier = threading.Barrier(2)
+
+    def synchronized_apply(bound_workspace, operations):
+        barrier.wait(timeout=2)
+        return original_apply(bound_workspace, operations)
+
+    monkeypatch.setattr(patcher, "_apply_workspace_patch", synchronized_apply)
+    spec = edit_file_tool(workspace)
+    runtime = ToolRuntime(
+        ToolRegistry([spec]),
+        mutation_recorder=WorkspaceMutationRecorder(workspace),
+    )
+    context = ToolContext(
+        run_id,
+        resource_versions={
+            resource_key(first): hashlib.sha256(first.read_bytes()).hexdigest(),
+            resource_key(second): hashlib.sha256(second.read_bytes()).hexdigest(),
+        },
+    )
+    calls = [
+        (
+            "call-first",
+            runtime.prepare(
+                "edit_file",
+                {
+                    "operation": "replace",
+                    "path": "first.txt",
+                    "old_text": "first",
+                    "new_text": "FIRST",
+                },
+            ),
+        ),
+        (
+            "call-second",
+            runtime.prepare(
+                "edit_file",
+                {
+                    "operation": "replace",
+                    "path": "second.txt",
+                    "old_text": "second",
+                    "new_text": "SECOND",
+                },
+            ),
+        ),
+    ]
+    try:
+        await asyncio.gather(
+            *[
+                runtime.invoke(context, prepared, artifact_call_id=call_id)
+                for call_id, prepared in calls
+            ]
+        )
+        with SessionLocal() as session:
+            patches = list(
+                session.scalars(
+                    select(WorkspacePatch)
+                    .where(WorkspacePatch.run_id == run_id)
+                    .order_by(WorkspacePatch.path)
+                )
+            )
+        assert [
+            (item.path, item.tool_execution_id, item.before_tree_id, item.after_tree_id)
+            for item in patches
+        ] == [
+            ("first.txt", first_execution_id, None, None),
+            ("second.txt", second_execution_id, None, None),
+        ]
+        assert first.read_text(encoding="utf-8") == "FIRST\n"
+        assert second.read_text(encoding="utf-8") == "SECOND\n"
+    finally:
+        _cleanup(run_id, ids)
 
 
 @pytest.mark.asyncio

@@ -6,11 +6,13 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import zlib
 from pathlib import Path, PurePosixPath
 
 
 _OBJECT_ID = re.compile(r"^[0-9a-f]{40}$")
+_INITIALIZE_LOCK = threading.Lock()
 
 
 class GitObjectStore:
@@ -19,20 +21,21 @@ class GitObjectStore:
         if not git:
             raise RuntimeError("Git 不可用，不能创建运行快照")
         self.root = root
-        if not (root / "HEAD").is_file():
-            root.parent.mkdir(parents=True, exist_ok=True)
-            completed = subprocess.run(
-                [git, "init", "--bare", str(root)],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=30,
-                check=False,
-                creationflags=0x08000000 if os.name == "nt" else 0,
-            )
-            if completed.returncode != 0:
-                detail = completed.stderr.decode("utf-8", errors="replace").strip()
-                raise RuntimeError(f"Git 快照对象库初始化失败：{detail}")
+        with _INITIALIZE_LOCK:
+            if not (root / "HEAD").is_file():
+                root.parent.mkdir(parents=True, exist_ok=True)
+                completed = subprocess.run(
+                    [git, "init", "--bare", str(root)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=30,
+                    check=False,
+                    creationflags=0x08000000 if os.name == "nt" else 0,
+                )
+                if completed.returncode != 0:
+                    detail = completed.stderr.decode("utf-8", errors="replace").strip()
+                    raise RuntimeError(f"Git 快照对象库初始化失败：{detail}")
         (root / "objects").mkdir(parents=True, exist_ok=True)
 
     def _write_object(self, kind: str, content: bytes) -> str:

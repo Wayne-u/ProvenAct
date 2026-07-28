@@ -7,6 +7,7 @@ from app.runtime.workspace import locks
 from app.runtime.tools.execution_profile import (
     path_read_profile,
     path_write_profile,
+    profiles_compatible,
     workspace_read_profile,
 )
 from app.runtime.workspace.locks import workspace_access_lock
@@ -156,3 +157,14 @@ async def test_workspace_reader_waits_for_any_path_writer(tmp_path: Path):
     await asyncio.wait_for(scan_entered.wait(), 1)
     await scan_task
     assert not locks._locks
+
+
+def test_execution_profiles_only_batch_non_conflicting_paths(tmp_path: Path):
+    first = path_write_profile(tmp_path, tmp_path / "first.txt")
+    second = path_write_profile(tmp_path, tmp_path / "second.txt")
+    same = path_write_profile(tmp_path, tmp_path / "first.txt")
+    scan = workspace_read_profile(tmp_path)
+
+    assert profiles_compatible(first, second) is True
+    assert profiles_compatible(first, same) is False
+    assert profiles_compatible(first, scan) is False

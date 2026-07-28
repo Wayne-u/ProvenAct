@@ -1,4 +1,6 @@
+import asyncio
 from dataclasses import fields
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,7 @@ from app.runtime.tools.contracts import ToolContext, ToolRegistry
 from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
+from app.runtime.workspace.resources import resource_key
 
 
 @pytest.mark.asyncio
@@ -32,6 +35,49 @@ async def test_read_file_tool_returns_controlled_model_payload(tmp_path: Path):
     assert len(next(iter(invoked.result.resource_versions.values()))) == 64
     assert invoked.result.context_key.endswith(":main.py:1:1")
     assert str(tmp_path) not in str(payload)
+
+
+@pytest.mark.asyncio
+async def test_same_file_edits_serialize_and_second_version_check_fails(tmp_path: Path):
+    target = tmp_path / "shared.txt"
+    target.write_text("value = 1\n", encoding="utf-8")
+    workspace = Workspace.open(str(tmp_path))
+    specs = {
+        spec.name: spec
+        for spec in chat_workspace_tools(workspace, shell_enabled=False)
+    }
+    runtime = ToolRuntime(ToolRegistry(list(specs.values())))
+    context = ToolContext(
+        "run",
+        resource_versions={
+            resource_key(target): hashlib.sha256(target.read_bytes()).hexdigest()
+        },
+    )
+    calls = [
+        runtime.prepare(
+            "edit_file",
+            {
+                "operation": "replace",
+                "path": "shared.txt",
+                "old_text": "value = 1",
+                "new_text": replacement,
+            },
+        )
+        for replacement in ("value = 2", "value = 3")
+    ]
+
+    outcomes = await asyncio.gather(
+        *[
+            runtime.invoke(context, call, artifact_call_id=f"call-{index}")
+            for index, call in enumerate(calls)
+        ],
+        return_exceptions=True,
+    )
+
+    failures = [item for item in outcomes if isinstance(item, ToolFailure)]
+    assert len(failures) == 1
+    assert failures[0].code == "RESOURCE_CHANGED"
+    assert target.read_text(encoding="utf-8") in {"value = 2\n", "value = 3\n"}
 
 
 @pytest.mark.asyncio
@@ -164,9 +210,13 @@ def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
     }
     assert specs["edit_file"].capabilities == frozenset({"workspace_write"})
     assert specs["shell"].capabilities == frozenset({"process_execute"})
-    assert {
-        specs[name].execution.access for name in ("edit_file", "shell")
-    } == {"workspace_write"}
+    edit_profile = specs["edit_file"].resolve_execution(
+        specs["edit_file"].validate(
+            {"operation": "create", "path": "new.txt", "new_text": "content"}
+        )
+    )
+    assert edit_profile.access == "path_write"
+    assert specs["shell"].execution.access == "workspace_write"
 
 
 def test_invalid_shell_policy_can_omit_only_shell_tool(tmp_path: Path):

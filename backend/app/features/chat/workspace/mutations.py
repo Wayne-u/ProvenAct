@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.persistence.database import SessionLocal
 from app.runtime.workspace.locks import workspace_lock
+from app.runtime.workspace.mutations import WorkspaceMutationReceipt
 from app.runtime.workspace.paths import Workspace
 from app.runtime.workspace.snapshots import (
     SnapshotEntry,
@@ -152,6 +154,81 @@ class WorkspaceMutationRecorder:
     ) -> tuple[str, ...]:
         after = self.store.capture()
         return self._persist(run_id, execution_id, before, after)
+
+    def _persist_receipts(
+        self,
+        run_id: str,
+        execution_id: str,
+        receipts: tuple[WorkspaceMutationReceipt, ...],
+    ) -> tuple[str, ...]:
+        changed_paths: list[str] = []
+        rows: list[WorkspacePatch] = []
+        for receipt in receipts:
+            before = receipt.before
+            after = receipt.after
+            if (
+                before is not None
+                and after is not None
+                and before.sha256 == after.sha256
+                and before.mode == after.mode
+            ):
+                continue
+            if os.path.normcase(str(receipt.workspace_root.resolve())) != os.path.normcase(
+                str(self.workspace.root)
+            ):
+                changed_paths.append(
+                    (receipt.workspace_root / receipt.path).resolve().as_posix()
+                )
+                continue
+            changed_paths.append(receipt.path)
+            before_blob = self.store.objects.write_blob(before.content) if before else ""
+            after_blob = self.store.objects.write_blob(after.content) if after else ""
+            rows.append(
+                WorkspacePatch(
+                    run_id=run_id,
+                    tool_execution_id=execution_id,
+                    path=receipt.path,
+                    change_type=receipt.change_type,
+                    content_kind="text",
+                    before_sha256=before.sha256 if before else "",
+                    after_sha256=after.sha256 if after else "",
+                    before_blob_id=before_blob,
+                    after_blob_id=after_blob,
+                    before_tree_id=None,
+                    after_tree_id=None,
+                    before_size=before.size if before else None,
+                    after_size=after.size if after else None,
+                    before_mtime_ns=before.mtime_ns if before else None,
+                    after_mtime_ns=after.mtime_ns if after else None,
+                    before_mode=before.mode if before else None,
+                    after_mode=after.mode if after else None,
+                )
+            )
+        if rows:
+            with SessionLocal.begin() as session:
+                session.add_all(rows)
+        return tuple(changed_paths)
+
+    async def record_receipts(
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+        receipts: tuple[WorkspaceMutationReceipt, ...],
+    ) -> tuple[str, ...]:
+        execution_id = await _durable_thread_call(
+            self._execution_id,
+            run_id,
+            call_id,
+            tool_name,
+            frozenset({"running"}),
+        )
+        return await _durable_thread_call(
+            self._persist_receipts,
+            run_id,
+            execution_id,
+            receipts,
+        )
 
     @asynccontextmanager
     async def record(self, run_id: str, call_id: str, tool_name: str):

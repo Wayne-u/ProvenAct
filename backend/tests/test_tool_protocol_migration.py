@@ -1,7 +1,12 @@
+from sqlalchemy import inspect
+
 from app.features.chat.runs.models import ConversationRun
 from app.features.projects.models import Project
 from app.persistence.migrations import runner as migrations
-from app.persistence.migrations.tool_runtime import MIGRATION_ID
+from app.persistence.migrations.tool_runtime import (
+    MIGRATION_ID,
+    WORKSPACE_RECEIPT_MIGRATION_ID,
+)
 from app.persistence.models import Conversation, Message, ModelProfile
 from tests.context_test_utils import activate_conversation, message_pair
 
@@ -77,3 +82,63 @@ def test_tool_protocol_cutover_cancels_only_active_pre_v3_runs(
         assert session.get(Message, run_ids[0][1]).status == "canceled"
         assert historical.status == "succeeded"
         assert historical.tool_protocol_version == 2
+
+
+def test_workspace_patch_receipt_migration_makes_tree_ids_nullable(
+    isolated_migration_database,
+):
+    test_db = isolated_migration_database
+    migrations.migrate_database()
+    with test_db.engine.begin() as connection:
+        connection.exec_driver_sql(
+            "DELETE FROM schema_migrations WHERE version = ?",
+            (WORKSPACE_RECEIPT_MIGRATION_ID,),
+        )
+        connection.exec_driver_sql("DROP TABLE workspace_patches")
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE workspace_patches (
+                id VARCHAR(36) NOT NULL PRIMARY KEY,
+                run_id VARCHAR(36) NOT NULL,
+                tool_execution_id VARCHAR(36) NOT NULL,
+                path TEXT NOT NULL,
+                change_type VARCHAR(24) NOT NULL,
+                content_kind VARCHAR(24) NOT NULL,
+                before_sha256 VARCHAR(64) NOT NULL,
+                after_sha256 VARCHAR(64) NOT NULL,
+                before_blob_id VARCHAR(40) NOT NULL,
+                after_blob_id VARCHAR(40) NOT NULL,
+                before_tree_id VARCHAR(40) NOT NULL,
+                after_tree_id VARCHAR(40) NOT NULL,
+                before_size INTEGER,
+                after_size INTEGER,
+                before_mtime_ns INTEGER,
+                after_mtime_ns INTEGER,
+                before_mode INTEGER,
+                after_mode INTEGER,
+                created_at DATETIME NOT NULL,
+                CONSTRAINT uq_workspace_patch_tool_path
+                    UNIQUE (tool_execution_id, path),
+                FOREIGN KEY(run_id) REFERENCES conversation_runs (id),
+                FOREIGN KEY(tool_execution_id) REFERENCES tool_executions (id)
+                    ON DELETE CASCADE
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            "CREATE INDEX ix_workspace_patches_run_id "
+            "ON workspace_patches (run_id)"
+        )
+        connection.exec_driver_sql(
+            "CREATE INDEX ix_workspace_patches_tool_execution_id "
+            "ON workspace_patches (tool_execution_id)"
+        )
+
+    migrations.migrate_database()
+
+    columns = {
+        column["name"]: column
+        for column in inspect(test_db.engine).get_columns("workspace_patches")
+    }
+    assert columns["before_tree_id"]["nullable"] is True
+    assert columns["after_tree_id"]["nullable"] is True

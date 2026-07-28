@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -18,6 +19,15 @@ if TYPE_CHECKING:
 
 
 ArtifactWriter = Callable[[str, str, dict[str, Any], int | None], str]
+
+
+async def _finish_shielded(task: asyncio.Task):
+    while True:
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if task.done():
+                return task.result()
 
 
 @dataclass(frozen=True)
@@ -184,6 +194,28 @@ class ToolRuntime:
                     invocation_context,
                     prepared.parameters,
                 )
+            if profile.access == "path_write":
+                result = await prepared.spec.handler(
+                    invocation_context,
+                    prepared.parameters,
+                )
+                if not result.workspace_mutations:
+                    raise RuntimeError(
+                        f"路径写工具 {prepared.spec.name} 未返回精确变更回执"
+                    )
+                changed_paths = await self.mutation_recorder.record_receipts(
+                    context.run_id,
+                    artifact_call_id,
+                    prepared.spec.name,
+                    result.workspace_mutations,
+                )
+                result.workspace_changes = tuple(
+                    sorted(
+                        {*changed_paths, *(result.workspace_changes or ())},
+                        key=str.casefold,
+                    )
+                )
+                return result
             async with self.mutation_recorder.record(
                 context.run_id, artifact_call_id, prepared.spec.name
             ) as changed_paths:
@@ -199,8 +231,19 @@ class ToolRuntime:
             )
             return result
 
-        async with workspace_access_lock(profile):
-            result = await execute_handler()
+        async def execute_with_access():
+            async with workspace_access_lock(profile):
+                return await execute_handler()
+
+        if profile.access == "path_write":
+            execution_task = asyncio.create_task(execute_with_access())
+            try:
+                result = await asyncio.shield(execution_task)
+            except asyncio.CancelledError as canceled:
+                await _finish_shielded(execution_task)
+                raise canceled
+        else:
+            result = await execute_with_access()
         if result.terminal and not result.terminal_content.strip():
             raise RuntimeError(f"终止工具 {prepared.spec.name} 未提供最终内容")
         if self.artifact_writer and not result.artifact_path:
