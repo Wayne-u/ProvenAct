@@ -73,7 +73,7 @@ class PowerShellExecutor:
         workspace: Workspace,
         plan: ShellPlan,
         *,
-        timeout_seconds: float,
+        timeout_seconds: float | None,
         output_sink: ShellOutputSink | None = None,
         max_output_bytes: int = 50 * 1024,
     ) -> ShellExecutionResult:

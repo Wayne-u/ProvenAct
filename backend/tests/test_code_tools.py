@@ -44,7 +44,7 @@ async def test_same_file_edits_serialize_and_second_version_check_fails(tmp_path
     workspace = Workspace.open(str(tmp_path))
     specs = {
         spec.name: spec
-        for spec in chat_workspace_tools(workspace, shell_enabled=False)
+        for spec in chat_workspace_tools(workspace)
     }
     runtime = ToolRuntime(ToolRegistry(list(specs.values())))
     context = ToolContext(
@@ -193,7 +193,6 @@ def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
         spec.name: spec
         for spec in chat_workspace_tools(
             Workspace.open(str(tmp_path)),
-            shell_enabled=True,
         )
     }
 
@@ -219,23 +218,6 @@ def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
     assert edit_profile.access == "path_write"
     assert specs["shell"].execution.effect == "mutating"
     assert specs["shell"].execution_resolver is not None
-
-
-def test_invalid_shell_policy_can_omit_only_shell_tool(tmp_path: Path):
-    specs = chat_workspace_tools(
-        Workspace.open(str(tmp_path)),
-        shell_enabled=False,
-    )
-
-    assert {item.name for item in specs} == {
-        "inspect_repository",
-        "find_files",
-        "search_code",
-        "read_file",
-        "git_diff",
-        "read_tool_output",
-        "edit_file",
-    }
 
 
 @pytest.mark.asyncio
@@ -307,7 +289,7 @@ async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
     overwrite.write_text("old = 1\n", encoding="utf-8")
     replace.write_text("left = 1\nright = 2\n", encoding="utf-8")
     runtime = ToolRuntime(
-        ToolRegistry(chat_workspace_tools(Workspace.open(str(tmp_path)), shell_enabled=False))
+        ToolRegistry(chat_workspace_tools(Workspace.open(str(tmp_path))))
     )
     versions = {}
     for path in ("overwrite.py", "replace.py"):
@@ -364,7 +346,6 @@ async def test_edit_file_requires_current_runtime_version_to_overwrite(tmp_path:
         ToolRegistry(
             chat_workspace_tools(
                 Workspace.open(str(tmp_path)),
-                shell_enabled=False,
             )
         )
     )
@@ -427,7 +408,6 @@ async def test_edit_file_cannot_modify_shell_policy_file(tmp_path: Path):
         ToolRegistry(
             chat_workspace_tools(
                 Workspace.open(str(tmp_path)),
-                shell_enabled=True,
             )
         )
     )
@@ -469,7 +449,7 @@ async def test_replace_failure_keeps_original_file(tmp_path: Path):
     target = tmp_path / "module.py"
     target.write_text(source, encoding="utf-8")
     runtime = ToolRuntime(
-        ToolRegistry(chat_workspace_tools(Workspace.open(str(tmp_path)), shell_enabled=False))
+        ToolRegistry(chat_workspace_tools(Workspace.open(str(tmp_path))))
     )
     read = await runtime.invoke(
         ToolContext("run"),
@@ -498,7 +478,7 @@ async def test_replace_failure_keeps_original_file(tmp_path: Path):
 def _approved_workspace_runtime(workspace: Workspace) -> ToolRuntime:
     policy = default_shell_policy()
     return ToolRuntime(
-        ToolRegistry(chat_workspace_tools(workspace, shell_enabled=False)),
+        ToolRegistry(chat_workspace_tools(workspace)),
         policy=ShellPermissionPolicy(workspace, policy, policy_hash(policy)),
     )
 

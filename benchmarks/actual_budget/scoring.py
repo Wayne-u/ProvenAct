@@ -116,8 +116,8 @@ def runtime_checks(evidence: dict) -> tuple[dict, dict]:
         and not any(item["run_id"] in plan_ids for item in evidence.get("patches", [])),
         "plan_has_delivery_structure": len(plan_answer) >= 500
         and all(any(term in plan_answer for term in terms) for terms in plan_structure_terms),
-        "tool_protocol_v3": bool(runs)
-        and all(item.get("tool_protocol_version") == 3 for item in runs),
+        "tool_protocol_v4": bool(runs)
+        and all(item.get("tool_protocol_version") == 4 for item in runs),
         "tool_schema_stable": bool(runs)
         and len({item.get("tool_schema_hash") for item in runs}) == 1,
         "provider_500_retries_bounded": all(

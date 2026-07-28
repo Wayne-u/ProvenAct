@@ -23,7 +23,7 @@ MAX_PENDING_TEXT_BYTES = 1024 * 1024
 class CommandRequest:
     argv: tuple[str, ...]
     cwd: Path
-    timeout_seconds: float = 30
+    timeout_seconds: float | None = 30
     max_output_bytes: int = 2 * 1024 * 1024
     exclusive: bool = False
     lock_root: Path | None = None
@@ -34,8 +34,8 @@ class CommandRequest:
     def __post_init__(self) -> None:
         if not self.argv or not self.argv[0].strip():
             raise ValueError("命令 argv 不能为空")
-        if not 0 < self.timeout_seconds <= 600:
-            raise ValueError("命令超时必须大于 0 且不超过 600 秒")
+        if self.timeout_seconds is not None and self.timeout_seconds <= 0:
+            raise ValueError("命令超时必须大于 0；None 表示不限制进程总时长")
         if self.max_output_bytes < 1024:
             raise ValueError("命令输出上限过小")
         if any("\x00" in value for value in self.argv):

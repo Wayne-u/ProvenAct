@@ -751,7 +751,6 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
         [
             *chat_workspace_tools(
                 workspace,
-                shell_enabled=False,
                 skill_run_id=run_id,
             ),
             *skill_tools(run_id, workspace),
@@ -908,7 +907,7 @@ async def test_model_skill_budget_rejection_does_not_commit_activation(tmp_path:
     workspace = Workspace.open(str(project_root))
     registry = ToolRegistry(
         [
-            *chat_workspace_tools(workspace, shell_enabled=False),
+            *chat_workspace_tools(workspace),
             *skill_tools(run_id, workspace),
         ]
     )
@@ -981,7 +980,7 @@ def test_read_only_tool_preserves_late_skill_activation(tmp_path: Path):
     workspace = Workspace.open(str(project_root))
     registry = ToolRegistry(
         [
-            *chat_workspace_tools(workspace, shell_enabled=False),
+            *chat_workspace_tools(workspace),
             *skill_tools(run_id, workspace),
         ]
     )

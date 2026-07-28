@@ -65,7 +65,9 @@ AST plan before policy evaluation. Only commands whose complete pipeline is stat
 read-only receive shared workspace access; unknown, writing, redirected, dynamically interpreted,
 or environment-mutating commands receive exclusive workspace access. A global process gate limits
 PowerShell processes to four, and foreground results report the analyzer's detected PowerShell
-version.
+version. Omitting `timeout_seconds` leaves the process lifetime unbounded; `background=true` is
+reserved for an explicitly requested resident service, not as a workaround for an ordinary long
+foreground command.
 
 Workspace paths are canonicalized by the backend and model tool inputs remain relative. Chat can
 receive knowledge retrieval, code reading, transactional patch, and Shell tools. Approval
@@ -89,8 +91,12 @@ updates the Conversation preference and never sends a message or creates a Run.
 The first system message and sorted tool definitions form the stable prompt prefix. Mode, network
 availability, permission state, workspace state, and the dynamically detected PowerShell version
 are injected after that prefix. Web tool Schemas remain exposed when a provider is unavailable, so
-these runtime changes do not invalidate the prefix or provider cache lineage. Skill activation is
-the only supported tool-Schema epoch transition.
+these runtime changes do not invalidate the prefix or provider cache lineage. Shell and its task
+controls likewise remain exposed when the project permission file is invalid; execution policy
+returns `CAPABILITY_UNAVAILABLE` rather than deleting Schema. Protocol v4 is the deliberate
+cutover for these contracts. Its workspace-plus-Web baseline prefix hash is
+`1c235f89a6f85a6859d87ca9258ba3700debdf77df7d1bd50ca79429cff2404e`; Skill
+activation is the only supported tool-Schema epoch transition after this cutover.
 
 The exact project-root `AGENTS.md` is loaded as a bounded UTF-8 regular file and snapshotted into
 the Run scope. Its fixed system message participates in preview and execution token budgets and is
@@ -133,7 +139,7 @@ selected design Skill travels as Run metadata; user messages contain only produc
 and acceptance criteria. A manifest-time guard rejects prompts that expose Skill names, tool names,
 Schemas, concurrency instructions, or capability inventories.
 
-The benchmark requires Plan and Default to retain protocol v3 and an identical tool-Schema hash,
+The benchmark requires Plan and Default to retain protocol v4 and an identical tool-Schema hash,
 verifies zero Git or audited workspace changes during Plan, and derives actual tool concurrency from
 persisted start/finish events instead of instructing the model to call tools in parallel. OpenCode Go
 HTTP 500 failures are the only automatically restartable provider outcome: each logical Plan or

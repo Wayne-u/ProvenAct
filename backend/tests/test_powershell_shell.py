@@ -293,6 +293,33 @@ async def test_shell_tool_resolves_read_and_write_execution_profiles(tmp_path: P
 
 
 @pytest.mark.asyncio
+async def test_shell_contract_has_no_default_lifetime_and_invalid_policy_denies_execution(
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+    policy = default_shell_policy()
+    runtime = ToolRuntime(
+        ToolRegistry([shell_tool(workspace)]),
+        policy=ShellPermissionPolicy(
+            workspace,
+            policy,
+            policy_hash(policy),
+            shell_available=False,
+        ),
+    )
+    prepared = runtime.prepare("shell", {"command": "Get-ChildItem"})
+
+    decisions = await runtime.preflight(ToolContext("run"), [("shell", prepared)])
+
+    assert prepared.parameters.timeout_seconds is None
+    assert "不要把只是执行较久的普通命令设为后台" in (
+        runtime.registry.get("shell").description
+    )
+    assert decisions["shell"].action == "deny"
+    assert decisions["shell"].failure_code == "CAPABILITY_UNAVAILABLE"
+
+
+@pytest.mark.asyncio
 async def test_shell_process_gate_limits_all_workspaces(monkeypatch, tmp_path: Path):
     import app.runtime.execution.shell_executor as shell_executor
 

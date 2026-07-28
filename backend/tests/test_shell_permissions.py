@@ -488,7 +488,7 @@ async def test_code_tools_allow_non_sensitive_external_read(
     policy = default_shell_policy()
 
     runtime = ToolRuntime(
-        ToolRegistry(chat_workspace_tools(workspace, shell_enabled=False)),
+        ToolRegistry(chat_workspace_tools(workspace)),
         policy=ShellPermissionPolicy(
             workspace,
             policy,
@@ -528,7 +528,7 @@ async def test_permission_mode_controls_code_tool_external_write(
     workspace = Workspace.open(str(root))
     policy = default_shell_policy()
     runtime = ToolRuntime(
-        ToolRegistry(chat_workspace_tools(workspace, shell_enabled=False)),
+        ToolRegistry(chat_workspace_tools(workspace)),
         policy=ShellPermissionPolicy(
             workspace,
             policy,

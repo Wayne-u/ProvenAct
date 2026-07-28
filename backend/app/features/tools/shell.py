@@ -35,10 +35,13 @@ _UNQUOTED_VIRTUAL_PATH = re.compile(
 class ShellInput(BaseModel):
     command: str = Field(min_length=1, max_length=100_000)
     cwd: str = Field(default=".", min_length=1, max_length=500)
-    timeout_seconds: int = Field(default=120, ge=1, le=600)
+    timeout_seconds: int | None = Field(default=None, ge=1)
     background: bool = Field(
         default=False,
-        description="长任务设为 true，立即返回 task_id；随后使用 task_status",
+        description=(
+            "仅用于显式项目常驻服务，立即返回 task_id；不要用于只是执行较久的普通命令。"
+            "必须用 task_status 检查状态或用 task_cancel 终止"
+        ),
     )
 
     @field_validator("command")
@@ -159,7 +162,10 @@ def _fields(value: BaseModel) -> list[DisplayField]:
     return [
         DisplayField("命令", params.command),
         DisplayField("工作目录", params.cwd),
-        DisplayField("超时", f"{params.timeout_seconds} 秒"),
+        DisplayField(
+            "超时",
+            f"{params.timeout_seconds} 秒" if params.timeout_seconds else "无限制",
+        ),
         DisplayField("后台运行", "是" if params.background else "否"),
     ]
 
@@ -169,15 +175,13 @@ def shell_tool(workspace: Workspace) -> ToolSpec:
         "shell",
         "运行 Shell 命令",
         (
-            "在项目目录内以非交互 PowerShell 7 运行命令。长任务设置 background=true，"
-            "使用返回的 task_id 调用 task_status，不要猜测句柄。支持管道、重定向和多个"
-            "顺序命令；依赖前一步成功时使用 &&，丢弃输出使用 $null，不要使用 /dev/null、"
-            "ls -la 或 /workspace。返回真实退出码和输出尾部，完整输出保存为日志。退出码 0 只表示"
-            "进程成功，仍须根据用户目标核对输出的业务正确性。源码修改必须使用 edit_file，"
-            "不得通过本工具写文件。@skill/ 和 @workspace/ 是其他工具的虚拟路径，不能用于"
-            "Shell；Skill 文件使用 read_file，Skill 脚本使用 run_skill_script。不要用分号把"
-            "含循环或条件的多行 Python 强行压成 python -c 单行命令。工作区外访问、"
-            "自动审核无法证明安全的不透明命令和重复循环可能暂停等待用户批准。"
+            "在项目目录内以非交互 PowerShell 7 运行命令；不要生成 Bash heredoc、/dev/null、"
+            "ls -la 或 /workspace 语法。省略 timeout_seconds 表示不限制进程总时长。"
+            "background=true 仅用于显式项目常驻服务，使用返回的 task_id 查询或取消；不要把"
+            "只是执行较久的普通命令设为后台。返回真实退出码和输出尾部，"
+            "完整输出保存为日志；退出码 0 仍需核对业务结果。源码修改必须使用 edit_file。"
+            "@skill/ 和 @workspace/ 是工具虚拟路径，不能直接交给 Shell。工作区外访问、"
+            "不透明命令和权限规则可能需要批准。"
         ),
         ShellInput,
         partial(run_shell, workspace),

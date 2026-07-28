@@ -222,32 +222,11 @@ def _context_parts(
         serialized_tokens(prompt_messages) - serialized_tokens(base_system_messages),
     )
     system_messages = [prompt_messages[0]]
-    effective_extra_tools = tuple(
-        tool for tool in extra_tools if tool.name in effective_names
-    )
     if effective_names:
         settings = get_settings()
-        can_change = agent_mode == "default" and any(
-            tool.declared_effect == "mutating" for tool in effective_extra_tools
-        )
-        can_execute = any(tool.name == "shell" for tool in effective_extra_tools)
-        if capability.tool_policy == "required":
-            first_tool_instruction = ""
-        elif skill_catalog_message:
-            first_tool_instruction = (
-                "先检查本轮 Skill 目录；用户目标与某项 Skill 明确匹配时先调用 invoke_skill，"
-                "没有匹配项时再使用 inspect_repository 检查项目。"
-            )
-        else:
-            first_tool_instruction = "先使用 inspect_repository 检查项目。"
         system_messages.append(
             tool_runtime_message(
                 max_calls_per_round=settings.agent_tool_max_calls_per_round,
-                max_tool_calls=settings.agent_tool_max_calls,
-                first_action=first_tool_instruction,
-                knowledge_first=capability.tool_policy == "required",
-                can_change=can_change,
-                can_execute=can_execute,
             )
         )
     system_messages.append(agent_mode_message(agent_mode))

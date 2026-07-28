@@ -13,6 +13,17 @@ def python_request(root: Path, source: str, **kwargs) -> CommandRequest:
 
 
 @pytest.mark.asyncio
+async def test_command_executor_accepts_an_unbounded_process_lifetime(tmp_path: Path):
+    result = await CommandExecutor().run(
+        python_request(tmp_path, "print('complete')", timeout_seconds=None)
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "complete"
+    assert result.timed_out is False
+
+
+@pytest.mark.asyncio
 async def test_bare_program_resolution_never_prefers_command_cwd(
     tmp_path: Path, monkeypatch
 ):

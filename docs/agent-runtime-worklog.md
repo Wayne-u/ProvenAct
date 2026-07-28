@@ -402,3 +402,43 @@ Runtime 所有。先做不改变行为的领域整理，可以让后续 detached
 - Ruff、Python compileall 与 `git diff --check`：通过。
 - 本机 `.env` 已确认不存在废弃键名；Settings 使用现有配置成功加载并保持 Run/Shell 默认
   并发均为 4。
+
+## 12. `refactor(agent): cut over to stable tool protocol v4`
+
+### 做了什么
+
+- 将工具协议一次性切换到 v4，并增加数据库 cutover：服务启动时只取消仍活跃的 v3 及更早
+  Run，历史完成记录原样保留。
+- 固定第一条 system message 与按名称排序 ToolSpec 组成的稳定前缀；新增 workspace + Web
+  基线快照哈希，后续业务阶段不得修改该哈希。
+- Shell、项目级 task status/cancel 与 Web Schema 始终暴露，不再因权限文件或 provider
+  可用性动态增删。Shell 权限文件无效时由执行策略返回 `CAPABILITY_UNAVAILABLE`，不会落入
+  AllowAll。
+- Shell `timeout_seconds` 改为可空且默认无进程总时限；显式正数仍作为真实进程时限。
+- 压缩动态 Tool Runtime 提示，只保留单轮批次上限；删除强制先调用
+  `inspect_repository`、Run 最多 1024 次的提示和重复的 Shell/修改说明。
+
+### 为什么
+
+稳定前缀应描述长期不变的行为契约，运行模式、权限和服务配置只能在其后动态表达。通过一次
+明确的 v4 切换统一 Schema，后续 detached service、Run 等待和 Context 改造可以只改变
+执行状态，不再降低 provider cache 命中率。工具总预算是服务端硬约束，不需要用 1024 次
+大数字占用 Prompt 或诱导模型拉长任务。
+
+### 删除
+
+- 删除 `ToolRegistry.definitions(remaining_budget=...)` 及 Runtime/FakeRuntime 的对应死参数；
+  工具预算继续在已生成调用的确定性计划阶段执行。
+- 删除 `chat_workspace_tools(shell_enabled=...)` 分支及所有调用点，移除动态 Shell Schema。
+- 删除动态 Prompt 中的“先扫描仓库”、源码修改流程、Shell 教程和 1024 次 Run 预算重复文案。
+- 不保留 v3 checkpoint、v3 活跃 Run 恢复或旧 Schema 双轨。
+
+### 验证
+
+- Prompt、工具、Plan、协议迁移、Conversation API、PowerShell、Command Executor、
+  Tool Loop/Stop 与 Actual Budget harness：135 passed，1 个第三方弃用警告，45.70 秒。
+- v4 canonical prefix、Default/Plan/网络配置稳定性、无默认 Shell 总时限和无效权限拒绝：
+  4 passed，3.76 秒。
+- Shell 权限、Skills、Workspace Revert 与真实 PowerShell 工作流：80 passed，
+  1 个第三方弃用警告，27.73 秒。
+- Ruff、Python compileall 与 `git diff --check`：通过。

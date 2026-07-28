@@ -135,7 +135,6 @@ def create_conversation_run(
     available_skill_tools = skill_tools("", resolved.workspace)
     workspace_tools = chat_workspace_tools(
         resolved.workspace,
-        shell_enabled=bool(shell_policy and shell_policy.status == "valid"),
     )
     network_specs = network_tools(network_snapshot)
     tool_allowlist = frozenset(

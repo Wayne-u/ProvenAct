@@ -42,7 +42,7 @@ from .context_epoch import advance_context_epoch, persist_active_context
 
 
 class _Checkpoint(BaseModel):
-    version: Literal[3] = 3
+    version: Literal[4] = 4
     state: dict[str, Any]
     tool_names: tuple[str, ...]
     tool_policy: Literal["disabled", "auto", "required"]
@@ -215,7 +215,6 @@ def prepare_chat_tool_session(
     ]
     workspace_specs = chat_workspace_tools(
         workspace,
-        shell_enabled=bool(run.shell_policy_json),
         skill_run_id=run.id,
     )
     network_specs = network_tools(parse_run_network_snapshot(run.network_snapshot_json))

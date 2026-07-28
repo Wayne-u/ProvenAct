@@ -11,17 +11,15 @@ from .tool_output import tool_output_tool
 def chat_workspace_tools(
     workspace: Workspace,
     *,
-    shell_enabled: bool,
     skill_run_id: str = "",
 ) -> list[ToolSpec]:
-    tools = [
+    return [
         *code_read_tools(
             workspace,
             skill_file_binding=skill_file_binding(skill_run_id),
         ),
         tool_output_tool(),
         edit_file_tool(workspace),
+        shell_tool(workspace),
+        *shell_task_tools(),
     ]
-    if shell_enabled:
-        tools.extend([shell_tool(workspace), *shell_task_tools()])
-    return tools

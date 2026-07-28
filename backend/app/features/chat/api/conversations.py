@@ -13,7 +13,6 @@ from app.persistence.models import (
 )
 from app.features.projects.models import Project
 from app.features.projects.instructions import project_instructions_message
-from app.features.projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from app.features.projects.locking import claim_project_write
 from app.features.chat.runs.models import (
     ACTIVE_RUN_STATUSES,
@@ -209,10 +208,6 @@ def get_context_preview(
         project = session.get(Project, project_id)
         if not project:
             raise ScopeError(404, "project_not_found", "项目不存在")
-        try:
-            shell_enabled = load_shell_policy(project).status == "valid"
-        except ShellPolicyFileError:
-            shell_enabled = False
         active_run = (
             session.scalar(
                 select(ConversationRun).where(
@@ -238,8 +233,6 @@ def get_context_preview(
             if active_run and active_run.active_skill_json != "{}"
             else None
         )
-        if active_run:
-            shell_enabled = bool(active_run.shell_policy_json)
         network_snapshot = (
             parse_run_network_snapshot(active_run.network_snapshot_json)
             if active_run
@@ -256,7 +249,6 @@ def get_context_preview(
         extra_tools = [
             *chat_workspace_tools(
                 resolved.workspace,
-                shell_enabled=shell_enabled,
                 skill_run_id=active_run.id if active_run else "",
             ),
             *network_tools(network_snapshot),

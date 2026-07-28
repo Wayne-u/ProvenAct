@@ -526,7 +526,7 @@ def test_runtime_checks_observe_plan_boundary_and_parallel_edits():
                 "agent_mode": "plan",
                 "prompt": "请调查预算工作区并制定计划。",
                 "answer": plan_answer,
-                "tool_protocol_version": 3,
+                "tool_protocol_version": 4,
                 "tool_schema_hash": "schema",
             },
             {
@@ -534,7 +534,7 @@ def test_runtime_checks_observe_plan_boundary_and_parallel_edits():
                 "agent_mode": "default",
                 "prompt": "请依据计划完成预算工作区改造。",
                 "answer": "完成。",
-                "tool_protocol_version": 3,
+                "tool_protocol_version": 4,
                 "tool_schema_hash": "schema",
             },
         ],

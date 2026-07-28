@@ -346,7 +346,7 @@ class AgentRuntimeBenchmark:
                 "all_first_calls_recorded": not prefix["missing"],
                 "stable_prefix_hash_equal": len(set(prefix["hashes"].values())) == 1,
                 "tool_schema_hash_equal": len(set(schema_hashes.values())) == 1,
-                "protocol_v3": all(run["tool_protocol_version"] == 3 for run in dynamic_runs),
+                "protocol_v4": all(run["tool_protocol_version"] == 4 for run in dynamic_runs),
                 "plan_snapshot": plan_run["agent_mode"] == "plan",
                 "default_snapshots": all(
                     run["agent_mode"] == "default"

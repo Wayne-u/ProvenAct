@@ -11,7 +11,7 @@ from app.persistence.models import Conversation, Message, ModelProfile
 from tests.context_test_utils import activate_conversation, message_pair
 
 
-def test_tool_protocol_cutover_cancels_only_active_pre_v3_runs(
+def test_tool_protocol_cutover_cancels_only_active_pre_v4_runs(
     isolated_migration_database,
 ):
     test_db = isolated_migration_database

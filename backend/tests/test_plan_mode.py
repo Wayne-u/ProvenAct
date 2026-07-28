@@ -27,6 +27,7 @@ from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 from app.features.chat.prompts import (
     BASE_PROMPT,
+    EVIDENCE_PROMPT,
     agent_mode_message,
 )
 from app.persistence.database import SessionLocal, init_database
@@ -47,7 +48,7 @@ async def test_plan_mode_allows_reads_and_denies_every_mutating_profile(
     (tmp_path / "source.txt").write_text("value", encoding="utf-8")
     policy = default_shell_policy()
     specs = [
-        *chat_workspace_tools(workspace, shell_enabled=True),
+        *chat_workspace_tools(workspace),
         *skill_tools("run", workspace),
     ]
     runtime = ToolRuntime(
@@ -286,3 +287,31 @@ def test_plan_mode_and_runtime_configuration_keep_the_stable_prefix():
         )
     assert agent_mode_message("plan")["content"].startswith("AgentMode=plan")
     assert "测试验收" in agent_mode_message("plan")["content"]
+
+
+def test_protocol_v4_workspace_and_web_prefix_is_a_canonical_snapshot(tmp_path):
+    definitions = ToolRegistry(
+        [
+            *chat_workspace_tools(Workspace.open(str(tmp_path))),
+            *network_tools(RunNetworkSnapshot()),
+        ]
+    ).definitions()
+
+    assert [item["function"]["name"] for item in definitions] == [
+        "edit_file",
+        "find_files",
+        "git_diff",
+        "inspect_repository",
+        "read_file",
+        "read_tool_output",
+        "search_code",
+        "shell",
+        "task_cancel",
+        "task_status",
+        "web_fetch",
+        "web_search",
+    ]
+    assert stable_prefix_hash(
+        [{"role": "system", "content": f"{BASE_PROMPT}\n\n{EVIDENCE_PROMPT}"}],
+        definitions,
+    ) == "1c235f89a6f85a6859d87ca9258ba3700debdf77df7d1bd50ca79429cff2404e"

@@ -170,12 +170,14 @@ class ShellPermissionPolicy:
         policy_hash: str,
         grants: dict[str, tuple[str, ...]] | None = None,
         permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+        shell_available: bool = True,
     ) -> None:
         self.workspace = workspace
         self.policy = policy
         self.policy_hash = policy_hash
         self.permission_mode = permission_mode
         self.grants = grants or {}
+        self.shell_available = shell_available
         self.analyzer = PowerShellAnalyzer()
 
     def _granted(self, permission: str, value: str) -> bool:
@@ -212,6 +214,12 @@ class ShellPermissionPolicy:
         _context: ToolContext,
         prepared: PreparedToolCall,
     ) -> PolicyEvaluation:
+        if prepared.spec.name == "shell" and not self.shell_available:
+            return PolicyEvaluation(
+                "deny",
+                "Shell 权限文件无效；修复 .my-rag/permissions.json 后重新创建 Run",
+                failure_code="CAPABILITY_UNAVAILABLE",
+            )
         arguments = prepared.arguments
         requests: list[PermissionRequest] = []
         denied: list[str] = []

@@ -138,7 +138,7 @@ async def test_chat_workspace_tools_complete_reviewed_and_tested_change(tmp_path
     _create_project(tmp_path)
     workspace = Workspace.open(str(tmp_path))
     policy = default_shell_policy()
-    registry = ToolRegistry(chat_workspace_tools(workspace, shell_enabled=True))
+    registry = ToolRegistry(chat_workspace_tools(workspace))
     runtime = ToolRuntime(
         registry,
         policy=ShellPermissionPolicy(workspace, policy, policy_hash(policy)),
@@ -194,7 +194,7 @@ async def test_chat_workspace_runs_new_python_code_without_test_configuration(
 ):
     workspace = Workspace.open(str(tmp_path))
     policy = default_shell_policy()
-    registry = ToolRegistry(chat_workspace_tools(workspace, shell_enabled=True))
+    registry = ToolRegistry(chat_workspace_tools(workspace))
     runtime = ToolRuntime(
         registry,
         policy=ShellPermissionPolicy(workspace, policy, policy_hash(policy)),

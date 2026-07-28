@@ -10,7 +10,6 @@ from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.features.models.client import ModelClient
 from app.features.projects.models import Project
 from app.features.projects.instructions import project_instructions_message
-from app.features.projects.shell_policy import ShellPolicyFileError, load_shell_policy
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.tools.web_search import network_tools
 from app.features.tools.knowledge import knowledge_tools
@@ -66,11 +65,7 @@ def _request_context(
     project = session.get(Project, conversation.project_id)
     if not project:
         raise ContextCompactionError("项目不存在")
-    try:
-        shell_enabled = load_shell_policy(project).status == "valid"
-    except ShellPolicyFileError:
-        shell_enabled = False
-    workspace_specs = tuple(chat_workspace_tools(resolved.workspace, shell_enabled=shell_enabled))
+    workspace_specs = tuple(chat_workspace_tools(resolved.workspace))
     network_specs = tuple(
         network_tools(create_run_network_snapshot(session, conversation.project_id))
     )

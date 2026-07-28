@@ -17,7 +17,7 @@ from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.usage import add_model_usage
 from app.features.models.client import ModelClient
-from app.features.projects.shell_policy import ShellPolicyDocument
+from app.features.projects.shell_policy import ShellPolicyDocument, default_shell_policy
 from app.runtime.tools.permission_mode import doom_loop_action
 from app.features.skills.policy import SkillToolGuard
 from app.features.tools.shell_permission import ShellPermissionPolicy, group_conversation_grants
@@ -200,6 +200,7 @@ async def process_chat_run(run_id: str) -> None:
             if run.shell_policy_json
             else None
         )
+        effective_policy_document = policy_document or default_shell_policy()
         grants = (
             list(
                 session.scalars(
@@ -235,13 +236,12 @@ async def process_chat_run(run_id: str) -> None:
         policy=(
             ShellPermissionPolicy(
                 workspace,
-                policy_document,
+                effective_policy_document,
                 run.shell_policy_hash,
                 grant_patterns,
                 permission_mode=run.permission_mode,
+                shell_available=policy_document is not None,
             )
-            if policy_document
-            else None
         ),
         call_guard=SkillToolGuard(
             tool_session.state,

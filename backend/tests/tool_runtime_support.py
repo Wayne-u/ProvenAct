@@ -38,8 +38,8 @@ class FakeRuntime:
         self.invoker = invoker
         self.registry = invoker.registry
 
-    def definitions(self, remaining_budget=None, allowed_names=None):
-        definitions = self.registry.definitions(remaining_budget=remaining_budget)
+    def definitions(self, allowed_names=None):
+        definitions = self.registry.definitions()
         if allowed_names is None:
             return definitions
         return [

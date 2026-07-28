@@ -19,7 +19,7 @@ ToolCapability = Literal[
     "network_read",
 ]
 ToolCacheScope = Literal["none", "run"]
-TOOL_PROTOCOL_VERSION = 3
+TOOL_PROTOCOL_VERSION = 4
 ToolStopReason = Literal[
     "completed",
     "terminal_tool",
@@ -174,14 +174,12 @@ class ToolRegistry:
 
     def definitions(
         self,
-        remaining_budget: int | None = None,
         allowed_names: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         return [
             spec.definition()
             for spec in sorted(self._specs.values(), key=lambda item: item.name)
-            if (remaining_budget is None or spec.budget_cost <= remaining_budget)
-            and (allowed_names is None or spec.name in allowed_names)
+            if allowed_names is None or spec.name in allowed_names
         ]
 
     @property

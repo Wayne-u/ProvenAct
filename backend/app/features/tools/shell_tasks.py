@@ -43,7 +43,7 @@ def start_shell_task(
     workspace: Workspace,
     context: ToolContext,
     plan: ShellPlan,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
 ) -> str:
     if not context.call_id:
         raise RuntimeError("Shell 调用缺少产物标识")
@@ -187,7 +187,7 @@ def shell_task_tools() -> list[ToolSpec]:
         ToolSpec(
             "task_status",
             "查看后台任务",
-            "读取 shell 返回的 task_id；可等待最多 30 秒。只查询当前会话的真实任务句柄。",
+            "读取 shell 返回的 task_id；可等待最多 30 秒。只查询当前项目的真实任务句柄。",
             TaskStatusInput,
             task_status,
             _status_fields,
@@ -198,7 +198,7 @@ def shell_task_tools() -> list[ToolSpec]:
         ToolSpec(
             "task_cancel",
             "取消后台任务",
-            "取消 shell 返回且仍在运行的 task_id，并终止其进程树。",
+            "取消当前项目中仍在运行的真实 task_id，并终止其进程树。",
             TaskCancelInput,
             task_cancel,
             _cancel_fields,
