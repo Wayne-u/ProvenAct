@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import locale
 import os
+from contextlib import asynccontextmanager
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from weakref import WeakKeyDictionary
 
+from app.core.config import get_settings
 from ..workspace.paths import Workspace, WorkspacePathError
 from .command_executor import CommandExecutor, CommandRequest
 from .powershell_analyzer import powershell_path, verify_shell_plan
@@ -14,6 +18,22 @@ from .shell_models import ShellPlan
 
 ShellOutputSink = Callable[[str, bytes], Awaitable[None]]
 MAX_MODEL_OUTPUT_LINES = 2_000
+_PROCESS_GATES: WeakKeyDictionary[
+    asyncio.AbstractEventLoop,
+    tuple[int, asyncio.Semaphore],
+] = WeakKeyDictionary()
+
+
+@asynccontextmanager
+async def shell_process_slot():
+    loop = asyncio.get_running_loop()
+    limit = get_settings().shell_process_parallelism
+    configured = _PROCESS_GATES.get(loop)
+    if configured is None or configured[0] != limit:
+        configured = (limit, asyncio.Semaphore(limit))
+        _PROCESS_GATES[loop] = configured
+    async with configured[1]:
+        yield
 
 
 @dataclass(frozen=True)
@@ -84,25 +104,26 @@ class PowerShellExecutor:
                 raise ValueError(str(exc)) from exc
         if not cwd.is_dir():
             raise ValueError("Shell cwd 不是目录")
-        result = await CommandExecutor().run(
-            CommandRequest(
-                (
-                    str(expected_shell),
-                    "-NoLogo",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    plan.command,
-                ),
-                cwd,
-                timeout_seconds=timeout_seconds,
-                max_output_bytes=max_output_bytes,
-                exclusive=True,
-                lock_root=workspace.root,
-                output_sink=output_sink,
-                native_output_encoding=locale.getencoding() if os.name == "nt" else "utf-8",
+        async with shell_process_slot():
+            result = await CommandExecutor().run(
+                CommandRequest(
+                    (
+                        str(expected_shell),
+                        "-NoLogo",
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        plan.command,
+                    ),
+                    cwd,
+                    timeout_seconds=timeout_seconds,
+                    max_output_bytes=max_output_bytes,
+                    output_sink=output_sink,
+                    native_output_encoding=(
+                        locale.getencoding() if os.name == "nt" else "utf-8"
+                    ),
+                )
             )
-        )
         stdout, stderr, line_truncated = _bounded_lines(result.stdout, result.stderr)
         return ShellExecutionResult(
             plan.command,

@@ -1,14 +1,21 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.features.chat.tasks.registry import TaskCompletion, task_registry
 from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
+from app.runtime.execution.powershell_analyzer import verify_shell_plan
+from app.runtime.execution.powershell_effects import is_strictly_read_only
 from app.runtime.execution.shell_executor import PowerShellExecutor, ShellExecutionResult
 from app.runtime.execution.shell_models import ShellPlan
 from app.runtime.execution.shell_output import ShellOutputCapture
 from app.runtime.tools.contracts import DisplayField, ToolContext, ToolResult, ToolSpec
-from app.runtime.tools.execution_profile import serial_profile
+from app.runtime.tools.execution_profile import (
+    serial_profile,
+    workspace_read_profile,
+    workspace_write_profile,
+)
+from app.runtime.workspace.locks import workspace_access_lock
 from app.runtime.workspace.paths import Workspace
 
 
@@ -40,28 +47,65 @@ def start_shell_task(
 ) -> str:
     if not context.call_id:
         raise RuntimeError("Shell 调用缺少产物标识")
+    profile = (
+        workspace_read_profile(workspace.root)
+        if is_strictly_read_only(plan)
+        else workspace_write_profile(workspace.root)
+    )
 
-    async def work() -> TaskCompletion:
-        async with WorkspaceMutationRecorder(workspace).record_background_task(
-            context.run_id,
-            context.call_id,
-            "shell",
+    execution_plan = {
+        "shell_plan": plan.model_dump(mode="json"),
+        "effect": profile.effect,
+        "access": profile.access,
+    }
+
+    async def work(task_id: str) -> TaskCompletion:
+        persisted = task_registry.execution_plan(task_id)
+        try:
+            persisted_plan = ShellPlan.model_validate(persisted.get("shell_plan"))
+        except ValidationError as exc:
+            raise RuntimeError("后台 Shell 执行计划无效") from exc
+        persisted_profile = (
+            workspace_read_profile(workspace.root)
+            if is_strictly_read_only(persisted_plan)
+            else workspace_write_profile(workspace.root)
+        )
+        if (
+            not verify_shell_plan(persisted_plan)
+            or persisted_plan.plan_sha256 != plan.plan_sha256
+            or persisted.get("effect") != persisted_profile.effect
+            or persisted.get("access") != persisted_profile.access
         ):
+            raise RuntimeError("后台 Shell 执行计划在入队后发生变化")
+
+        async def execute() -> tuple[ShellExecutionResult, str]:
             async with ShellOutputCapture(
                 context.run_id,
                 context.call_id,
             ) as capture:
                 result = await PowerShellExecutor().run(
                     workspace,
-                    plan,
+                    persisted_plan,
                     timeout_seconds=timeout_seconds,
                     output_sink=capture.write,
                 )
                 artifact_path = capture.artifact_path
+            return result, artifact_path
+
+        async with workspace_access_lock(persisted_profile):
+            if persisted_profile.records_workspace_mutation:
+                async with WorkspaceMutationRecorder(workspace).record_background_task(
+                    context.run_id,
+                    context.call_id,
+                    "shell",
+                ):
+                    result, artifact_path = await execute()
+            else:
+                result, artifact_path = await execute()
         failed = result.timed_out or result.exit_code != 0
         return TaskCompletion(
             "failed" if failed else "succeeded",
-            shell_result_data(result, plan, artifact_path),
+            shell_result_data(result, persisted_plan, artifact_path),
             (
                 "Shell 命令执行超时"
                 if result.timed_out
@@ -69,7 +113,13 @@ def start_shell_task(
             ),
         )
 
-    return task_registry.submit(context.run_id, context.call_id, "shell", work)
+    return task_registry.submit(
+        context.run_id,
+        context.call_id,
+        "shell",
+        execution_plan,
+        work,
+    )
 
 
 class TaskStatusInput(BaseModel):

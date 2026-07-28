@@ -289,6 +289,9 @@ def migrate_database() -> None:
         "tool_approvals": {
             "decision": "VARCHAR(24) NOT NULL DEFAULT ''",
         },
+        "runtime_tasks": {
+            "execution_plan_json": "TEXT NOT NULL DEFAULT '{}'",
+        },
         "run_checkpoints": {
             "context_digest": "VARCHAR(64) NOT NULL DEFAULT ''",
             "permission_mode": "VARCHAR(24) NOT NULL DEFAULT 'auto'",

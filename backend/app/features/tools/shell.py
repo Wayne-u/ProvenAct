@@ -6,6 +6,7 @@ import re
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from ...runtime.execution.powershell_analyzer import normalized_shell_command
+from ...runtime.execution.powershell_effects import is_strictly_read_only
 from ...runtime.execution.shell_executor import PowerShellExecutor
 from ...runtime.execution.shell_models import ShellPlan
 from ...runtime.execution.shell_output import ShellOutputCapture
@@ -16,7 +17,11 @@ from ...runtime.tools.contracts import (
     ToolSpec,
 )
 from ...runtime.tools.errors import ToolFailure
-from ...runtime.tools.execution_profile import workspace_write_profile
+from ...runtime.tools.execution_profile import (
+    ToolExecutionProfile,
+    workspace_read_profile,
+    workspace_write_profile,
+)
 from ...runtime.workspace.paths import Workspace
 from .shell_tasks import shell_result_data, start_shell_task
 
@@ -61,15 +66,7 @@ async def run_shell(
     value: BaseModel,
 ) -> ToolResult:
     params = ShellInput.model_validate(value)
-    raw_plan = context.preflight.get("shell_plan")
-    if not isinstance(raw_plan, dict):
-        raise RuntimeError("Shell 缺少已验证的 preflight 计划")
-    try:
-        plan = ShellPlan.model_validate(raw_plan)
-    except ValidationError as exc:
-        raise RuntimeError("Shell preflight 计划无效") from exc
-    if plan.command != normalized_shell_command(params.command):
-        raise RuntimeError("Shell 命令与 preflight 计划不一致")
+    plan = _validated_plan(params, context.preflight)
     if not context.call_id:
         raise RuntimeError("Shell 调用缺少产物标识")
     if params.background:
@@ -130,6 +127,32 @@ async def run_shell(
     )
 
 
+def _validated_plan(params: ShellInput, preflight: dict) -> ShellPlan:
+    raw_plan = preflight.get("shell_plan")
+    if not isinstance(raw_plan, dict):
+        raise RuntimeError("Shell 缺少已验证的 preflight 计划")
+    try:
+        plan = ShellPlan.model_validate(raw_plan)
+    except ValidationError as exc:
+        raise RuntimeError("Shell preflight 计划无效") from exc
+    if plan.command != normalized_shell_command(params.command):
+        raise RuntimeError("Shell 命令与 preflight 计划不一致")
+    return plan
+
+
+def _shell_execution(workspace: Workspace, value: BaseModel, preflight: dict):
+    params = ShellInput.model_validate(value)
+    plan = _validated_plan(params, preflight)
+    profile = (
+        workspace_read_profile(workspace.root)
+        if is_strictly_read_only(plan)
+        else workspace_write_profile(workspace.root)
+    )
+    if not params.background:
+        return profile
+    return ToolExecutionProfile(effect=profile.effect)
+
+
 def _fields(value: BaseModel) -> list[DisplayField]:
     params = ShellInput.model_validate(value)
     return [
@@ -158,7 +181,8 @@ def shell_tool(workspace: Workspace) -> ToolSpec:
         ShellInput,
         partial(run_shell, workspace),
         _fields,
-        execution=workspace_write_profile(workspace.root),
+        execution=ToolExecutionProfile(effect="mutating"),
+        execution_resolver=partial(_shell_execution, workspace),
         result_kind="execution",
         capabilities=frozenset({"process_execute"}),
     )

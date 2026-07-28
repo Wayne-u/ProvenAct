@@ -216,7 +216,8 @@ def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
         )
     )
     assert edit_profile.access == "path_write"
-    assert specs["shell"].execution.access == "workspace_write"
+    assert specs["shell"].execution.effect == "mutating"
+    assert specs["shell"].execution_resolver is not None
 
 
 def test_invalid_shell_policy_can_omit_only_shell_tool(tmp_path: Path):

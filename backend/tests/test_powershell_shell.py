@@ -1,8 +1,10 @@
+import asyncio
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,8 +17,13 @@ from app.runtime.execution.powershell_analyzer import (
     ShellAnalysisError,
     verify_shell_plan,
 )
+from app.runtime.execution.powershell_effects import is_strictly_read_only
 from app.runtime.execution.powershell_parser import PARSER_SCRIPT
-from app.runtime.execution.shell_executor import PowerShellExecutor
+from app.runtime.execution.command_executor import CommandResult
+from app.runtime.execution.shell_executor import (
+    PowerShellExecutor,
+    ShellExecutionResult,
+)
 from app.runtime.execution.shell_output import ShellOutputCapture
 from app.runtime.tools.artifacts import delete_run_artifacts
 from app.runtime.tools.contracts import ToolContext, ToolRegistry
@@ -213,6 +220,204 @@ async def test_powershell_analyzer_records_pipeline_and_rejects_background(tmp_p
     assert all(item.end > item.start for item in plan.connectors)
     with pytest.raises(ShellAnalysisError, match="后台运算符"):
         await PowerShellAnalyzer().analyze(workspace, "Start-Sleep 2 &")
+
+
+@pytest.mark.asyncio
+async def test_shell_effect_classifier_requires_every_command_to_be_strictly_read_only(
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+    (tmp_path / "input.txt").write_text("value", encoding="utf-8")
+    analyzer = PowerShellAnalyzer()
+
+    readonly = await analyzer.analyze(
+        workspace,
+        "Get-Content input.txt | Select-Object -First 1; rg -n value .",
+    )
+    write = await analyzer.analyze(workspace, "Set-Content output.txt value")
+    script = await analyzer.analyze(workspace, "python script.py")
+    redirected = await analyzer.analyze(workspace, "Get-Content input.txt 2>&1")
+    environment = await analyzer.analyze(
+        workspace,
+        "$env:EXAMPLE = 'changed'; Get-Content input.txt",
+    )
+    static_method = await analyzer.analyze(
+        workspace,
+        "[IO.File]::WriteAllText('output.txt', 'changed'); Get-Content input.txt",
+    )
+
+    assert is_strictly_read_only(readonly) is True
+    assert is_strictly_read_only(write) is False
+    assert is_strictly_read_only(script) is False
+    assert is_strictly_read_only(redirected) is False
+    assert is_strictly_read_only(environment) is False
+    assert is_strictly_read_only(static_method) is False
+
+
+@pytest.mark.asyncio
+async def test_shell_tool_resolves_read_and_write_execution_profiles(tmp_path: Path):
+    workspace = Workspace.open(str(tmp_path))
+    analyzer = PowerShellAnalyzer()
+    spec = shell_tool(workspace)
+    readonly = spec.validate({"command": "Get-ChildItem"})
+    write = spec.validate({"command": "Set-Content output.txt changed"})
+    background = spec.validate({"command": "Get-ChildItem", "background": True})
+    readonly_plan = await analyzer.analyze(workspace, readonly.command)
+    write_plan = await analyzer.analyze(workspace, write.command)
+
+    read_profile = spec.resolve_execution(
+        readonly,
+        {"shell_plan": readonly_plan.model_dump(mode="json")},
+    )
+    write_profile = spec.resolve_execution(
+        write,
+        {"shell_plan": write_plan.model_dump(mode="json")},
+    )
+    deferred_profile = spec.resolve_execution(
+        background,
+        {"shell_plan": readonly_plan.model_dump(mode="json")},
+    )
+
+    assert (read_profile.effect, read_profile.access) == (
+        "read_only",
+        "workspace_read",
+    )
+    assert (write_profile.effect, write_profile.access) == (
+        "mutating",
+        "workspace_write",
+    )
+    assert (deferred_profile.effect, deferred_profile.access) == (
+        "read_only",
+        "none",
+    )
+
+
+@pytest.mark.asyncio
+async def test_shell_process_gate_limits_all_workspaces(monkeypatch, tmp_path: Path):
+    import app.runtime.execution.shell_executor as shell_executor
+
+    workspace = Workspace.open(str(tmp_path))
+    plan = await PowerShellAnalyzer().analyze(workspace, "Get-ChildItem")
+    active = 0
+    peak = 0
+    two_started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def controlled_run(_executor, request):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        if active == 2:
+            two_started.set()
+        try:
+            await release.wait()
+        finally:
+            active -= 1
+        return CommandResult(request.argv, 0, "", "", 1, False, False)
+
+    shell_executor._PROCESS_GATES.clear()
+    monkeypatch.setattr(
+        shell_executor,
+        "get_settings",
+        lambda: SimpleNamespace(shell_process_parallelism=2),
+    )
+    monkeypatch.setattr(shell_executor.CommandExecutor, "run", controlled_run)
+
+    tasks = [
+        asyncio.create_task(
+            PowerShellExecutor().run(workspace, plan, timeout_seconds=30)
+        )
+        for _ in range(3)
+    ]
+    await asyncio.wait_for(two_started.wait(), timeout=2)
+    await asyncio.sleep(0)
+    assert peak == 2
+    release.set()
+    await asyncio.gather(*tasks)
+
+
+@pytest.mark.asyncio
+async def test_shell_runtime_parallelizes_reads_and_serializes_writes(
+    monkeypatch,
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+    analyzer = PowerShellAnalyzer()
+    spec = shell_tool(workspace)
+    runtime = ToolRuntime(ToolRegistry([spec]))
+    active = 0
+    peak = 0
+
+    async def controlled_run(_executor, _workspace, plan, **_kwargs):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.05)
+        active -= 1
+        return ShellExecutionResult(plan.command, 0, "", "", 50, False, False)
+
+    monkeypatch.setattr(PowerShellExecutor, "run", controlled_run)
+
+    async def invoke_pair(command: str, prefix: str) -> int:
+        nonlocal peak
+        peak = 0
+        plan = await analyzer.analyze(workspace, command)
+        prepared = runtime.prepare("shell", {"command": command})
+        await asyncio.gather(
+            *[
+                runtime.invoke(
+                    ToolContext(prefix),
+                    prepared,
+                    artifact_call_id=f"{prefix}-{index}",
+                    preflight_context={"shell_plan": plan.model_dump(mode="json")},
+                )
+                for index in range(2)
+            ]
+        )
+        return peak
+
+    try:
+        assert await invoke_pair("Get-ChildItem", "shell-read") == 2
+        assert await invoke_pair("Set-Content output.txt changed", "shell-write") == 1
+
+        roots = [tmp_path / "workspace-a", tmp_path / "workspace-b"]
+        for root in roots:
+            root.mkdir()
+        other_workspaces = [Workspace.open(str(root)) for root in roots]
+        other_runtimes = [
+            ToolRuntime(ToolRegistry([shell_tool(current)]))
+            for current in other_workspaces
+        ]
+        command = "Set-Content output.txt changed"
+        plans = [
+            await analyzer.analyze(current, command)
+            for current in other_workspaces
+        ]
+        prepared = [
+            current.prepare("shell", {"command": command})
+            for current in other_runtimes
+        ]
+        peak = 0
+        await asyncio.gather(
+            *[
+                current.invoke(
+                    ToolContext("shell-separate-workspaces"),
+                    call,
+                    artifact_call_id=f"separate-{index}",
+                    preflight_context={
+                        "shell_plan": plan.model_dump(mode="json")
+                    },
+                )
+                for index, (current, call, plan) in enumerate(
+                    zip(other_runtimes, prepared, plans, strict=True)
+                )
+            ]
+        )
+        assert peak == 2
+    finally:
+        delete_run_artifacts(
+            ["shell-read", "shell-write", "shell-separate-workspaces"]
+        )
 
 
 @pytest.mark.asyncio

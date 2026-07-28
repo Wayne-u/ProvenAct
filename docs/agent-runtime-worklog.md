@@ -98,3 +98,42 @@
 - 同文件两个并发编辑：一个成功，另一个返回 `RESOURCE_CHANGED`。
 - 完整 Backend 测试：471 passed，1 个第三方弃用警告。
 - Ruff：通过。
+
+## 4. `feat(shell): parallelize strict read-only PowerShell`
+
+### 做了什么
+
+- 新增 PowerShell effect classifier。只有每个命令都属于明确只读表、参数可静态分析、没有写路径、
+  输出重定向、动态调用、解释器执行、环境变量修改或静态方法调用时，才生成 `workspace_read`；
+  任何未知项直接生成 `workspace_write`。
+- Shell ToolSpec 根据审批后的不可变 `ShellPlan` 动态解析执行 Profile；同工作区只读命令可并发，
+  非只读命令独占工作区，不同工作区的非只读命令可并发。
+- 新增全局 PowerShell 进程门 `RAG_SHELL_PROCESS_PARALLELISM`，默认 4，并按事件循环维护真实
+  Semaphore，限制所有工作区合计的活动 PowerShell 进程。
+- 前台 PowerShell 不再在 Executor 内重复获取固定独占锁，统一服从 ToolRuntime 的 Profile。
+- 后台 Shell 将完整 plan、plan hash、effect 和 access 持久化到 `RuntimeTask`；实际执行前从
+  任务记录重新读取并校验，随后在进程完整生命周期内持有对应工作区锁和进程槽。
+- 严格只读 Shell 不创建 WorkspaceMutationRecorder；非只读前台与后台 Shell 继续在工作区
+  独占锁内做完整快照审计。
+
+### 为什么
+
+命令是否只读取决于审批后的 PowerShell AST 计划，不能由静态 ToolSpec 猜测。把分类结果同时用于
+Scheduler、工作区锁和审计，才能既提高安全读取的吞吐，又保证未知命令不会与任何工作区写入重叠。
+后台任务必须持久化并复核同一计划，否则 handler 返回后会丢失调用时的锁和审批语义。
+
+### 删除
+
+- 删除 `PowerShellExecutor` 固定 `exclusive=True` 和 `lock_root` 的重复锁路径。
+- 删除后台 Shell 无条件创建全工作区快照的路径。
+- 删除 Shell 永久固定为 `workspace_write` 的 ToolSpec 执行配置。
+
+### 验证
+
+- Shell、权限、后台任务、命令执行器与工作区锁定向测试：91 passed。
+- 受控竞态测试确认：同工作区只读峰值为 2、写入峰值为 1，不同工作区写入峰值为 2；
+  全局进程门设为 2 时第三个 PowerShell 等待。
+- 后台任务运行期间 workspace writer 无法进入；任务正常结束或取消后锁释放。
+- 实际 `pwsh -NoLogo -NoProfile -NonInteractive` 报告版本：7.6.3。
+- 完整 Backend 测试：477 passed，1 个第三方弃用警告。
+- Ruff：通过。

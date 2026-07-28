@@ -22,7 +22,7 @@ TaskStatus = Literal[
     "canceled",
     "interrupted",
 ]
-TaskWork = Callable[[], Awaitable["TaskCompletion"]]
+TaskWork = Callable[[str], Awaitable["TaskCompletion"]]
 
 
 @dataclass(frozen=True)
@@ -76,12 +76,25 @@ class TaskRegistry:
                 )
             )
 
-    def submit(self, run_id: str, call_id: str, kind: str, work: TaskWork) -> str:
+    def submit(
+        self,
+        run_id: str,
+        call_id: str,
+        kind: str,
+        execution_plan: dict[str, Any],
+        work: TaskWork,
+    ) -> str:
         with SessionLocal.begin() as session:
             record = RuntimeTask(
                 run_id=run_id,
                 call_id=call_id,
                 kind=kind,
+                execution_plan_json=json.dumps(
+                    execution_plan,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ),
             )
             session.add(record)
             session.flush()
@@ -116,7 +129,7 @@ class TaskRegistry:
     ) -> None:
         self._update(task_id, status="running", started=True)
         try:
-            completion = await work()
+            completion = await work(task_id)
         except asyncio.CancelledError:
             status = "interrupted" if self._stopping else "canceled"
             self._update(
@@ -215,6 +228,17 @@ class TaskRegistry:
             active.task.cancel()
             await asyncio.gather(active.task, return_exceptions=True)
         return await self.read(run_id, task_id)
+
+    @staticmethod
+    def execution_plan(task_id: str) -> dict[str, Any]:
+        with SessionLocal() as session:
+            record = session.get(RuntimeTask, task_id)
+            if not record:
+                raise RuntimeError("后台任务记录不存在")
+            payload = json.loads(record.execution_plan_json)
+        if not isinstance(payload, dict):
+            raise RuntimeError("后台任务执行计划无效")
+        return payload
 
     @staticmethod
     def _authorize(run_id: str, task_id: str) -> None:
