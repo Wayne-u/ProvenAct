@@ -52,7 +52,7 @@ const activeRun: ConversationRun = {
   reasoning_tokens: 0, cached_input_tokens: 0, model_calls: 1, peak_input_tokens: 0,
   active_skill: { name: 'review', version: '1', source: 'project', sha256: 'a'.repeat(64), invocation: 'manual' },
   tool_schema_tokens: 700, tool_schema_hash: 'b'.repeat(64),
-  tool_protocol_version: 2,
+  tool_protocol_version: 4,
   skill_catalog_tokens: 0, active_skill_tokens: 900, context_tail_tokens: 2500,
   error: null, pending_approvals: [], created_at: '2026-07-14T00:00:00Z',
   updated_at: '2026-07-14T00:00:01Z', started_at: '2026-07-14T00:00:00Z', finished_at: null,

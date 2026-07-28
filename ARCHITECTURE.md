@@ -58,7 +58,8 @@ The scheduler groups consecutive compatible calls, executes each group up to the
 limit, and restores model result order. `edit_file` performs sha256 CAS and returns an exact mutation
 receipt from inside its path lock, so concurrent edits are attributed only to the tool that changed
 that file. Full-workspace snapshots remain only for operations whose changes cannot be enumerated
-beforehand.
+beforehand. Read results are not memoized inside a Run: every call crosses its current permission,
+lock, and handler boundary so another Run or an external editor cannot leave a stale cached view.
 
 Chat exposes one PowerShell 7 `shell` tool for terminal work. Its command is parsed into a persisted
 AST plan before policy evaluation. Only commands whose complete pipeline is statically proven
@@ -83,8 +84,10 @@ Project rules live in `.my-rag/permissions.json`; invalid rules disable only She
 
 `ConversationRunSupervisor` owns only chat Run scheduling. It executes up to four different
 Conversation Runs concurrently, isolates cancellation and failures, and releases a slot while a Run
-waits for approval. The database still permits at most one active Run per Conversation. Local model
-calls and Embedding share a separate configurable inference semaphore whose default capacity is one.
+waits for approval or for a join-required Shell task. A completed join task requeues only its owning
+Run; detached services never resume or cancel a Run. The database still permits at most one active
+Run per Conversation. Local model calls and Embedding share a separate configurable inference
+semaphore whose default capacity is one.
 
 A Conversation stores the preferred mode for its next Run. Every Run snapshots an immutable
 `AgentMode` (`default` or `plan`). Plan is an independent read-only Run, not an in-Run state switch:
@@ -102,6 +105,12 @@ cutover for these contracts. Its workspace-plus-Web baseline prefix hash is
 `1c235f89a6f85a6859d87ca9258ba3700debdf77df7d1bd50ca79429cff2404e`; Skill
 activation is the only supported tool-Schema epoch transition after this cutover.
 
+At Run creation, active project-owned detached services are appended as a bounded dynamic system
+snapshot after the stable prefix. The snapshot exposes only real task identifiers, status, PID, and
+the detected shell version; it excludes commands, output, and join-required tasks. The model queries
+a task only when the current goal depends on it instead of polling for progress. The project task UI
+reads the local task API independently and does not create model turns.
+
 The exact project-root `AGENTS.md` is loaded as a bounded UTF-8 regular file and snapshotted into
 the Run scope. Its fixed system message participates in preview and execution token budgets and is
 preserved across checkpoints, retries, forks, and L3 generations without rereading the workspace.
@@ -114,7 +123,9 @@ credential authority.
 Tool results receive one immutable model projection on first exposure; oversized source bytes are
 stored in a checksummed Artifact. Within one Context Epoch, messages are append-only and the full
 tool Schema remains fixed. The prompt-lineage guard rejects message-prefix rewrites, Schema changes,
-or input-token decreases.
+or input-token decreases. Serializable tool-loop checkpoints use the strict internal v5 contract;
+the v4-to-v5 database migration removes retired guard and result-memo state before runtime restore,
+so the deserializer does not carry a compatibility branch.
 
 Generation compaction is the only operation that lowers model-visible input. It triggers with 20K
 tokens remaining in the active profile's input budget and commits only at or below the lower of 30%

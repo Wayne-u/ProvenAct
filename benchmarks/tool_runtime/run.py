@@ -87,7 +87,10 @@ def execute(base_path: str | None = None) -> Path:
                 normal_started["id"],
                 approval_handler=approve_internal_opaque,
             )
-            tasks = api.json("GET", f"/runs/{normal_run['id']}/tasks")
+            tasks = api.json(
+                "GET",
+                f"/projects/{normal_project['id']}/tasks",
+            )
 
             conflict_project = api.create_project(
                 workspaces["conflict"],

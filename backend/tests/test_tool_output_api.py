@@ -95,8 +95,6 @@ def test_runtime_task_api_lists_status_and_serves_output(tmp_path: Path):
             ).status_code
             == 404
         )
-        assert client.get(f"/api/runs/{run['id']}/tasks").status_code == 404
-
         assert client.post(f"/api/projects/{project['id']}/archive").status_code == 200
         assert client.delete(f"/api/projects/{project['id']}").status_code == 204
         assert (

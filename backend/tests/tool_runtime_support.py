@@ -12,8 +12,6 @@ def fake_spec(
     *,
     budget_cost: int = 1,
     result_kind: str = "text",
-    effect: str = "read_only",
-    cache_scope: str = "none",
 ):
     profile = parallel_profile()
     return type(
@@ -22,11 +20,8 @@ def fake_spec(
         {
             "budget_cost": budget_cost,
             "result_kind": result_kind,
-            "declared_effect": effect,
+            "declared_effect": profile.effect,
             "execution": profile,
-            "cache_scope": cache_scope,
-            "cache_resolver": None,
-            "cache_aggregator": None,
             "exclusive_round": False,
             "resolve_execution": lambda _self, _parameters, _preflight=None: profile,
         },

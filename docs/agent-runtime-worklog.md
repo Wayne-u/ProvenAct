@@ -688,3 +688,42 @@ detached service 属于 Project 而非历史 Run。后续新 Run 如果完全不
 - canonical stable-prefix 快照继续保持
   `1c235f89a6f85a6859d87ca9258ba3700debdf77df7d1bd50ca79429cff2404e`。
 - Ruff、Python compileall 与 `git diff --check`：通过。
+
+## 20. `chore(runtime): remove stale contracts and align architecture`
+
+### 做了什么
+
+- 清理测试用 Fake ToolSpec 中已删除的 cache resolver/aggregator/scope 字段和未使用的 effect
+  覆盖参数，测试桩只模拟当前 ToolSpec 真正需要的契约。
+- 修复旧 `benchmarks/tool_runtime/` 仍请求已删除 Run 级任务路由的问题，统一改用项目级
+  Runtime Task API。
+- 将前端 ConversationRun fixture 的协议版本从历史 v2 更新为当前 v4，并删除只用于证明旧
+  `/runs/{id}/tasks` 路由不存在的低价值断言。
+- 更新 `ARCHITECTURE.md`，明确无 Run 级读取 memo、`waiting_task` 释放执行槽、detached
+  动态快照、项目 UI 非模型轮询，以及内部 checkpoint v5 与工具协议 v4 的职责区别。
+- 复核生产文件大小：Backend Python 无单文件超过 600 行；Frontend `shared/types.ts`
+  为单一 API 合同目录且仅 620 行，拆分会迫使跨领域组件引入多个纯声明文件，本阶段保留。
+
+### 为什么
+
+旧测试桩和旧 benchmark 路由会让已经删除的实现继续像“隐形兼容层”一样存在，也会导致最终
+验收前的静态搜索给出错误信号。架构文档必须描述当前真实所有权，尤其要区分 Provider Prompt
+Cache、已经删除的 Tool Result memo、工具协议版本和内部 checkpoint 版本。
+
+### 删除
+
+- 删除 Fake ToolSpec 的 `cache_scope/cache_resolver/cache_aggregator` 和未使用的 `effect`
+  参数。
+- 删除旧 Run Task 路由的兼容性断言，不恢复旧路由。
+- 不为了机械满足 600 行把纯 TypeScript API 合同拆成互相转发的 barrel 文件。
+
+### 验证
+
+- Tool Loop/Stop、项目任务输出 API 与旧 benchmark harness：30 passed，1 个第三方弃用
+  警告，6.00 秒。命令显式选择 `benchmarks/tool_runtime/tests/test_benchmark.py`，不从仓库
+  根错误收集其独立工作区 fixture 内的示例测试。
+- ChatPanel、ContextPanel 与 RunDisclosure：27 passed，3.78 秒。
+- Frontend Knip、ESLint、TypeScript + Vite production build：通过；构建仅保留既有
+  Mermaid 大 chunk 提示。
+- Ruff、Python compileall、`git diff --check` 及旧 cache/Run Task/protocol-v2 fixture
+  静态搜索：通过。

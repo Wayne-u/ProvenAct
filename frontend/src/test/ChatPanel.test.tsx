@@ -66,7 +66,7 @@ const activeRun: ConversationRun = {
   current_activity: '正在回答',
   input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, cached_input_tokens: 0, model_calls: 1, peak_input_tokens: 0,
   active_skill: null, tool_schema_tokens: 0, tool_schema_hash: 'a'.repeat(64),
-  tool_protocol_version: 2,
+  tool_protocol_version: 4,
   skill_catalog_tokens: 0, active_skill_tokens: 0, context_tail_tokens: 0,
   error: null, pending_approvals: [],
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:01Z', started_at: '2026-07-14T00:00:00Z', finished_at: null,
