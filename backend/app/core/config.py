@@ -77,7 +77,9 @@ class Settings(BaseSettings):
         le=CHAT_TOOL_HARD_LIMIT,
     )
     chat_tool_max_calls_per_round: int = Field(default=8, ge=1, le=16)
+    chat_run_parallelism: int = Field(default=4, ge=1, le=16)
     chat_tool_parallelism: int = Field(default=4, ge=1, le=8)
+    local_inference_parallelism: int = Field(default=1, ge=1, le=8)
     shell_process_parallelism: int = Field(default=4, ge=1, le=16)
     chat_tool_result_max_tokens: TokenBudget = 12_000
     chat_tool_result_batch_max_tokens: TokenBudget = 48_000

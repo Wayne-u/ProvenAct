@@ -3,17 +3,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import threading
 
 from sqlalchemy import case, func, select, update
 
-from ..features.chat.runs.models import ConversationRun
 from ..features.chat.runs.lifecycle import (
     recover_canceling_runs,
     recover_interrupted_chat_runs,
 )
-from ..features.chat.runs.lifecycle import request_run_cancellation
 from ..features.chat.runs.dispatcher import process_conversation_run
+from ..features.chat.runs.supervisor import ConversationRunSupervisor
 from ..features.files.service import cancel_document_ingestion
 from ..features.files.storage_operations import (
     cleanup_expired_import_sessions,
@@ -34,6 +32,7 @@ from ..persistence.models import (
     KnowledgeBaseCleanup,
     StorageOperation,
 )
+from ..core.config import get_settings
 from .rag_runtime import rag_runtime
 
 logger = logging.getLogger(__name__)
@@ -43,14 +42,14 @@ class JobWorker:
     def __init__(self) -> None:
         self.task: asyncio.Task | None = None
         self.stopping = False
-        self.active_run_id: str | None = None
-        self.active_run_task: asyncio.Task[None] | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._active_run_lock = threading.Lock()
+        self.run_supervisor = ConversationRunSupervisor(
+            process_conversation_run,
+            parallelism=get_settings().chat_run_parallelism,
+        )
 
     async def start(self) -> None:
         self.stopping = False
-        self._loop = asyncio.get_running_loop()
+        await self.run_supervisor.start()
         with SessionLocal() as session:
             session.execute(
                 update(IngestionJob)
@@ -92,55 +91,16 @@ class JobWorker:
 
     async def stop(self) -> None:
         self.stopping = True
-        with self._active_run_lock:
-            active = self.active_run_task
-            active_run_id = self.active_run_id
-        if active and not active.done():
-            if active_run_id:
-                request_run_cancellation(active_run_id)
-            active.cancel()
+        await self.run_supervisor.stop()
         if self.task:
             await self.task
 
     def cancel_conversation_run(self, run_id: str) -> bool:
-        with self._active_run_lock:
-            task = self.active_run_task
-            loop = self._loop
-            if self.active_run_id != run_id or not task or task.done() or not loop:
-                return False
-        loop.call_soon_threadsafe(task.cancel)
-        return True
-
-    async def _run_conversation(self, run_id: str) -> None:
-        if self._loop is None:
-            self._loop = asyncio.get_running_loop()
-        task = asyncio.create_task(
-            process_conversation_run(run_id),
-            name=f"conversation-run-{run_id}",
-        )
-        with self._active_run_lock:
-            self.active_run_id = run_id
-            self.active_run_task = task
-        try:
-            await task
-        finally:
-            with self._active_run_lock:
-                if self.active_run_task is task:
-                    self.active_run_id = None
-                    self.active_run_task = None
+        return self.run_supervisor.cancel(run_id)
 
     async def run(self) -> None:
         while not self.stopping:
-            with SessionLocal() as session:
-                run_id = session.scalar(
-                    select(ConversationRun.id)
-                    .where(ConversationRun.status == "queued")
-                    .order_by(ConversationRun.updated_at)
-                    .limit(1)
-                )
-            if run_id:
-                await self._run_conversation(run_id)
-                continue
+            await self.run_supervisor.fill()
             with SessionLocal() as session:
                 cleanup = session.scalar(
                     select(KnowledgeBaseCleanup)

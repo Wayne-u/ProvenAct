@@ -394,13 +394,13 @@ async def test_worker_cancellation_reaches_command_process_tree(tmp_path: Path, 
 
     monkeypatch.setattr("app.runtime.worker.process_conversation_run", command_run)
     worker = JobWorker()
-    task = asyncio.create_task(worker._run_conversation("cancel-command"))
+    await worker.run_supervisor.start()
+    assert worker.run_supervisor.launch("cancel-command") is True
     await started.wait()
     await asyncio.sleep(0.15)
     assert worker.cancel_conversation_run("cancel-command") is True
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    await worker.run_supervisor.wait_for_idle()
     await asyncio.sleep(0.9)
 
     assert not marker.exists()
-    assert worker.active_run_task is None
+    assert worker.run_supervisor.active_run_ids == ()

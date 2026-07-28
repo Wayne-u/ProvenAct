@@ -137,3 +137,38 @@ Scheduler、工作区锁和审计，才能既提高安全读取的吞吐，又�
 - 实际 `pwsh -NoLogo -NoProfile -NonInteractive` 报告版本：7.6.3。
 - 完整 Backend 测试：477 passed，1 个第三方弃用警告。
 - Ruff：通过。
+
+## 5. `feat(runs): supervise concurrent conversation runs`
+
+### 做了什么
+
+- 新增 `ConversationRunSupervisor`，维护 `run_id → asyncio.Task`，按 Run 的
+  `updated_at/created_at/id` 顺序补满空闲槽位，默认并发数由 `RAG_CHAT_RUN_PARALLELISM=4`
+  控制。
+- Supervisor 独立处理精确取消、任务清理、错误隔离和服务关闭；审批中的 Run 在处理函数返回后
+  释放槽位，批准后恢复为 queued 时由下一次调度重新进入。
+- JobWorker 每轮只让 Supervisor 补充会话 Run，不再等待单个聊天结束；Ingestion、Storage cleanup
+  与 Knowledge cleanup 仍保留原有串行处理顺序。
+- 本地推理锁改为共享、按事件循环管理的可配置 Semaphore，
+  `RAG_LOCAL_INFERENCE_PARALLELISM` 默认 1；本地聊天、Embedding 和 unload 继续经过同一入口。
+
+### 为什么
+
+会话 Run 的生命周期、并发容量和精确取消与资料摄取的串行队列不是同一种责任。独立 Supervisor
+可以让四个远程会话真实并行，同时保留数据库“同一 Conversation 只能有一个活动 Run”的唯一约束，
+并通过共享本地推理门避免多个 Run 同时占用本地模型。
+
+### 删除
+
+- 删除 JobWorker 的单例 `active_run_id`、`active_run_task` 和对应线程锁。
+- 删除 Worker 等待一个 Conversation Run 完成后才能扫描下一个 Run 的串行分支。
+- 删除固定的全局 `asyncio.Lock` 本地推理实现。
+
+### 验证
+
+- Supervisor、取消/恢复、后台队列、RAG Runtime 与会话 API 定向测试：28 passed。
+- 容量测试确认前 4 个 Run 同时活动，第 5 个保持 queued；释放一个槽位后第 5 个进入。
+- 审批等待与单 Run 异常都释放槽位；取消一个 Run 时其他活动 Run 保持运行；关闭时请求取消全部。
+- 本地推理门在 4 个竞争调用下实测峰值为 1。
+- 完整 Backend 测试：481 passed，1 个第三方弃用警告。
+- Ruff：通过。
