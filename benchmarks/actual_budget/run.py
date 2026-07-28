@@ -5,6 +5,7 @@ import secrets
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -99,6 +100,40 @@ def _preflight() -> dict:
     }
 
 
+def _runtime_contract(settings: Any) -> dict:
+    current = {
+        "run_parallelism": settings.agent_run_parallelism,
+        "tool_parallelism": settings.agent_tool_parallelism,
+        "local_inference_parallelism": settings.local_inference_parallelism,
+        "shell_process_parallelism": settings.shell_process_parallelism,
+        "shell_detached_parallelism": settings.shell_detached_parallelism,
+        "shell_foreground_yield_seconds": settings.shell_foreground_yield_seconds,
+    }
+    required = {
+        "run_parallelism": 4,
+        "tool_parallelism": 4,
+        "local_inference_parallelism": 1,
+        "shell_process_parallelism": 4,
+        "shell_detached_parallelism": 3,
+        "shell_foreground_yield_seconds": 25,
+    }
+    if current != required:
+        raise RuntimeError(
+            "Actual Budget benchmark 运行配置不匹配："
+            + ", ".join(
+                f"{key}={current[key]}（要求 {value}）"
+                for key, value in required.items()
+                if current[key] != value
+            )
+        )
+    return {
+        "max_tool_calls": settings.agent_tool_max_calls,
+        "max_tool_rounds": settings.agent_tool_max_rounds,
+        **current,
+        "provider_500_retry_limit": PROVIDER_500_RETRY_LIMIT,
+    }
+
+
 def _new_manifest(run_id: str, preflight: dict) -> dict:
     from app.core.config import get_settings
 
@@ -118,15 +153,7 @@ def _new_manifest(run_id: str, preflight: dict) -> dict:
             "context_window": MODEL_CONTEXT_WINDOW,
             "thinking_effort": BENCHMARK_THINKING_EFFORT,
         },
-        "runtime": {
-            "max_tool_calls": settings.agent_tool_max_calls,
-            "max_tool_rounds": settings.agent_tool_max_rounds,
-            "run_parallelism": 4,
-            "tool_parallelism": 4,
-            "local_inference_parallelism": 1,
-            "shell_process_parallelism": 4,
-            "provider_500_retry_limit": PROVIDER_500_RETRY_LIMIT,
-        },
+        "runtime": _runtime_contract(settings),
         "preflight": preflight,
         "suites": prompt_manifest(),
         "my_rag_head": require_success(

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 REPOSITORY_URL = "https://github.com/actualbudget/actual.git"
 REPOSITORY_TAG = "v26.7.0"
 REPOSITORY_SHA = "111ea5f71ce97105376bd1472f2e1f3fa22139ad"

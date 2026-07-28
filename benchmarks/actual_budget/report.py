@@ -10,6 +10,7 @@ from .scoring import (
     score_auxiliary,
     score_main,
 )
+from .spec import SCHEMA_VERSION
 from .validation import validate_suite
 
 
@@ -104,7 +105,6 @@ def _sanitized_suite(evidence: dict, validation: dict, score: dict) -> dict:
         ),
         "tool_summary": {
             "count": len(evidence["tools"]),
-            "cache_hits": sum(item["cache_hit"] for item in evidence["tools"]),
             "truncated": sum(item["truncated"] for item in evidence["tools"]),
             "with_artifact": sum(
                 bool(item["artifact_path"]) for item in evidence["tools"]
@@ -175,6 +175,15 @@ def _markdown(report: dict) -> str:
             f"`{architecture.get('parallel_independent_edits', False)}`",
             "- OpenCode Go HTTP 500 重启次数："
             f"`{architecture.get('provider_500_retries', 0)}`",
+            f"- 前台让出任务数：`{architecture.get('shell_join_tasks', 0)}`",
+            "- 观察到 waiting_task："
+            f"`{architecture.get('waiting_task_observed', False)}`",
+            "- 常驻服务数："
+            f"`{architecture.get('detached_services', 0)}`",
+            "- PowerShell 版本："
+            f"`{', '.join(architecture.get('shell_versions', []))}`",
+            "- 参数/句柄/无进展失败数："
+            f"`{architecture.get('protocol_failures', 0)}`",
         ]
     )
     lines.extend(["", "## 验证命令", ""])
@@ -245,7 +254,7 @@ def generate_report(
         main_score.get("objective_score", 0) + manual["total"] if manual else None
     )
     report = {
-        "schema_version": 2,
+        "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "run_id": manifest["run_id"],
         "repository": manifest["repository"],

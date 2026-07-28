@@ -24,6 +24,7 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
         ToolExecution,
         WorkspacePatch,
     )
+    from app.features.tasks.models import RuntimeTask
     from app.persistence.database import SessionLocal
     from app.persistence.models import Message
 
@@ -61,6 +62,13 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
                 select(ToolExecution)
                 .where(ToolExecution.run_id.in_(run_ids))
                 .order_by(ToolExecution.created_at, ToolExecution.id)
+            )
+        )
+        tasks = list(
+            session.scalars(
+                select(RuntimeTask)
+                .where(RuntimeTask.run_id.in_(run_ids))
+                .order_by(RuntimeTask.created_at, RuntimeTask.id)
             )
         )
         approvals = list(
@@ -180,9 +188,10 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
                     ).arguments,
                     "elapsed_ms": item.elapsed_ms,
                     "error": item.error or "",
+                    "error_code": item.error_code,
                     "artifact_path": result.get("artifact_path") or "",
                     "truncated": bool(result.get("truncated")),
-                    "cache_hit": bool(result.get("cache_hit")),
+                    "shell_version": str(result.get("shell_version") or ""),
                     "created_at": item.created_at.isoformat(),
                     "finished_at": (
                         item.finished_at.isoformat() if item.finished_at else ""
@@ -195,6 +204,24 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
             "generations": generation_records,
             "calls": call_records,
             "tools": tool_records,
+            "tasks": [
+                {
+                    "id": item.id,
+                    "run_id": item.run_id,
+                    "kind": item.kind,
+                    "status": item.status,
+                    "shell_version": str(
+                        (_json(item.result_json) or {}).get("shell_version") or ""
+                    ),
+                    "started_at": (
+                        item.started_at.isoformat() if item.started_at else ""
+                    ),
+                    "finished_at": (
+                        item.finished_at.isoformat() if item.finished_at else ""
+                    ),
+                }
+                for item in tasks
+            ],
             "patches": [
                 {
                     "run_id": item.run_id,

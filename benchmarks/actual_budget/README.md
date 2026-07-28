@@ -54,7 +54,11 @@ python benchmarks/actual_budget/run.py report --run-id <id> `
 - 每次 L3 必须在自身 `trigger_tokens` 后发生，并低于 `target_tokens`。
 - 同一长程样本必须保持一个稳定 prefix、epoch 内输入单调增长且无 Session Memory 调用。
 - Plan 前后 Git 状态和 WorkspacePatch 必须完全一致，后续 Run 必须是 Default 快照。
-- Plan/Default 必须保持同一个 v3 工具 Schema；主样本至少观察到一个真实并发工具批次。
+- Plan/Default 必须保持同一个 v4 工具 Schema；主样本至少观察到一个真实并发工具批次。
+- 本地仓库任务不得发起无关 Web 调用，不得出现参数、未读资源、虚假任务句柄或无进展错误。
+- 主样本必须观察到 PowerShell 7.6.3、超过 25 秒的普通前台命令转为 `waiting_task` 并在
+  `shell_join` 完成后恢复；常驻页面服务如果由模型按产品目标自然启动则单独记录，但不通过
+  用户 Prompt 指示后台工具行为。
 - 主样本必须同时包含桌面客户端、loot-core 预算服务、core 测试和 UI/E2E 测试。
 - 机器分至少 65/80、人工分至少 15/20、总分至少 82，且所有硬门槛与两个辅助 Skill
   均通过，才判定整体通过。

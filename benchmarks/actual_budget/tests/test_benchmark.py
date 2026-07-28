@@ -3,8 +3,8 @@ from __future__ import annotations
 import stat
 import sys
 import json
-from types import ModuleType
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -39,7 +39,10 @@ from benchmarks.actual_budget.runtime import (  # noqa: E402
     ActualBudgetRunController,
     benchmark_approval,
 )
-from benchmarks.actual_budget.run import parser as benchmark_parser  # noqa: E402
+from benchmarks.actual_budget.run import (  # noqa: E402
+    _runtime_contract,
+    parser as benchmark_parser,
+)
 from benchmarks.actual_budget.scoring import (  # noqa: E402
     context_score,
     runtime_checks,
@@ -57,9 +60,30 @@ def test_manifest_locks_all_three_design_skills():
     assert manifest["theme"]["skill"] == "theme-factory"
     assert all(item["plan_prompt_sha256"] for item in manifest.values())
     assert len(manifest["main"]["prompt_sha256"]) == 3
-    assert SCHEMA_VERSION == 2
+    assert SCHEMA_VERSION == 3
     assert MODEL_CONTEXT_WINDOW == 200_000
     assert BENCHMARK_THINKING_EFFORT == "high"
+
+
+def test_runtime_contract_reads_and_enforces_new_runtime_settings():
+    settings = SimpleNamespace(
+        agent_tool_max_calls=1_024,
+        agent_tool_max_rounds=1_024,
+        agent_run_parallelism=4,
+        agent_tool_parallelism=4,
+        local_inference_parallelism=1,
+        shell_process_parallelism=4,
+        shell_detached_parallelism=3,
+        shell_foreground_yield_seconds=25,
+    )
+
+    contract = _runtime_contract(settings)
+
+    assert contract["run_parallelism"] == 4
+    assert contract["shell_foreground_yield_seconds"] == 25
+    settings.agent_run_parallelism = 3
+    with pytest.raises(RuntimeError, match="run_parallelism=3"):
+        _runtime_contract(settings)
 
 
 def test_user_prompts_are_product_requests_without_internal_capability_names():
@@ -225,6 +249,59 @@ def test_provider_500_restarts_current_operation_at_most_three_times(
         item["recovery"] == "provider_500_restart"
         for item in suite["segments"]
     )
+
+
+@pytest.mark.parametrize(
+    "error",
+    (
+        "Error code: 500 - Internal server error",
+        "HTTP 500 Internal Server Error",
+        "status_code=500 upstream failure",
+        "500 Internal Server Error",
+    ),
+)
+def test_provider_500_recognizes_supported_opencode_go_errors(
+    tmp_path,
+    monkeypatch,
+    error,
+):
+    controller = ActualBudgetRunController(tmp_path, ROOT)
+    suite = {
+        "pending_plan": {
+            "run_id": "failed",
+            "status": "queued",
+            "provider_500_retries": 2,
+        },
+        "segments": [],
+    }
+
+    class RestartApi:
+        def restart_run(self, _run_id):
+            return {"id": "retry", "status": "queued"}
+
+    responses = iter(
+        (
+            {"run_id": "failed", "status": "failed", "error": error},
+            {"run_id": "retry", "status": "succeeded", "error": ""},
+        )
+    )
+    monkeypatch.setattr(
+        controller,
+        "_wait_run",
+        lambda *_args, **_kwargs: next(responses),
+    )
+
+    result = controller._wait_with_provider_retries(
+        RestartApi(),
+        suite,
+        SUITES["main"],
+        {"id": "failed", "status": "queued"},
+        label="plan",
+        pending_key="pending_plan",
+    )
+
+    assert result["status"] == "succeeded"
+    assert result["provider_500_retries"] == 3
 
 
 def test_non_500_provider_failure_is_not_retried(tmp_path, monkeypatch):
@@ -543,11 +620,15 @@ def test_runtime_checks_observe_plan_boundary_and_parallel_edits():
                 "id": "edit-a",
                 "name": "edit_file",
                 "arguments": {"path": "a.ts"},
+                "error_code": "",
+                "shell_version": "",
             },
             {
                 "id": "edit-b",
                 "name": "edit_file",
                 "arguments": {"path": "b.ts"},
+                "error_code": "",
+                "shell_version": "",
             },
         ],
         "events": [
@@ -569,12 +650,19 @@ def test_runtime_checks_observe_plan_boundary_and_parallel_edits():
             },
         ],
         "patches": [],
+        "tasks": [
+            {
+                "kind": "shell_join",
+                "shell_version": "7.6.3",
+            }
+        ],
         "benchmark": {
             "plan": {
                 "workspace_before": {"head": "base", "status": ""},
                 "workspace_after": {"head": "base", "status": ""},
                 "audited_change_count": 0,
-            }
+            },
+            "runtime_samples": [{"status": "waiting_task"}],
         },
     }
 
@@ -585,4 +673,9 @@ def test_runtime_checks_observe_plan_boundary_and_parallel_edits():
         "parallel_tool_peak": 2,
         "parallel_independent_edits": True,
         "provider_500_retries": 0,
+        "shell_join_tasks": 1,
+        "detached_services": 0,
+        "waiting_task_observed": True,
+        "shell_versions": ["7.6.3"],
+        "protocol_failures": 0,
     }

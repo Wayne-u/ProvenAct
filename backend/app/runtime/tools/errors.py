@@ -13,7 +13,6 @@ ToolErrorCode = Literal[
     "TIMEOUT",
     "TASK_NOT_FOUND",
     "ARTIFACT_NOT_FOUND",
-    "OFF_GOAL_ACTION",
     "NO_PROGRESS",
     "EXECUTION_FAILED",
 ]

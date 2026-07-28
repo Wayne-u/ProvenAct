@@ -727,3 +727,45 @@ Cache、已经删除的 Tool Result memo、工具协议版本和内部 checkpoin
   Mermaid 大 chunk 提示。
 - Ruff、Python compileall、`git diff --check` 及旧 cache/Run Task/protocol-v2 fixture
   静态搜索：通过。
+
+## 21. `test(agent): align actual budget with runtime v4`
+
+### 做了什么
+
+- 将 `actual_budget` benchmark 自身的 manifest/state/evidence Schema 硬切到 v3；工具协议仍为
+  v4。旧 benchmark state 会明确拒绝恢复，要求新建 run-id。
+- 保持所有自然用户 Prompt 原文不变，继续由 manifest 检查禁止 Skill、工具名、Schema、
+  并发指令和能力清单；Plan/Default 与设计能力只通过 Run 元数据表达。
+- 证据新增 Runtime Task、Tool `error_code`、真实 PowerShell 版本和控制器状态采样；删除已经
+  不存在的 Tool Result cache-hit 统计，Provider Prompt Cache usage 统计继续保留。
+- 主长任务新增硬门槛：无无关 Web 调用、无参数/未读资源/虚假句柄/无进展错误、只观察到
+  PowerShell 7.6.3、普通前台长命令实际产生 `shell_join` 且 Run 出现 `waiting_task`，并继续
+  要求真实工具并发、Plan 零修改、稳定前缀和协议 v4。
+- Manifest 不再写死并发配置：prepare 前严格读取并校验 Run/Tool/本地推理/Shell 为
+  4/4/1/4、detached 为 3、前台让出为 25 秒；任一不符直接失败。
+- detached service 作为可选观测记录，不通过用户 Prompt 强迫模型调用；实际页面启动需求可由
+  Agent 自行选择正确执行语义。
+- 扩展 OpenCode Go 500 判定到 SDK/HTTP 常见的四种明确格式，每个逻辑操作仍最多额外重启
+  三次，其他错误不重试。
+
+### 为什么
+
+长任务需要验证新架构是否在自然目标下被正确使用，而不是把“调用哪些工具、怎样并发、怎样
+转后台”写进用户消息后制造答案。运行器可以在模型不可见的验收层观察并发、等待、任务和失败
+码，从而同时验证行为预规范、调度与审计边界。
+
+### 删除
+
+- 删除 Runtime Tool Error 中已无任何生产引用的 `OFF_GOAL_ACTION`。
+- 删除 Actual Budget 证据与报告中的 `cache_hit/cache_hits` Tool Result memo 残留。
+- 不增加 500 以外的重试、Provider 替换、模型替换或失败 fallback。
+
+### 验证
+
+- Actual Budget manifest、Prompt 防泄露、Plan/Default、500 重启、运行配置、Context/L3 与
+  新架构评分 harness：30 passed，1.04 秒。
+- 参数失败、Plan、Runtime Task、Chat、Context Compaction 与 Tool Protocol 迁移：
+  60 passed，19.52 秒；canonical stable-prefix 仍为
+  `1c235f89a6f85a6859d87ca9258ba3700debdf77df7d1bd50ca79429cff2404e`。
+- Ruff、Python compileall 与 `git diff --check`：通过。
+- 按用户要求，本阶段未执行真实 API、Actual Budget 外部 worktree、本地模型或 Playwright。

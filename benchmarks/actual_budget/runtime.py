@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -26,6 +27,11 @@ from .spec import (
 
 
 TERMINAL = {"succeeded", "failed", "canceled"}
+_PROVIDER_500 = re.compile(
+    r"(?:error code:|status code:|http|status_code=)\s*500\b"
+    r"|\b500 internal server error\b",
+    re.IGNORECASE,
+)
 
 
 def benchmark_approval(approval: dict) -> str:
@@ -82,6 +88,8 @@ def prepare_runtime(root: Path, repository_root: Path) -> dict[str, str]:
         "AGENT_TOOL_PARALLELISM": "4",
         "LOCAL_INFERENCE_PARALLELISM": "1",
         "SHELL_PROCESS_PARALLELISM": "4",
+        "SHELL_DETACHED_PARALLELISM": "3",
+        "SHELL_FOREGROUND_YIELD_SECONDS": "25",
     }
     os.environ.update(environment)
     get_settings.cache_clear()
@@ -302,6 +310,7 @@ class ActualBudgetRunController:
             "schema_version": SCHEMA_VERSION,
             "plan": suite["plan"],
             "provider_500_segments": suite.get("segments", []),
+            "runtime_samples": suite.get("samples", []),
         }
         save_evidence(self.root / "evidence" / f"{spec.key}.json", evidence)
         self.save()
@@ -433,9 +442,8 @@ class ActualBudgetRunController:
                 accepted,
                 label=label,
             )
-            provider_500 = (
-                record["status"] == "failed"
-                and "Error code: 500" in record["error"]
+            provider_500 = record["status"] == "failed" and bool(
+                _PROVIDER_500.search(record["error"])
             )
             if not provider_500 or retries >= PROVIDER_500_RETRY_LIMIT:
                 record["provider_500_retries"] = retries

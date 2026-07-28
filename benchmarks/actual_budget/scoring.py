@@ -16,6 +16,14 @@ SEMANTIC_TERMS = (
     "envelope",
     "tracking",
 )
+PROTOCOL_FAILURE_CODES = {
+    "INVALID_ARGUMENT",
+    "RESOURCE_NOT_READ",
+    "WRONG_TRANSPORT",
+    "TASK_NOT_FOUND",
+    "ARTIFACT_NOT_FOUND",
+    "NO_PROGRESS",
+}
 
 
 def _tool_calls(evidence: dict) -> list[dict]:
@@ -82,6 +90,20 @@ def runtime_checks(evidence: dict) -> tuple[dict, dict]:
     provider_segments = (
         (evidence.get("benchmark") or {}).get("provider_500_segments") or []
     )
+    runtime_samples = (
+        (evidence.get("benchmark") or {}).get("runtime_samples") or []
+    )
+    tasks = evidence.get("tasks") or []
+    shell_versions = {
+        item["shell_version"]
+        for item in [*evidence.get("tools", []), *tasks]
+        if item.get("shell_version")
+    }
+    protocol_failures = [
+        item
+        for item in evidence.get("tools", [])
+        if item.get("error_code") in PROTOCOL_FAILURE_CODES
+    ]
     peak, independent_edits = _parallel_tool_metrics(evidence)
     prompt_text = "\n".join(item.get("prompt", "").casefold() for item in runs)
     plan_answer = "\n".join(item.get("answer", "").casefold() for item in plan_runs)
@@ -129,12 +151,33 @@ def runtime_checks(evidence: dict) -> tuple[dict, dict]:
             and len(retries) <= 3
             for retries in retry_groups.values()
         ),
+        "no_unrelated_web_calls": not any(
+            item.get("name") in {"web_search", "web_fetch"}
+            for item in evidence.get("tools", [])
+        ),
+        "no_protocol_failures": not protocol_failures,
+        "powershell_7_6_3": shell_versions == {"7.6.3"},
+        "foreground_yield_observed": any(
+            item.get("kind") == "shell_join" for item in tasks
+        )
+        and any(item.get("status") == "waiting_task" for item in runtime_samples),
         "parallel_tool_batch": peak >= 2,
     }
     return checks, {
         "parallel_tool_peak": peak,
         "parallel_independent_edits": independent_edits,
         "provider_500_retries": len(provider_segments),
+        "shell_join_tasks": sum(
+            item.get("kind") == "shell_join" for item in tasks
+        ),
+        "detached_services": sum(
+            item.get("kind") == "detached_service" for item in tasks
+        ),
+        "waiting_task_observed": any(
+            item.get("status") == "waiting_task" for item in runtime_samples
+        ),
+        "shell_versions": sorted(shell_versions),
+        "protocol_failures": len(protocol_failures),
     }
 
 
@@ -341,7 +384,7 @@ def score_auxiliary(
         **{
             key: value
             for key, value in architecture_checks.items()
-            if key != "parallel_tool_batch"
+            if key not in {"parallel_tool_batch", "foreground_yield_observed"}
         },
     }
     return {
