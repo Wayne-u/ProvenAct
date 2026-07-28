@@ -10,7 +10,7 @@ import pytest
 
 from app.core.config import get_settings
 from app.features.projects.shell_policy import default_shell_policy, policy_hash
-from app.features.tools.shell import shell_tool
+from app.features.tools.shell import ShellInput, run_shell, shell_tool
 from app.features.tools.shell_permission import ShellPermissionPolicy
 from app.runtime.execution.powershell_analyzer import (
     PowerShellAnalyzer,
@@ -418,6 +418,35 @@ async def test_shell_runtime_parallelizes_reads_and_serializes_writes(
         delete_run_artifacts(
             ["shell-read", "shell-write", "shell-separate-workspaces"]
         )
+
+
+@pytest.mark.asyncio
+async def test_foreground_shell_reports_detected_powershell_version(
+    monkeypatch,
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+    plan = await PowerShellAnalyzer().analyze(workspace, "Get-ChildItem")
+
+    async def completed(*_args, **_kwargs):
+        return ShellExecutionResult(plan.command, 0, "", "", 1, False, False)
+
+    monkeypatch.setattr(PowerShellExecutor, "run", completed)
+    try:
+        result = await run_shell(
+            workspace,
+            ToolContext(
+                "shell-version",
+                call_id="version",
+                preflight={"shell_plan": plan.model_dump(mode="json")},
+            ),
+            ShellInput(command="Get-ChildItem"),
+        )
+
+        assert result.fields[0].label == "Shell"
+        assert result.fields[0].value == f"PowerShell {plan.shell_version}"
+    finally:
+        delete_run_artifacts(["shell-version"])
 
 
 @pytest.mark.asyncio

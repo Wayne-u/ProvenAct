@@ -16,11 +16,18 @@ def _free_port() -> int:
 
 
 class BenchmarkServer:
-    def __init__(self, root: Path, repository_root: Path) -> None:
+    def __init__(
+        self,
+        root: Path,
+        repository_root: Path,
+        *,
+        environment: dict[str, str] | None = None,
+    ) -> None:
         self.root = root
         self.repository_root = repository_root
         self.api_root = ""
         self.process: subprocess.Popen[str] | None = None
+        self.environment = environment or {}
         self._stack = ExitStack()
 
     def __enter__(self):
@@ -38,6 +45,7 @@ class BenchmarkServer:
                 "RAG_WORKSPACE_SNAPSHOT_DIR": str(runtime / "workspace-snapshots"),
                 "RAG_ALLOWED_HOSTS": "localhost,127.0.0.1",
                 "RAG_AUTO_START": "false",
+                **self.environment,
             }
         )
         os.environ.update(

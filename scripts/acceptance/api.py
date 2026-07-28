@@ -201,6 +201,8 @@ class AcceptanceApi:
         title: str,
         *,
         thinking_effort: str = "medium",
+        permission_mode: str = "auto",
+        agent_mode: str = "default",
     ) -> dict:
         return self.json(
             "POST",
@@ -209,6 +211,8 @@ class AcceptanceApi:
                 "title": title,
                 "chat_profile_id": profile_id,
                 "thinking_effort": thinking_effort,
+                "permission_mode": permission_mode,
+                "agent_mode": agent_mode,
             },
         )
 
@@ -221,6 +225,8 @@ class AcceptanceApi:
         requested_skill: str | None = None,
         skill_arguments: str = "",
         thinking_effort: str = "off",
+        permission_mode: str | None = None,
+        agent_mode: str | None = None,
     ) -> dict:
         payload = {
             "content": content,
@@ -229,6 +235,10 @@ class AcceptanceApi:
             "requested_skill": requested_skill,
             "skill_arguments": skill_arguments,
         }
+        if permission_mode is not None:
+            payload["permission_mode"] = permission_mode
+        if agent_mode is not None:
+            payload["agent_mode"] = agent_mode
         return self.json(
             "POST",
             f"/conversations/{conversation_id}/runs",

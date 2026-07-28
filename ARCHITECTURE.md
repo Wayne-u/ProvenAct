@@ -30,15 +30,48 @@ Product capabilities belong under `backend/app/features/<feature>/` and expose a
 
 `ToolLoop` only orchestrates model decisions and serializable state. `ToolRuntime` validates and
 invokes registered tools, while `ToolPolicy` performs a side-effect-free preflight for the complete
-batch before execution. Chat exposes one PowerShell 7 `shell` tool for terminal work. Its command
-is parsed into a persisted AST plan before policy evaluation, then executed by the shared
-`CommandExecutor` only after the complete permission bundle is allowed.
+batch before execution. Each prepared call resolves one `ToolExecutionProfile`: path reads conflict
+only with writes to that path, workspace reads receive a consistent tree view, independent path
+writes can overlap, and workspace writes are exclusive. The fair workspace lock prevents queued
+writers from starving; multi-path keys are canonicalized and sorted before acquisition.
+
+The scheduler groups consecutive compatible calls, executes each group up to the per-Run tool
+limit, and restores model result order. `edit_file` performs sha256 CAS and returns an exact mutation
+receipt from inside its path lock, so concurrent edits are attributed only to the tool that changed
+that file. Full-workspace snapshots remain only for operations whose changes cannot be enumerated
+beforehand.
+
+Chat exposes one PowerShell 7 `shell` tool for terminal work. Its command is parsed into a persisted
+AST plan before policy evaluation. Only commands whose complete pipeline is statically proven
+read-only receive shared workspace access; unknown, writing, redirected, dynamically interpreted,
+or environment-mutating commands receive exclusive workspace access. A global process gate limits
+PowerShell processes to four, and foreground results report the analyzer's detected PowerShell
+version.
 
 Workspace paths are canonicalized by the backend and model tool inputs remain relative. Chat can
 receive knowledge retrieval, code reading, transactional patch, and Shell tools. Approval
 checkpoints and decisions are persisted, so waiting does not occupy the worker
 and execution resumes from the original analyzed tool batch after a restart or user decision.
 Project rules live in `.my-rag/permissions.json`; invalid rules disable only Shell.
+
+## Agent runs and modes
+
+`ConversationRunSupervisor` owns only chat Run scheduling. It executes up to four different
+Conversation Runs concurrently, isolates cancellation and failures, and releases a slot while a Run
+waits for approval. The database still permits at most one active Run per Conversation. Local model
+calls and Embedding share a separate configurable inference semaphore whose default capacity is one.
+
+A Conversation stores the preferred mode for its next Run. Every Run snapshots an immutable
+`AgentMode` (`default` or `plan`). Plan is an independent read-only Run, not an in-Run state switch:
+it receives the same sorted tool Schema as Default, while `ToolRuntime` rejects every dynamically
+resolved mutating execution profile before handler invocation. Switching back to Default only
+updates the Conversation preference and never sends a message or creates a Run.
+
+The first system message and sorted tool definitions form the stable prompt prefix. Mode, network
+availability, permission state, workspace state, and the dynamically detected PowerShell version
+are injected after that prefix. Web tool Schemas remain exposed when a provider is unavailable, so
+these runtime changes do not invalidate the prefix or provider cache lineage. Skill activation is
+the only supported tool-Schema epoch transition.
 
 The exact project-root `AGENTS.md` is loaded as a bounded UTF-8 regular file and snapshotted into
 the Run scope. Its fixed system message participates in preview and execution token budgets and is

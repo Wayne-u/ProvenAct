@@ -115,6 +115,7 @@ async def run_shell(
         data,
         summary,
         [
+            DisplayField("Shell", f"PowerShell {plan.shell_version}"),
             DisplayField("命令", result.command),
             DisplayField("工作目录", plan.cwd),
             DisplayField("退出码", str(result.exit_code)),

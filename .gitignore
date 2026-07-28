@@ -17,6 +17,7 @@ data/
 frontend/playwright-report/
 frontend/test-results/
 output/playwright/
+benchmarks/agent_runtime/output/
 .playwright-cli/
 logs/
 hosting/public/index.html

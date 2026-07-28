@@ -248,3 +248,51 @@ Plan Mode 是独立 Run，而不是同一 Run 内的隐藏状态切换。模式�
 - 完整 Frontend 单测：102 passed。
 - ESLint 与 Knip dead-code 检查：通过。
 - TypeScript 与 Vite production build：通过；仅保留既有的大 chunk 提示。
+
+## 8. `test(agent): add live API benchmark and final acceptance`
+
+### 做了什么
+
+- 新增 `benchmarks/agent_runtime/`：任务定义、隔离 fixture、正式服务运行器、评分器、
+  harness 测试、README 和脱敏验收摘要。原始 API 证据、复制数据库和日志只写入忽略的
+  output 或 `%LOCALAPPDATA%` 目录。
+- 真实套件严格检查远程模型工具调用与 Tavily 连通性，缺失时非零退出；不 mock 模型或工具，
+  不跳过任务，不替换 provider。按用户后续决定，不执行本地模型真实任务。
+- 套件覆盖本地定位零 Web、公网问题必须 Web、两文件并发 edit 与精确审计、stale-sha、
+  跨会话同文件冲突、Plan 零修改、五个远程 Run 的 4 槽容量、PowerShell 只读并发和写互斥，
+  以及 Default/Plan、Web 开关和权限变化下的稳定前缀/cache lineage。
+- 前台 Shell 结果增加动态 `PowerShell <version>` 回执，既不在稳定 Schema 中硬编码版本，
+  也让真实 API 验收能够核对分析器实际使用的 7.6.3。
+- AcceptanceApi 的 Conversation/Run helper 支持显式 AgentMode 与 PermissionMode；
+  通用 BenchmarkServer 支持传入严格运行配置。
+- 更新 ARCHITECTURE，记录 execution profile、多粒度锁、Run Supervisor、Plan Mode、
+  PowerShell 分类和稳定前缀边界。
+
+### 为什么
+
+单元测试能证明确定性锁与策略语义，但无法证明真实模型会按工具契约行动、Provider 能实际
+返回工具调用、并发峰值会在正式服务中出现。真实 API 套件把模型行为、安全边界、审计归属和
+运行配置放在同一条端到端链路中验收。
+
+### 删除
+
+- 根据用户决定删除本地模型真实验收任务和透明模型代理，不保留未使用代码。
+- 不提交原始模型内容、API Key、复制数据库、工作区或服务日志。
+- 不增加缺 provider 时的 skip、替代 provider、自动重试或放宽断言。
+
+### 验证
+
+- Benchmark/harness 与 PowerShell 定向测试：28 passed；Ruff：通过。
+- 首轮真实套件完成全部任务，发现评分器把 `latest` 中的 `test` 误判为占位查询，并额外要求
+  locator 重复 read_file；修正为词边界匹配和原始“定位且零 Web”目标后增加回归测试。
+- 第二轮真实 API Benchmark：PASS，177.4 秒；Run 峰值 4、第 5 个 queued，Shell 进程峰值
+  4，写 Shell 2.685s/5.469s，PowerShell 7.6.3。
+- Plan 工作区与审计变更均为 0；并发 edit 只归属 `alpha.txt`/`beta.txt`；stale-sha 和
+  跨会话样本均恰好出现一次 `RESOURCE_CHANGED`。
+- Default/Plan、Web 启用/停用和权限变化使用相同 stable-prefix hash 与 tool-schema hash，
+  lineage 未记录 `stable_prefix_changed`。
+- 完整 Backend：487 passed，1 个第三方弃用警告，133.23 秒。
+- 完整 Frontend：102 passed，9.48 秒；ESLint、Knip、TypeScript/Vite production build
+  全部通过，仅保留既有的大 chunk 提示。
+- Ruff 与 Vulture（90% confidence）：通过，无新增死代码。
+- Playwright E2E：8 passed，28.1 秒（命令总耗时 33.6 秒），使用 4 workers 完成真实浏览器验收。
