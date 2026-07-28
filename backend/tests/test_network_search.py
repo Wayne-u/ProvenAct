@@ -28,10 +28,26 @@ from tests.api_client import authenticate, create_project
 @pytest.mark.asyncio
 async def test_network_tools_remain_visible_when_project_network_is_disabled():
     specs = {spec.name: spec for spec in network_tools(RunNetworkSnapshot())}
+    available = {
+        spec.name: spec
+        for spec in network_tools(
+            RunNetworkSnapshot(
+                enabled=True,
+                search_enabled=True,
+                fetch_enabled=True,
+                credential_ref="network-provider:tavily",
+                provider_enabled=True,
+                provider_configured=True,
+            )
+        )
+    }
 
     assert set(specs) == {"web_search", "web_fetch"}
-    assert "当前 Run 不可执行：项目联网功能未启用" in specs["web_search"].description
-    assert "当前 Run 不可执行：项目联网功能未启用" in specs["web_fetch"].description
+    assert [spec.definition() for spec in specs.values()] == [
+        spec.definition() for spec in available.values()
+    ]
+    assert "当前 Run 不可执行" not in specs["web_search"].description
+    assert "当前 Run 不可执行" not in specs["web_fetch"].description
 
     with pytest.raises(ToolFailure) as search_failure:
         await specs["web_search"].handler(

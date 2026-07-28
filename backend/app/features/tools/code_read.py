@@ -386,7 +386,11 @@ def code_read_tools(
         ToolSpec(
             "search_code",
             "搜索代码",
-            "按文本或正则搜索项目内或经路径审批的 UTF-8 文件或目录，返回带文件和行号的代码证据。",
+            (
+                "使用必填 query 按具体文本或正则搜索项目内或经路径审批的 UTF-8 文件或目录，"
+                "返回带文件和行号的代码证据。query 不是 pattern，不能用 test、TODO 等泛化"
+                "占位词探测；查找文件名或列出路径使用 find_files。"
+            ),
             SearchCodeInput,
             partial(search_code, workspace),
             _fields,

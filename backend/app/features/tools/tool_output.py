@@ -122,7 +122,10 @@ def tool_output_tool() -> ToolSpec:
     return ToolSpec(
         "read_tool_output",
         "读取完整工具输出",
-        "按 Execution ID 分页读取当前会话分支中已保存的完整工具 Artifact。",
+        (
+            "使用本次 Run 工具结果真实返回的 execution_id，分页读取当前会话分支中已保存的"
+            "完整工具 Artifact；不得猜测、复用其他 Run 或其他会话分支的句柄。"
+        ),
         ReadToolOutputInput,
         read_tool_output,
         _fields,

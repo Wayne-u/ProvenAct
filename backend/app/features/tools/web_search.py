@@ -189,15 +189,13 @@ def web_search_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
             context_key=_context_key(params, snapshot),
         )
 
-    unavailable = snapshot.search_unavailable_reason()
-    availability = f"当前 Run 不可执行：{unavailable}。" if unavailable else ""
     return ToolSpec(
         name="web_search",
         display_name="搜索网页",
         description=(
-            "搜索公开网页并返回可引用的标题、URL 与摘要。适合查找当前或外部信息；"
-            "需要阅读正文时再调用 web_fetch。不要在查询中包含密钥或私人数据。"
-            f"{availability}"
+            "搜索公开网页并返回可引用的标题、URL 与摘要。仅在用户目标确实依赖外部或时效"
+            "信息时使用；query 必须是由用户目标推导出的具体查询，不能使用 test、example "
+            "等占位词探测。需要阅读正文时再调用 web_fetch。不要在查询中包含密钥或私人数据。"
         ),
         input_model=WebSearchInput,
         handler=execute,

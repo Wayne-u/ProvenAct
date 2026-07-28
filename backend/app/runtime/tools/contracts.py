@@ -20,7 +20,7 @@ ToolCapability = Literal[
 ]
 ToolConcurrency = Literal["parallel", "run", "workspace"]
 ToolCacheScope = Literal["none", "run"]
-TOOL_PROTOCOL_VERSION = 2
+TOOL_PROTOCOL_VERSION = 3
 ToolStopReason = Literal[
     "completed",
     "terminal_tool",
