@@ -15,6 +15,7 @@ ACTIVE_RUN_STATUSES = (
     "running",
     "canceling",
     "awaiting_approval",
+    "waiting_task",
 )
 
 

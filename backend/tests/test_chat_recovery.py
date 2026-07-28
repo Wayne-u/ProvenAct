@@ -322,7 +322,8 @@ def test_restart_atomically_finishes_a_pending_cancellation(tmp_path: Path):
         assert execution.status == "canceled"
 
 
-def test_cancel_without_a_registered_task_still_closes_database_state(
+@pytest.mark.asyncio
+async def test_cancel_without_a_registered_task_still_closes_database_state(
     tmp_path: Path, monkeypatch
 ):
     run_id = _running_chat(tmp_path, effect="mutating")
@@ -332,7 +333,7 @@ def test_cancel_without_a_registered_task_still_closes_database_state(
     )
 
     with SessionLocal() as session:
-        status = cancel_run(run_id, session)
+        status = await cancel_run(run_id, session)
         run = session.get(ConversationRun, run_id)
         assistant = session.get(Message, run.assistant_message_id)
         execution = session.scalar(

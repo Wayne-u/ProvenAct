@@ -317,7 +317,7 @@ export interface EvaluationCase {
   status: 'draft' | 'approved'
 }
 
-type RunStatus = 'queued' | 'running' | 'awaiting_approval' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
+type RunStatus = 'queued' | 'running' | 'waiting_task' | 'awaiting_approval' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
 
 export interface ToolApproval {
   id: string

@@ -478,3 +478,41 @@ Runtime 所有。先做不改变行为的领域整理，可以让后续 detached
 - 验证 detached 在 spawn 后释放锁且无 WorkspacePatch、foreground yield 保持锁并在同一
   task 完成、跨 Conversation 同 Project 可查询、跨 Project 隔离，以及 4/3 槽位约束。
 - Ruff、Python compileall 与 `git diff --check`：通过。
+
+## 14. `feat(runs): resume runs after join-required tasks`
+
+### 做了什么
+
+- 增加 `waiting_task` Run 状态。普通 Shell 超过 25 秒让出后，如果模型已没有可独立推进的
+  工具步骤，Run 会保存完整工具检查点并释放 Run Supervisor 槽位。
+- `shell_join` 任务进入终态后，Task Registry 只在同一 Run 已没有其他活动 join 任务时将
+  Run 重新排队；完成发生在 Run 落入等待状态之前的竞争窗口会在提交后再次检查。
+- 恢复后的 Run 从原工具检查点继续，模型可读取同一个 task_id 的最终状态，不重启命令，也
+  不接受等待期间创建同一 Conversation 的第二个 Run。
+- 取消等待中的 Run 会终止它的普通 join 任务并保持 Run 终态；显式 detached service
+  仍是项目级独立服务，不随原 Run 取消。
+- 服务重启会先把无法延续的进程任务标为 interrupted，再把 `waiting_task` Run 排队，使其
+  从检查点读取真实中断状态并继续。
+- 前端将 `waiting_task` 视为活动状态并显示等待原因，避免在后端拒绝之前误开放发送入口。
+- 新增 SQLite 唯一索引迁移，把 `waiting_task` 纳入 Conversation 活动 Run 约束。
+
+### 为什么
+
+仅让 Shell handler 返回 task_id 并没有释放会话运行槽：模型若提前结束，Run 还会被错误地
+标成成功。独立的等待状态把进程生命周期与模型推理生命周期分开，同时保留原命令的一致性锁、
+审计归属和确定性恢复语义。
+
+### 删除
+
+- 不增加定时轮询器、第二套 Run Worker、命令重启或 task 状态自动伪造。
+- 不把 detached service 重新绑定到 Run rollback，也不为旧索引保留兼容分支。
+- 第一条 system message、ToolSpec、工具协议版本和稳定前缀内容均未修改。
+
+### 验证
+
+- Runtime Task、Run Supervisor、恢复/取消和索引迁移：30 passed，14.54 秒。
+- Plan 与 canonical stable-prefix 快照：4 passed，6.24 秒；基线哈希保持
+  `1c235f89a6f85a6859d87ca9258ba3700debdf77df7d1bd50ca79429cff2404e`。
+- Chat、Conversation API 与 Plan 相关测试：30 passed，1 个第三方弃用警告，11.61 秒。
+- 前端 RunDisclosure/ChatPanel：22 passed；TypeScript + Vite production build：通过。
+- Ruff 与 `git diff --check`：通过。

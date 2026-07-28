@@ -14,7 +14,12 @@ from app.runtime.workspace.locks import workspace_lock
 from app.runtime.workspace.paths import Workspace, WorkspacePathError
 from app.runtime.workspace.snapshots import WorkspaceSnapshotStore
 from app.features.projects.models import Project
-from app.features.chat.runs.models import ConversationRun, ToolExecution, WorkspacePatch
+from app.features.chat.runs.models import (
+    ACTIVE_RUN_STATUSES,
+    ConversationRun,
+    ToolExecution,
+    WorkspacePatch,
+)
 from app.features.chat.context.models import ContextGeneration, RunCheckpoint
 from app.features.chat.runs.checkpoints import (
     create_terminal_checkpoint,
@@ -231,7 +236,7 @@ async def rollback_to_run(
         active = session.scalar(
             select(ConversationRun).where(
                 ConversationRun.conversation_id == conversation.id,
-                ConversationRun.status.in_({"queued", "running", "canceling", "awaiting_approval"}),
+                ConversationRun.status.in_(ACTIVE_RUN_STATUSES),
             )
         )
         if active:

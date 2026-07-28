@@ -1,6 +1,7 @@
 import asyncio
 import json
 import shutil
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -11,6 +12,7 @@ from app.features.chat.runs.models import (
     ToolExecution,
     WorkspacePatch,
 )
+from app.features.chat.runs.service import _park_run_for_join_tasks
 from app.features.projects.models import Project
 from app.features.tasks.models import RuntimeTask
 from app.features.tasks.registry import TaskCompletion, TaskRegistry, task_registry
@@ -22,6 +24,7 @@ from app.runtime.execution.shell_executor import ShellExecutionResult
 from app.runtime.tools.artifacts import delete_run_artifacts
 from app.runtime.tools.contracts import ToolContext
 from app.runtime.tools.errors import ToolFailure
+from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.runtime.workspace.locks import workspace_lock
 from tests.context_test_utils import activate_conversation, message_pair
@@ -107,6 +110,116 @@ async def test_runtime_task_persists_completion_and_allows_same_project():
     completed = await registry.read(later_run, task_id, wait_seconds=1)
     assert completed["status"] == "succeeded"
     assert completed["result"]["stdout_tail"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_join_task_parks_run_and_requeues_after_completion():
+    run_id = _conversation_runs()[0]
+    registry = task_registry
+    await registry.start()
+    release = asyncio.Event()
+
+    async def work(_task_id):
+        await release.wait()
+        return TaskCompletion("succeeded", {"exit_code": 0})
+
+    with SessionLocal.begin() as session:
+        run = session.get(ConversationRun, run_id)
+        run.status = "running"
+        run.stage = "chatting"
+
+    task_id = registry.submit(
+        run_id,
+        "join-call",
+        "shell_join",
+        {"kind": "test"},
+        work,
+    )
+    state = ToolLoopState([], tool_calls_used=1)
+    outcome = ToolLoopOutcome(state, "premature answer", [])
+    tool_session = SimpleNamespace(
+        checkpoint_json=lambda current: json.dumps(
+            {
+                "state": current.to_dict(),
+                "tool_names": [],
+                "tool_policy": "auto",
+                "required_first_tool_names": [],
+                "max_rounds": 8,
+                "max_tool_calls": 8,
+                "max_output_tokens": 1024,
+                "max_tool_result_tokens": 1024,
+                "max_context_tokens": 4096,
+            }
+        )
+    )
+
+    assert _park_run_for_join_tasks(run_id, tool_session, outcome) is True
+    with SessionLocal() as session:
+        waiting = session.get(ConversationRun, run_id)
+        assert waiting.status == "waiting_task"
+        assert waiting.tool_checkpoint_json != "{}"
+
+    release.set()
+    completed = await registry.read(run_id, task_id, wait_seconds=2)
+    assert completed["status"] == "succeeded"
+    with SessionLocal() as session:
+        resumed = session.get(ConversationRun, run_id)
+        assert resumed.status == "queued"
+        assert resumed.tool_checkpoint_json != "{}"
+
+
+@pytest.mark.asyncio
+async def test_join_completion_before_waiting_transition_is_rechecked():
+    run_id = _conversation_runs()[0]
+    registry = TaskRegistry()
+
+    async def work(_task_id):
+        return TaskCompletion("succeeded", {})
+
+    task_id = registry.submit(
+        run_id,
+        "fast-join-call",
+        "shell_join",
+        {"kind": "test"},
+        work,
+    )
+    completed = await registry.read(run_id, task_id, wait_seconds=2)
+    assert completed["status"] == "succeeded"
+    with SessionLocal.begin() as session:
+        run = session.get(ConversationRun, run_id)
+        run.status = "waiting_task"
+
+    assert registry.requeue_waiting_run_if_ready(run_id) is True
+    with SessionLocal() as session:
+        assert session.get(ConversationRun, run_id).status == "queued"
+
+
+@pytest.mark.asyncio
+async def test_canceling_waiting_run_cancels_join_without_requeue():
+    run_id = _conversation_runs()[0]
+    registry = TaskRegistry()
+
+    async def work(_task_id):
+        await asyncio.Event().wait()
+        return TaskCompletion("succeeded", {})
+
+    task_id = registry.submit(
+        run_id,
+        "canceled-join-call",
+        "shell_join",
+        {"kind": "test"},
+        work,
+    )
+    with SessionLocal.begin() as session:
+        run = session.get(ConversationRun, run_id)
+        run.status = "canceled"
+        run.stage = "canceled"
+
+    await registry.cancel_join_tasks(run_id)
+
+    with SessionLocal() as session:
+        assert session.get(RuntimeTask, task_id).status == "canceled"
+        assert session.get(ConversationRun, run_id).status == "canceled"
 
 
 @pytest.mark.asyncio

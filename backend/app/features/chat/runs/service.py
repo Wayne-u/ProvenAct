@@ -39,6 +39,7 @@ from app.features.chat.scope import (
     validate_persisted_scope,
 )
 from app.features.chat.runs.tool_session import (
+    ChatToolSession,
     loop_state_observer,
     persist_loop_metrics,
     prepare_chat_tool_session,
@@ -46,6 +47,7 @@ from app.features.chat.runs.tool_session import (
     store_call_usages,
 )
 from app.features.chat.runs.skill_transition import skill_after_tool
+from app.features.tasks.registry import task_registry
 
 
 def _ledger_answer_messages(
@@ -145,6 +147,48 @@ def _persist_incomplete_answer(
         )
         mark_run_failed(session, run, assistant, detail)
         session.commit()
+
+
+def _park_run_for_join_tasks(
+    run_id: str,
+    tool_session: ChatToolSession,
+    loop: ToolLoopOutcome,
+) -> bool:
+    task_ids = task_registry.active_join_task_ids(run_id)
+    if not task_ids:
+        return False
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, run_id)
+        assistant = session.get(Message, run.assistant_message_id) if run else None
+        if not run or not assistant:
+            return False
+        if run.status == "canceling":
+            mark_run_canceled(session, run, assistant)
+            session.commit()
+            return True
+        if run.status == "canceled":
+            return True
+        set_loop_usage(run, loop.state)
+        store_call_usages(session, run, loop.state)
+        run.tool_calls_used = max(run.tool_calls_used, loop.tool_calls_used)
+        run.context_tail_tokens = loop.active_tool_context_tokens
+        run.tool_checkpoint_json = tool_session.checkpoint_json(loop.state)
+        run.status = "waiting_task"
+        run.stage = "waiting_task"
+        run.current_activity = f"等待 {len(task_ids)} 个 Shell 任务完成"
+        assistant.status = "running"
+        add_event(
+            session,
+            run.id,
+            "waiting_task",
+            "Shell 命令继续在后台执行",
+            status="running",
+            detail="任务完成后将自动恢复当前运行。",
+            fields=[{"label": "任务", "value": list(task_ids)}],
+        )
+        session.commit()
+    task_registry.requeue_waiting_run_if_ready(run_id)
+    return True
 
 
 async def process_chat_run(run_id: str) -> None:
@@ -354,6 +398,8 @@ async def process_chat_run(run_id: str) -> None:
                 detail="批准或拒绝后将从当前工具批次继续，不会重新请求模型。",
             )
             session.commit()
+        return
+    if _park_run_for_join_tasks(run_id, tool_session, loop):
         return
     try:
         incomplete_stop = loop.stop_reason in {

@@ -262,17 +262,22 @@ def stream_run(run_id: str, after_id: int = Query(default=0, ge=0)):
 
 
 @router.post("/runs/{run_id}/cancel", response_model=ConversationRunRead)
-def cancel_run(run_id: str, session: Session = Depends(get_session)):
+async def cancel_run(run_id: str, session: Session = Depends(get_session)):
     claim_run_project_write(session, run_id)
     run = active_project_run(session, run_id)
     if run.status in TERMINAL_STATUSES:
         return run_read(session, run)
+    waiting_for_task = run.status == "waiting_task"
     if run.status != "running":
         mark_run_canceled(session, run, session.get(Message, run.assistant_message_id))
     else:
         run.status = "canceling"
         run.current_activity = "正在取消"
     session.commit()
+    if waiting_for_task:
+        await task_registry.cancel_join_tasks(run.id)
+        session.expire_all()
+        run = active_project_run(session, run_id)
     if run.status == "canceling":
         from app.runtime.worker import worker
 

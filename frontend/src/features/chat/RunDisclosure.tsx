@@ -21,6 +21,7 @@ function evidenceCount(events: RunEvent[]) {
 
 function compactStatus(run: ConversationRun, events: RunEvent[], citationCount: number) {
   if (run.status === 'awaiting_approval') return `等待批准 · ${run.pending_approvals.length} 个调用`
+  if (run.status === 'waiting_task') return run.current_activity || '等待 Shell 任务完成'
   if (!terminal.has(run.status)) return `${run.current_activity || '正在回答'} · 工具 ${run.tool_execution_count}`
   if (run.status === 'failed') return `回答失败 · ${run.error || '运行异常'}`
   if (run.status === 'canceled') return '回答已取消'

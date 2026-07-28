@@ -16,7 +16,11 @@ from .context_runtime import (
     migrate_tool_arguments,
 )
 from .cutovers import cancel_runs
-from .tool_runtime import migrate_tool_protocol_v4, migrate_workspace_patch_receipts
+from .tool_runtime import (
+    migrate_tool_protocol_v4,
+    migrate_waiting_task_index,
+    migrate_workspace_patch_receipts,
+)
 
 SHELL_TOOL_CUTOVER = "20260716_shell_tool_cutover_v1"
 SHELL_PREFLIGHT_CUTOVER = "20260717_shell_preflight_v2"
@@ -377,6 +381,7 @@ def migrate_database() -> None:
                     )
         migrate_tool_protocol_v4(connection)
         migrate_workspace_patch_receipts(connection)
+        migrate_waiting_task_index(connection)
         migrate_context_generations(connection)
         migrate_context_runtime(connection)
         migrate_l3_context_runtime(connection)

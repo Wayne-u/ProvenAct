@@ -7,6 +7,7 @@ from .cutovers import cancel_runs
 
 MIGRATION_ID = "20260728_tool_protocol_v4"
 WORKSPACE_RECEIPT_MIGRATION_ID = "20260728_workspace_patch_receipts_v1"
+WAITING_TASK_INDEX_MIGRATION_ID = "20260729_active_run_includes_waiting_task"
 
 
 def migrate_tool_protocol_v4(connection) -> None:
@@ -102,4 +103,24 @@ def migrate_workspace_patch_receipts(connection) -> None:
     connection.exec_driver_sql(
         "INSERT INTO schema_migrations (version) VALUES (?)",
         (WORKSPACE_RECEIPT_MIGRATION_ID,),
+    )
+
+
+def migrate_waiting_task_index(connection) -> None:
+    migrated = connection.exec_driver_sql(
+        "SELECT 1 FROM schema_migrations WHERE version = ?",
+        (WAITING_TASK_INDEX_MIGRATION_ID,),
+    ).first()
+    if migrated:
+        return
+    if "conversation_runs" in inspect(connection).get_table_names():
+        connection.exec_driver_sql("DROP INDEX IF EXISTS uq_active_conversation_run")
+        connection.exec_driver_sql(
+            "CREATE UNIQUE INDEX uq_active_conversation_run ON conversation_runs "
+            "(conversation_id) WHERE status IN "
+            "('queued', 'running', 'canceling', 'awaiting_approval', 'waiting_task')"
+        )
+    connection.exec_driver_sql(
+        "INSERT INTO schema_migrations (version) VALUES (?)",
+        (WAITING_TASK_INDEX_MIGRATION_ID,),
     )

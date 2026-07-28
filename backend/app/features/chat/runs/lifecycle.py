@@ -510,6 +510,15 @@ def recover_interrupted_chat_runs(session: Session) -> None:
             has_checkpoint,
             checkpoint_call_ids,
         )
+    waiting_runs = list(
+        session.scalars(
+            select(ConversationRun).where(ConversationRun.status == "waiting_task")
+        )
+    )
+    for run in waiting_runs:
+        run.status = "queued"
+        run.stage = "queued"
+        run.current_activity = "服务重启后恢复等待中的运行"
 
 
 def recover_canceling_runs(session: Session) -> None:

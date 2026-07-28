@@ -1,7 +1,7 @@
 import { api, getRun, getRunEvents } from '../../shared/api'
 import type { ConversationRun, Message, RunEvent } from '../../shared/types'
 
-const activeStatuses = new Set(['queued', 'running', 'awaiting_approval', 'canceling'])
+const activeStatuses = new Set(['queued', 'running', 'waiting_task', 'awaiting_approval', 'canceling'])
 
 export function isActiveRunStatus(status: string) {
   return activeStatuses.has(status)

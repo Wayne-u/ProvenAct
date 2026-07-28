@@ -5,6 +5,7 @@ from app.features.projects.models import Project
 from app.persistence.migrations import runner as migrations
 from app.persistence.migrations.tool_runtime import (
     MIGRATION_ID,
+    WAITING_TASK_INDEX_MIGRATION_ID,
     WORKSPACE_RECEIPT_MIGRATION_ID,
 )
 from app.persistence.models import Conversation, Message, ModelProfile
@@ -142,6 +143,36 @@ def test_workspace_patch_receipt_migration_makes_tree_ids_nullable(
     }
     assert columns["before_tree_id"]["nullable"] is True
     assert columns["after_tree_id"]["nullable"] is True
+
+
+def test_active_run_index_includes_waiting_task(isolated_migration_database):
+    test_db = isolated_migration_database
+    migrations.migrate_database()
+    with test_db.engine.begin() as connection:
+        connection.exec_driver_sql(
+            "DELETE FROM schema_migrations WHERE version = ?",
+            (WAITING_TASK_INDEX_MIGRATION_ID,),
+        )
+        connection.exec_driver_sql("DROP INDEX uq_active_conversation_run")
+        connection.exec_driver_sql(
+            "CREATE UNIQUE INDEX uq_active_conversation_run ON conversation_runs "
+            "(conversation_id) WHERE status IN "
+            "('queued', 'running', 'canceling', 'awaiting_approval')"
+        )
+
+    migrations.migrate_database()
+
+    with test_db.engine.connect() as connection:
+        definition = connection.exec_driver_sql(
+            "SELECT sql FROM sqlite_master "
+            "WHERE type = 'index' AND name = 'uq_active_conversation_run'"
+        ).scalar_one()
+        migrated = connection.exec_driver_sql(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (WAITING_TASK_INDEX_MIGRATION_ID,),
+        ).scalar_one()
+    assert "'waiting_task'" in definition
+    assert migrated == 1
 
 
 def test_agent_mode_columns_are_added_to_existing_chat_tables(

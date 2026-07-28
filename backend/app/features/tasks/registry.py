@@ -160,8 +160,9 @@ class TaskRegistry:
                 finished=True,
             )
         finally:
-            finished.set()
             self._active.pop(task_id, None)
+            self.requeue_waiting_run_for_task(task_id)
+            finished.set()
 
     @staticmethod
     def _update(
@@ -187,6 +188,61 @@ class TaskRegistry:
 
     def update_running_result(self, task_id: str, result: dict[str, Any]) -> None:
         self._update(task_id, status="running", result=result)
+
+    @staticmethod
+    def active_join_task_ids(run_id: str) -> tuple[str, ...]:
+        with SessionLocal() as session:
+            return tuple(
+                session.scalars(
+                    select(RuntimeTask.id)
+                    .where(
+                        RuntimeTask.run_id == run_id,
+                        RuntimeTask.kind == "shell_join",
+                        RuntimeTask.status.in_({"queued", "running"}),
+                    )
+                    .order_by(RuntimeTask.created_at, RuntimeTask.id)
+                )
+            )
+
+    @classmethod
+    def requeue_waiting_run_for_task(cls, task_id: str) -> bool:
+        with SessionLocal() as session:
+            task = session.get(RuntimeTask, task_id)
+            if not task or task.kind != "shell_join":
+                return False
+            return cls._requeue_waiting_run(session, task.run_id)
+
+    @classmethod
+    def requeue_waiting_run_if_ready(cls, run_id: str) -> bool:
+        with SessionLocal() as session:
+            return cls._requeue_waiting_run(session, run_id)
+
+    @staticmethod
+    def _requeue_waiting_run(session, run_id: str) -> bool:
+        active_task = session.scalar(
+            select(RuntimeTask.id)
+            .where(
+                RuntimeTask.run_id == run_id,
+                RuntimeTask.kind == "shell_join",
+                RuntimeTask.status.in_({"queued", "running"}),
+            )
+            .limit(1)
+        )
+        run = session.get(ConversationRun, run_id)
+        if active_task or not run or run.status != "waiting_task":
+            return False
+        run.status = "queued"
+        run.stage = "queued"
+        run.current_activity = "Shell 任务已完成，等待继续"
+        session.commit()
+        return True
+
+    async def cancel_join_tasks(self, run_id: str) -> None:
+        task_ids = self.active_join_task_ids(run_id)
+        await asyncio.gather(
+            *(self.cancel(run_id, task_id) for task_id in task_ids),
+            return_exceptions=False,
+        )
 
     async def read(
         self,
