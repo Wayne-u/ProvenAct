@@ -311,12 +311,67 @@ def test_dependencies_install_lazily_per_suite(tmp_path):
     calls.clear()
 
     main = workspace.install_dependencies(("main",))
+    playwright = workspace.install_browser()
 
     assert main["suites"] == {"brand": True, "main": True}
-    assert main["playwright"] == "Version 1.50.0"
+    assert playwright == "Version 1.50.0"
+    assert workspace.load()["dependencies"]["playwright"] == "Version 1.50.0"
     assert any(
         command[-2:] == ["install", "chromium"] for command, _cwd in calls
     )
+
+
+def test_before_default_waits_after_plan(tmp_path, monkeypatch):
+    workspace = tmp_path / "worktree"
+    workspace.mkdir()
+    (tmp_path / "workspace.json").write_text(
+        json.dumps({"workspaces": {"main": {"root": str(workspace)}}}),
+        encoding="utf-8",
+    )
+    boundaries = []
+    controller = ActualBudgetRunController(
+        tmp_path,
+        ROOT,
+        before_default=lambda spec: boundaries.append(f"browser:{spec.key}"),
+    )
+    controller.state["suites"]["main"] = {
+        "workspace": str(workspace),
+        "project_id": "project",
+        "conversation_id": "conversation",
+        "plan": None,
+        "turns": [],
+        "samples": [],
+        "status": "pending",
+    }
+
+    def plan(_api, suite, _spec, _workspace):
+        boundaries.append("plan")
+        suite["plan"] = {"status": "succeeded"}
+
+    monkeypatch.setattr(controller, "_run_plan", plan)
+    monkeypatch.setattr(controller, "_l3_count", lambda _conversation_id: 0)
+    monkeypatch.setattr(
+        controller,
+        "_run_turn",
+        lambda _api, suite, *_args: suite["turns"].append(
+            {"status": "succeeded"}
+        ),
+    )
+    monkeypatch.setattr(runtime, "collect_conversation_evidence", lambda _id: {})
+
+    class FakeApi:
+        def json(self, method, path, **kwargs):
+            assert (method, path, kwargs["json"]) == (
+                "PATCH",
+                "/conversations/conversation",
+                {"agent_mode": "default"},
+            )
+            boundaries.append("default")
+            return {}
+
+    controller._run_suite(FakeApi(), {}, SUITES["main"])
+
+    assert boundaries[:3] == ["plan", "browser:main", "default"]
 
 
 def test_cleanup_removes_readonly_files_inside_verified_run_root(tmp_path):

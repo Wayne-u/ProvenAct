@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import secrets
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -218,7 +219,17 @@ def run_suites(
     )
     for key in keys:
         workspace.install_dependencies((key,))
-        controller.run([key])
+        if key != "main":
+            controller.run([key])
+            continue
+        with ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="actual-budget-browser",
+        ) as executor:
+            browser = executor.submit(workspace.install_browser)
+            controller.before_default = lambda _spec: browser.result()
+            controller.run([key])
+        controller.before_default = None
     return controller.state
 
 

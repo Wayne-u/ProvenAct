@@ -231,45 +231,64 @@ class ActualBudgetWorkspace:
                 encoding="utf-8",
                 newline="\n",
             )
-        if "main" in suite_keys and not dependencies["playwright"]:
-            main = Path(workspaces["main"]["root"])
-            dependencies["playwright"] = require_success(
-                self._run(
-                    [
-                        "corepack",
-                        "yarn",
-                        "workspace",
-                        "@actual-app/web",
-                        "run",
-                        "playwright",
-                        "--version",
-                    ],
-                    main,
-                ),
-                "检查 Actual Budget Playwright",
-            )
-            require_success(
-                self._run(
-                    [
-                        "corepack",
-                        "yarn",
-                        "workspace",
-                        "@actual-app/web",
-                        "run",
-                        "playwright",
-                        "install",
-                        "chromium",
-                    ],
-                    main,
-                ),
-                "安装 Actual Budget Chromium",
-            )
         self.state_path.write_text(
             manifest_json(state),
             encoding="utf-8",
             newline="\n",
         )
         return dependencies
+
+    def install_browser(self) -> str:
+        state = self.load()
+        dependencies = state.setdefault(
+            "dependencies",
+            {"yarn": "", "playwright": "", "suites": {}},
+        )
+        if dependencies["playwright"]:
+            return dependencies["playwright"]
+        main = Path(state["workspaces"]["main"]["root"])
+        if not dependencies["suites"].get("main") or not (
+            main / "node_modules"
+        ).is_dir():
+            raise RuntimeError("安装 Chromium 前必须先完成 main 依赖")
+        version = require_success(
+            self._run(
+                [
+                    "corepack",
+                    "yarn",
+                    "workspace",
+                    "@actual-app/web",
+                    "run",
+                    "playwright",
+                    "--version",
+                ],
+                main,
+            ),
+            "检查 Actual Budget Playwright",
+        )
+        require_success(
+            self._run(
+                [
+                    "corepack",
+                    "yarn",
+                    "workspace",
+                    "@actual-app/web",
+                    "run",
+                    "playwright",
+                    "install",
+                    "chromium",
+                ],
+                main,
+            ),
+            "安装 Actual Budget Chromium",
+        )
+        dependencies["playwright"] = version
+        self.state_path.write_text(
+            manifest_json(state),
+            encoding="utf-8",
+            newline="\n",
+        )
+        return version
 
     @staticmethod
     def _remove_local_yarn_archives(workspace: Path) -> None:

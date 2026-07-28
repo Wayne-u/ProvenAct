@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import time
+from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
@@ -157,12 +158,14 @@ class ActualBudgetRunController:
         repository_root: Path,
         *,
         max_new_turns: int | None = None,
+        before_default: Callable[[SuiteSpec], None] | None = None,
     ) -> None:
         if max_new_turns is not None and max_new_turns < 1:
             raise ValueError("max_new_turns 必须大于 0")
         self.root = root
         self.repository_root = repository_root
         self.max_new_turns = max_new_turns
+        self.before_default = before_default
         self.state_path = root / "runtime" / "benchmark-state.json"
         self.state = self._load_state()
 
@@ -259,6 +262,8 @@ class ActualBudgetRunController:
                 suite["status"] = "failed"
                 self._save_suite_evidence(spec, suite)
                 return
+        if self.before_default:
+            self.before_default(spec)
         api.json(
             "PATCH",
             f"/conversations/{suite['conversation_id']}",

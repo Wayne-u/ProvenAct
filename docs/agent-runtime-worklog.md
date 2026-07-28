@@ -882,3 +882,28 @@ Cache、已经删除的 Tool Result memo、工具协议版本和内部 checkpoin
 - Actual Budget prepare/resume、延迟安装、Chromium 独立状态及全部 harness：
   34 passed，2.99 秒。
 - Ruff 与 `git diff --check`：通过。
+
+## 26. `perf(benchmark): overlap browser setup with the plan run`
+
+### 做了什么
+
+- main 的 D 盘 Chromium 安装从依赖步骤拆出，与真实只读 Plan Run 同时执行。
+- Plan 成功后、Conversation 切换到 Default 之前才等待浏览器安装；因此实施 Run 和后续
+  Playwright 不会观察到缺失浏览器。
+- Yarn main 依赖与浏览器版本分别持久化。Chromium CDN 失败时 Plan 仍保留，resume 跳过
+  Yarn 和 Plan，只重试浏览器。
+
+### 为什么
+
+当前 main 的 Yarn 依赖和 Playwright CLI 已可用，启动延迟来自 Chromium CDN。浏览器下载
+与仓库只读调查没有数据依赖，串行等待没有收益。
+
+### 删除
+
+- 删除“安装完整 main 依赖后必须同步等待 Chromium，才能启动任何模型 Run”的串行路径。
+- 不允许 Default 在浏览器失败后继续，不更换 CDN 或使用系统盘浏览器 fallback。
+
+### 验证
+
+- Actual Budget harness：35 passed，1.58 秒。
+- Ruff 与 `git diff --check`：通过。

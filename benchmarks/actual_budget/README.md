@@ -44,6 +44,8 @@ Yarn 使用共享 global cache 和 `hardlinks-global` node-modules 模式；三�
 同一个 run-id 继续；恢复前会严格复核固定 SHA、worktree HEAD 和 AGENTS.md 摘要。
 prepare 本身不再安装三个 Suite；`run/resume --suite` 只在该 Suite 第一次执行前安装其
 依赖。主任务完成前不会提前物化 brand/theme 的 node_modules。
+main 的 Chromium 下载与只读 Plan Run 并行；只有 Plan 成功并准备切换到 Default 时才等待
+下载结果。下载失败不会丢弃 Plan，下一次 resume 只重试未完成的浏览器步骤。
 
 人工视觉评分使用五个整数：信息层级 `/5`、响应式密度 `/5`、状态反馈 `/4`、产品契合
 `/3`、主题一致性 `/3`。
