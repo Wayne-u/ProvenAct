@@ -769,3 +769,29 @@ Cache、已经删除的 Tool Result memo、工具协议版本和内部 checkpoin
   `1c235f89a6f85a6859d87ca9258ba3700debdf77df7d1bd50ca79429cff2404e`。
 - Ruff、Python compileall 与 `git diff --check`：通过。
 - 按用户要求，本阶段未执行真实 API、Actual Budget 外部 worktree、本地模型或 Playwright。
+
+## 22. `test(benchmarks): isolate harness test packages`
+
+### 做了什么
+
+- 将 `actual_budget`、`agent_runtime` 和 `tool_runtime` 的 `tests/` 目录声明为独立 Python
+  package，使三个同名 `test_benchmark.py` 在一次 Pytest 进程中拥有不同模块名。
+
+### 为什么
+
+三个 harness 各自运行时都能通过，但合并收集时 Pytest 会把它们都导入为顶层
+`test_benchmark`，导致 import-file-mismatch 并在执行任何测试前退出。明确 package 边界是
+正确模块结构，不应靠拆成三条命令掩盖。
+
+### 删除
+
+- 不增加 Pytest import-mode 特例、动态清理 `sys.modules` 或命令级 workaround。
+
+### 验证
+
+- Backend 与三个 benchmark harness 在同一 Pytest 进程：524 passed，1 个第三方弃用警告，
+  112.85 秒。
+- Frontend 全量：24 files、102 tests passed，8.13 秒；TypeScript + Vite production
+  build、ESLint、Knip：通过。构建仅保留既有 Mermaid 大 chunk 提示。
+- Ruff、Python compileall 与 `git diff --check`：通过。
+- 未运行真实 API、Actual Budget 外部 worktree、本地模型或 Playwright。
