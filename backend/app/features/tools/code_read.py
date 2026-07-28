@@ -115,7 +115,6 @@ async def inspect_repository(
         ],
         model_payload=data,
         context_key="workspace:inspection",
-        cache_paths=(".",),
     )
 
 
@@ -165,7 +164,6 @@ async def read_file(
         [citation],
         model_payload=model_payload,
         context_key=f"workspace:file:{data['path']}:{data['start_line']}:{data['end_line']}",
-        cache_paths=(display,),
         resource_versions={resource_key(target): data["content_hash"]},
     )
 
@@ -200,7 +198,6 @@ async def search_code(
             f"{binding.display}:{params.query}:{params.regex}:{params.glob}:"
             f"{params.max_results}:{data['dependency_hash']}"
         ),
-        cache_paths=(binding.display,),
     )
 
 
@@ -227,7 +224,6 @@ async def find_files(
         [DisplayField("文件数量", str(len(data["paths"])))],
         model_payload=data,
         context_key=f"workspace:files:{binding.display}:{params.glob}",
-        cache_paths=(binding.display,),
     )
 
 
@@ -252,7 +248,6 @@ async def git_diff(
         result.citations,
         model_payload=data,
         context_key=f"workspace:git_diff:{params.scope}",
-        cache_paths=(".",),
     )
 
 
@@ -272,111 +267,6 @@ def _fields(value: BaseModel) -> list[DisplayField]:
     return fields
 
 
-def _project_cached_read(
-    _cached: BaseModel,
-    invoked,
-    requested: BaseModel,
-):
-    params = ReadFileInput.model_validate(requested)
-    data = invoked.result.data
-    start = int(data.get("start_line") or 0)
-    end = int(data.get("end_line") or 0)
-    requested_end = params.start_line + params.line_count - 1
-    if (
-        str(data.get("path") or "").casefold() != params.path.casefold()
-        or params.start_line < start
-        or requested_end > end
-    ):
-        return None
-    lines = str(data.get("content") or "").splitlines(keepends=True)
-    selected = "".join(lines[params.start_line - start : requested_end - start + 1])
-    selected = selected.removesuffix("\r\n").removesuffix("\n").removesuffix("\r")
-    invoked.result.data = {
-        **data,
-        "start_line": params.start_line,
-        "end_line": requested_end,
-        "content": selected,
-    }
-    if invoked.result.model_payload is not None:
-        invoked.result.model_payload = {
-            **invoked.result.model_payload,
-            "start_line": params.start_line,
-            "end_line": requested_end,
-            "content": selected,
-        }
-    for citation in invoked.result.citations:
-        citation.update(
-            start_line=params.start_line,
-            end_line=requested_end,
-            locator=f"L{params.start_line}-L{requested_end}",
-            excerpt=selected[:900],
-        )
-    invoked.result.summary = f"读取 {data['path']} 第 {params.start_line}-{requested_end} 行"
-    invoked.result.fields = [
-        DisplayField("文件", str(data["path"])),
-        DisplayField("行号", f"{params.start_line}-{requested_end}"),
-    ]
-    invoked.result.context_key = (
-        f"workspace:file:{data['path']}:{params.start_line}:{requested_end}"
-    )
-    return invoked
-
-
-def _combine_cached_reads(candidates, requested: BaseModel):
-    params = ReadFileInput.model_validate(requested)
-    requested_end = params.start_line + params.line_count - 1
-    by_hash: dict[str, list[tuple[object, dict]]] = {}
-    for _cached, invoked in candidates:
-        data = invoked.result.data
-        if str(data.get("path") or "").casefold() != params.path.casefold():
-            continue
-        content_hash = str(data.get("content_hash") or "")
-        if content_hash:
-            by_hash.setdefault(content_hash, []).append((invoked, data))
-    for items in by_hash.values():
-        lines: dict[int, str] = {}
-        for _invoked, data in items:
-            start = int(data.get("start_line") or 0)
-            for offset, line in enumerate(str(data.get("content") or "").splitlines()):
-                lines[start + offset] = line
-        if any(line not in lines for line in range(params.start_line, requested_end + 1)):
-            continue
-        invoked = items[-1][0]
-        selected = "\n".join(lines[line] for line in range(params.start_line, requested_end + 1))
-        data = items[-1][1]
-        invoked.result.data = {
-            **data,
-            "start_line": params.start_line,
-            "end_line": requested_end,
-            "content": selected,
-        }
-        if invoked.result.model_payload is not None:
-            invoked.result.model_payload = {
-                **invoked.result.model_payload,
-                "start_line": params.start_line,
-                "end_line": requested_end,
-                "content": selected,
-            }
-        citation = dict(invoked.result.citations[0]) if invoked.result.citations else {}
-        citation.update(
-            start_line=params.start_line,
-            end_line=requested_end,
-            locator=f"L{params.start_line}-L{requested_end}",
-            excerpt=selected[:900],
-        )
-        invoked.result.citations = [citation]
-        invoked.result.summary = f"读取 {data['path']} 第 {params.start_line}-{requested_end} 行"
-        invoked.result.fields = [
-            DisplayField("文件", str(data["path"])),
-            DisplayField("行号", f"{params.start_line}-{requested_end}"),
-        ]
-        invoked.result.context_key = (
-            f"workspace:file:{data['path']}:{params.start_line}:{requested_end}"
-        )
-        return invoked
-    return None
-
-
 def code_read_tools(
     workspace: Workspace,
     *,
@@ -392,7 +282,6 @@ def code_read_tools(
             partial(inspect_repository, workspace),
             _fields,
             capabilities=capability,
-            cache_scope="run",
             execution=workspace_read_profile(workspace.root),
         ),
         ToolSpec(
@@ -421,7 +310,6 @@ def code_read_tools(
             _fields,
             result_kind="evidence",
             capabilities=capability,
-            cache_scope="run",
             execution=workspace_read_profile(workspace.root),
         ),
         ToolSpec(
@@ -438,9 +326,6 @@ def code_read_tools(
             _fields,
             result_kind="evidence",
             capabilities=capability,
-            cache_scope="run",
-            cache_resolver=_project_cached_read,
-            cache_aggregator=_combine_cached_reads,
             execution_resolver=partial(_read_file_execution, workspace),
         ),
         ToolSpec(
@@ -452,7 +337,6 @@ def code_read_tools(
             _fields,
             result_kind="evidence",
             capabilities=capability,
-            cache_scope="run",
             execution=workspace_read_profile(workspace.root),
         ),
     ]

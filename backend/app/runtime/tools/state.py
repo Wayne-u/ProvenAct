@@ -17,7 +17,6 @@ class ToolActivity:
     invoked: InvokedTool | None = None
     error: str = ""
     error_code: str = ""
-    cached: bool = False
     progress_channel: str = ""
     progress_text: str = ""
     counts_toward_budget: bool = True

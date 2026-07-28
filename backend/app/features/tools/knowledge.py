@@ -372,7 +372,6 @@ def knowledge_tools(scopes: tuple[KnowledgeScope, ...]) -> list[ToolSpec]:
                     ("name_contains", "名称包含"),
                     ("source_type", "资料类型"),
                 ),
-                cache_scope="run",
             ),
             ToolSpec(
                 "search_knowledge_base",
@@ -386,7 +385,6 @@ def knowledge_tools(scopes: tuple[KnowledgeScope, ...]) -> list[ToolSpec]:
                     ("document_ids", "限定文档"),
                 ),
                 result_kind="evidence",
-                cache_scope="run",
             ),
             ToolSpec(
                 "list_document_sections",
@@ -395,7 +393,6 @@ def knowledge_tools(scopes: tuple[KnowledgeScope, ...]) -> list[ToolSpec]:
                 DocumentInput,
                 _session_handler(scopes, list_sections),
                 _fields(("document_id", "文档 ID")),
-                cache_scope="run",
             ),
             ToolSpec(
                 "search_document",
@@ -409,7 +406,6 @@ def knowledge_tools(scopes: tuple[KnowledgeScope, ...]) -> list[ToolSpec]:
                     ("document_ids", "文档 ID"),
                 ),
                 result_kind="evidence",
-                cache_scope="run",
             ),
             ToolSpec(
                 "read_document_section",
@@ -423,6 +419,5 @@ def knowledge_tools(scopes: tuple[KnowledgeScope, ...]) -> list[ToolSpec]:
                     ("section", "章节"),
                 ),
                 result_kind="evidence",
-                cache_scope="run",
             ),
     ]

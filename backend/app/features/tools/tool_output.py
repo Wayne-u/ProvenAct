@@ -130,5 +130,4 @@ def tool_output_tool() -> ToolSpec:
         read_tool_output,
         _fields,
         result_kind="evidence",
-        cache_scope="run",
     )

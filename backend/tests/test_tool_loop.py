@@ -135,13 +135,17 @@ async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
 
 
 @pytest.mark.asyncio
-async def test_prior_epoch_exact_read_cache_does_not_reinject_file_content():
+async def test_repeated_read_executes_again_and_consumes_budget():
     class ReadInput(BaseModel):
         path: str
 
+    reads = 0
+
     async def read(_context, value):
+        nonlocal reads
+        reads += 1
         return ToolResult(
-            {"path": value.path, "content": "large-content-" * 2_000},
+            {"path": value.path, "content": f"version-{reads}"},
             "读取完成",
         )
 
@@ -155,7 +159,6 @@ async def test_prior_epoch_exact_read_cache_does_not_reinject_file_content():
                     ReadInput,
                     read,
                     lambda value: [DisplayField("路径", value.path)],
-                    cache_scope="run",
                 )
             ]
         )
@@ -167,87 +170,49 @@ async def test_prior_epoch_exact_read_cache_does_not_reinject_file_content():
 
         async def tool_decision_with_usage(self, messages, _tools, **_kwargs):
             self.calls += 1
-            paths = {
-                1: "brief.txt",
-                2: "brief.txt",
-                3: "next.txt",
-                4: "brief.txt",
-                5: "brief.txt",
-            }
-            if self.calls in paths:
+            if self.calls <= 2:
                 return {
-                    "content": "读取。",
                     "tool_calls": [
                         {
                             "id": f"read-{self.calls}",
                             "function": {
                                 "name": "read_file",
-                                "arguments": json.dumps({"path": paths[self.calls]}),
+                                "arguments": '{"path":"brief.txt"}',
                             },
                         }
                     ],
                 }, {}
             self.final_messages = messages
-            return {"content": "继续下一步", "tool_calls": []}, {}
+            return {"content": "完成", "tool_calls": []}, {}
 
     async def observe(_activity):
         return None
 
-    async def compact_once(state, _tokens):
-        if state.context_epoch == 0:
-            state.initial_messages = [
-                {"role": "system", "content": "从 next_action 继续"},
-                {"role": "user", "content": "完成全部任务"},
-            ]
-            state.groups.clear()
-            state.context_epoch = 1
-            state.epoch_resume_paths = ["next.txt"]
-
     client = Client()
     result = await run_tool_loop(
         client,
-        ToolLoopState([{"role": "user", "content": "完成全部任务"}]),
+        ToolLoopState([{"role": "user", "content": "读取最新内容"}]),
         runtime,
         tool_context(),
-        max_rounds=6,
+        max_rounds=3,
         max_tool_calls=3,
         max_output_tokens=1_000,
-        max_tool_result_tokens=50_000,
+        max_tool_result_tokens=10_000,
         max_context_tokens=100_000,
         thinking_effort="off",
         observer=observe,
-        state_observer=compact_once,
     )
 
-    rejected = next(
-        message
+    payloads = [
+        json.loads(message["content"])
         for message in client.final_messages
-        if message.get("tool_call_id") == "read-2"
-    )
-    assert "只允许对以下路径" in rejected["content"]
-    resumed = next(
-        message
-        for message in client.final_messages
-        if message.get("tool_call_id") == "read-3"
-    )
-    assert "large-content" in resumed["content"]
-    duplicate = next(
-        message
-        for message in client.final_messages
-        if message.get("tool_call_id") == "read-4"
-    )
-    payload = json.loads(duplicate["content"])
-    assert payload["status"] == "already_completed_before_context_compaction"
-    assert "large-content" not in duplicate["content"]
-    notices = [
-        message
-        for message in client.final_messages
-        if message["role"] == "user" and "运行时恢复控制" in message["content"]
+        if message["role"] == "tool"
     ]
-    assert len(notices) == 1
-    assert '"brief.txt"' in notices[0]["content"]
-    assert "不要继续枚举或重读既有路径" in notices[0]["content"]
-    assert result.state.epoch_resume_paths == []
+    assert [payload["content"] for payload in payloads] == [
+        "version-1",
+        "version-2",
+    ]
+    assert reads == 2
     assert result.tool_calls_used == 2
 
 

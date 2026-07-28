@@ -254,8 +254,6 @@ def tool_observer(
                     return
                 elapsed = int((time.perf_counter() - started) * 1000) if started else 0
                 fields = _field_dicts(activity.invoked.result.fields)
-                if activity.cached:
-                    fields.insert(0, {"label": "缓存", "value": "运行内命中"})
                 result_failed = activity.invoked.result.is_error
                 execution.status = "error" if result_failed else "completed"
                 execution.error = activity.invoked.result.summary if result_failed else None
@@ -285,7 +283,6 @@ def tool_observer(
                     "display_name": activity.invoked.display_name,
                     "summary": activity.invoked.result.summary,
                     "fields": fields,
-                    "cache_hit": activity.cached,
                     "is_error": result_failed,
                     "artifact_path": artifact_key,
                     "artifact_media_type": artifact_details.get("media_type"),
@@ -326,7 +323,7 @@ def tool_observer(
                     )
                     .values(current_activity=activity.invoked.result.summary)
                 )
-                if counts_toward_budget(activity.tool_name) and not activity.cached:
+                if counts_toward_budget(activity.tool_name):
                     session.execute(
                         update(ConversationRun)
                         .where(ConversationRun.id == run_id)
@@ -338,11 +335,7 @@ def tool_observer(
                     "tool_finished",
                     activity.invoked.display_name,
                     status="failed" if result_failed else "succeeded",
-                    detail=(
-                        f"{activity.invoked.result.summary}（缓存命中）"
-                        if activity.cached
-                        else activity.invoked.result.summary
-                    ),
+                    detail=activity.invoked.result.summary,
                     tool_execution_id=execution.id,
                     fields=fields,
                     citations=activity.invoked.result.citations,

@@ -319,7 +319,7 @@ def test_large_tool_arguments_remain_exact_in_followup_context():
         "type": "function",
         "function": {"name": "edit_file", "arguments": arguments},
     }
-    plan = ToolCallPlan(raw, "large-call", "edit_file", {}, None, None, None, False)
+    plan = ToolCallPlan(raw, "large-call", "edit_file", {}, None, None)
 
     message = assistant_tool_message({"content": "", "tool_calls": [raw]}, [plan])
 

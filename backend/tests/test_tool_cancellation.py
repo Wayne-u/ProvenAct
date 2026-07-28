@@ -221,7 +221,7 @@ async def test_finished_side_effect_and_cancel_are_serialized(
 
     def cancel() -> str:
         with SessionLocal() as session:
-            return cancel_run(ids["run"], session).status
+            return asyncio.run(cancel_run(ids["run"], session)).status
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         finished_future = executor.submit(finish)

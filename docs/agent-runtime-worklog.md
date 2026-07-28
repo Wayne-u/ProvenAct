@@ -589,3 +589,41 @@ join 任务也统一显示，但仍由等待中的 Run 自动恢复。
 - Tool Loop、代码工具、Mutation Recorder 与 PowerShell/Shell 并发：78 passed，
   29.99 秒。
 - 新增长写 Shell 单审计回归在 Runtime Task 套件中通过；Ruff：通过。
+
+## 17. `refactor(tools): remove stale run result memo`
+
+### 做了什么
+
+- 删除 Run 内 ToolResult memo。相同参数的读取调用现在每次经过真实 handler、对应工作区锁
+  和服务权限边界，始终观察调用时的一致视图。
+- 简化工具计划、批次执行和预算：每次模型生成并实际执行的工具调用都消耗一次预算，不再因
+  memo 命中豁免；兼容批次仍按 `ToolExecutionProfile` 并发并保持原始结果顺序。
+- 删除 read_file 子区间投影、相邻范围拼接、依赖路径失效、旧 Context Epoch 缓存回执和
+  “缓存命中”事件伪执行。
+- 增加重复读取回归：同一 Run 的相同 read_file 参数执行两次 handler、得到两个实时版本并
+  消耗两次预算。
+
+### 为什么
+
+Run memo 只能观察本 Run 的修改，无法在另一个并发 Run 或外部编辑器修改文件后可靠失效，
+会违反本轮并发架构要求的一致视图。为省少量本地读取而维护投影、深拷贝、依赖失效、
+Context Epoch 分支和预算特殊情况，复杂度与正确性风险明显高于收益。Provider Prompt Cache
+是另一层机制，仍由稳定前缀和真实 usage 统计完整保留。
+
+### 删除
+
+- 删除 `runtime/tools/memo.py`、`test_tool_memo.py`、`ToolCacheScope`、
+  `cache_scope/cache_resolver/cache_aggregator/cache_paths`。
+- 删除 BatchInvocation 的 cache 元数据、旧 Epoch 短回执、缓存事件字段和所有缓存专用投影
+  测试。
+- 不增加 mtime 缓存、跨 Run 失效总线或读取结果 fallback。
+- ToolSpec 的模型可见名称、描述、JSON Schema、第一条 system message 与 v4 稳定前缀均
+  未改变。
+
+### 验证
+
+- Tool Loop/Stop、错误调用、代码工具、Workspace Workflow、Context Epoch 与迁移：
+  51 passed，10.10 秒。
+- Chat、Plan、Skills、审批/取消、任务输出、Workspace Revert 与 Runtime Task：
+  84 passed，1 个第三方弃用警告，17.70 秒。
+- Ruff：通过；Plan 套件继续验证 canonical stable-prefix 哈希未变化。

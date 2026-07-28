@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.runtime.tools.batch import BatchInvocation, execute_ready_batch
+from app.runtime.tools.batch import execute_ready_batch
 from app.runtime.tools.planning import (
     assistant_tool_message,
     epoch_resume_error,
@@ -27,7 +27,6 @@ from app.runtime.tools.contracts import (
 )
 from app.runtime.tools.denials import project_policy_denial
 from app.runtime.tools.errors import ToolFailure
-from app.runtime.tools.memo import RunToolMemo
 from app.runtime.tools.failures import render_failure_payload
 from app.runtime.tools.groups import append_group
 from app.runtime.tools.outcome import ToolPolicy, tool_loop_outcome as _outcome
@@ -38,8 +37,6 @@ from app.runtime.tools.policy import (
     merge_policy_evaluations,
 )
 from app.runtime.tools.projection import (
-    prior_epoch_read_control,
-    project_prior_epoch_read,
     project_tool_result,
     result_token_budget,
 )
@@ -98,7 +95,6 @@ async def run_tool_loop(
             max_tool_tokens=max_tool_result_tokens,
         )
     buffer.ensure_within_limits()
-    memo = RunToolMemo()
     finish_reason = ""
     while True:
         usage: dict[str, Any] = {}
@@ -189,16 +185,14 @@ async def run_tool_loop(
         if max_calls_per_round is not None:
             overflow_calls = calls[max_calls_per_round:]
             calls = calls[:max_calls_per_round]
-        plans = [plan_tool_call(call, runtime, context, memo) for call in calls]
-        overflow_plans = [plan_tool_call(call, runtime, context, memo) for call in overflow_calls]
+        plans = [plan_tool_call(call, runtime) for call in calls]
+        overflow_plans = [plan_tool_call(call, runtime) for call in overflow_calls]
         exclusive = [plan for plan in plans if plan.spec and plan.spec.exclusive_round]
         if exclusive and len(plans) != 1:
             assistant, results = await rejected_tool_group(
                 decision,
                 calls,
                 runtime,
-                context,
-                memo,
                 observer,
                 "该控制工具必须单独调用，请在下一批只调用它",
             )
@@ -220,8 +214,6 @@ async def run_tool_loop(
                 decision,
                 calls,
                 runtime,
-                context,
-                memo,
                 observer,
                 resume_error,
             )
@@ -252,10 +244,7 @@ async def run_tool_loop(
                 missing_error="模型首轮未有效调用要求的工具",
                 rejected_error="显式知识范围的首批调用只允许知识工具",
             )
-        contains_mutation = any(
-            plan.spec and plan.spec.declared_effect == "mutating" for plan in plans
-        )
-        allowed = await keep_budgeted_plans(plans, remaining_budget, contains_mutation, observer)
+        allowed = await keep_budgeted_plans(plans, remaining_budget, observer)
         if not allowed:
             return _outcome(
                 state,
@@ -373,7 +362,7 @@ async def run_tool_loop(
         terminal_tool = ""
         policy_detail = ""
         prior_invalid, round_invalid = set(state.invalid_call_fingerprints), set()
-        outcomes: dict[str, BatchInvocation] = {}
+        outcomes = {}
 
         for plan_index, plan in enumerate(allowed):
             cost = plan.spec.budget_cost if plan.spec else 1
@@ -420,41 +409,15 @@ async def run_tool_loop(
                         runtime=runtime,
                         context=context,
                         resource_versions=state.resource_versions,
-                        memo=memo,
                         policy_decisions=policy_decisions,
                         max_parallel=max_parallel_tools,
                         observer=observer,
                     )
                 )
 
-            invocation = outcomes.pop(plan.call_id)
-            outcome = invocation.outcome
-            cache_hit = invocation.cache_hit
-            cached_epoch = invocation.cached_epoch
-            prior_epoch_read = (
-                cache_hit
-                and plan.name == "read_file"
-                and cached_epoch is not None
-                and cached_epoch < state.context_epoch
-            )
-            if (
-                prior_epoch_read
-                and state.prior_epoch_read_notice_epoch != state.context_epoch
-            ):
-                internal_messages.append(
-                    {
-                        "role": "user",
-                        "content": prior_epoch_read_control(
-                            memo.prior_epoch_read_paths(state.context_epoch)
-                        ),
-                    }
-                )
-                state.prior_epoch_read_notice_epoch = state.context_epoch
+            outcome = outcomes.pop(plan.call_id)
             if outcome.failure:
                 state.tool_calls_used += cost
-                if outcome.failure.code == "RESOURCE_CHANGED":
-                    changed_paths = outcome.failure.details.get("changed_paths", [])
-                    memo.invalidate_paths(tuple(map(str, changed_paths)))
                 tool_messages.append(
                     {
                         "role": "tool",
@@ -466,18 +429,9 @@ async def run_tool_loop(
             invoked = outcome.invoked
             if invoked is None:
                 raise RuntimeError("工具运行时未返回结果")
-            if not cache_hit:
-                state.tool_calls_used += cost
-                for model_usage in invoked.result.model_usages:
-                    add_model_usage(state, model_usage)
-                memo.invalidate_after(plan.spec, invoked.result.workspace_changes)
-                memo.store(
-                    plan.cache_key,
-                    plan.spec,
-                    plan.prepared.parameters,
-                    invoked,
-                    state.context_epoch,
-                )
+            state.tool_calls_used += cost
+            for model_usage in invoked.result.model_usages:
+                add_model_usage(state, model_usage)
             state.resource_versions.update(invoked.result.resource_versions)
 
             for citation in invoked.result.citations:
@@ -506,17 +460,13 @@ async def run_tool_loop(
             tool_message = {
                 "role": "tool",
                 "tool_call_id": plan.call_id,
-                "content": (
-                    project_prior_epoch_read(str(plan.arguments.get("path") or ""))
-                    if prior_epoch_read
-                    else project_tool_result(
-                        runtime,
-                        context,
-                        invoked,
-                        call_id=plan.call_id,
-                        max_tokens=result_tokens,
-                        artifact_preview_chars=artifact_preview_chars,
-                    )
+                "content": project_tool_result(
+                    runtime,
+                    context,
+                    invoked,
+                    call_id=plan.call_id,
+                    max_tokens=result_tokens,
+                    artifact_preview_chars=artifact_preview_chars,
                 ),
             }
             (
@@ -555,7 +505,6 @@ async def run_tool_loop(
                     plan.name,
                     plan.arguments,
                     invoked=invoked,
-                    cached=cache_hit,
                 ),
             )
             if invoked.result.terminal:

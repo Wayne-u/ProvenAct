@@ -18,7 +18,6 @@ ToolCapability = Literal[
     "process_execute",
     "network_read",
 ]
-ToolCacheScope = Literal["none", "run"]
 TOOL_PROTOCOL_VERSION = 4
 ToolStopReason = Literal[
     "completed",
@@ -68,7 +67,6 @@ class ToolResult:
     artifact_path: str = ""
     artifact_media_type: str = ""
     model_usages: list[dict[str, Any]] = field(default_factory=list)
-    cache_paths: tuple[str, ...] = ()
     workspace_changes: tuple[str, ...] | None = None
     workspace_mutations: tuple[WorkspaceMutationReceipt, ...] = ()
     resource_versions: dict[str, str] = field(default_factory=dict)
@@ -102,19 +100,10 @@ class ToolSpec:
     result_kind: ToolResultKind = "text"
     capabilities: frozenset[ToolCapability] = frozenset()
     budget_cost: int = 1
-    cache_scope: ToolCacheScope = "none"
     exclusive_round: bool = False
-    cache_resolver: Callable[[BaseModel, InvokedTool, BaseModel], InvokedTool | None] | None = None
-    cache_aggregator: (
-        Callable[[list[tuple[BaseModel, InvokedTool]], BaseModel], InvokedTool | None] | None
-    ) = None
     def __post_init__(self) -> None:
         if self.budget_cost < 0:
             raise ValueError("工具预算成本不能为负数")
-        if self.execution.effect == "mutating" and self.cache_scope != "none":
-            raise ValueError("修改型工具不能启用运行内缓存")
-        if (self.cache_resolver or self.cache_aggregator) and self.cache_scope != "run":
-            raise ValueError("缓存投影只适用于运行内缓存工具")
 
     def definition(self) -> dict[str, Any]:
         return {

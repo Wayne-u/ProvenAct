@@ -4,15 +4,9 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from app.runtime.tools.contracts import (
-    ToolContext,
-    ToolResultKind,
-    ToolSpec,
-    ToolStopReason,
-)
+from app.runtime.tools.contracts import ToolResultKind, ToolSpec, ToolStopReason
 from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.failures import render_failure_payload
-from app.runtime.tools.memo import RunToolMemo
 from app.runtime.tools.runtime import PreparedToolCall, ToolRuntime
 from app.runtime.tools.state import ToolActivity, ToolObserver
 
@@ -56,8 +50,6 @@ class ToolCallPlan:
     arguments: dict[str, Any]
     failure: ToolFailure | None
     prepared: PreparedToolCall | None
-    cache_key: str | None
-    cached: bool
 
     @property
     def spec(self) -> ToolSpec | None:
@@ -143,14 +135,12 @@ async def keep_required_plans(
 async def keep_budgeted_plans(
     plans: list[ToolCallPlan],
     remaining_budget: int,
-    contains_mutation: bool,
     observer: ToolObserver,
 ) -> list[ToolCallPlan]:
     allowed = []
     for plan in plans:
         cost = plan.spec.budget_cost if plan.spec else 1
-        cache_available = plan.cached and not contains_mutation
-        if not cache_available and cost > remaining_budget:
+        if cost > remaining_budget:
             await observer(
                 ToolActivity(
                     "failed",
@@ -163,16 +153,13 @@ async def keep_budgeted_plans(
             )
             continue
         allowed.append(plan)
-        if not cache_available:
-            remaining_budget -= cost
+        remaining_budget -= cost
     return allowed
 
 
 def plan_tool_call(
     call: dict[str, Any],
     runtime: ToolRuntime,
-    context: ToolContext,
-    memo: RunToolMemo,
 ) -> ToolCallPlan:
     call_id = str(call.get("id") or "")
     function = call.get("function") or {}
@@ -196,7 +183,6 @@ def plan_tool_call(
             prepared = runtime.prepare(name, arguments)
         except ToolFailure as exc:
             failure = exc
-    cache_key = memo.key(context, prepared.spec, prepared.parameters) if prepared else None
     if prepared:
         arguments = prepared.arguments
     return ToolCallPlan(
@@ -206,8 +192,6 @@ def plan_tool_call(
         arguments,
         failure,
         prepared,
-        cache_key,
-        memo.contains(cache_key, prepared.spec, prepared.parameters) if prepared else False,
     )
 
 
@@ -248,12 +232,10 @@ async def rejected_tool_group(
     decision: dict[str, Any],
     calls: list[dict[str, Any]],
     runtime: ToolRuntime,
-    context: ToolContext,
-    memo: RunToolMemo,
     observer: ToolObserver,
     error: str,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    plans = [plan_tool_call(call, runtime, context, memo) for call in calls]
+    plans = [plan_tool_call(call, runtime) for call in calls]
     await observe_planned_calls(plans, [], observer)
     assistant = assistant_tool_message(decision, plans)
     results = []
