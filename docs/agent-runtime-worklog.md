@@ -822,3 +822,34 @@ Cache、已经删除的 Tool Result memo、工具协议版本和内部 checkpoin
 
 - Actual Budget 路径、清理、依赖缓存边界及全部 harness：31 passed，1.19 秒。
 - Ruff 与 `git diff --check`：通过。
+
+## 24. `fix(benchmark): share actual budget dependency storage`
+
+### 做了什么
+
+- Yarn 依赖改为 D 盘共享 global cache，并使用 `hardlinks-global` node-modules 模式；三个
+  worktree 保留独立目录和安装状态，相同包内容通过同卷硬链接共享物理存储。
+- 每个 worktree 安装成功后删除可再生的本地 `.yarn/cache` zip，保留 Yarn runtime、
+  `.gitignore` 和其他仓库文件。
+- prepare 在 manifest 生成前中断时可以使用同一个 run-id 恢复，但恢复前必须验证固定仓库
+  URL/tag/SHA、source 路径、三个 worktree 路径与 HEAD、AGENTS.md 大小和 sha256。
+
+### 为什么
+
+当前新 run 的三个 `node_modules` 各约 1.69 GB，本地 Yarn cache 各约 0.37 GB；此外 D 盘
+还保留七个旧 run，所以 base 目录累计达到几十 GB。仅共享下载缓存不能解决 node-modules
+物理复制，必须使用 Yarn 的同卷全局硬链接存储。
+
+### 删除
+
+- 本阶段只会删除当前 run 中可重新生成的 node_modules/本地 Yarn archive，不删除旧 run、
+  Git worktree、证据、模型输出或用户文件。
+- 不把三个 Suite 合并到同一可写 worktree，也不增加网络下载 fallback。
+- 用户随后确认历史 run 无需保留；通过受限 cleanup 精确删除 7 个旧 run，D 盘可用空间从
+  约 89.6 GB 增至约 126.0 GB，释放约 36.4 GB。当前 run 和共享 `_cache` 未删除。
+
+### 验证
+
+- Actual Budget 工作区校验、恢复、共享缓存、archive 清理及全部 harness：
+  33 passed，1.27 秒。
+- Ruff 与 `git diff --check`：通过。

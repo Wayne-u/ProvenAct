@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import stat
 import sys
-import json
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -156,9 +157,18 @@ def test_dependency_caches_stay_below_explicit_benchmark_base(tmp_path):
         "TEMP",
         "TMP",
         "XDG_CACHE_HOME",
+        "YARN_ENABLE_GLOBAL_CACHE",
+        "YARN_NM_MODE",
     }
-    assert all(Path(value).is_relative_to(cache) for value in configured.values())
-    assert all(Path(value).is_dir() for value in configured.values())
+    path_values = {
+        key: value
+        for key, value in configured.items()
+        if key not in {"YARN_ENABLE_GLOBAL_CACHE", "YARN_NM_MODE"}
+    }
+    assert all(Path(value).is_relative_to(cache) for value in path_values.values())
+    assert all(Path(value).is_dir() for value in path_values.values())
+    assert configured["YARN_ENABLE_GLOBAL_CACHE"] == "true"
+    assert configured["YARN_NM_MODE"] == "hardlinks-global"
     with pytest.raises(RuntimeError, match="benchmark 根目录之外"):
         configure_dependency_environment(tmp_path / "unsafe", {})
 
@@ -176,6 +186,86 @@ def test_cleanup_rejects_paths_outside_benchmark_root(tmp_path):
 
     with pytest.raises(RuntimeError, match="拒绝删除"):
         unsafe.cleanup()
+
+
+def test_prepare_can_resume_only_an_unchanged_workspace(tmp_path):
+    root = (
+        tmp_path
+        / "benchmarks"
+        / "actual-budget"
+        / "actual-budget-20260727T120000Z-deadbeef"
+    )
+    workspace = ActualBudgetWorkspace(root)
+    roots = {}
+    for key, spec in SUITES.items():
+        suite_root = workspace.worktrees / spec.workspace_name
+        suite_root.mkdir(parents=True)
+        agents = f"{key} rules".encode()
+        (suite_root / "AGENTS.md").write_bytes(agents)
+        roots[key] = {
+            "root": str(suite_root),
+            "fixture_head": f"{key}-head",
+            "agents_sha256": hashlib.sha256(agents).hexdigest(),
+            "agents_bytes": len(agents),
+        }
+    workspace.source.mkdir(parents=True)
+    workspace.state_path.write_text(
+        json.dumps(
+            {
+                "repository": {
+                    "url": "https://github.com/actualbudget/actual.git",
+                    "tag": "v26.7.0",
+                    "sha": "111ea5f71ce97105376bd1472f2e1f3fa22139ad",
+                },
+                "source": str(workspace.source),
+                "workspaces": roots,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    workspace._run = lambda _command, cwd: type(
+        "Result",
+        (),
+        {
+            "returncode": 0,
+            "stdout": next(
+                value["fixture_head"]
+                for value in roots.values()
+                if Path(value["root"]) == cwd
+            ),
+            "stderr": "",
+        },
+    )()
+
+    assert workspace.validate_prepared()["workspaces"] == roots
+    (Path(roots["main"]["root"]) / "AGENTS.md").write_text(
+        "changed",
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError, match="AGENTS.md 快照已变化"):
+        workspace.validate_prepared()
+
+
+def test_local_yarn_archives_are_removed_without_touching_runtime(tmp_path):
+    cache = tmp_path / ".yarn" / "cache"
+    cache.mkdir(parents=True)
+    archive = cache / "package.zip"
+    temporary = cache / "package.zip-install.tmp"
+    marker = cache / ".gitignore"
+    runtime = tmp_path / ".yarn" / "releases" / "yarn.cjs"
+    archive.write_bytes(b"archive")
+    temporary.write_bytes(b"temporary")
+    marker.write_text("marker", encoding="utf-8")
+    runtime.parent.mkdir(parents=True)
+    runtime.write_text("runtime", encoding="utf-8")
+
+    ActualBudgetWorkspace._remove_local_yarn_archives(tmp_path)
+
+    assert not archive.exists()
+    assert not temporary.exists()
+    assert marker.is_file()
+    assert runtime.is_file()
 
 
 def test_cleanup_removes_readonly_files_inside_verified_run_root(tmp_path):

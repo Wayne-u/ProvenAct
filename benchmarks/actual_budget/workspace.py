@@ -80,6 +80,12 @@ def configure_dependency_environment(
     for path in set(paths.values()):
         path.mkdir(parents=True, exist_ok=True)
     values = {key: str(path) for key, path in paths.items()}
+    values.update(
+        {
+            "YARN_ENABLE_GLOBAL_CACHE": "true",
+            "YARN_NM_MODE": "hardlinks-global",
+        }
+    )
     target = os.environ if environment is None else environment
     target.update(values)
     return values
@@ -148,6 +154,38 @@ class ActualBudgetWorkspace:
             raise RuntimeError(f"benchmark 工作区尚未 prepare：{self.root}")
         return json.loads(self.state_path.read_text(encoding="utf-8"))
 
+    def validate_prepared(self) -> dict:
+        state = self.load()
+        if state.get("repository") != {
+            "url": REPOSITORY_URL,
+            "tag": REPOSITORY_TAG,
+            "sha": REPOSITORY_SHA,
+        }:
+            raise RuntimeError("benchmark 工作区仓库快照不匹配")
+        if Path(state.get("source", "")).resolve() != self.source:
+            raise RuntimeError("benchmark source 路径不匹配")
+        workspaces = state.get("workspaces") or {}
+        if set(workspaces) != set(SUITES):
+            raise RuntimeError("benchmark worktree 清单不完整")
+        for key, spec in SUITES.items():
+            item = workspaces[key]
+            workspace = Path(item.get("root", "")).resolve()
+            if workspace != (self.worktrees / spec.workspace_name).resolve():
+                raise RuntimeError(f"{key} worktree 路径不匹配")
+            head = require_success(
+                self._run(["git", "rev-parse", "HEAD"], workspace),
+                f"读取 {key} fixture commit",
+            )
+            if head != item.get("fixture_head"):
+                raise RuntimeError(f"{key} fixture commit 已变化")
+            agents = (workspace / "AGENTS.md").read_bytes()
+            if (
+                hashlib.sha256(agents).hexdigest() != item.get("agents_sha256")
+                or len(agents) != item.get("agents_bytes")
+            ):
+                raise RuntimeError(f"{key} AGENTS.md 快照已变化")
+        return state
+
     def install_dependencies(self) -> dict:
         state = self.load()
         workspaces = state["workspaces"]
@@ -169,6 +207,7 @@ class ActualBudgetWorkspace:
                 ),
                 f"安装 {key} 依赖",
             )
+            self._remove_local_yarn_archives(workspace)
             dirty = require_success(
                 self._run(["git", "status", "--porcelain"], workspace),
                 f"检查 {key} 安装后状态",
@@ -214,6 +253,17 @@ class ActualBudgetWorkspace:
             newline="\n",
         )
         return versions
+
+    @staticmethod
+    def _remove_local_yarn_archives(workspace: Path) -> None:
+        cache = workspace / ".yarn" / "cache"
+        if not cache.is_dir():
+            return
+        for path in cache.iterdir():
+            if path.is_file() and (
+                path.suffix.casefold() == ".zip" or ".zip-" in path.name.casefold()
+            ):
+                path.unlink()
 
     def cleanup(self) -> None:
         expected = self.root.parent.resolve()

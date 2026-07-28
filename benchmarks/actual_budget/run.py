@@ -171,7 +171,14 @@ def prepare(run_id: str | None, benchmark_base: str | None = None) -> str:
     configure_dependency_environment(root)
     preflight = _preflight()
     workspace = ActualBudgetWorkspace(root)
-    workspace_state = workspace.prepare()
+    manifest_path = root / "manifest.json"
+    if manifest_path.exists():
+        raise RuntimeError(f"benchmark 已完成 prepare：{run_id}")
+    workspace_state = (
+        workspace.validate_prepared()
+        if workspace.state_path.is_file()
+        else workspace.prepare()
+    )
     dependencies = workspace.install_dependencies()
     manifest = _new_manifest(run_id, preflight)
     manifest["workspace"] = workspace_state

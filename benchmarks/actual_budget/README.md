@@ -39,6 +39,9 @@ python benchmarks/actual_budget/run.py cleanup --run-id <id>
 `benchmarks\actual-budget` 结尾；同一 Run 的 `prepare/run/resume/report/cleanup`
 必须使用同一个值。Yarn、Corepack、npm、Playwright 浏览器和进程临时目录会固定在该
 base 下的 `_cache`，不会写入系统盘的用户级依赖缓存。
+Yarn 使用共享 global cache 和 `hardlinks-global` node-modules 模式；三个 worktree 保持逻辑
+隔离，但相同依赖文件不再物理复制三份。prepare 若在 manifest 写入前被网络中断，可以用
+同一个 run-id 继续；恢复前会严格复核固定 SHA、worktree HEAD 和 AGENTS.md 摘要。
 
 人工视觉评分使用五个整数：信息层级 `/5`、响应式密度 `/5`、状态反馈 `/4`、产品契合
 `/3`、主题一致性 `/3`。
