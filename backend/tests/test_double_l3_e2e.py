@@ -31,7 +31,7 @@ FINAL_ANSWER = "两次自动 L3 后，ALPHA 约束和两个业务里程碑仍完
 
 
 def _long_business_files(root: Path, count: int = 40) -> None:
-    target_tokens = get_settings().chat_tool_result_max_tokens - 800
+    target_tokens = get_settings().agent_tool_result_max_tokens - 800
     assert target_tokens >= 4_000
     for file_index in range(count):
         marker = f"business-part-{file_index:02d}"

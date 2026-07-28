@@ -35,10 +35,10 @@ def acceptance_state(root: Path, resume: Path | None) -> tuple[Path, dict]:
     runtime = output / "runtime"
     os.environ.update(
         {
-            "RAG_DATA_DIR": str(runtime / "data"),
-            "RAG_PRIVATE_STATE_DIR": str(runtime / "private-state"),
-            "RAG_WORKSPACE_SNAPSHOT_DIR": str(runtime / "workspace-snapshots"),
-            "RAG_ALLOWED_HOSTS": "localhost,127.0.0.1",
+            "DATA_DIR": str(runtime / "data"),
+            "PRIVATE_STATE_DIR": str(runtime / "private-state"),
+            "WORKSPACE_SNAPSHOT_DIR": str(runtime / "workspace-snapshots"),
+            "ALLOWED_HOSTS": "localhost,127.0.0.1",
             "RAG_AUTO_START": "false",
         }
     )

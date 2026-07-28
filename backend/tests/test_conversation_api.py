@@ -346,7 +346,7 @@ def test_conversation_management(tmp_path: Path):
         user_message_id = accepted.json()["user_message_id"]
         assert (
             accepted.json()["run"]["max_tool_calls"]
-            == get_settings().chat_tool_max_calls
+            == get_settings().agent_tool_max_calls
         )
         assert accepted.json()["run"]["cached_input_tokens"] == 0
         assert accepted.json()["run"]["model_calls"] == 0

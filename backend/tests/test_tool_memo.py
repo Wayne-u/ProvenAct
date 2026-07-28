@@ -503,7 +503,7 @@ async def test_cache_hit_reuses_the_original_large_output_artifact():
             ToolRuntime(
                 registry,
                 artifact_writer=artifact_writer(
-                    get_settings().chat_tool_result_max_tokens
+                    get_settings().agent_tool_result_max_tokens
                 ),
             ),
             tool_context(run_id),

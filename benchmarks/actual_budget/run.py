@@ -119,8 +119,8 @@ def _new_manifest(run_id: str, preflight: dict) -> dict:
             "thinking_effort": BENCHMARK_THINKING_EFFORT,
         },
         "runtime": {
-            "max_tool_calls": settings.chat_tool_max_calls,
-            "max_tool_rounds": settings.chat_tool_max_rounds,
+            "max_tool_calls": settings.agent_tool_max_calls,
+            "max_tool_rounds": settings.agent_tool_max_rounds,
             "run_parallelism": 4,
             "tool_parallelism": 4,
             "local_inference_parallelism": 1,

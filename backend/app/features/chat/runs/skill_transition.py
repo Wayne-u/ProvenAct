@@ -111,7 +111,7 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
                 )
             )
             remaining = input_limit - schema_tokens - next_tokens
-            minimum = get_settings().chat_tool_min_tokens
+            minimum = get_settings().agent_tool_min_tokens
             if remaining < minimum:
                 raise ToolFailure(
                     f"Skill 激活后仅剩 {max(0, remaining)} tokens，"

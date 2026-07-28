@@ -5,7 +5,7 @@ from pathlib import Path
 
 from sqlalchemy import inspect
 
-from ...core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
+from ...core.config import AGENT_MAX_OUTPUT_TOKENS, get_settings
 from ..context_generation_migration import migrate_context_generations
 from ..database import Base, engine
 from ..deep_research_removal import rebuild_research_step_tables, remove_deep_research
@@ -507,7 +507,7 @@ def migrate_database() -> None:
                     "UPDATE model_profiles SET is_enabled = 0, is_default = 0 "
                     f"WHERE kind = 'chat' AND ({local_condition})"
                 )
-            if settings.local_embedding_enabled:
+            if settings.rag_local_embedding_enabled:
                 connection.exec_driver_sql(
                     "UPDATE model_profiles SET is_enabled = 1 "
                     f"WHERE kind = 'embedding' AND ({local_condition})"
@@ -545,7 +545,7 @@ def migrate_database() -> None:
                     "UPDATE model_profiles SET is_enabled = 0, is_default = 0 "
                     f"WHERE kind = 'chat' AND ({local_condition})"
                 )
-            if not settings.local_embedding_enabled:
+            if not settings.rag_local_embedding_enabled:
                 connection.exec_driver_sql(
                     "UPDATE model_profiles SET is_enabled = 0, is_default = 0 "
                     f"WHERE kind = 'embedding' AND ({local_condition})"
@@ -561,7 +561,7 @@ def migrate_database() -> None:
         if not migrated:
             connection.exec_driver_sql(
                 "UPDATE model_profiles SET max_output_tokens = ? WHERE kind = 'chat'",
-                (CHAT_MAX_OUTPUT_TOKENS,),
+                (AGENT_MAX_OUTPUT_TOKENS,),
             )
             connection.exec_driver_sql(
                 "INSERT INTO schema_migrations (version) VALUES (?)",

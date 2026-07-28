@@ -44,7 +44,7 @@ class JobWorker:
         self.stopping = False
         self.run_supervisor = ConversationRunSupervisor(
             process_conversation_run,
-            parallelism=get_settings().chat_run_parallelism,
+            parallelism=get_settings().agent_run_parallelism,
         )
 
     async def start(self) -> None:

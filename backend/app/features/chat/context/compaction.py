@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from sqlalchemy import select
 
-from app.core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
+from app.core.config import AGENT_MAX_OUTPUT_TOKENS, get_settings
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import serialized_tokens, stable_prefix_hash
@@ -199,10 +199,10 @@ def _active_turns(
 def compaction_watermarks(input_budget: int) -> tuple[int, int]:
     settings = get_settings()
     return (
-        max(0, input_budget - settings.context_compaction_trigger_reserve_tokens),
+        max(0, input_budget - settings.agent_context_compaction_trigger_reserve_tokens),
         min(
-            int(input_budget * settings.context_compaction_target_ratio),
-            settings.context_compaction_target_max_tokens,
+            int(input_budget * settings.agent_context_compaction_target_ratio),
+            settings.agent_context_compaction_target_max_tokens,
         ),
     )
 
@@ -275,7 +275,7 @@ async def maintain_context(
         )
         protected = _protected_turns(
             turns,
-            min(settings.context_compaction_recent_raw_tokens, tail_budget),
+            min(settings.agent_context_compaction_recent_raw_tokens, tail_budget),
         )
         eligible = turns[:-protected] if protected else turns
         tail = turns[-protected:] if protected else []
@@ -300,7 +300,7 @@ async def maintain_context(
             base_url=profile.base_url,
             model=profile.model,
             context_window=profile.context_window,
-            max_output_tokens=CHAT_MAX_OUTPUT_TOKENS,
+            max_output_tokens=AGENT_MAX_OUTPUT_TOKENS,
             api_key_ref=profile.api_key_ref,
             is_enabled=profile.is_enabled,
         )
@@ -338,7 +338,7 @@ async def maintain_context(
                 f"{target_input_tokens} token 的 L3 目标"
             )
         target_output_tokens = min(
-            settings.context_compaction_max_output_tokens,
+            settings.agent_context_compaction_max_output_tokens,
             target_input_tokens
             - fixed_without_semantic
             - tail_tokens

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
-from ...core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
+from ...core.config import AGENT_MAX_OUTPUT_TOKENS, get_settings
 from ...persistence.database import get_session
 from ...persistence.models import Conversation, KnowledgeBase, ModelProfile
 from .runtime import rag_runtime
@@ -118,12 +118,12 @@ async def create_profile(body: ModelProfileCreate, session: Session = Depends(ge
     if body.kind == "chat" and not values.get("context_window"):
         values["context_window"] = 200000
     if body.kind == "chat":
-        values["max_output_tokens"] = CHAT_MAX_OUTPUT_TOKENS
+        values["max_output_tokens"] = AGENT_MAX_OUTPUT_TOKENS
     adapter = provider_adapter(body.provider, body.base_url)
     values["base_url"] = adapter.normalize_base_url(body.base_url)
     if "is_enabled" not in body.model_fields_set and adapter.is_local:
         values["is_enabled"] = (
-            settings.local_embedding_enabled if body.kind == "embedding" else False
+            settings.rag_local_embedding_enabled if body.kind == "embedding" else False
         )
     if values["is_default"] and not values["is_enabled"]:
         raise HTTPException(422, "禁用的模型不能设为默认")
@@ -204,7 +204,7 @@ async def test_profile(profile_id: str, session: Session = Depends(get_session))
             return {"ok": True, "dimensions": len(vector)}
         answer = await ModelClient(profile).complete(
             [{"role": "user", "content": "只回答 OK"}],
-            max_tokens=CHAT_MAX_OUTPUT_TOKENS,
+            max_tokens=AGENT_MAX_OUTPUT_TOKENS,
         )
         if not answer.strip():
             raise RuntimeError("模型连接成功，但没有返回正文")

@@ -6,7 +6,7 @@ from app.persistence.vector_store import VectorStore
 
 
 def test_jieba_cache_stays_in_project_model_cache():
-    assert jieba.dt.tmp_dir == str(get_settings().jieba_cache_dir)
+    assert jieba.dt.tmp_dir == str(get_settings().rag_jieba_cache_dir)
 
 
 def test_vector_and_chinese_fts_search(tmp_path):

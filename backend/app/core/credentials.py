@@ -3,7 +3,7 @@ import os
 
 import keyring
 
-SERVICE_NAME = os.environ.get("RAG_KEYRING_SERVICE_NAME", "local-rag")
+SERVICE_NAME = os.environ.get("KEYRING_SERVICE_NAME", "local-rag")
 logger = logging.getLogger(__name__)
 
 

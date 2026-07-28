@@ -226,10 +226,10 @@ async def _persist_upload(kb_id: str, upload: UploadFile) -> tuple[Path, str, in
     with temporary.open("wb") as target:
         while chunk := await upload.read(1024 * 1024):
             size += len(chunk)
-            if size > settings.max_upload_mb * 1024 * 1024:
+            if size > settings.upload_max_mb * 1024 * 1024:
                 target.close()
                 temporary.unlink(missing_ok=True)
-                raise HTTPException(413, f"文件不能超过 {settings.max_upload_mb} MB")
+                raise HTTPException(413, f"文件不能超过 {settings.upload_max_mb} MB")
             digest.update(chunk)
             target.write(chunk)
     return temporary, digest.hexdigest(), size

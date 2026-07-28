@@ -325,7 +325,7 @@ def prepare_chat_tool_session(
             and "invoke_skill" in state.tool_allowlist
             else prepared.required_first_tool_names
         ),
-        get_settings().chat_tool_max_rounds,
+        get_settings().agent_tool_max_rounds,
         run.max_tool_calls,
         prepared.limits.output_tokens,
         max_tool_result_tokens,

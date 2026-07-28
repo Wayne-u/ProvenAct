@@ -368,3 +368,37 @@ Runtime 所有。先做不改变行为的领域整理，可以让后续 detached
   14 passed。
 - Ruff：通过；Python compileall：通过。
 - 本阶段没有修改 `prompts.py`、ToolSpec 或工具协议，v3 stable-prefix 输入字节保持不变。
+
+## 11. `refactor(config): replace global rag environment prefix`
+
+### 做了什么
+
+- 删除 Settings 的全局 `RAG_` 前缀，按实际所有权迁移为 `RAG_`、`AGENT_`、`SHELL_`、
+  `LOCAL_`、`WEB_` 和通用应用配置六类命名。
+- RAG 检索、Embedding、Reranker、Docling 与 Jieba 保留 `RAG_`；Agent Run、工具预算和
+  Context 策略使用 `AGENT_`；Shell 与本地推理分别使用 `SHELL_`、`LOCAL_`。
+- 同步更新后端字段名、测试、脚本、Benchmark、公开启动脚本和 `.env.example`。本机被忽略的
+  `.env` 只替换键名，原值、注释和顺序保持不变且未写入 Git。
+- 增加旧名称启动检查，错误会列出精确的新名称；不读取旧值，也不提供兼容 alias。
+
+### 为什么
+
+全局 `RAG_` 把 Agent 调度、Shell、Web、安全、认证和文件限制错误地归入检索领域，既模糊
+配置所有权，也使后续 detached service 和 Context 改造继续扩散错误命名。一次硬切换能让
+配置边界与代码领域一致，并避免长期保留双轨。
+
+### 删除
+
+- 删除 `SettingsConfigDict(env_prefix="RAG_")`。
+- 删除旧内部字段名和旧环境变量引用，不保留 fallback、自动迁移读取或兼容属性。
+- 没有修改 Prompt、ToolSpec、协议版本或稳定前缀组成。
+
+### 验证
+
+- 配置、Plan stable-prefix、Context stable-prefix、Run Supervisor 与 PowerShell 定向测试：
+  34 passed，26.58 秒。
+- RAG Runtime、Retrieval、文件 API、Vector Store 与 Conversation API：27 passed，
+  1 个第三方弃用警告，8.56 秒。
+- Ruff、Python compileall 与 `git diff --check`：通过。
+- 本机 `.env` 已确认不存在废弃键名；Settings 使用现有配置成功加载并保持 Run/Shell 默认
+  并发均为 4。

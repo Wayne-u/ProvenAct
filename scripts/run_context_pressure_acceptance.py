@@ -60,10 +60,10 @@ def _runtime_state() -> tuple[Path, Path]:
     shutil.copytree(source_skill, target_skill)
     os.environ.update(
         {
-            "RAG_DATA_DIR": str(runtime / "data"),
-            "RAG_PRIVATE_STATE_DIR": str(runtime / "private-state"),
-            "RAG_WORKSPACE_SNAPSHOT_DIR": str(runtime / "workspace-snapshots"),
-            "RAG_ALLOWED_HOSTS": "localhost,127.0.0.1",
+            "DATA_DIR": str(runtime / "data"),
+            "PRIVATE_STATE_DIR": str(runtime / "private-state"),
+            "WORKSPACE_SNAPSHOT_DIR": str(runtime / "workspace-snapshots"),
+            "ALLOWED_HOSTS": "localhost,127.0.0.1",
             "RAG_AUTO_START": "false",
         }
     )
@@ -84,7 +84,7 @@ def _create_workspace(root: Path) -> None:
     )
     briefs = root / "briefs"
     briefs.mkdir()
-    max_result = get_settings().chat_tool_result_max_tokens
+    max_result = get_settings().agent_tool_result_max_tokens
     if BRIEF_TOKENS > max_result - 800:
         raise RuntimeError("单工具结果预算不足以运行长程压力验收")
     shared_research = truncate_tokens(

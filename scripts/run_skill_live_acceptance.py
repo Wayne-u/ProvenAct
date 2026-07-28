@@ -71,9 +71,9 @@ def _orchestrate() -> int:
             "SKILL_ACCEPTANCE_MODEL": profile_data["model"],
             "SKILL_ACCEPTANCE_CONTEXT_WINDOW": profile_data["context_window"],
             "SKILL_ACCEPTANCE_MAX_OUTPUT": profile_data["max_output_tokens"],
-            "RAG_DATA_DIR": str(output_dir / "state"),
-            "RAG_PRIVATE_STATE_DIR": str(private_state),
-            "RAG_WORKSPACE_SNAPSHOT_DIR": str(output_dir / "workspace-snapshots"),
+            "DATA_DIR": str(output_dir / "state"),
+            "PRIVATE_STATE_DIR": str(private_state),
+            "WORKSPACE_SNAPSHOT_DIR": str(output_dir / "workspace-snapshots"),
         }
     )
     return subprocess.run(

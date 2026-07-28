@@ -49,7 +49,7 @@ async def lifespan(_app: FastAPI):
     init_database()
     load_bundled_skills()
     await task_registry.start()
-    if settings.run_background_worker:
+    if settings.background_worker_enabled:
         await worker.start()
     if settings.rag_auto_start:
         rag_runtime.start_background()
@@ -57,7 +57,7 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         await rag_runtime.stop()
-        if settings.run_background_worker:
+        if settings.background_worker_enabled:
             await worker.stop()
         await task_registry.stop()
 
@@ -124,7 +124,7 @@ async def security_middleware(request, call_next):
             request_size = int(content_length)
         except ValueError:
             return _error("Content-Length 无效", 400, "invalid_content_length", request.state.request_id)
-        if request_size > (settings.max_import_mb + 2) * 1024 * 1024:
+        if request_size > (settings.import_max_mb + 2) * 1024 * 1024:
             return _error("请求体过大", 413, "request_too_large", request.state.request_id)
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id

@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from ..core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
+from ..core.config import AGENT_MAX_OUTPUT_TOKENS, get_settings
 from ..ingestion.chunking import token_count
 from ..persistence.models import ModelProfile
 
@@ -57,10 +57,10 @@ def context_limits(
     if not profile.context_window:
         raise ValueError("Chat 模型必须配置 context_window")
     context_window = profile.context_window
-    output_tokens = CHAT_MAX_OUTPUT_TOKENS
+    output_tokens = AGENT_MAX_OUTPUT_TOKENS
     safety_tokens = max(
-        settings.context_safety_min_tokens,
-        math.ceil(context_window * settings.context_safety_ratio),
+        settings.agent_context_safety_min_tokens,
+        math.ceil(context_window * settings.agent_context_safety_ratio),
     )
     input_tokens = context_window - output_tokens - safety_tokens
     if input_tokens <= 0:
@@ -70,11 +70,11 @@ def context_limits(
     if fixed_tokens > input_tokens:
         raise ValueError("固定上下文超过模型输入上限")
     usable = input_tokens - fixed_tokens
-    tool_min_tokens = min(settings.chat_tool_min_tokens, usable) if tools_enabled else 0
+    tool_min_tokens = min(settings.agent_tool_min_tokens, usable) if tools_enabled else 0
     shared_tokens = max(0, usable - tool_min_tokens)
     evidence_tokens = (
         min(
-            settings.chat_evidence_budgets[
+            settings.rag_evidence_budgets[
                 EVIDENCE_INTENT_BUCKETS.get(intent, "standard")
             ],
             shared_tokens,

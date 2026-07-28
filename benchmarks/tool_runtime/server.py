@@ -40,10 +40,10 @@ class BenchmarkServer:
         environment = os.environ.copy()
         environment.update(
             {
-                "RAG_DATA_DIR": str(data),
-                "RAG_PRIVATE_STATE_DIR": str(private),
-                "RAG_WORKSPACE_SNAPSHOT_DIR": str(runtime / "workspace-snapshots"),
-                "RAG_ALLOWED_HOSTS": "localhost,127.0.0.1",
+                "DATA_DIR": str(data),
+                "PRIVATE_STATE_DIR": str(private),
+                "WORKSPACE_SNAPSHOT_DIR": str(runtime / "workspace-snapshots"),
+                "ALLOWED_HOSTS": "localhost,127.0.0.1",
                 "RAG_AUTO_START": "false",
                 **self.environment,
             }

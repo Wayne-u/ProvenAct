@@ -6,15 +6,15 @@ import pytest
 
 
 TEST_DATA_DIR = tempfile.mkdtemp(prefix="local-rag-tests-")
-os.environ["RAG_DATA_DIR"] = TEST_DATA_DIR
-os.environ["RAG_WORKSPACE_SNAPSHOT_DIR"] = os.path.join(
+os.environ["DATA_DIR"] = TEST_DATA_DIR
+os.environ["WORKSPACE_SNAPSHOT_DIR"] = os.path.join(
     TEST_DATA_DIR,
     "workspace-snapshots",
 )
-os.environ["RAG_PRIVATE_STATE_DIR"] = os.path.join(TEST_DATA_DIR, "private-state")
-os.environ["RAG_RUN_BACKGROUND_WORKER"] = "false"
+os.environ["PRIVATE_STATE_DIR"] = os.path.join(TEST_DATA_DIR, "private-state")
+os.environ["BACKGROUND_WORKER_ENABLED"] = "false"
 os.environ["RAG_AUTO_START"] = "false"
-os.environ["RAG_LOCAL_CHAT_ENABLED"] = "true"
+os.environ["LOCAL_CHAT_ENABLED"] = "true"
 os.environ["RAG_LOCAL_EMBEDDING_ENABLED"] = "true"
 
 
@@ -63,7 +63,7 @@ def isolated_migration_database(tmp_path, monkeypatch):
         data_dir=tmp_path,
         artifact_dir=tmp_path / "artifacts",
         local_chat_enabled=True,
-        local_embedding_enabled=True,
+        rag_local_embedding_enabled=True,
     )
     monkeypatch.setattr(database, "engine", isolated_engine)
     monkeypatch.setattr(migrations, "engine", isolated_engine)

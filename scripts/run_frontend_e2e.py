@@ -36,10 +36,10 @@ def main() -> int:
     state_root.mkdir(parents=True)
     os.environ.update(
         {
-            "RAG_DATA_DIR": str(state_root / "data"),
-            "RAG_PRIVATE_STATE_DIR": str(state_root / "private-state"),
-            "RAG_WORKSPACE_SNAPSHOT_DIR": str(state_root / "workspace-snapshots"),
-            "RAG_KEYRING_SERVICE_NAME": f"local-rag-{state_root.name}",
+            "DATA_DIR": str(state_root / "data"),
+            "PRIVATE_STATE_DIR": str(state_root / "private-state"),
+            "WORKSPACE_SNAPSHOT_DIR": str(state_root / "workspace-snapshots"),
+            "KEYRING_SERVICE_NAME": f"local-rag-{state_root.name}",
         }
     )
     from acceptance.api import AcceptanceApi

@@ -302,20 +302,20 @@ def _document_converter(ocr: bool):
     from docling.pipeline.threaded_standard_pdf_pipeline import ThreadedStandardPdfPipeline
 
     accelerator = AcceleratorOptions(
-        device=settings.docling_device,
-        num_threads=settings.docling_num_threads,
+        device=settings.rag_docling_device,
+        num_threads=settings.rag_docling_num_threads,
     )
     common_options = {
         "accelerator_options": accelerator,
         "do_ocr": ocr,
         "do_table_structure": True,
         "ocr_options": RapidOcrOptions(lang=["chinese"]),
-        "layout_batch_size": settings.docling_layout_batch_size,
-        "ocr_batch_size": settings.docling_ocr_batch_size,
-        "table_batch_size": settings.docling_table_batch_size,
+        "layout_batch_size": settings.rag_docling_layout_batch_size,
+        "ocr_batch_size": settings.rag_docling_ocr_batch_size,
+        "table_batch_size": settings.rag_docling_table_batch_size,
         "queue_max_size": 4,
     }
-    if settings.docling_device == "cpu":
+    if settings.rag_docling_device == "cpu":
         pdf_options = PdfPipelineOptions(**common_options)
         pdf_format = PdfFormatOption(pipeline_options=pdf_options)
     else:

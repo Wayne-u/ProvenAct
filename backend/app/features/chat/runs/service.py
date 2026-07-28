@@ -231,7 +231,7 @@ async def process_chat_run(run_id: str) -> None:
     grant_patterns = group_conversation_grants(grants)
     runtime = ToolRuntime(
         registry,
-        artifact_writer=artifact_writer(get_settings().chat_tool_result_max_tokens),
+        artifact_writer=artifact_writer(get_settings().agent_tool_result_max_tokens),
         policy=(
             ShellPermissionPolicy(
                 workspace,
@@ -281,13 +281,13 @@ async def process_chat_run(run_id: str) -> None:
             narrative=narrative_observer(run_id),
             tool_policy=tool_session.tool_policy,
             required_first_tool_names=tool_session.required_first_tool_names,
-            max_calls_per_round=get_settings().chat_tool_max_calls_per_round,
-            max_parallel_tools=get_settings().chat_tool_parallelism,
-            max_single_tool_result_tokens=get_settings().chat_tool_result_max_tokens,
+            max_calls_per_round=get_settings().agent_tool_max_calls_per_round,
+            max_parallel_tools=get_settings().agent_tool_parallelism,
+            max_single_tool_result_tokens=get_settings().agent_tool_result_max_tokens,
             max_batch_tool_result_tokens=(
-                get_settings().chat_tool_result_batch_max_tokens
+                get_settings().agent_tool_result_batch_max_tokens
             ),
-            artifact_preview_chars=get_settings().chat_tool_artifact_preview_chars,
+            artifact_preview_chars=get_settings().agent_tool_artifact_preview_chars,
             after_tool=skill_after_tool(run_id, registry),
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,

@@ -13,15 +13,15 @@ $CloudflaredPath = if ($Cloudflared) {
 else {
     "C:\Program Files (x86)\cloudflared\cloudflared.exe"
 }
-$Token = $env:RAG_TUNNEL_TOKEN
+$Token = $env:TUNNEL_TOKEN
 
 if (-not (Test-Path $Python)) { throw "环境尚未安装，请先运行 scripts\setup.ps1。" }
 if (-not (Test-Path $CloudflaredPath)) { throw "未安装 cloudflared，请先按 Cloudflare Tunnel 官方文档安装。" }
-if (-not $Token) { throw "请先把命名 Tunnel 的 token 写入环境变量 RAG_TUNNEL_TOKEN。" }
+if (-not $Token) { throw "请先把命名 Tunnel 的 token 写入环境变量 TUNNEL_TOKEN。" }
 
-$env:RAG_SECURE_COOKIES = "true"
-$env:RAG_PUBLIC_HTTPS = "true"
-$env:RAG_ALLOWED_HOSTS = "localhost,127.0.0.1,$PublicHost"
+$env:SECURE_COOKIES = "true"
+$env:PUBLIC_HTTPS = "true"
+$env:ALLOWED_HOSTS = "localhost,127.0.0.1,$PublicHost"
 
 Stop-ManagedProcess -Name "backend-dev"
 Stop-ManagedProcess -Name "backend"

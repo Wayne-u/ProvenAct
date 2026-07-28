@@ -242,8 +242,8 @@ def _context_parts(
             first_tool_instruction = "先使用 inspect_repository 检查项目。"
         system_messages.append(
             tool_runtime_message(
-                max_calls_per_round=settings.chat_tool_max_calls_per_round,
-                max_tool_calls=settings.chat_tool_max_calls,
+                max_calls_per_round=settings.agent_tool_max_calls_per_round,
+                max_tool_calls=settings.agent_tool_max_calls,
                 first_action=first_tool_instruction,
                 knowledge_first=capability.tool_policy == "required",
                 can_change=can_change,
@@ -507,7 +507,7 @@ def prepare_chat_context(
     settings = get_settings()
     if fixed_tokens > limits.input_tokens:
         raise ValueError("当前消息与固定上下文超过模型输入上限")
-    if parts.registry.names and limits.tool_min_tokens < settings.chat_tool_min_tokens:
+    if parts.registry.names and limits.tool_min_tokens < settings.agent_tool_min_tokens:
         raise ValueError("当前消息未给工具结果留下最小上下文空间")
 
     history, _ = _recent_history(

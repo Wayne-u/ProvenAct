@@ -196,7 +196,7 @@ async def search_knowledge(
         retrieval_folder_ids=list(scope.retrieval_folder_ids),
         deterministic=True,
         document_ids=params.document_ids or None,
-        evidence_budget=get_settings().chat_tool_result_max_tokens,
+        evidence_budget=get_settings().agent_tool_result_max_tokens,
     )
     citations = [
         _citation(item.model_dump(), scope)
@@ -264,7 +264,7 @@ async def search_document(
             retrieval_folder_ids=list(scope.retrieval_folder_ids),
             deterministic=True,
             document_ids=params.document_ids,
-            evidence_budget=get_settings().chat_tool_result_max_tokens,
+            evidence_budget=get_settings().agent_tool_result_max_tokens,
         )
         citations = [
             _citation(item.model_dump(), scope)

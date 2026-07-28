@@ -31,6 +31,20 @@ Cross-feature operating-system integration belongs in `backend/app/core/`; HTTP 
 belongs to the project feature, while path validation and filesystem operations remain runtime
 primitives.
 
+## Configuration namespaces
+
+Environment variables use the domain that owns their behavior instead of one global prefix.
+Retrieval, embedding, reranking, Docling, and Jieba settings retain `RAG_`; Agent scheduling,
+tool budgets, and context policy use `AGENT_`; process execution uses `SHELL_`; local inference
+uses `LOCAL_` and `OLLAMA_`; network retrieval uses `WEB_`. Application paths, authentication,
+uploads, and deployment security use direct names such as `DATA_DIR`, `AUTH_SESSION_HOURS`, and
+`SECURE_COOKIES`.
+
+The configuration layer performs a hard migration: deprecated global `RAG_` names fail startup
+with the exact replacement name. It never reads an obsolete value as a fallback. Environment
+configuration is injected after the stable model prefix and therefore cannot alter its bytes,
+tool Schema hash, or cache lineage.
+
 ## Tool execution boundaries
 
 `ToolLoop` only orchestrates model decisions and serializable state. `ToolRuntime` validates and

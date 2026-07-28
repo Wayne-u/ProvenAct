@@ -387,7 +387,7 @@ async def sync_zotero_library(
                 temporary.write_text(_metadata_markdown(item, children), encoding="utf-8")
                 mime_type = "text/markdown"
                 name = title + ".md"
-            if temporary.stat().st_size > settings.max_upload_mb * 1024 * 1024:
+            if temporary.stat().st_size > settings.upload_max_mb * 1024 * 1024:
                 temporary.unlink(missing_ok=True)
                 counts["skipped"] += 1
                 continue

@@ -73,15 +73,15 @@ def prepare_runtime(root: Path, repository_root: Path) -> dict[str, str]:
             raise RuntimeError(f"缺少用户级 Skill：{spec.skill}")
         shutil.copytree(source, target)
     environment = {
-        "RAG_DATA_DIR": str(runtime_data),
-        "RAG_PRIVATE_STATE_DIR": str(runtime_private),
-        "RAG_WORKSPACE_SNAPSHOT_DIR": str(runtime / "workspace-snapshots"),
-        "RAG_ALLOWED_HOSTS": "localhost,127.0.0.1",
+        "DATA_DIR": str(runtime_data),
+        "PRIVATE_STATE_DIR": str(runtime_private),
+        "WORKSPACE_SNAPSHOT_DIR": str(runtime / "workspace-snapshots"),
+        "ALLOWED_HOSTS": "localhost,127.0.0.1",
         "RAG_AUTO_START": "false",
-        "RAG_CHAT_RUN_PARALLELISM": "4",
-        "RAG_CHAT_TOOL_PARALLELISM": "4",
-        "RAG_LOCAL_INFERENCE_PARALLELISM": "1",
-        "RAG_SHELL_PROCESS_PARALLELISM": "4",
+        "AGENT_RUN_PARALLELISM": "4",
+        "AGENT_TOOL_PARALLELISM": "4",
+        "LOCAL_INFERENCE_PARALLELISM": "1",
+        "SHELL_PROCESS_PARALLELISM": "4",
     }
     os.environ.update(environment)
     get_settings.cache_clear()

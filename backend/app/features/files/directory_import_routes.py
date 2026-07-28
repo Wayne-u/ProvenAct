@@ -50,9 +50,9 @@ async def _stage_upload(upload: UploadFile, destination: Path) -> tuple[str, int
     with destination.open("wb") as target:
         while chunk := await upload.read(1024 * 1024):
             size += len(chunk)
-            if size > settings.max_upload_mb * 1024 * 1024:
+            if size > settings.upload_max_mb * 1024 * 1024:
                 destination.unlink(missing_ok=True)
-                raise HTTPException(413, f"文件不能超过 {settings.max_upload_mb} MB")
+                raise HTTPException(413, f"文件不能超过 {settings.upload_max_mb} MB")
             digest.update(chunk)
             target.write(chunk)
     await upload.close()
@@ -95,9 +95,9 @@ async def _stage_import_entries(
         staged = staging / f"{uuid.uuid4().hex}{relative.suffix}"
         digest, size = await _stage_upload(upload, staged)
         total_size += size
-        if total_size > settings.max_import_mb * 1024 * 1024:
+        if total_size > settings.import_max_mb * 1024 * 1024:
             delete_import_staging(import_session)
-            raise HTTPException(413, f"目录不能超过 {settings.max_import_mb} MB")
+            raise HTTPException(413, f"目录不能超过 {settings.import_max_mb} MB")
         old = existing.get(relative_value)
         change = "unchanged" if old and old.sha256 == digest else "updated" if old else "new"
         session.add(

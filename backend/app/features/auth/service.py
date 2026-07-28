@@ -103,7 +103,7 @@ def authenticate_request(request: Request) -> tuple[AuthSession, User] | None:
 
 
 def _set_cookies(response: Response, token: str, csrf: str) -> None:
-    max_age = settings.session_hours * 3600
+    max_age = settings.auth_session_hours * 3600
     response.set_cookie(
         SESSION_COOKIE,
         token,
@@ -153,7 +153,7 @@ def login(body: LoginRequest, request: Request, response: Response):
                 user_id=user.id,
                 token_hash=digest(token),
                 csrf_hash=digest(csrf),
-                expires_at=utcnow() + timedelta(hours=settings.session_hours),
+                expires_at=utcnow() + timedelta(hours=settings.auth_session_hours),
             )
         )
         session.commit()

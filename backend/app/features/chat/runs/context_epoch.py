@@ -114,7 +114,7 @@ def active_context_tokens(state: ToolLoopState) -> int:
 def _split_groups(
     groups: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    budget = get_settings().context_compaction_recent_raw_tokens
+    budget = get_settings().agent_context_compaction_recent_raw_tokens
     used = 0
     start = len(groups)
     for index in range(len(groups) - 1, -1, -1):
@@ -283,7 +283,7 @@ def _load_plan(run_id: str, state: ToolLoopState) -> _EpochPlan | None:
             before_tokens,
             trigger_tokens,
             target_tokens,
-            min(settings.context_compaction_max_output_tokens, available_output),
+            min(settings.agent_context_compaction_max_output_tokens, available_output),
             collect_working_set_evidence(session, [run.id]),
         )
 

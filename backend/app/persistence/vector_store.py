@@ -12,7 +12,7 @@ from lancedb.index import FTS
 from ..core.config import get_settings
 from ..ingestion.chunking import ChildChunk, ParentChunk
 
-_jieba_cache_dir = get_settings().jieba_cache_dir
+_jieba_cache_dir = get_settings().rag_jieba_cache_dir
 _jieba_cache_dir.mkdir(parents=True, exist_ok=True)
 jieba.dt.tmp_dir = str(_jieba_cache_dir)
 

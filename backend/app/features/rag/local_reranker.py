@@ -145,10 +145,10 @@ class LocalReranker:
 
 settings = get_settings()
 reranker = LocalReranker(
-    settings.reranker_model,
-    settings.reranker_device,
-    settings.reranker_batch_size,
-    settings.reranker_cuda_memory_fraction,
-    int(settings.reranker_gpu_min_commit_gb * 1024**3),
-    settings.reranker_idle_timeout_seconds,
+    settings.rag_reranker_model,
+    settings.rag_reranker_device,
+    settings.rag_reranker_batch_size,
+    settings.rag_reranker_cuda_memory_fraction,
+    int(settings.rag_reranker_gpu_min_commit_gb * 1024**3),
+    settings.rag_reranker_idle_timeout_seconds,
 )

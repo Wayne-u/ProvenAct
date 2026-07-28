@@ -1,6 +1,6 @@
 from sqlalchemy import select
 
-from ..core.config import CHAT_MAX_OUTPUT_TOKENS, get_settings
+from ..core.config import AGENT_MAX_OUTPUT_TOKENS, get_settings
 from .database import SessionLocal
 from .models import ModelProfile
 
@@ -17,9 +17,9 @@ def _seed_model_profiles() -> None:
                     kind="chat",
                     provider="ollama",
                     base_url=settings.ollama_base_url,
-                    model=settings.chat_model,
+                    model=settings.local_chat_model,
                     context_window=200000,
-                    max_output_tokens=CHAT_MAX_OUTPUT_TOKENS,
+                    max_output_tokens=AGENT_MAX_OUTPUT_TOKENS,
                     is_enabled=settings.local_chat_enabled,
                     is_default=settings.local_chat_enabled,
                 ),
@@ -28,10 +28,10 @@ def _seed_model_profiles() -> None:
                     kind="embedding",
                     provider="ollama",
                     base_url=settings.ollama_base_url,
-                    model=settings.embedding_model,
-                    dimensions=settings.embedding_dimensions,
-                    is_enabled=settings.local_embedding_enabled,
-                    is_default=settings.local_embedding_enabled,
+                    model=settings.rag_embedding_model,
+                    dimensions=settings.rag_embedding_dimensions,
+                    is_enabled=settings.rag_local_embedding_enabled,
+                    is_default=settings.rag_local_embedding_enabled,
                 ),
             ]
         )

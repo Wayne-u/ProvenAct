@@ -55,7 +55,7 @@ async def import_web_source(
             accepted_mime_types=frozenset(
                 {"text/html", "application/xhtml+xml", "text/plain"}
             ),
-            max_bytes=settings.max_upload_mb * 1024 * 1024,
+            max_bytes=settings.upload_max_mb * 1024 * 1024,
         )
     except WebAccessError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc

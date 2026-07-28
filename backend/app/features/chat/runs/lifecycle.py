@@ -244,7 +244,7 @@ def create_conversation_run(
         skill_catalog_tokens=prepared_context.skill_catalog_tokens,
         active_skill_json=active_skill.model_dump_json() if active_skill else "{}",
         active_skill_tokens=prepared_context.active_skill_tokens,
-        max_tool_calls=settings.chat_tool_max_calls,
+        max_tool_calls=settings.agent_tool_max_calls,
     )
     session.add(run)
     session.flush()

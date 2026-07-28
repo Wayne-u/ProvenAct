@@ -197,10 +197,10 @@ class AgentRuntimeBenchmark:
                     self.root,
                     self.repository_root,
                     environment={
-                        "RAG_CHAT_RUN_PARALLELISM": "4",
-                        "RAG_CHAT_TOOL_PARALLELISM": "4",
-                        "RAG_LOCAL_INFERENCE_PARALLELISM": "1",
-                        "RAG_SHELL_PROCESS_PARALLELISM": "4",
+                        "AGENT_RUN_PARALLELISM": "4",
+                        "AGENT_TOOL_PARALLELISM": "4",
+                        "LOCAL_INFERENCE_PARALLELISM": "1",
+                        "SHELL_PROCESS_PARALLELISM": "4",
                     },
                 )
             )

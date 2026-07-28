@@ -74,7 +74,7 @@ def _evidence_budget(
     budget = (
         context_limits(profile, intent).evidence_tokens
         if profile
-        else settings.chat_evidence_budgets["standard"]
+        else settings.rag_evidence_budgets["standard"]
     )
     return max(4000, budget // 2) if policy == "economy" else budget
 
