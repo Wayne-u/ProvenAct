@@ -30,6 +30,7 @@ from .features.rag.runtime import rag_runtime
 from .features.skills.router import router as skill_router
 from .features.skills.loader import load_bundled_skills
 from .features.tasks.registry import task_registry
+from .features.tasks.router import router as task_router
 from .persistence.database import init_database
 from .runtime.worker import worker
 
@@ -153,6 +154,7 @@ app.include_router(network_router, prefix=settings.api_prefix)
 app.include_router(workspace_router, prefix=settings.api_prefix)
 app.include_router(project_router, prefix=settings.api_prefix)
 app.include_router(skill_router, prefix=settings.api_prefix)
+app.include_router(task_router, prefix=settings.api_prefix)
 
 
 frontend_dist = PROJECT_ROOT / "frontend" / "dist"

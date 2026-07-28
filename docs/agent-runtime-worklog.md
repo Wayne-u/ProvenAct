@@ -516,3 +516,37 @@ Runtime 所有。先做不改变行为的领域整理，可以让后续 detached
 - Chat、Conversation API 与 Plan 相关测试：30 passed，1 个第三方弃用警告，11.61 秒。
 - 前端 RunDisclosure/ChatPanel：22 passed；TypeScript + Vite production build：通过。
 - Ruff 与 `git diff --check`：通过。
+
+## 15. `feat(tasks): expose project runtime task control`
+
+### 做了什么
+
+- 将 Runtime Task HTTP 边界迁入 `features/tasks/router.py`，新增项目级列表、取消和完整输出
+  API；列表返回所属 Run、Conversation、任务类型、PID、PowerShell 版本和执行状态。
+- 项目任务列表按最新优先且最多返回 50 条，可显式请求 1–100 条；跨项目任务句柄统一返回
+  404，归档项目不再暴露任务。
+- 在项目顶栏新增统一任务面板，集中展示普通 `shell_join` 和 `detached_service`，支持跳回来源
+  Conversation、下载输出和取消活动任务。
+- 活动任务每 1.5 秒刷新，非活动状态降至 10 秒；该轮询只读取本地项目任务 API，不产生模型
+  调用或 `task_status` 工具调用。
+
+### 为什么
+
+常驻服务已经脱离原 Run 生命周期，把控制入口嵌在某条历史消息中会导致后续 Conversation
+难以发现和管理。项目是其真实作用域，因此 API、权限检查和 UI 都应以 Project 为边界；普通
+join 任务也统一显示，但仍由等待中的 Run 自动恢复。
+
+### 删除
+
+- 删除 `/runs/{run_id}/tasks`、Run 级取消和 Run 级输出三个旧接口，不保留兼容路由。
+- 删除 Chat API 中的 Runtime Task schema/presenter 和每个 RunDisclosure 内的任务列表。
+- 删除 `frontend/src/features/chat/RuntimeTasks.tsx` 及旧 API client 方法、对应低价值重复测试。
+- 第一条 system message、ToolSpec、协议版本和稳定前缀均未修改。
+
+### 验证
+
+- 项目任务 API、输出隔离、旧接口移除、Runtime Task、Chat 与 Plan：37 passed，
+  1 个第三方弃用警告，13.33 秒。
+- ProjectTasks、RunDisclosure、ChatPanel 与 App 前端测试：36 passed，4.35 秒。
+- TypeScript + Vite production build、ESLint、Knip、Ruff、Python compileall 与
+  `git diff --check`：通过。

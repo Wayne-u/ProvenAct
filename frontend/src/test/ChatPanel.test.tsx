@@ -25,8 +25,6 @@ vi.mock('../shared/api', () => ({
   createRun: vi.fn(),
   getRun: vi.fn(),
   getRunEvents: vi.fn().mockResolvedValue([]),
-  getRuntimeTasks: vi.fn().mockResolvedValue([]),
-  cancelRuntimeTask: vi.fn(),
   streamRun: vi.fn(),
 }))
 

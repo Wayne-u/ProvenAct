@@ -1,14 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { MessageCard } from '../features/chat/MessageCard'
 import { RunDisclosure } from '../features/chat/RunDisclosure'
-import { cancelRuntimeTask, getRuntimeTasks } from '../shared/api'
 import type { ConversationRun, Message, RunEvent } from '../shared/types'
 
 vi.mock('../shared/api', () => ({
   getToolOutput: vi.fn(),
-  getRuntimeTasks: vi.fn().mockResolvedValue([]),
-  cancelRuntimeTask: vi.fn(),
 }))
 
 const run: ConversationRun = {
@@ -39,12 +36,6 @@ const toolEvent: RunEvent = {
 }
 
 describe('RunDisclosure', () => {
-  beforeEach(() => {
-    vi.mocked(getRuntimeTasks).mockReset()
-    vi.mocked(getRuntimeTasks).mockResolvedValue([])
-    vi.mocked(cancelRuntimeTask).mockReset()
-  })
-
   it('shows the chat timeline without duplicating the code-change action', () => {
     render(<RunDisclosure run={run} events={[toolEvent]} citationCount={1} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
@@ -151,26 +142,6 @@ describe('RunDisclosure', () => {
     view.rerender(<RunDisclosure run={run} events={[toolEvent]} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
     await waitFor(() => expect(details.open).toBe(false))
-  })
-
-  it('shows and cancels a persistent background task', async () => {
-    const task = {
-      id: 'task-1', call_id: 'call-1', kind: 'shell', status: 'running' as const,
-      shell_version: '7.6.3', exit_code: null, elapsed_ms: null, timed_out: false,
-      artifact_available: false, error: '', created_at: '2026-07-14T00:00:00Z',
-      started_at: '2026-07-14T00:00:00Z', finished_at: null,
-    }
-    vi.mocked(getRuntimeTasks).mockResolvedValue([task])
-    vi.mocked(cancelRuntimeTask).mockResolvedValue({
-      ...task, status: 'canceled', error: '后台任务已取消', finished_at: '2026-07-14T00:00:01Z',
-    })
-    render(<RunDisclosure run={{ ...run, status: 'running', finished_at: null }} events={[]} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
-
-    expect(await screen.findByText('PowerShell 7.6.3')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '取消' }))
-
-    await waitFor(() => expect(cancelRuntimeTask).toHaveBeenCalledWith('run-1', 'task-1'))
-    expect(await screen.findByText('已取消')).toBeInTheDocument()
   })
 
   it('shows the structured failure code in tool details', () => {

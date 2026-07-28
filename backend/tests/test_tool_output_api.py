@@ -51,14 +51,18 @@ def test_runtime_task_api_lists_status_and_serves_output(tmp_path: Path):
             task_id = task.id
             session.commit()
 
-        listed = client.get(f"/api/runs/{run['id']}/tasks")
+        listed = client.get(f"/api/projects/{project['id']}/tasks")
         assert listed.status_code == 200
         assert listed.json() == [
             {
                 "id": task_id,
+                "run_id": run["id"],
+                "conversation_id": conversation["id"],
+                "conversation_title": "运行后台命令",
                 "call_id": "background-output",
                 "kind": "shell",
                 "status": "succeeded",
+                "pid": None,
                 "shell_version": "7.6.3",
                 "exit_code": 0,
                 "elapsed_ms": 25,
@@ -70,15 +74,39 @@ def test_runtime_task_api_lists_status_and_serves_output(tmp_path: Path):
                 "finished_at": None,
             }
         ]
-        output = client.get(f"/api/runs/{run['id']}/tasks/{task_id}/output")
+        output = client.get(
+            f"/api/projects/{project['id']}/tasks/{task_id}/output"
+        )
         assert output.status_code == 200
         assert output.text == "background output"
-        canceled = client.post(f"/api/runs/{run['id']}/tasks/{task_id}/cancel")
+        canceled = client.post(
+            f"/api/projects/{project['id']}/tasks/{task_id}/cancel"
+        )
         assert canceled.status_code == 200
         assert canceled.json()["status"] == "succeeded"
+        other_project = create_project(
+            client,
+            tmp_path / "other-runtime-task-project",
+        )
+        assert client.get(f"/api/projects/{other_project['id']}/tasks").json() == []
+        assert (
+            client.get(
+                f"/api/projects/{other_project['id']}/tasks/{task_id}/output"
+            ).status_code
+            == 404
+        )
+        assert client.get(f"/api/runs/{run['id']}/tasks").status_code == 404
 
         assert client.post(f"/api/projects/{project['id']}/archive").status_code == 200
         assert client.delete(f"/api/projects/{project['id']}").status_code == 204
+        assert (
+            client.post(f"/api/projects/{other_project['id']}/archive").status_code
+            == 200
+        )
+        assert (
+            client.delete(f"/api/projects/{other_project['id']}").status_code
+            == 204
+        )
 
 
 def test_shell_output_endpoint_returns_the_complete_log(tmp_path: Path):

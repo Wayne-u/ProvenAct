@@ -70,12 +70,12 @@ export function getRunEvents(runId: string, afterId = 0): Promise<RunEvent[]> {
   return api(`/runs/${runId}/events?after_id=${afterId}`)
 }
 
-export function getRuntimeTasks(runId: string): Promise<RuntimeTask[]> {
-  return api(`/runs/${runId}/tasks`)
+export function getProjectTasks(projectId: string): Promise<RuntimeTask[]> {
+  return api(`/projects/${projectId}/tasks`)
 }
 
-export function cancelRuntimeTask(runId: string, taskId: string): Promise<RuntimeTask> {
-  return api(`/runs/${runId}/tasks/${taskId}/cancel`, { method: 'POST' })
+export function cancelProjectTask(projectId: string, taskId: string): Promise<RuntimeTask> {
+  return api(`/projects/${projectId}/tasks/${taskId}/cancel`, { method: 'POST' })
 }
 
 export async function getToolOutput(executionId: string): Promise<string> {

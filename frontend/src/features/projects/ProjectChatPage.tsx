@@ -6,6 +6,7 @@ import { api } from '../../shared/api'
 import type { SkillSummary } from '../../shared/types'
 import { ChatPanel } from '../chat/ChatPanel'
 import { ProjectSettingsDrawer } from './ProjectSettingsDrawer'
+import { ProjectTasks } from './ProjectTasks'
 
 export function ProjectChatPage() {
   const { projectId = '', conversationId } = useParams()
@@ -72,6 +73,7 @@ export function ProjectChatPage() {
             {mountedKnowledgeBases.map(({ mounted, knowledgeBase }) => <span className={knowledgeBase?.retrieval_available ? '' : 'unavailable'} key={mounted.id}><Database size={12} />{mounted.name}</span>)}
             {!mountedKnowledgeBases.length && <span>未挂载知识库</span>}
           </div>
+          <ProjectTasks projectId={project.id} />
           <button className="button-link" type="button" onClick={() => { setSettingsOpen(true); void refreshSkills() }}><Settings size={15} />项目设置</button>
           <Link className="button-link primary" to={`/projects/${project.id}/chat`}><Plus size={15} />新建任务</Link>
         </div>
