@@ -143,7 +143,11 @@ export function RunDisclosure({
         if (next) onLoadEvents()
       }}
     >
-      <summary><ChevronRight size={14} /><span>{compactStatus(run, events, citationCount)}{run.scope.warnings.length ? ` · 范围警告 ${run.scope.warnings.length}` : ''}</span></summary>
+      <summary>
+        <ChevronRight size={14} />
+        <em className={`run-mode-badge ${run.agent_mode}`}>{run.agent_mode === 'plan' ? 'Plan' : 'Default'}</em>
+        <span>{compactStatus(run, events, citationCount)}{run.scope.warnings.length ? ` · 范围警告 ${run.scope.warnings.length}` : ''}</span>
+      </summary>
       <div className="run-disclosure-body">
         {run.scope.warnings.length > 0 && <div className="scope-warning" role="alert">{run.scope.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
         <RuntimeTasks runId={run.id} enabled={open || active} runActive={active} />

@@ -181,6 +181,7 @@ export interface Conversation {
   thinking_enabled: boolean
   thinking_effort: 'low' | 'medium' | 'high' | 'xhigh'
   permission_mode: PermissionMode
+  agent_mode: AgentMode
   active_run_status?: RunStatus | null
   archived_at: string | null
   created_at: string
@@ -188,6 +189,7 @@ export interface Conversation {
 }
 
 export type PermissionMode = 'ask' | 'auto' | 'full_access'
+export type AgentMode = 'default' | 'plan'
 
 export interface ContextBudget {
   scope: RunScope
@@ -400,6 +402,7 @@ export interface ConversationRun {
   model_profile_id: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
   permission_mode: PermissionMode
+  agent_mode: AgentMode
   scope: RunScope
   workspace_root: string
   max_tool_calls: number
@@ -450,6 +453,7 @@ export interface RunCreateInput {
   chat_profile_id?: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
   permission_mode: PermissionMode
+  agent_mode?: AgentMode
   references: RunReference[]
   requested_skill?: string
   skill_arguments?: string

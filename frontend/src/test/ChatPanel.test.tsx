@@ -40,6 +40,7 @@ const conversation: Conversation = {
   id: 'chat-1', project_id: 'project-1', title: '部署步骤', chat_profile_id: 'chat-profile',
   thinking_enabled: false, thinking_effort: 'medium',
   permission_mode: 'auto',
+  agent_mode: 'default',
   archived_at: null,
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z',
 }
@@ -61,6 +62,7 @@ const activeRun: ConversationRun = {
   initial_generation_id: 'generation-1', context_epoch: 0, context_used_tokens: 1000,
   model_profile_id: profile.id, thinking_effort: 'off',
   permission_mode: 'auto',
+  agent_mode: 'default',
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
   workspace_root: project.root_path, max_tool_calls: 24, tool_calls_used: 0, tool_execution_count: 0,
   current_activity: '正在回答',
@@ -193,6 +195,62 @@ describe('ChatPanel model selection', () => {
     await waitFor(() => expect(composer).toBeEnabled())
   })
 
+  it('persists the selected run mode without creating a run', async () => {
+    const planned = { ...conversation, agent_mode: 'plan' as const }
+    vi.mocked(api).mockImplementation((path, options) => {
+      if (path === `/conversations/${conversation.id}` && options?.method === 'PATCH') {
+        return Promise.resolve(planned as never)
+      }
+      return Promise.resolve([] as never)
+    })
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+
+    await waitFor(() => expect(screen.getByLabelText('运行模式')).toBeEnabled())
+    fireEvent.click(screen.getByLabelText('运行模式'))
+    fireEvent.click(screen.getByRole('option', { name: /Plan/ }))
+
+    await waitFor(() => expect(api).toHaveBeenCalledWith(
+      `/conversations/${conversation.id}`,
+      { method: 'PATCH', body: JSON.stringify({ agent_mode: 'plan' }) },
+    ))
+    expect(createRun).not.toHaveBeenCalled()
+  })
+
+  it('only switches mode after a completed Plan run', async () => {
+    const planConversation = { ...conversation, agent_mode: 'plan' as const }
+    const planRun = {
+      ...activeRun,
+      agent_mode: 'plan' as const,
+      status: 'succeeded' as const,
+      finished_at: '2026-07-14T00:00:02Z',
+    }
+    const message: Message = {
+      id: planRun.assistant_message_id,
+      role: 'assistant',
+      content: '# 实施计划',
+      citations: [],
+      references: [],
+      run_id: planRun.id,
+    }
+    vi.mocked(api).mockImplementation((path, options) => {
+      if (path.includes('/messages')) return Promise.resolve([message] as never)
+      if (path === `/conversations/${conversation.id}` && options?.method === 'PATCH') {
+        return Promise.resolve(conversation as never)
+      }
+      return Promise.resolve([] as never)
+    })
+    vi.mocked(getRun).mockResolvedValue(planRun)
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[planConversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+
+    fireEvent.click(await screen.findByRole('button', { name: '切换到 Default' }))
+
+    await waitFor(() => expect(api).toHaveBeenCalledWith(
+      `/conversations/${conversation.id}`,
+      { method: 'PATCH', body: JSON.stringify({ agent_mode: 'default' }) },
+    ))
+    expect(createRun).not.toHaveBeenCalled()
+  })
+
   it('sends a dynamic Skill command as a structured run request', async () => {
     vi.mocked(api).mockResolvedValue([] as never)
     vi.mocked(createRun).mockResolvedValue({
@@ -230,6 +288,7 @@ describe('ChatPanel model selection', () => {
 
     const stop = await screen.findByRole('button', { name: '停止回答' })
     expect(screen.queryByRole('button', { name: '取消回答' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('运行模式')).toBeDisabled()
     fireEvent.click(stop)
     await waitFor(() => expect(api).toHaveBeenCalledWith(`/runs/${activeRun.id}/cancel`, { method: 'POST' }))
   })

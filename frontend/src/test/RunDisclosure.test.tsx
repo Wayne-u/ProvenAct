@@ -18,6 +18,7 @@ const run: ConversationRun = {
   initial_generation_id: 'generation-1', context_epoch: 0, context_used_tokens: 1200,
   model_profile_id: 'profile-1', thinking_effort: 'high',
   permission_mode: 'auto',
+  agent_mode: 'default',
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
   workspace_root: 'D:\\my-rag', max_tool_calls: 64, tool_calls_used: 1, tool_execution_count: 2, current_activity: '完成',
   input_tokens: 100, output_tokens: 20, reasoning_tokens: 5, cached_input_tokens: 60, model_calls: 2, peak_input_tokens: 80,
@@ -48,6 +49,7 @@ describe('RunDisclosure', () => {
     render(<RunDisclosure run={run} events={[toolEvent]} citationCount={1} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
     expect(screen.getByText(/调用 2 个工具/)).toBeInTheDocument()
+    expect(screen.getByText('Default')).toHaveClass('run-mode-badge')
     expect(screen.queryByRole('button', { name: '回退本次源码改动' })).not.toBeInTheDocument()
   })
 

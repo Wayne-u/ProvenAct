@@ -215,3 +215,36 @@ Plan Mode 是独立 Run，而不是同一 Run 内的隐藏状态切换。模式�
   本地/远程运行消息和权限变化之间相同。
 - 完整 Backend 测试：486 passed，1 个第三方弃用警告。
 - Ruff：通过。
+
+## 7. `feat(ui): expose plan and default run modes`
+
+### 做了什么
+
+- ChatComposer 复用现有 SelectMenu 增加 Default/Plan 选择器；Plan 明确描述为独立调查与规划，
+  选择器在活动 Run 和其他会话操作期间锁定。
+- 新增语义独立的 `useAgentMode`，统一处理新会话默认模式、已有 Conversation 模式同步、
+  PATCH 失败回滚，以及最近一次 Plan Run 是否成功完成。
+- 新建 Conversation 时携带当前模式；已有 Conversation 切换模式只 PATCH 偏好。创建 Run
+  显式携带当前模式快照，避免 UI 与服务端偏好之间产生竞态。
+- Plan Run 成功后显示“切换到 Default”按钮；该按钮只更新 Conversation 模式，不提交输入、
+  不调用 createRun。每个 Run 的折叠轨迹显示不可变的 Default/Plan 模式标记。
+- 完善桌面与窄屏样式，并补齐前端 Conversation、ConversationRun 和 RunCreateInput 类型契约。
+
+### 为什么
+
+模式是 Conversation 的下一次 Run 偏好、Run 的不可变快照，不是 Composer 内的临时开关。
+独立 hook 把同步和回滚边界集中起来，避免继续扩大 ChatPanel；ChatPanel 保持 600 行，
+没有为了行数拆散聊天提交或事件流职责。
+
+### 删除
+
+- 不增加 Plan 完成后的自动发送、自动 Run 创建或隐藏的执行计划状态。
+- 不复制一套 Plan Composer，不通过前端隐藏工具模拟服务端只读策略。
+
+### 验证
+
+- Composer/Panel 定向测试：27 passed，覆盖模式持久化、活动 Run 锁定、Plan 完成按钮不提交，
+  以及 Run 模式标记。
+- 完整 Frontend 单测：102 passed。
+- ESLint 与 Knip dead-code 检查：通过。
+- TypeScript 与 Vite production build：通过；仅保留既有的大 chunk 提示。

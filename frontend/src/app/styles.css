@@ -174,6 +174,7 @@ button,.button-link { display: inline-flex; align-items: center; justify-content
 .select-menu-option-icon { justify-self: center; color: #77716a; }
 .select-menu-option-check { justify-self: center; color: var(--accent); }
 .model-controls .select-menu { width: 200px; flex: none; }
+.model-controls .agent-mode-select { width: 92px; }
 .model-controls .thinking-select { width: 112px; }
 .model-controls .permission-select { width: 128px; }
 .model-controls .select-menu-trigger { min-height: 30px; padding-inline: 7px; border-color: transparent; background: transparent; font-size: 9px; }
@@ -181,6 +182,8 @@ button,.button-link { display: inline-flex; align-items: center; justify-content
 .model-controls .model-select .select-menu-popover { width: max(100%,240px); }
 .model-controls .thinking-select .select-menu-popover { width: max(100%,170px); }
 .model-controls .permission-select .select-menu-popover { width: 370px; max-height: none; }
+.model-controls .agent-mode-select .select-menu-popover { width: 300px; }
+.plan-complete-action { min-height: 30px; padding: 0 9px; border-color: #d8b3a6; color: #8e432f; background: #fff6f1; font-size: 9px; white-space: nowrap; }
 .workspace-picker { display: grid; gap: 10px; min-height: 320px; }.workspace-picker-path { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 7px; align-items: center; }.workspace-picker-path button { min-height: 32px; padding: 0; }.workspace-picker-path code { overflow: hidden; padding: 8px; border-radius: 7px; background: #f2f4f0; text-overflow: ellipsis; white-space: nowrap; }.workspace-directory-list,.workspace-root-list { min-height: 230px; max-height: 360px; overflow-y: auto; display: grid; align-content: start; gap: 3px; }.workspace-directory-list button,.workspace-root-list button { min-height: 34px; justify-content: flex-start; gap: 7px; padding: 0 9px; border: 0; background: transparent; }.workspace-directory-list button:hover,.workspace-root-list button:hover { transform: none; background: var(--mint); }.workspace-picker-actions { display: flex; justify-content: flex-end; gap: 7px; }
 .project-topbar { gap: 16px; }
 .project-topbar > div:first-child { min-width: 0; }
@@ -275,6 +278,8 @@ button,.button-link { display: inline-flex; align-items: center; justify-content
 .run-disclosure { margin: 12px 0 0; }
 .run-disclosure > summary { min-height: 28px; display: flex; align-items: center; gap: 5px; padding: 2px 4px; cursor: pointer; list-style: none; color: #7d8883; font-size: 11px; border-radius: 5px; }
 .run-disclosure > summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-mode-badge { flex: none; padding: 2px 5px; color: #6d746f; border-radius: 5px; background: #eef0ed; font-size: 8px; font-style: normal; font-weight: 700; text-transform: uppercase; }
+.run-mode-badge.plan { color: #8e432f; background: #f0e3d9; }
 .run-disclosure > summary::-webkit-details-marker,.tool-execution > summary::-webkit-details-marker { display: none; }
 .run-disclosure > summary svg { flex: none; transition: transform .15s ease; }
 .run-disclosure[open] > summary > svg { transform: rotate(90deg); }
@@ -315,8 +320,10 @@ button,.button-link { display: inline-flex; align-items: center; justify-content
   .model-controls .select-menu-trigger > span { display: block; }
   .model-controls .select-menu-option-copy { display: grid; }
   .model-controls .model-select { width: clamp(84px,24vw,136px); }
+  .model-controls .agent-mode-select { width: 72px; }
   .model-controls .thinking-select { width: 86px; }
   .model-controls .permission-select { width: 96px; }
+  .model-controls .agent-mode-select .select-menu-popover { left: auto; right: 0; width: min(300px,calc(100vw - 26px)); }
   .model-controls .permission-select .select-menu-popover { right: 0; left: auto; width: min(370px,calc(100vw - 26px)); }
   .tool-field-section dl > div { grid-template-columns: 1fr; gap: 2px; }
   .project-settings-drawer { width: calc(100vw - 20px); height: calc(100vh - 20px); padding: 16px; }
@@ -350,6 +357,7 @@ button,.button-link { display: inline-flex; align-items: center; justify-content
   .composer-footer { gap: 3px; }
   .model-controls { gap: 3px; }
   .model-controls .model-select { width: 84px; }
+  .model-controls .agent-mode-select { width: 62px; }
   .model-controls .thinking-select { width: 72px; }
   .model-controls .permission-select { width: 82px; }
   .model-controls .select-menu-trigger { grid-template-columns: minmax(0,1fr) 11px; gap: 2px; padding-inline: 4px; font-size: 8px; }

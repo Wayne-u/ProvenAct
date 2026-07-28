@@ -38,6 +38,9 @@ function renderComposer(overrides: Partial<ComponentProps<typeof ChatComposer>> 
     onThinking: vi.fn(),
     permissionMode: 'auto',
     onPermissionMode: vi.fn(),
+    agentMode: 'default',
+    onAgentMode: vi.fn(),
+    planCompleted: false,
     mentionOptions: [],
     onMention: vi.fn(),
     contextControl: <button type="button">上下文</button>,
@@ -51,7 +54,7 @@ function renderComposer(overrides: Partial<ComponentProps<typeof ChatComposer>> 
 describe('ChatComposer', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('uses matching rounded menus for model, Thinking, and permissions', () => {
+  it('uses matching rounded menus for model, mode, Thinking, and permissions', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const onProfile = vi.fn()
@@ -69,13 +72,30 @@ describe('ChatComposer', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Thinking 高' }))
     expect(onThinking).toHaveBeenCalledWith('high')
 
+    const onAgentMode = vi.fn()
     const onPermissionMode = vi.fn()
-    renderComposer({ onPermissionMode })
+    renderComposer({ onAgentMode, onPermissionMode })
+    fireEvent.click(screen.getAllByLabelText('运行模式').at(-1)!)
+    expect(screen.getByRole('listbox', { name: '运行模式选项' })).toHaveTextContent('独立调查与规划')
+    fireEvent.click(screen.getByRole('option', { name: /Plan/ }))
+    expect(onAgentMode).toHaveBeenCalledWith('plan')
+
     fireEvent.click(screen.getAllByLabelText('权限模式').at(-1)!)
     expect(screen.getByRole('listbox', { name: '权限模式选项' })).toHaveTextContent('仅对检测到的风险操作请求批准')
     fireEvent.click(screen.getByRole('option', { name: /完全访问权限/ }))
     expect(onPermissionMode).toHaveBeenCalledWith('full_access')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('switches a completed Plan to Default without submitting', () => {
+    const onAgentMode = vi.fn()
+    const onSubmit = vi.fn()
+    renderComposer({ agentMode: 'plan', planCompleted: true, onAgentMode, onSubmit })
+
+    fireEvent.click(screen.getByRole('button', { name: '切换到 Default' }))
+
+    expect(onAgentMode).toHaveBeenCalledWith('default')
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 
   it('keeps chat available without mounted RAG sources', () => {
