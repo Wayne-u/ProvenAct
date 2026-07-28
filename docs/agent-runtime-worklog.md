@@ -31,6 +31,11 @@
   backend/tests/test_tool_protocol_migration.py -q`
 - 结果：45 passed。
 
+### 后续发现并独立修复
+
+- 全量检查发现协议常量升至 v3 后，迁移仍沿用 v2 migration id 且只取消 `<2` 的活动 Run。
+- 新增 v3 migration id，并将所有 `<3` 的活动 Run 确定性取消；历史终态 Run 保留不变。
+
 ## 2. `refactor(runtime): introduce execution profiles and scoped locks`
 
 ### 做了什么

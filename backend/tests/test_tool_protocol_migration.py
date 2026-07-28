@@ -6,7 +6,7 @@ from app.persistence.models import Conversation, Message, ModelProfile
 from tests.context_test_utils import activate_conversation, message_pair
 
 
-def test_tool_protocol_cutover_cancels_only_active_v1_runs(
+def test_tool_protocol_cutover_cancels_only_active_pre_v3_runs(
     isolated_migration_database,
 ):
     test_db = isolated_migration_database
@@ -55,7 +55,7 @@ def test_tool_protocol_cutover_cancels_only_active_v1_runs(
                 workspace_root=str(test_db.root),
                 status=status,
                 stage=status,
-                tool_protocol_version=1,
+                tool_protocol_version=2,
             )
             session.add(run)
             session.flush()
@@ -76,4 +76,4 @@ def test_tool_protocol_cutover_cancels_only_active_v1_runs(
         assert "旧版工具协议" in active.error
         assert session.get(Message, run_ids[0][1]).status == "canceled"
         assert historical.status == "succeeded"
-        assert historical.tool_protocol_version == 1
+        assert historical.tool_protocol_version == 2

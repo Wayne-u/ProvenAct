@@ -3,10 +3,10 @@ from __future__ import annotations
 from .cutovers import cancel_runs
 
 
-MIGRATION_ID = "20260728_tool_protocol_v2"
+MIGRATION_ID = "20260728_tool_protocol_v3"
 
 
-def migrate_tool_protocol_v2(connection) -> None:
+def migrate_tool_protocol_v3(connection) -> None:
     migrated = connection.exec_driver_sql(
         "SELECT 1 FROM schema_migrations WHERE version = ?",
         (MIGRATION_ID,),
@@ -17,7 +17,7 @@ def migrate_tool_protocol_v2(connection) -> None:
         connection.exec_driver_sql(
             "SELECT id, assistant_message_id FROM conversation_runs "
             "WHERE status IN ('queued', 'running', 'canceling', 'awaiting_approval') "
-            "AND tool_protocol_version < 2"
+            "AND tool_protocol_version < 3"
         ).mappings()
     )
     cancel_runs(

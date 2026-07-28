@@ -16,7 +16,7 @@ from .context_runtime import (
     migrate_tool_arguments,
 )
 from .cutovers import cancel_runs
-from .tool_runtime import migrate_tool_protocol_v2
+from .tool_runtime import migrate_tool_protocol_v3
 
 SHELL_TOOL_CUTOVER = "20260716_shell_tool_cutover_v1"
 SHELL_PREFLIGHT_CUTOVER = "20260717_shell_preflight_v2"
@@ -370,7 +370,7 @@ def migrate_database() -> None:
                     connection.exec_driver_sql(
                         f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
                     )
-        migrate_tool_protocol_v2(connection)
+        migrate_tool_protocol_v3(connection)
         migrate_context_generations(connection)
         migrate_context_runtime(connection)
         migrate_l3_context_runtime(connection)
