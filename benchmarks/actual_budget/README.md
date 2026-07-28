@@ -42,6 +42,8 @@ base 下的 `_cache`，不会写入系统盘的用户级依赖缓存。
 Yarn 使用共享 global cache 和 `hardlinks-global` node-modules 模式；三个 worktree 保持逻辑
 隔离，但相同依赖文件不再物理复制三份。prepare 若在 manifest 写入前被网络中断，可以用
 同一个 run-id 继续；恢复前会严格复核固定 SHA、worktree HEAD 和 AGENTS.md 摘要。
+prepare 本身不再安装三个 Suite；`run/resume --suite` 只在该 Suite 第一次执行前安装其
+依赖。主任务完成前不会提前物化 brand/theme 的 node_modules。
 
 人工视觉评分使用五个整数：信息层级 `/5`、响应式密度 `/5`、状态反馈 `/4`、产品契合
 `/3`、主题一致性 `/3`。

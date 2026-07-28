@@ -179,10 +179,9 @@ def prepare(run_id: str | None, benchmark_base: str | None = None) -> str:
         if workspace.state_path.is_file()
         else workspace.prepare()
     )
-    dependencies = workspace.install_dependencies()
     manifest = _new_manifest(run_id, preflight)
     manifest["workspace"] = workspace_state
-    manifest["dependencies"] = dependencies
+    manifest["dependency_installation"] = "lazy_per_suite"
     (root / "manifest.json").write_text(
         manifest_json(manifest),
         encoding="utf-8",
@@ -209,13 +208,18 @@ def run_suites(
 
     root = run_root(run_id, base_path=benchmark_base)
     configure_dependency_environment(root)
-    ActualBudgetWorkspace(root).load()
+    workspace = ActualBudgetWorkspace(root)
+    workspace.load()
     keys = list(SUITES) if suite == "all" else [suite]
-    return ActualBudgetRunController(
+    controller = ActualBudgetRunController(
         root,
         ROOT,
         max_new_turns=max_new_turns,
-    ).run(keys)
+    )
+    for key in keys:
+        workspace.install_dependencies((key,))
+        controller.run([key])
+    return controller.state
 
 
 def resume(

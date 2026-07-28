@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -266,6 +267,56 @@ def test_local_yarn_archives_are_removed_without_touching_runtime(tmp_path):
     assert not temporary.exists()
     assert marker.is_file()
     assert runtime.is_file()
+
+
+def test_dependencies_install_lazily_per_suite(tmp_path):
+    root = (
+        tmp_path
+        / "benchmarks"
+        / "actual-budget"
+        / "actual-budget-20260727T120000Z-deadbeef"
+    )
+    workspace = ActualBudgetWorkspace(root)
+    workspaces = {}
+    for key, spec in SUITES.items():
+        suite_root = workspace.worktrees / spec.workspace_name
+        suite_root.mkdir(parents=True)
+        workspaces[key] = {"root": str(suite_root)}
+    workspace.state_path.write_text(
+        json.dumps({"workspaces": workspaces}),
+        encoding="utf-8",
+    )
+    calls = []
+
+    def runner(command, cwd):
+        calls.append((command, cwd))
+        if command[-1] == "--version":
+            output = (
+                "Version 1.50.0"
+                if "playwright" in command
+                else "4.13.0"
+            )
+        else:
+            output = ""
+        if command[-2:] == ["install", "--immutable"]:
+            (cwd / "node_modules").mkdir()
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    workspace._run = runner
+
+    brand = workspace.install_dependencies(("brand",))
+
+    assert brand["suites"] == {"brand": True}
+    assert not any("playwright" in command for command, _cwd in calls)
+    calls.clear()
+
+    main = workspace.install_dependencies(("main",))
+
+    assert main["suites"] == {"brand": True, "main": True}
+    assert main["playwright"] == "Version 1.50.0"
+    assert any(
+        command[-2:] == ["install", "chromium"] for command, _cwd in calls
+    )
 
 
 def test_cleanup_removes_readonly_files_inside_verified_run_root(tmp_path):

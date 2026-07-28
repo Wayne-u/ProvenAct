@@ -853,3 +853,32 @@ Cache、已经删除的 Tool Result memo、工具协议版本和内部 checkpoin
 - Actual Budget 工作区校验、恢复、共享缓存、archive 清理及全部 harness：
   33 passed，1.27 秒。
 - Ruff 与 `git diff --check`：通过。
+
+## 25. `perf(benchmark): install actual budget suites lazily`
+
+### 做了什么
+
+- prepare 只创建并验证固定 worktree、manifest 和运行配置，不再串行安装三个 Suite。
+- `run/resume --suite` 在对应 Suite 第一次执行前安装该 worktree；`all` 也按
+  main → brand → theme 顺序，在前一 Suite 真正结束后才物化下一份依赖。
+- 每个 Suite 安装成功立即将状态写入 workspace.json；Chromium 作为 main 的独立可恢复步骤，
+  网络中断后不会重装已完成的 Yarn 依赖。
+- 安装前后比较 Git porcelain 状态，允许恢复已有产品改动，但拒绝依赖安装新增 tracked 改动。
+
+### 为什么
+
+真实 prepare 一次性安装三个完整 worktree，用户在看到第一个模型 Run 前需要等待十多分钟，
+而 brand/theme 往往要到主长任务数小时后才使用。延迟安装缩短启动路径，也避免未运行 Suite
+占用 node_modules 空间。
+
+### 删除
+
+- 删除 manifest 中会很快过期的静态 dependencies 快照，改为
+  `dependency_installation=lazy_per_suite`；真实安装状态只由 workspace.json 持有。
+- 不共享可写 node_modules 目录，不让辅助 Suite 解析到 main worktree 的源码。
+
+### 验证
+
+- Actual Budget prepare/resume、延迟安装、Chromium 独立状态及全部 harness：
+  34 passed，2.99 秒。
+- Ruff 与 `git diff --check`：通过。

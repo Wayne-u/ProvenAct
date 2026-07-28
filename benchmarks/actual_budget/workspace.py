@@ -186,20 +186,30 @@ class ActualBudgetWorkspace:
                 raise RuntimeError(f"{key} AGENTS.md 快照已变化")
         return state
 
-    def install_dependencies(self) -> dict:
+    def install_dependencies(self, suite_keys: tuple[str, ...]) -> dict:
+        if not suite_keys or not set(suite_keys).issubset(SUITES):
+            raise ValueError("依赖安装必须指定有效 Suite")
         state = self.load()
         workspaces = state["workspaces"]
-        versions = {}
-        for key, item in workspaces.items():
+        dependencies = state.setdefault(
+            "dependencies",
+            {"yarn": "", "playwright": "", "suites": {}},
+        )
+        for key in dict.fromkeys(suite_keys):
+            item = workspaces[key]
             workspace = Path(item["root"])
-            if key == "main":
-                yarn = require_success(
-                    self._run(["corepack", "yarn", "--version"], workspace),
-                    "检查 Actual Budget Yarn",
-                )
-                if yarn != "4.13.0":
-                    raise RuntimeError(f"Actual Budget Yarn 版本漂移：{yarn}")
-                versions["yarn"] = yarn
+            if dependencies["suites"].get(key) and (workspace / "node_modules").is_dir():
+                continue
+            yarn = require_success(
+                self._run(["corepack", "yarn", "--version"], workspace),
+                "检查 Actual Budget Yarn",
+            )
+            if yarn != "4.13.0":
+                raise RuntimeError(f"Actual Budget Yarn 版本漂移：{yarn}")
+            before = require_success(
+                self._run(["git", "status", "--porcelain"], workspace),
+                f"检查 {key} 安装前状态",
+            )
             require_success(
                 self._run(
                     ["corepack", "yarn", "install", "--immutable"],
@@ -208,51 +218,58 @@ class ActualBudgetWorkspace:
                 f"安装 {key} 依赖",
             )
             self._remove_local_yarn_archives(workspace)
-            dirty = require_success(
+            after = require_success(
                 self._run(["git", "status", "--porcelain"], workspace),
                 f"检查 {key} 安装后状态",
             )
-            if dirty:
-                raise RuntimeError(f"{key} 安装依赖后产生 tracked 改动：{dirty}")
-        main = Path(workspaces["main"]["root"])
-        versions["playwright"] = require_success(
-            self._run(
-                [
-                    "corepack",
-                    "yarn",
-                    "workspace",
-                    "@actual-app/web",
-                    "run",
-                    "playwright",
-                    "--version",
-                ],
-                main,
-            ),
-            "检查 Actual Budget Playwright",
-        )
-        require_success(
-            self._run(
-                [
-                    "corepack",
-                    "yarn",
-                    "workspace",
-                    "@actual-app/web",
-                    "run",
-                    "playwright",
-                    "install",
-                    "chromium",
-                ],
-                main,
-            ),
-            "安装 Actual Budget Chromium",
-        )
-        state["dependencies"] = versions
+            if after != before:
+                raise RuntimeError(f"{key} 安装依赖改变了 tracked 状态")
+            dependencies["yarn"] = yarn
+            dependencies["suites"][key] = True
+            self.state_path.write_text(
+                manifest_json(state),
+                encoding="utf-8",
+                newline="\n",
+            )
+        if "main" in suite_keys and not dependencies["playwright"]:
+            main = Path(workspaces["main"]["root"])
+            dependencies["playwright"] = require_success(
+                self._run(
+                    [
+                        "corepack",
+                        "yarn",
+                        "workspace",
+                        "@actual-app/web",
+                        "run",
+                        "playwright",
+                        "--version",
+                    ],
+                    main,
+                ),
+                "检查 Actual Budget Playwright",
+            )
+            require_success(
+                self._run(
+                    [
+                        "corepack",
+                        "yarn",
+                        "workspace",
+                        "@actual-app/web",
+                        "run",
+                        "playwright",
+                        "install",
+                        "chromium",
+                    ],
+                    main,
+                ),
+                "安装 Actual Budget Chromium",
+            )
         self.state_path.write_text(
             manifest_json(state),
             encoding="utf-8",
             newline="\n",
         )
-        return versions
+        return dependencies
 
     @staticmethod
     def _remove_local_yarn_archives(workspace: Path) -> None:
