@@ -63,6 +63,7 @@ def _sanitized_suite(evidence: dict, validation: dict, score: dict) -> dict:
                 for key in (
                     "id",
                     "status",
+                    "agent_mode",
                     "context_epoch",
                     "model_calls",
                     "tool_calls",
@@ -70,6 +71,8 @@ def _sanitized_suite(evidence: dict, validation: dict, score: dict) -> dict:
                     "cached_input_tokens",
                     "output_tokens",
                     "peak_input_tokens",
+                    "tool_schema_hash",
+                    "tool_protocol_version",
                     "project_instructions",
                     "started_at",
                     "finished_at",
@@ -161,13 +164,26 @@ def _markdown(report: dict) -> str:
     )
     for key, passed in score.get("hard_gates", {}).items():
         lines.append(f"- [{'x' if passed else ' '}] `{key}`")
+    architecture = score.get("architecture_metrics", {})
+    lines.extend(
+        [
+            "",
+            "## 新运行架构观测",
+            "",
+            f"- 单 Run 工具并发峰值：`{architecture.get('parallel_tool_peak', 0)}`",
+            "- 不同文件编辑出现真实重叠："
+            f"`{architecture.get('parallel_independent_edits', False)}`",
+            "- OpenCode Go HTTP 500 重启次数："
+            f"`{architecture.get('provider_500_retries', 0)}`",
+        ]
+    )
     lines.extend(["", "## 验证命令", ""])
     for item in main.get("validation", []):
         lines.append(
             f"- [{'x' if item['passed'] else ' '}] `{item['label']}` "
             f"({item['elapsed_ms']} ms，日志 `{item['log']}`)"
         )
-    lines.extend(["", "## 设计 Skill", ""])
+    lines.extend(["", "## 辅助设计样本", ""])
     for key in ("brand", "theme"):
         suite = report["suites"].get(key)
         if suite:
@@ -229,7 +245,7 @@ def generate_report(
         main_score.get("objective_score", 0) + manual["total"] if manual else None
     )
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "run_id": manifest["run_id"],
         "repository": manifest["repository"],

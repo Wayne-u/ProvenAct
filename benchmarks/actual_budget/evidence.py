@@ -22,6 +22,7 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
         RunEvent,
         ToolApproval,
         ToolExecution,
+        WorkspacePatch,
     )
     from app.persistence.database import SessionLocal
     from app.persistence.models import Message
@@ -76,6 +77,13 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
                 .order_by(RunEvent.id)
             )
         )
+        patches = list(
+            session.scalars(
+                select(WorkspacePatch)
+                .where(WorkspacePatch.run_id.in_(run_ids))
+                .order_by(WorkspacePatch.created_at, WorkspacePatch.id)
+            )
+        )
         messages = {
             item.id: item
             for item in session.scalars(
@@ -98,6 +106,7 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
                     "generation_id": run.generation_id,
                     "initial_generation_id": run.initial_generation_id,
                     "context_epoch": run.context_epoch,
+                    "agent_mode": run.agent_mode,
                     "context_used_tokens": run.context_used_tokens,
                     "model_calls": run.model_calls,
                     "tool_calls": run.tool_calls_used,
@@ -107,6 +116,7 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
                     "peak_input_tokens": run.peak_input_tokens,
                     "context_tail_tokens": run.context_tail_tokens,
                     "tool_schema_hash": run.tool_schema_hash,
+                    "tool_protocol_version": run.tool_protocol_version,
                     "active_skill": _json(run.active_skill_json),
                     "project_instructions": {
                         key: project_instructions.get(key)
@@ -159,7 +169,9 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
             result = _json(item.result_json)
             tool_records.append(
                 {
+                    "id": item.id,
                     "run_id": item.run_id,
+                    "call_id": item.call_id,
                     "name": item.tool_name,
                     "effect": item.effect,
                     "status": item.status,
@@ -171,6 +183,10 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
                     "artifact_path": result.get("artifact_path") or "",
                     "truncated": bool(result.get("truncated")),
                     "cache_hit": bool(result.get("cache_hit")),
+                    "created_at": item.created_at.isoformat(),
+                    "finished_at": (
+                        item.finished_at.isoformat() if item.finished_at else ""
+                    ),
                 }
             )
         return {
@@ -179,6 +195,17 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
             "generations": generation_records,
             "calls": call_records,
             "tools": tool_records,
+            "patches": [
+                {
+                    "run_id": item.run_id,
+                    "tool_execution_id": item.tool_execution_id,
+                    "path": item.path,
+                    "change_type": item.change_type,
+                    "before_sha256": item.before_sha256,
+                    "after_sha256": item.after_sha256,
+                }
+                for item in patches
+            ],
             "approvals": [
                 {
                     "run_id": item.run_id,
@@ -190,7 +217,16 @@ def collect_conversation_evidence(conversation_id: str) -> dict:
                 }
                 for item in approvals
             ],
-            "event_types": [item.event_type for item in events],
+            "events": [
+                {
+                    "run_id": item.run_id,
+                    "event_type": item.event_type,
+                    "status": item.status,
+                    "tool_execution_id": item.tool_execution_id or "",
+                    "created_at": item.created_at.isoformat(),
+                }
+                for item in events
+            ],
         }
 
 

@@ -16,13 +16,18 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from benchmarks.actual_budget.spec import (  # noqa: E402
     BENCHMARK_THINKING_EFFORT,
+    FORBIDDEN_USER_PROMPT_TERMS,
     MAX_AGENTS_BYTES,
     MODEL_CONTEXT_WINDOW,
+    PROVIDER_500_RETRY_LIMIT,
+    SCHEMA_VERSION,
     SUITES,
     compose_agents,
     new_run_id,
     prompt_manifest,
     run_root,
+    user_prompts,
+    validate_user_prompts,
     validate_run_id,
 )
 from benchmarks.actual_budget.workspace import (  # noqa: E402
@@ -35,7 +40,11 @@ from benchmarks.actual_budget.runtime import (  # noqa: E402
     benchmark_approval,
 )
 from benchmarks.actual_budget.run import parser as benchmark_parser  # noqa: E402
-from benchmarks.actual_budget.scoring import context_score, score_main  # noqa: E402
+from benchmarks.actual_budget.scoring import (  # noqa: E402
+    context_score,
+    runtime_checks,
+    score_main,
+)
 from acceptance.api import AcceptanceApi  # noqa: E402
 
 
@@ -46,9 +55,22 @@ def test_manifest_locks_all_three_design_skills():
     assert manifest["main"]["skill"] == "frontend-design"
     assert manifest["brand"]["skill"] == "brand-guidelines"
     assert manifest["theme"]["skill"] == "theme-factory"
+    assert all(item["plan_prompt_sha256"] for item in manifest.values())
     assert len(manifest["main"]["prompt_sha256"]) == 3
+    assert SCHEMA_VERSION == 2
     assert MODEL_CONTEXT_WINDOW == 200_000
     assert BENCHMARK_THINKING_EFFORT == "high"
+
+
+def test_user_prompts_are_product_requests_without_internal_capability_names():
+    validate_user_prompts()
+
+    combined = "\n".join(user_prompts()).casefold()
+    assert not {
+        term for term in FORBIDDEN_USER_PROMPT_TERMS if term in combined
+    }
+    assert "actual budget" in combined
+    assert "ocean depths" in combined
 
 
 def test_agents_contract_stays_under_project_instruction_limit():
@@ -152,17 +174,19 @@ def test_acceptance_api_forwards_explicit_high_thinking(monkeypatch):
     assert payloads[-1][:2] == ("POST", "/runs/failed-run/restart")
 
 
-def test_provider_restart_requires_explicit_flag_and_is_bounded(tmp_path):
+def test_provider_500_restarts_current_operation_at_most_three_times(
+    tmp_path,
+    monkeypatch,
+):
+    controller = ActualBudgetRunController(tmp_path, ROOT)
     suite = {
-        "status": "failed",
-        "turns": [
-            {
-                "turn": 1,
-                "run_id": "failed-run",
-                "status": "failed",
-                "error": "Error code: 500 - Internal server error",
-            }
-        ],
+        "pending_turn": {
+            "turn": 1,
+            "run_id": "run-0",
+            "status": "queued",
+            "provider_500_retries": 0,
+        },
+        "segments": [],
     }
 
     class RestartApi:
@@ -171,27 +195,122 @@ def test_provider_restart_requires_explicit_flag_and_is_bounded(tmp_path):
 
         def restart_run(self, run_id):
             self.calls.append(run_id)
-            return {"id": "restarted-run", "status": "queued"}
+            return {"id": f"run-{len(self.calls)}", "status": "queued"}
 
     api = RestartApi()
-    disabled = ActualBudgetRunController(tmp_path / "disabled", ROOT)
-    assert disabled._recover_provider_failure(api, dict(suite)) is False
-    enabled = ActualBudgetRunController(
-        tmp_path / "enabled",
-        ROOT,
-        allow_provider_restart=True,
+    monkeypatch.setattr(
+        controller,
+        "_wait_run",
+        lambda _api, _suite, _spec, accepted, *, label: {
+            "run_id": accepted["id"],
+            "status": "failed",
+            "error": "Error code: 500 - Internal server error",
+        },
     )
-    recovered = {
-        **suite,
-        "turns": [dict(suite["turns"][0])],
+
+    result = controller._wait_with_provider_retries(
+        api,
+        suite,
+        SUITES["main"],
+        {"id": "run-0", "status": "queued"},
+        label="turn=1",
+        pending_key="pending_turn",
+    )
+
+    assert PROVIDER_500_RETRY_LIMIT == 3
+    assert result["provider_500_retries"] == 3
+    assert api.calls == ["run-0", "run-1", "run-2"]
+    assert len(suite["segments"]) == 3
+    assert all(
+        item["recovery"] == "provider_500_restart"
+        for item in suite["segments"]
+    )
+
+
+def test_non_500_provider_failure_is_not_retried(tmp_path, monkeypatch):
+    controller = ActualBudgetRunController(tmp_path, ROOT)
+    suite = {
+        "pending_plan": {
+            "run_id": "failed",
+            "status": "queued",
+            "provider_500_retries": 0,
+        }
     }
 
-    assert enabled._recover_provider_failure(api, recovered) is True
-    assert recovered["provider_restarts"] == 1
-    assert recovered["pending_turn"]["run_id"] == "restarted-run"
-    assert recovered["segments"][0]["run_id"] == "failed-run"
-    assert enabled._recover_provider_failure(api, recovered) is False
-    assert api.calls == ["failed-run"]
+    class RestartApi:
+        def restart_run(self, _run_id):
+            raise AssertionError("非 500 不应重启")
+
+    monkeypatch.setattr(
+        controller,
+        "_wait_run",
+        lambda *_args, **_kwargs: {
+            "run_id": "failed",
+            "status": "failed",
+            "error": "Error code: 502 - Bad gateway",
+        },
+    )
+
+    result = controller._wait_with_provider_retries(
+        RestartApi(),
+        suite,
+        SUITES["main"],
+        {"id": "failed", "status": "queued"},
+        label="plan",
+        pending_key="pending_plan",
+    )
+
+    assert result["provider_500_retries"] == 0
+
+
+def test_plan_run_uses_mode_and_skill_metadata_outside_user_prompt(
+    tmp_path,
+    monkeypatch,
+):
+    controller = ActualBudgetRunController(tmp_path, ROOT)
+    suite = {"conversation_id": "conversation", "samples": []}
+    calls = []
+
+    class FakeApi:
+        def start_run(self, conversation_id, content, **kwargs):
+            calls.append((conversation_id, content, kwargs))
+            return {"id": "plan-run", "status": "queued"}
+
+        def json(self, method, path, **_kwargs):
+            assert (method, path) == (
+                "GET",
+                "/runs/plan-run/workspace-changes",
+            )
+            return {"changes": []}
+
+    monkeypatch.setattr(
+        controller,
+        "_workspace_signature",
+        lambda _workspace: {"head": "head", "status": ""},
+    )
+    monkeypatch.setattr(
+        controller,
+        "_wait_with_provider_retries",
+        lambda *_args, **_kwargs: {
+            "run_id": "plan-run",
+            "status": "succeeded",
+            "error": "",
+        },
+    )
+
+    controller._run_plan(
+        FakeApi(),
+        suite,
+        SUITES["main"],
+        tmp_path,
+    )
+
+    _, content, arguments = calls[0]
+    assert content == SUITES["main"].plan_prompt
+    assert SUITES["main"].skill not in content.casefold()
+    assert arguments["agent_mode"] == "plan"
+    assert arguments["requested_skill"] == SUITES["main"].skill
+    assert suite["plan"]["audited_change_count"] == 0
 
 
 def test_turn_limit_is_positive(tmp_path):
@@ -227,6 +346,7 @@ def test_turn_limit_pauses_main_suite_for_validation(tmp_path, monkeypatch):
         "workspace": str(workspace),
         "project_id": "project",
         "conversation_id": "conversation",
+        "plan": {"status": "succeeded"},
         "turns": [],
         "samples": [],
         "status": "pending",
@@ -239,7 +359,16 @@ def test_turn_limit_pauses_main_suite_for_validation(tmp_path, monkeypatch):
     monkeypatch.setattr(controller, "_l3_count", lambda _conversation_id: 0)
     monkeypatch.setattr(runtime, "collect_conversation_evidence", lambda _id: {})
 
-    controller._run_suite(object(), {}, SUITES["main"])
+    class FakeApi:
+        def json(self, method, path, **kwargs):
+            assert (method, path, kwargs["json"]) == (
+                "PATCH",
+                "/conversations/conversation",
+                {"agent_mode": "default"},
+            )
+            return {}
+
+    controller._run_suite(FakeApi(), {}, SUITES["main"])
 
     suite = controller.state["suites"]["main"]
     assert len(suite["turns"]) == 1
@@ -383,3 +512,77 @@ def test_main_score_rejects_frontend_only_delivery():
 
     assert not result["hard_gates"]["backend_change"]
     assert result["status"] == "failed"
+
+
+def test_runtime_checks_observe_plan_boundary_and_parallel_edits():
+    plan_answer = (
+        "# 目标\n交付目标。\n# 范围\n影响范围。\n# 顺序\n实施顺序。"
+        "\n# 测试\n测试验收。\n# 未决问题\n无。\n"
+    ) * 12
+    evidence = {
+        "runs": [
+            {
+                "id": "plan",
+                "agent_mode": "plan",
+                "prompt": "请调查预算工作区并制定计划。",
+                "answer": plan_answer,
+                "tool_protocol_version": 3,
+                "tool_schema_hash": "schema",
+            },
+            {
+                "id": "default",
+                "agent_mode": "default",
+                "prompt": "请依据计划完成预算工作区改造。",
+                "answer": "完成。",
+                "tool_protocol_version": 3,
+                "tool_schema_hash": "schema",
+            },
+        ],
+        "tools": [
+            {
+                "id": "edit-a",
+                "name": "edit_file",
+                "arguments": {"path": "a.ts"},
+            },
+            {
+                "id": "edit-b",
+                "name": "edit_file",
+                "arguments": {"path": "b.ts"},
+            },
+        ],
+        "events": [
+            {
+                "event_type": "tool_started",
+                "tool_execution_id": "edit-a",
+            },
+            {
+                "event_type": "tool_started",
+                "tool_execution_id": "edit-b",
+            },
+            {
+                "event_type": "tool_finished",
+                "tool_execution_id": "edit-a",
+            },
+            {
+                "event_type": "tool_finished",
+                "tool_execution_id": "edit-b",
+            },
+        ],
+        "patches": [],
+        "benchmark": {
+            "plan": {
+                "workspace_before": {"head": "base", "status": ""},
+                "workspace_after": {"head": "base", "status": ""},
+                "audited_change_count": 0,
+            }
+        },
+    }
+
+    checks, metrics = runtime_checks(evidence)
+
+    assert all(checks.values())
+    assert metrics == {
+        "parallel_tool_peak": 2,
+        "parallel_independent_edits": True,
+        "provider_500_retries": 0,
+    }

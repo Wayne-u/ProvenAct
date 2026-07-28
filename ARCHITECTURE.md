@@ -104,3 +104,19 @@ or historical receipt compaction.
 - `frontend/src/test/`: UI tests.
 
 File-management state should remain in its feature module rather than expanding the application shell.
+
+## Long-horizon acceptance
+
+`benchmarks/actual_budget/` exercises the same runtime against a pinned, external Actual Budget
+worktree. Every suite begins with an immutable Plan Run and, only after it succeeds, explicitly
+switches the Conversation preference to Default before submitting the implementation request. The
+selected design Skill travels as Run metadata; user messages contain only product goals, constraints,
+and acceptance criteria. A manifest-time guard rejects prompts that expose Skill names, tool names,
+Schemas, concurrency instructions, or capability inventories.
+
+The benchmark requires Plan and Default to retain protocol v3 and an identical tool-Schema hash,
+verifies zero Git or audited workspace changes during Plan, and derives actual tool concurrency from
+persisted start/finish events instead of instructing the model to call tools in parallel. OpenCode Go
+HTTP 500 failures are the only automatically restartable provider outcome: each logical Plan or
+implementation turn receives at most three additional attempts, with every failed segment and
+restart edge persisted. Other failures never trigger a retry or provider substitution.

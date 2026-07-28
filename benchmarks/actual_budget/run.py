@@ -17,6 +17,7 @@ from benchmarks.actual_budget.spec import (  # noqa: E402
     MODEL_CONTEXT_WINDOW,
     MODEL_NAME,
     MODEL_PROVIDER,
+    PROVIDER_500_RETRY_LIMIT,
     REPOSITORY_SHA,
     REPOSITORY_TAG,
     REPOSITORY_URL,
@@ -76,10 +77,24 @@ def _preflight() -> dict:
     major = int(node.removeprefix("v").split(".", 1)[0])
     if major < 22:
         raise RuntimeError(f"Node.js 版本不足：{node}")
+    powershell = require_success(
+        run_command(
+            [
+                "pwsh",
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$PSVersionTable.PSVersion.ToString()",
+            ]
+        ),
+        "检查 PowerShell",
+    )
     return {
         "git": _version(["git", "--version"], "检查 Git"),
         "node": node,
         "npx": _version(["npx", "--version"], "检查 npx"),
+        "powershell": powershell,
         "skills": _skills(),
     }
 
@@ -106,6 +121,11 @@ def _new_manifest(run_id: str, preflight: dict) -> dict:
         "runtime": {
             "max_tool_calls": settings.chat_tool_max_calls,
             "max_tool_rounds": settings.chat_tool_max_rounds,
+            "run_parallelism": 4,
+            "tool_parallelism": 4,
+            "local_inference_parallelism": 1,
+            "shell_process_parallelism": 4,
+            "provider_500_retry_limit": PROVIDER_500_RETRY_LIMIT,
         },
         "preflight": preflight,
         "suites": prompt_manifest(),
@@ -145,7 +165,6 @@ def run_suites(
     suite: str,
     benchmark_base: str | None = None,
     *,
-    allow_provider_restart: bool = False,
     max_new_turns: int | None = None,
 ) -> dict:
     from benchmarks.actual_budget.runtime import ActualBudgetRunController
@@ -156,7 +175,6 @@ def run_suites(
     return ActualBudgetRunController(
         root,
         ROOT,
-        allow_provider_restart=allow_provider_restart,
         max_new_turns=max_new_turns,
     ).run(keys)
 
@@ -166,14 +184,12 @@ def resume(
     benchmark_base: str | None = None,
     *,
     suite: str = "all",
-    allow_provider_restart: bool = False,
     max_new_turns: int | None = None,
 ) -> dict:
     return run_suites(
         run_id,
         suite,
         benchmark_base,
-        allow_provider_restart=allow_provider_restart,
         max_new_turns=max_new_turns,
     )
 
@@ -212,7 +228,6 @@ def parser() -> argparse.ArgumentParser:
     resume_parser.add_argument("--run-id", required=True)
     resume_parser.add_argument("--benchmark-base")
     resume_parser.add_argument("--suite", choices=(*SUITES, "all"), default="all")
-    resume_parser.add_argument("--allow-provider-restart", action="store_true")
     resume_parser.add_argument("--max-new-turns", type=int)
     report_parser = sub.add_parser("report")
     report_parser.add_argument("--run-id", required=True)
@@ -246,7 +261,6 @@ def main() -> int:
                 args.run_id,
                 args.benchmark_base,
                 suite=args.suite,
-                allow_provider_restart=args.allow_provider_restart,
                 max_new_turns=args.max_new_turns,
             )
         elif args.command == "report":

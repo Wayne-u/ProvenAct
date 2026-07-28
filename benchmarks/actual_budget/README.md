@@ -7,6 +7,10 @@ API 分别运行 `frontend-design`、`brand-guidelines` 和 `theme-factory`。
 `high` thinking effort；L3 判定读取每次
 Generation 自身的 trigger 与 target，不使用写死的 token 水位。
 
+每个 Suite 都先运行独立、只读且不可变的 Plan Run；Plan 成功后，运行器显式把
+Conversation 切回 Default，再提交实施消息。设计能力通过 Run 元数据激活，用户消息只描述
+产品目标、约束和验收，不包含 Skill 名、工具名、参数 Schema、并发指令或能力清单。
+
 ## 运行
 
 ```powershell
@@ -26,14 +30,9 @@ python benchmarks/actual_budget/run.py report --run-id <id>
 python benchmarks/actual_budget/run.py cleanup --run-id <id>
 ```
 
-供应商在长 Run 中经客户端重试后仍返回 500 时，只有人工确认后才能执行一次：
-
-```powershell
-python benchmarks/actual_budget/run.py resume --run-id <id> --suite main `
-  --allow-provider-restart
-```
-
-该开关每个 Suite 最多使用一次，并记录失败段；默认 `run`/`resume` 不会自动重试。
+供应商在长 Run 中经客户端内部重试后仍返回 HTTP 500 时，运行器只重启当前逻辑 Plan
+或实施轮次，最多额外三次，并记录每个失败段和重启链。其他状态码、工具错误、超时和权限
+拒绝均不重试，也不更换模型或供应商。
 
 外部运行产物较大时，可为每条命令显式增加
 `--benchmark-base D:\LocalRAG\benchmarks\actual-budget`。该路径必须以
@@ -54,6 +53,8 @@ python benchmarks/actual_budget/run.py report --run-id <id> `
 - 少于两次且产品工作已经完成时标记 `inconclusive_length`，不通过无意义工作增加上下文。
 - 每次 L3 必须在自身 `trigger_tokens` 后发生，并低于 `target_tokens`。
 - 同一长程样本必须保持一个稳定 prefix、epoch 内输入单调增长且无 Session Memory 调用。
+- Plan 前后 Git 状态和 WorkspacePatch 必须完全一致，后续 Run 必须是 Default 快照。
+- Plan/Default 必须保持同一个 v3 工具 Schema；主样本至少观察到一个真实并发工具批次。
 - 主样本必须同时包含桌面客户端、loot-core 预算服务、core 测试和 UI/E2E 测试。
 - 机器分至少 65/80、人工分至少 15/20、总分至少 82，且所有硬门槛与两个辅助 Skill
   均通过，才判定整体通过。

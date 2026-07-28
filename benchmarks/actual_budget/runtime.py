@@ -18,6 +18,8 @@ from .spec import (
     MODEL_CONTEXT_WINDOW,
     MODEL_NAME,
     MODEL_PROVIDER,
+    PROVIDER_500_RETRY_LIMIT,
+    SCHEMA_VERSION,
     SUITES,
     SuiteSpec,
 )
@@ -76,6 +78,10 @@ def prepare_runtime(root: Path, repository_root: Path) -> dict[str, str]:
         "RAG_WORKSPACE_SNAPSHOT_DIR": str(runtime / "workspace-snapshots"),
         "RAG_ALLOWED_HOSTS": "localhost,127.0.0.1",
         "RAG_AUTO_START": "false",
+        "RAG_CHAT_RUN_PARALLELISM": "4",
+        "RAG_CHAT_TOOL_PARALLELISM": "4",
+        "RAG_LOCAL_INFERENCE_PARALLELISM": "1",
+        "RAG_SHELL_PROCESS_PARALLELISM": "4",
     }
     os.environ.update(environment)
     get_settings.cache_clear()
@@ -142,22 +148,25 @@ class ActualBudgetRunController:
         root: Path,
         repository_root: Path,
         *,
-        allow_provider_restart: bool = False,
         max_new_turns: int | None = None,
     ) -> None:
         if max_new_turns is not None and max_new_turns < 1:
             raise ValueError("max_new_turns 必须大于 0")
         self.root = root
         self.repository_root = repository_root
-        self.allow_provider_restart = allow_provider_restart
         self.max_new_turns = max_new_turns
         self.state_path = root / "runtime" / "benchmark-state.json"
         self.state = self._load_state()
 
     def _load_state(self) -> dict:
         if self.state_path.is_file():
-            return json.loads(self.state_path.read_text(encoding="utf-8"))
-        return {"schema_version": 1, "profile": {}, "suites": {}}
+            state = json.loads(self.state_path.read_text(encoding="utf-8"))
+            if state.get("schema_version") != SCHEMA_VERSION:
+                raise RuntimeError(
+                    "benchmark state 版本不匹配，请使用新的 run-id 重新 prepare"
+                )
+            return state
+        return {"schema_version": SCHEMA_VERSION, "profile": {}, "suites": {}}
 
     def save(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -216,6 +225,7 @@ class ActualBudgetRunController:
                 "workspace": str(workspace),
                 "project_id": "",
                 "conversation_id": "",
+                "plan": None,
                 "turns": [],
                 "samples": [],
                 "status": "pending",
@@ -226,15 +236,26 @@ class ActualBudgetRunController:
             conversation = api.create_conversation(
                 project["id"],
                 profile["id"],
-                f"Actual Budget {spec.skill}",
+                spec.title,
                 thinking_effort=BENCHMARK_THINKING_EFFORT,
+                agent_mode="plan",
             )
             suite["project_id"] = project["id"]
             suite["conversation_id"] = conversation["id"]
             self.save()
         if suite["status"] == "failed":
-            if not self._recover_provider_failure(api, suite):
+            return
+        if not suite["plan"]:
+            self._run_plan(api, suite, spec, workspace)
+            if suite["plan"]["status"] != "succeeded":
+                suite["status"] = "failed"
+                self._save_suite_evidence(spec, suite)
                 return
+        api.json(
+            "PATCH",
+            f"/conversations/{suite['conversation_id']}",
+            json={"agent_mode": "default"},
+        )
         completed_new_turns = 0
         for index, prompt in enumerate(spec.prompts, start=1):
             if len(suite["turns"]) >= index:
@@ -272,40 +293,84 @@ class ActualBudgetRunController:
             if spec.key == "main" and l3_count < 2
             else "completed"
         )
+        self._save_suite_evidence(spec, suite)
+        self.save()
+
+    def _save_suite_evidence(self, spec: SuiteSpec, suite: dict) -> None:
         evidence = collect_conversation_evidence(suite["conversation_id"])
+        evidence["benchmark"] = {
+            "schema_version": SCHEMA_VERSION,
+            "plan": suite["plan"],
+            "provider_500_segments": suite.get("segments", []),
+        }
         save_evidence(self.root / "evidence" / f"{spec.key}.json", evidence)
         self.save()
 
-    def _recover_provider_failure(self, api, suite: dict) -> bool:
-        if not self.allow_provider_restart or suite.get("provider_restarts", 0):
-            return False
-        turns = suite.get("turns") or []
-        if not turns:
-            return False
-        failed = turns[-1]
-        if (
-            failed.get("status") != "failed"
-            or "Error code: 500" not in (failed.get("error") or "")
-        ):
-            return False
-        restarted = api.restart_run(failed["run_id"])
-        turns.pop()
-        suite.setdefault("segments", []).append(
+    @staticmethod
+    def _workspace_signature(workspace: Path) -> dict[str, str]:
+        def git(*arguments: str) -> str:
+            return subprocess.run(
+                ["git", *arguments],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=True,
+            ).stdout
+
+        return {
+            "head": git("rev-parse", "HEAD").strip(),
+            "status": git("status", "--porcelain=v1", "-z"),
+        }
+
+    def _run_plan(
+        self,
+        api,
+        suite: dict,
+        spec: SuiteSpec,
+        workspace: Path,
+    ) -> None:
+        pending = suite.get("pending_plan")
+        if pending:
+            accepted = {"id": pending["run_id"], "status": pending["status"]}
+            before = pending["workspace_before"]
+        else:
+            before = self._workspace_signature(workspace)
+            accepted = api.start_run(
+                suite["conversation_id"],
+                spec.plan_prompt,
+                requested_skill=spec.skill,
+                skill_arguments="Ocean Depths" if spec.key == "theme" else "",
+                thinking_effort=BENCHMARK_THINKING_EFFORT,
+                agent_mode="plan",
+            )
+            suite["pending_plan"] = {
+                "run_id": accepted["id"],
+                "status": accepted["status"],
+                "provider_500_retries": 0,
+                "workspace_before": before,
+            }
+            self.save()
+        plan = self._wait_with_provider_retries(
+            api,
+            suite,
+            spec,
+            accepted,
+            label="plan",
+            pending_key="pending_plan",
+        )
+        changes = api.json("GET", f"/runs/{plan['run_id']}/workspace-changes")
+        plan.update(
             {
-                **failed,
-                "recovery": "explicit_provider_restart",
+                "workspace_before": before,
+                "workspace_after": self._workspace_signature(workspace),
+                "audited_change_count": len(changes["changes"]),
             }
         )
-        suite["provider_restarts"] = 1
-        suite["pending_turn"] = {
-            "turn": failed["turn"],
-            "run_id": restarted["id"],
-            "status": restarted["status"],
-            "restart_of_run_id": failed["run_id"],
-        }
-        suite["status"] = "pending"
+        suite["plan"] = plan
+        suite.pop("pending_plan", None)
         self.save()
-        return True
 
     def _run_turn(
         self,
@@ -327,15 +392,86 @@ class ActualBudgetRunController:
                 requested_skill=spec.skill,
                 skill_arguments="Ocean Depths" if spec.key == "theme" else "",
                 thinking_effort=BENCHMARK_THINKING_EFFORT,
+                agent_mode="default",
             )
             suite["pending_turn"] = {
                 "turn": turn_number,
                 "run_id": accepted["id"],
                 "status": accepted["status"],
+                "provider_500_retries": 0,
             }
             self.save()
-        turn = {
-            "turn": turn_number,
+        turn = self._wait_with_provider_retries(
+            api,
+            suite,
+            spec,
+            accepted,
+            label=f"turn={turn_number}",
+            pending_key="pending_turn",
+        )
+        turn["turn"] = turn_number
+        suite["turns"].append(turn)
+        suite.pop("pending_turn", None)
+        self.save()
+
+    def _wait_with_provider_retries(
+        self,
+        api,
+        suite: dict,
+        spec: SuiteSpec,
+        accepted: dict,
+        *,
+        label: str,
+        pending_key: str,
+    ) -> dict:
+        retries = int(suite[pending_key]["provider_500_retries"])
+        while True:
+            record = self._wait_run(
+                api,
+                suite,
+                spec,
+                accepted,
+                label=label,
+            )
+            provider_500 = (
+                record["status"] == "failed"
+                and "Error code: 500" in record["error"]
+            )
+            if not provider_500 or retries >= PROVIDER_500_RETRY_LIMIT:
+                record["provider_500_retries"] = retries
+                return record
+            restarted = api.restart_run(record["run_id"])
+            retries += 1
+            suite.setdefault("segments", []).append(
+                {
+                    **record,
+                    "operation": label,
+                    "recovery": "provider_500_restart",
+                    "retry_number": retries,
+                    "restart_run_id": restarted["id"],
+                }
+            )
+            accepted = {"id": restarted["id"], "status": restarted["status"]}
+            suite[pending_key].update(
+                {
+                    "run_id": restarted["id"],
+                    "status": restarted["status"],
+                    "provider_500_retries": retries,
+                    "restart_of_run_id": record["run_id"],
+                }
+            )
+            self.save()
+
+    def _wait_run(
+        self,
+        api,
+        suite: dict,
+        spec: SuiteSpec,
+        accepted: dict,
+        *,
+        label: str,
+    ) -> dict:
+        record = {
             "run_id": accepted["id"],
             "status": accepted["status"],
             "started_at": datetime.now(timezone.utc).isoformat(),
@@ -364,7 +500,7 @@ class ActualBudgetRunController:
                 suite["samples"].append(sample)
                 self.save()
                 print(
-                    f"suite={spec.key} turn={turn_number} "
+                    f"suite={spec.key} {label} "
                     f"epoch={sample['context_epoch']} "
                     f"context={sample['context_used_tokens']} "
                     f"tools={sample['tool_calls']} status={sample['status']}",
@@ -381,7 +517,7 @@ class ActualBudgetRunController:
                         json={"decision": benchmark_approval(approval)},
                     )
             if run["status"] in TERMINAL:
-                turn.update(
+                record.update(
                     {
                         "status": run["status"],
                         "error": run.get("error") or "",
@@ -391,13 +527,10 @@ class ActualBudgetRunController:
                         "finished_at": datetime.now(timezone.utc).isoformat(),
                     }
                 )
-                suite["turns"].append(turn)
-                suite.pop("pending_turn", None)
-                self.save()
-                return
+                return record
             time.sleep(0.5)
         api.json("POST", f"/runs/{accepted['id']}/cancel")
-        raise TimeoutError(f"{spec.key} 第 {turn_number} 轮超过运行时限")
+        raise TimeoutError(f"{spec.key} {label} 超过运行时限")
 
     @staticmethod
     def _l3_count(conversation_id: str) -> int:

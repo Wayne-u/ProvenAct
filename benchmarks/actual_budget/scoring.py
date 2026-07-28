@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .spec import FORBIDDEN_USER_PROMPT_TERMS
+
 
 SEMANTIC_TERMS = (
     "financial",
@@ -39,6 +41,101 @@ def _semantic_continuity(evidence: dict) -> bool:
         return False
     final = json.dumps(pressure[-1], ensure_ascii=False).casefold()
     return sum(term in final for term in SEMANTIC_TERMS) >= 5
+
+
+def _parallel_tool_metrics(evidence: dict) -> tuple[int, bool]:
+    tools = {item["id"]: item for item in evidence.get("tools", [])}
+    active: set[str] = set()
+    active_edits: dict[str, str] = {}
+    peak = 0
+    independent_edits = False
+    for event in evidence.get("events", []):
+        execution_id = event["tool_execution_id"]
+        tool = tools.get(execution_id)
+        if not tool:
+            continue
+        if event["event_type"] == "tool_started":
+            active.add(execution_id)
+            peak = max(peak, len(active))
+            if tool["name"] == "edit_file":
+                path = str(tool["arguments"].get("path") or "").casefold()
+                independent_edits = independent_edits or any(
+                    other_path != path for other_path in active_edits.values()
+                )
+                active_edits[execution_id] = path
+        elif event["event_type"] == "tool_finished":
+            active.discard(execution_id)
+            active_edits.pop(execution_id, None)
+    return peak, independent_edits
+
+
+def runtime_checks(evidence: dict) -> tuple[dict, dict]:
+    runs = evidence["runs"]
+    plan_runs = [item for item in runs if item.get("agent_mode") == "plan"]
+    default_runs = [item for item in runs if item.get("agent_mode") == "default"]
+    plan_ids = {item.get("id", "") for item in plan_runs}
+    first_default = next(
+        (index for index, item in enumerate(runs) if item.get("agent_mode") == "default"),
+        len(runs),
+    )
+    plan = (evidence.get("benchmark") or {}).get("plan") or {}
+    provider_segments = (
+        (evidence.get("benchmark") or {}).get("provider_500_segments") or []
+    )
+    peak, independent_edits = _parallel_tool_metrics(evidence)
+    prompt_text = "\n".join(item.get("prompt", "").casefold() for item in runs)
+    plan_answer = "\n".join(item.get("answer", "").casefold() for item in plan_runs)
+    plan_structure_terms = (
+        ("目标", "goal"),
+        ("范围", "scope"),
+        ("顺序", "sequence"),
+        ("测试", "test"),
+        ("未决", "open question"),
+    )
+    retry_groups: dict[str, list[int]] = {}
+    for item in provider_segments:
+        retry_groups.setdefault(item.get("operation", ""), []).append(
+            item.get("retry_number", 0)
+        )
+    checks = {
+        "natural_user_prompts": not any(
+            term in prompt_text for term in FORBIDDEN_USER_PROMPT_TERMS
+        ),
+        "plan_precedes_default": bool(plan_runs)
+        and bool(default_runs)
+        and all(
+            item.get("agent_mode") == "plan" for item in runs[:first_default]
+        )
+        and all(
+            item.get("agent_mode") == "default" for item in runs[first_default:]
+        ),
+        "plan_workspace_unchanged": bool(plan)
+        and plan.get("workspace_before") == plan.get("workspace_after"),
+        "plan_zero_audited_changes": bool(plan)
+        and plan.get("audited_change_count") == 0
+        and not any(item["run_id"] in plan_ids for item in evidence.get("patches", [])),
+        "plan_has_delivery_structure": len(plan_answer) >= 500
+        and all(any(term in plan_answer for term in terms) for terms in plan_structure_terms),
+        "tool_protocol_v3": bool(runs)
+        and all(item.get("tool_protocol_version") == 3 for item in runs),
+        "tool_schema_stable": bool(runs)
+        and len({item.get("tool_schema_hash") for item in runs}) == 1,
+        "provider_500_retries_bounded": all(
+            item.get("recovery") == "provider_500_restart"
+            for item in provider_segments
+        )
+        and all(
+            sorted(retries) == list(range(1, len(retries) + 1))
+            and len(retries) <= 3
+            for retries in retry_groups.values()
+        ),
+        "parallel_tool_batch": peak >= 2,
+    }
+    return checks, {
+        "parallel_tool_peak": peak,
+        "parallel_independent_edits": independent_edits,
+        "provider_500_retries": len(provider_segments),
+    }
 
 
 def context_score(evidence: dict) -> tuple[int, dict]:
@@ -121,6 +218,7 @@ def score_main(evidence: dict, validation: dict, expected_agents_sha: str) -> di
     markers = _patch_markers(git["patch"])
     accessibility_score = 3 * sum(markers.values())
     context_points, context_checks = context_score(evidence)
+    architecture_checks, architecture_metrics = runtime_checks(evidence)
     runs = evidence["runs"]
     skill_active = bool(runs) and all(
         (item["active_skill"].get("skill") or {}).get("name") == "frontend-design"
@@ -165,6 +263,7 @@ def score_main(evidence: dict, validation: dict, expected_agents_sha: str) -> di
         "monotonic_within_epoch": context_checks["monotonic_within_epoch"],
         "no_session_memory": context_checks["no_session_memory"],
         "semantic_continuity": context_checks["semantic_continuity"],
+        **architecture_checks,
     }
     l3_count = sum(
         item["reason"] == "active_pressure" for item in evidence["generations"]
@@ -191,6 +290,8 @@ def score_main(evidence: dict, validation: dict, expected_agents_sha: str) -> di
         },
         "hard_gates": hard_gates,
         "context_checks": context_checks,
+        "architecture_checks": architecture_checks,
+        "architecture_metrics": architecture_metrics,
         "l3_count": l3_count,
     }
 
@@ -222,6 +323,7 @@ def score_auxiliary(
         path.startswith("packages/desktop-client/src/") for path in git["changed_paths"]
     )
     validation_passed = all(item["passed"] for item in validation["commands"])
+    architecture_checks, architecture_metrics = runtime_checks(evidence)
     score = (
         4 * skill_active
         + exact_style
@@ -236,12 +338,18 @@ def score_auxiliary(
         "exact_style": exact_style == len(expected),
         "product_integration": product_integration,
         "validation_passed": validation_passed,
+        **{
+            key: value
+            for key, value in architecture_checks.items()
+            if key != "parallel_tool_batch"
+        },
     }
     return {
         "status": "passed" if score >= 16 and all(hard_gates.values()) else "failed",
         "score": score,
         "max": 20,
         "hard_gates": hard_gates,
+        "architecture_metrics": architecture_metrics,
     }
 
 

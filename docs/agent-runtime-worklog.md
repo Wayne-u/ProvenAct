@@ -296,3 +296,45 @@ Plan Mode 是独立 Run，而不是同一 Run 内的隐藏状态切换。模式�
   全部通过，仅保留既有的大 chunk 提示。
 - Ruff 与 Vulture（90% confidence）：通过，无新增死代码。
 - Playwright E2E：8 passed，28.1 秒（命令总耗时 33.6 秒），使用 4 workers 完成真实浏览器验收。
+
+## 9. `test(agent): move actual-budget to natural-prompt plan runs`
+
+### 做了什么
+
+- 将现有 `benchmarks/actual_budget/` 升级为 schema v2。每个 main、brand、theme Suite
+  先创建独立 Plan Run；Plan 成功后，benchmark 编排器显式 PATCH Conversation 为 Default，
+  再提交实施轮次。Plan 与 Default 都把对应设计 Skill 作为 Run 元数据激活。
+- 重写所有用户消息，只保留产品目标、业务约束和验收要求；删除用户消息中的 Skill 名、工具名、
+  参数 Schema、并发指令和能力清单。prepare 阶段会扫描全部静态及动态用户消息，命中内部词汇
+  时直接失败。
+- Plan 开始前持久化 Git HEAD 与完整 porcelain 状态，完成后同时核对 Git 状态和
+  WorkspacePatch 数量。原始证据增加 Run mode、协议版本、Schema hash、精确 WorkspacePatch
+  和工具 start/finish 事件。
+- 评分增加自然用户消息、Plan→Default 顺序、Plan 零修改、计划结构、协议 v3、Schema 稳定和
+  真实并发批次硬门槛；并发峰值及不同路径 edit 重叠来自持久化事件，不通过 Prompt 提示模型。
+- 根据用户明确授权，OpenCode Go 返回 HTTP 500 时只重启当前逻辑 Plan 或实施轮次，最多额外
+  三次；每个失败段、重启目标和重试序号写入运行状态及证据。PowerShell 版本继续从运行环境
+  动态读取并写入 manifest。
+
+### 为什么
+
+长程任务应检验模型是否根据稳定系统契约和 ToolSpec 自主选择工具、组织依赖和利用并发，而不是
+检验它能否照抄用户消息里的工具教程。独立 Plan Run 同时让只读边界、稳定前缀和执行模式快照在
+真实大型仓库中可验证。HTTP 500 重启是供应商瞬时故障策略，不应扩大为其他错误的通用 fallback。
+
+### 删除
+
+- 删除 Prompt 中的 `frontend-design`、`brand-guidelines`、`theme-factory` 调用说明以及
+  `Skill 指定`等能力暴露文案。
+- 删除同一个 Default Run 内“先规划再实施”的混合模式。
+- 删除 `--allow-provider-restart` 及“人工允许一次”的旧重启分支，不保留新旧重试双轨。
+
+### 验证
+
+- Actual Budget benchmark harness：25 passed。
+- Agent Runtime benchmark harness：5 passed。
+- Plan Mode、Conversation API、Run Supervisor：13 passed，1 个第三方弃用警告。
+- Ruff：通过；Python 编译检查：通过。
+- 所有 `benchmarks/actual_budget/*.py` 均少于 600 行；最大文件 `runtime.py` 为 551 行，
+  仍保持单一的长程 Run 编排职责，没有为了行数机械拆分。
+- 真实 Actual Budget API 长程 Run 将在本提交后使用新的 run-id 执行，并在独立验收提交中记录。
