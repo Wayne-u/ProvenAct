@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .capabilities import ChatCapability
+from app.runtime.tools.contracts import AgentMode
 
 BASE_PROMPT = """你是项目工作区中的通用智能助手。回答应准确、直接，并遵循用户指定的语言和格式。
 用户未指定语言时，以当前用户消息的主要自然语言为准。所有用户可见内容，包括过程说明、状态概括和最终回答，必须全程使用该语言；代码、命令、路径、协议名及没有通用译名的技术术语除外，不得整句切换语言。
@@ -21,6 +22,22 @@ EVIDENCE_PROMPT = """工具证据规则：
 STATE_PREFIX = "以下当前状态仅用于保持对话连续性"
 ROLLUP_PREFIX = "以下分段摘要覆盖更早的原始对话"
 FACTS_PREFIX = "以下长期事实由 L3 从既有对话中提取"
+
+
+def agent_mode_message(mode: AgentMode) -> dict[str, str]:
+    if mode == "default":
+        content = (
+            "AgentMode=default。本 Run 可以在权限和工具执行策略允许的范围内完成读取、修改与验证。"
+        )
+    else:
+        content = (
+            "AgentMode=plan。本 Run 只调查和规划，不实施修改。可以精确读取文件、扫描仓库、"
+            "检索知识与公开网页、激活 Skill 内容，并运行经执行策略严格证明为只读的 Shell；"
+            "不得编辑文件、安装环境、执行 Skill/工作区脚本、取消进程，或通过不透明 Shell "
+            "改变任何外部状态。最终直接输出 Markdown 实施计划，不要创建执行 Run；计划至少"
+            "包含目标与现状、影响范围、实施顺序、接口或迁移、测试验收和未决问题。"
+        )
+    return {"role": "system", "content": content}
 
 
 def semantic_context_messages(

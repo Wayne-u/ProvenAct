@@ -142,3 +142,31 @@ def test_workspace_patch_receipt_migration_makes_tree_ids_nullable(
     }
     assert columns["before_tree_id"]["nullable"] is True
     assert columns["after_tree_id"]["nullable"] is True
+
+
+def test_agent_mode_columns_are_added_to_existing_chat_tables(
+    isolated_migration_database,
+):
+    test_db = isolated_migration_database
+    migrations.migrate_database()
+    with test_db.engine.begin() as connection:
+        connection.exec_driver_sql(
+            "ALTER TABLE conversation_runs DROP COLUMN agent_mode"
+        )
+        connection.exec_driver_sql(
+            "ALTER TABLE conversations DROP COLUMN agent_mode"
+        )
+
+    migrations.migrate_database()
+
+    inspector = inspect(test_db.engine)
+    conversation_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("conversations")
+    }
+    run_columns = {
+        column["name"]: column
+        for column in inspector.get_columns("conversation_runs")
+    }
+    assert conversation_columns["agent_mode"]["default"] == "'default'"
+    assert run_columns["agent_mode"]["default"] == "'default'"

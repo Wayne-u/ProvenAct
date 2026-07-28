@@ -293,6 +293,7 @@ class Conversation(Base, TimestampMixin):
     thinking_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     thinking_effort: Mapped[str] = mapped_column(String(16), default="medium")
     permission_mode: Mapped[str] = mapped_column(String(24), default="auto")
+    agent_mode: Mapped[str] = mapped_column(String(16), default="default")
     archived_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), index=True
     )

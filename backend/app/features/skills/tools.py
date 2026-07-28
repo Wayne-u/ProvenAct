@@ -468,6 +468,6 @@ def skill_tools(run_id: str, workspace: Workspace) -> list[ToolSpec]:
             format_parameters=_script_fields,
             result_kind="execution",
             capabilities=frozenset({"process_execute"}),
-            execution=serial_profile(),
+            execution=serial_profile(effect="mutating"),
         ),
     ]

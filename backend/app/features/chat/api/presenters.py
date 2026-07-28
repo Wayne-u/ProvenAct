@@ -196,6 +196,7 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
         model_profile_id=run.model_profile_id,
         thinking_effort=run.thinking_effort,
         permission_mode=run.permission_mode,
+        agent_mode=run.agent_mode,
         scope=public_scope_snapshot(RunScopeSnapshot.model_validate_json(run.scope_json)),
         workspace_root=run.workspace_root,
         max_tool_calls=run.max_tool_calls,

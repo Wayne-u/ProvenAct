@@ -208,6 +208,7 @@ def test_rebuilt_chat_schema_contains_generation_context_and_current_run_scope()
         "current_branch_id",
         "context_revision",
         "next_message_seq",
+        "agent_mode",
     } <= conversation_columns
     assert not {"memory_json", "memory_until_message_id", "memory_revision"} & conversation_columns
     assert (
@@ -242,6 +243,7 @@ def test_rebuilt_chat_schema_contains_generation_context_and_current_run_scope()
     } <= run_columns
     assert "tool_current_tokens" not in run_columns
     assert {"scope_json", "workspace_root"} <= run_columns
+    assert "agent_mode" in run_columns
     assert not {"code_tools_enabled", "retrieval_folder_ids_json"} & run_columns
 
 

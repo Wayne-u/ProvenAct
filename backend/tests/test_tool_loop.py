@@ -35,6 +35,7 @@ def test_tool_context_only_carries_orchestration_state():
         "progress_sink",
         "preflight",
         "resource_versions",
+        "agent_mode",
     }
 
 

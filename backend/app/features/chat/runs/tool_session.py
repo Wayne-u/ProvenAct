@@ -275,6 +275,7 @@ def prepare_chat_tool_session(
         current_message_id=user_message.id,
         folder_ids=folder_ids,
         knowledge_required=knowledge_required,
+        agent_mode=run.agent_mode,
         workspace_paths=workspace_paths,
         extra_tools=tuple([*workspace_specs, *network_specs, *skill_specs]),
         project_instructions_message=project_instructions_message(

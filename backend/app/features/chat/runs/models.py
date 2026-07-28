@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.persistence.database import Base
 from app.persistence.models import TimestampMixin, uid, utcnow
 from app.features.chat.context.tail import EMPTY_CONTEXT_TAIL
-from app.runtime.tools.contracts import TOOL_PROTOCOL_VERSION
+from app.runtime.tools.contracts import AgentMode, TOOL_PROTOCOL_VERSION
 
 ACTIVE_RUN_STATUSES = (
     "queued",
@@ -38,6 +38,7 @@ class ConversationRun(Base, TimestampMixin):
     model_profile_id: Mapped[str] = mapped_column(ForeignKey("model_profiles.id"))
     thinking_effort: Mapped[str] = mapped_column(String(16), default="off")
     permission_mode: Mapped[str] = mapped_column(String(24), default="auto")
+    agent_mode: Mapped[AgentMode] = mapped_column(String(16), default="default")
     scope_json: Mapped[str] = mapped_column(Text)
     workspace_root: Mapped[str] = mapped_column(Text)
     shell_policy_json: Mapped[str] = mapped_column(Text, default="")

@@ -212,7 +212,7 @@ async def process_chat_run(run_id: str) -> None:
             if policy_document
             else []
         )
-        context = ToolContext(run.id)
+        context = ToolContext(run.id, agent_mode=run.agent_mode)
         run.status = "running"
         run.stage = "chatting"
         run.started_at = run.started_at or utcnow()

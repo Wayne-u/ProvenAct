@@ -279,6 +279,11 @@ def get_context_preview(
             profile=profile,
             folder_ids=folder_ids,
             knowledge_required=resolved.snapshot.knowledge_explicit,
+            agent_mode=(
+                active_run.agent_mode
+                if active_run
+                else (conversation.agent_mode if conversation else "default")
+            ),
             workspace_paths=tuple(resolved.snapshot.workspace_paths),
             extra_tools=tuple(extra_tools),
             project_instructions_message=project_instructions_message(
@@ -412,6 +417,11 @@ def update_conversation(
 ):
     conversation = _active_conversation(session, conversation_id)
     changes = body.model_dump(exclude_unset=True)
+    if (
+        "agent_mode" in changes
+        and changes["agent_mode"] != conversation.agent_mode
+    ):
+        _ensure_no_active_run(session, conversation_id)
     if "chat_profile_id" in changes:
         profile = session.get(ModelProfile, changes["chat_profile_id"])
         if not profile or profile.kind != "chat" or not profile.is_enabled:

@@ -93,6 +93,7 @@ def create_conversation_run(
         raise RuntimeError("会话上下文尚未初始化")
     profile = _profile(session, conversation, body.chat_profile_id)
     permission_mode = body.permission_mode or conversation.permission_mode
+    agent_mode = body.agent_mode or conversation.agent_mode
     resolved = resolve_run_scope(session, conversation.project_id, body.references)
     try:
         shell_policy = load_shell_policy(project)
@@ -158,6 +159,7 @@ def create_conversation_run(
         conversation=conversation,
         profile=profile,
         current_content=body.content,
+        agent_mode=agent_mode,
         folder_ids=[
             folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
         ],
@@ -221,6 +223,7 @@ def create_conversation_run(
         model_profile_id=profile.id,
         thinking_effort=body.thinking_effort,
         permission_mode=permission_mode,
+        agent_mode=agent_mode,
         scope_json=snapshot.model_dump_json(),
         workspace_root=str(resolved.workspace.root),
         shell_policy_json=(

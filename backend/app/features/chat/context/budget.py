@@ -15,12 +15,16 @@ from app.persistence.models import (
     ModelProfile,
 )
 from app.runtime.context import ContextLimits, context_limits, serialized_tokens
-from app.runtime.tools.contracts import ToolRegistry, ToolSpec
+from app.runtime.tools.contracts import AgentMode, ToolRegistry, ToolSpec
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
 from app.features.chat.capabilities import ChatCapability, ToolPolicy
 from app.features.chat.context.models import ContextFact, ContextGeneration, ModelCallUsage
 from app.features.chat.context.state import ContextState
-from app.features.chat.prompts import build_chat_system_messages, tool_runtime_message
+from app.features.chat.prompts import (
+    agent_mode_message,
+    build_chat_system_messages,
+    tool_runtime_message,
+)
 from app.features.chat.context.history import history_token_breakdown, run_history_turns
 
 
@@ -125,6 +129,7 @@ def _context_parts(
     folder_ids: list[str],
     *,
     knowledge_required: bool,
+    agent_mode: AgentMode = "default",
     workspace_paths: tuple[str, ...] = (),
     extra_tools: tuple[ToolSpec, ...] = (),
     project_instructions_message: str = "",
@@ -222,7 +227,7 @@ def _context_parts(
     )
     if effective_names:
         settings = get_settings()
-        can_change = any(
+        can_change = agent_mode == "default" and any(
             tool.declared_effect == "mutating" for tool in effective_extra_tools
         )
         can_execute = any(tool.name == "shell" for tool in effective_extra_tools)
@@ -245,6 +250,7 @@ def _context_parts(
                 can_execute=can_execute,
             )
         )
+    system_messages.append(agent_mode_message(agent_mode))
     system_messages.extend(prompt_messages[1:])
     if workspace_paths:
         system_messages.append(
@@ -322,6 +328,7 @@ def preview_chat_context(
     profile: ModelProfile,
     folder_ids: list[str],
     knowledge_required: bool = False,
+    agent_mode: AgentMode = "default",
     workspace_paths: tuple[str, ...] = (),
     conversation: Conversation | None = None,
     extra_tools: tuple[ToolSpec, ...] = (),
@@ -338,6 +345,7 @@ def preview_chat_context(
         conversation,
         folder_ids,
         knowledge_required=knowledge_required,
+        agent_mode=agent_mode,
         workspace_paths=workspace_paths,
         extra_tools=extra_tools,
         project_instructions_message=project_instructions_message,
@@ -457,6 +465,7 @@ def prepare_chat_context(
     current_content: str,
     folder_ids: list[str],
     knowledge_required: bool = False,
+    agent_mode: AgentMode = "default",
     workspace_paths: tuple[str, ...] = (),
     current_message_id: str | None = None,
     extra_tools: tuple[ToolSpec, ...] = (),
@@ -472,6 +481,7 @@ def prepare_chat_context(
         conversation,
         folder_ids,
         knowledge_required=knowledge_required,
+        agent_mode=agent_mode,
         workspace_paths=workspace_paths,
         extra_tools=extra_tools,
         project_instructions_message=project_instructions_message,

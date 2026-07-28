@@ -97,6 +97,18 @@ class ToolRuntime:
                 continue
             evaluated = self.policy.evaluate(context, prepared)
             decision = await evaluated if inspect.isawaitable(evaluated) else evaluated
+            if context.agent_mode == "plan" and decision.action != "deny":
+                profile = prepared.spec.resolve_execution(
+                    prepared.parameters,
+                    decision.execution_context,
+                )
+                if profile.effect == "mutating":
+                    decision = PolicyEvaluation(
+                        "deny",
+                        "Plan Mode 只允许读取和规划；该工具调用会修改状态",
+                        execution_context=decision.execution_context,
+                        failure_code="POLICY_DENIED",
+                    )
             expected = (expected_contexts or {}).get(call_id)
             if expected is not None and decision.execution_context != expected:
                 decision = PolicyEvaluation(

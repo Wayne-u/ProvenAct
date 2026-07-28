@@ -16,6 +16,84 @@ from app.runtime.rag_runtime import rag_runtime
 from tests.api_client import authenticate, create_project
 
 
+def test_plan_mode_preference_and_run_snapshot_are_independent(tmp_path: Path):
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, tmp_path / "plan-mode-project")
+        conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        assert conversation["agent_mode"] == "default"
+        assert client.get(
+            f"/api/conversations/{conversation['id']}/messages"
+        ).json() == []
+
+        switched = client.patch(
+            f"/api/conversations/{conversation['id']}",
+            json={"agent_mode": "plan"},
+        )
+        assert switched.status_code == 200
+        assert switched.json()["agent_mode"] == "plan"
+        assert client.get(
+            f"/api/conversations/{conversation['id']}/messages"
+        ).json() == []
+
+        accepted = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={"content": "调查项目并给出实施计划"},
+        )
+        assert accepted.status_code == 202
+        first_run = accepted.json()["run"]
+        assert first_run["agent_mode"] == "plan"
+
+        default_conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={"agent_mode": "default"},
+        ).json()
+        default_run = client.post(
+            f"/api/conversations/{default_conversation['id']}/runs",
+            json={"content": "检查项目并直接处理"},
+        ).json()["run"]
+        assert default_run["agent_mode"] == "default"
+        assert default_run["tool_schema_hash"] == first_run["tool_schema_hash"]
+
+        locked = client.patch(
+            f"/api/conversations/{conversation['id']}",
+            json={"agent_mode": "default"},
+        )
+        assert locked.status_code == 409
+
+        with SessionLocal.begin() as session:
+            stored = session.get(ConversationRun, first_run["id"])
+            assistant = session.get(Message, stored.assistant_message_id)
+            stored.status = "succeeded"
+            stored.stage = "done"
+            assistant.status = "succeeded"
+            assistant.content = "# 实施计划"
+
+        switched_back = client.patch(
+            f"/api/conversations/{conversation['id']}",
+            json={"agent_mode": "default"},
+        )
+        assert switched_back.status_code == 200
+        assert switched_back.json()["agent_mode"] == "default"
+        assert client.get(f"/api/runs/{first_run['id']}").json()["agent_mode"] == "plan"
+
+        explicit = client.post(
+            f"/api/conversations/{conversation['id']}/runs",
+            json={
+                "content": "再次规划",
+                "agent_mode": "plan",
+            },
+        )
+        assert explicit.status_code == 202
+        assert explicit.json()["run"]["agent_mode"] == "plan"
+        current = client.get("/api/conversations").json()
+        listed = next(item for item in current if item["id"] == conversation["id"])
+        assert listed["agent_mode"] == "default"
+
+
 def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: Path):
     with TestClient(app) as client:
         authenticate(client)

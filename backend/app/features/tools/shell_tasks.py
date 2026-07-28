@@ -204,6 +204,6 @@ def shell_task_tools() -> list[ToolSpec]:
             _cancel_fields,
             result_kind="control",
             capabilities=frozenset({"process_execute"}),
-            execution=serial_profile(),
+            execution=serial_profile(effect="mutating"),
         ),
     ]

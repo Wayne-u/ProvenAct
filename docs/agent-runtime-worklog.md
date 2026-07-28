@@ -172,3 +172,46 @@ Scheduler、工作区锁和审计，才能既提高安全读取的吞吐，又�
 - 本地推理门在 4 个竞争调用下实测峰值为 1。
 - 完整 Backend 测试：481 passed，1 个第三方弃用警告。
 - Ruff：通过。
+
+## 6. `feat(plan): add independent read-only plan runs`
+
+### 做了什么
+
+- 增加公开 `AgentMode = "default" | "plan"`；Conversation 保存下一次 Run 的模式偏好，
+  ConversationRun 在创建时保存不可变快照。RunCreate 可显式覆盖，未提供时读取 Conversation
+  偏好；重启旧 Run 时保留旧 Run 模式。
+- Conversation PATCH 可以只更新模式而不创建消息或 Run；活动 Run 存在时禁止切换。Plan 完成后
+  切回 Default 不会自动发送。
+- 在稳定第一条 system message 之后注入 AgentMode 动态消息。Plan 消息明确调查边界和最终
+  Markdown 计划结构；Default/Plan 使用完全相同、按名称排序的 Tool Schema。
+- ToolRuntime 在工具自身 preflight 完成并解析动态执行 Profile 后强制 Plan 策略：
+  所有 `mutating` Profile 在 handler 前返回 `POLICY_DENIED`。
+- `task_cancel` 和 `run_skill_script` 修正为 mutating effect，使 Plan 能确定性拒绝进程取消与
+  Skill 脚本执行；Skill 内容激活、文件读取、仓库扫描、Web 读取和严格只读 Shell 保持可用。
+- 数据库迁移为既有 Conversation 和 ConversationRun 增加 `agent_mode`，默认 `default`；
+  Fork 会复制会话偏好与历史 Run 快照。
+
+### 为什么
+
+Plan Mode 是独立 Run，而不是同一 Run 内的隐藏状态切换。模式快照保证运行期间语义不可变；
+服务端基于审批后真实 Profile 执行只读边界，既不依赖模型自觉，也不需要为 Plan 隐藏写工具，
+因此不会改变工具 Schema 或稳定前缀。
+
+### 删除
+
+- 不增加 EnterPlanMode、ExitPlanMode 或“执行计划”工具。
+- 不增加 Plan 完成后的自动发送、自动 Run 创建或 `plan_source_run_id`。
+- 不通过动态增删工具实现只读模式。
+
+### 验证
+
+- API 测试确认：模式 PATCH 不创建消息，活动 Run 中切换返回 409，Run 模式在偏好切换后不变，
+  显式 Run 模式不反写 Conversation。
+- 策略测试确认：read_file 与严格只读 Shell 可用；edit_file、写/后台写 Shell、Skill 安装、
+  Skill 脚本和 task_cancel 均返回 `POLICY_DENIED`。
+- 真实工具循环测试中模型请求 edit_file：未创建文件、WorkspacePatch 为 0，Run 随后成功输出
+  含目标、范围、顺序、迁移、验收和未决问题的 Markdown 计划。
+- Default/Plan 实际 Run 的 `tool_schema_hash` 相同；stable-prefix hash 在模式、Web 开关、
+  本地/远程运行消息和权限变化之间相同。
+- 完整 Backend 测试：486 passed，1 个第三方弃用警告。
+- Ruff：通过。

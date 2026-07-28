@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.schemas import ORMModel
 from app.features.chat.context.state import ContextState
 from app.runtime.tools.permission_mode import DEFAULT_PERMISSION_MODE, PermissionMode
+from app.runtime.tools.contracts import AgentMode
 
 
 class ConversationCreate(BaseModel):
@@ -18,6 +19,7 @@ class ConversationCreate(BaseModel):
     thinking_enabled: bool = False
     thinking_effort: Literal["low", "medium", "high", "xhigh"] = "medium"
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
+    agent_mode: AgentMode = "default"
 
 
 class ConversationUpdate(BaseModel):
@@ -28,6 +30,7 @@ class ConversationUpdate(BaseModel):
     thinking_enabled: bool | None = None
     thinking_effort: Literal["low", "medium", "high", "xhigh"] | None = None
     permission_mode: PermissionMode | None = None
+    agent_mode: AgentMode | None = None
 
 
 class ConversationRead(ORMModel):
@@ -38,6 +41,7 @@ class ConversationRead(ORMModel):
     thinking_enabled: bool
     thinking_effort: str
     permission_mode: PermissionMode
+    agent_mode: AgentMode
     active_run_status: str | None = None
     archived_at: datetime | None
     created_at: datetime
@@ -168,6 +172,7 @@ class RunCreate(BaseModel):
     chat_profile_id: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
     permission_mode: PermissionMode | None = None
+    agent_mode: AgentMode | None = None
     references: list[RunReference] = Field(default_factory=list, max_length=100)
     requested_skill: str | None = Field(
         default=None,
@@ -270,6 +275,7 @@ class ConversationRunRead(BaseModel):
     model_profile_id: str
     thinking_effort: str
     permission_mode: PermissionMode
+    agent_mode: AgentMode
     scope: dict[str, Any]
     workspace_root: str
     max_tool_calls: int
@@ -285,7 +291,7 @@ class ConversationRunRead(BaseModel):
     active_skill: dict[str, Any] | None = None
     tool_schema_tokens: int = 0
     tool_schema_hash: str = ""
-    tool_protocol_version: int = 2
+    tool_protocol_version: int = 3
     skill_catalog_tokens: int = 0
     active_skill_tokens: int = 0
     context_tail_tokens: int = 0

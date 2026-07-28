@@ -171,6 +171,7 @@ def test_tool_context_contains_only_orchestration_identity():
         "progress_sink",
         "preflight",
         "resource_versions",
+        "agent_mode",
     ]
 
 

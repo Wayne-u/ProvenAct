@@ -232,6 +232,7 @@ def migrate_database() -> None:
         "conversations": {
             "archived_at": "DATETIME",
             "permission_mode": "VARCHAR(24) NOT NULL DEFAULT 'auto'",
+            "agent_mode": "VARCHAR(16) NOT NULL DEFAULT 'default'",
         },
         "conversation_runs": {
             "generation_id": "VARCHAR(36)",
@@ -263,6 +264,7 @@ def migrate_database() -> None:
             "reverted_at": "DATETIME",
             "code_validation_stale": "BOOLEAN NOT NULL DEFAULT 0",
             "permission_mode": "VARCHAR(24) NOT NULL DEFAULT 'auto'",
+            "agent_mode": "VARCHAR(16) NOT NULL DEFAULT 'default'",
         },
         "context_generations": {
             "history_projection_json": (
