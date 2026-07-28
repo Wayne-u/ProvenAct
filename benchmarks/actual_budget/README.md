@@ -37,7 +37,8 @@ python benchmarks/actual_budget/run.py cleanup --run-id <id>
 外部运行产物较大时，可为每条命令显式增加
 `--benchmark-base D:\LocalRAG\benchmarks\actual-budget`。该路径必须以
 `benchmarks\actual-budget` 结尾；同一 Run 的 `prepare/run/resume/report/cleanup`
-必须使用同一个值。
+必须使用同一个值。Yarn、Corepack、npm、Playwright 浏览器和进程临时目录会固定在该
+base 下的 `_cache`，不会写入系统盘的用户级依赖缓存。
 
 人工视觉评分使用五个整数：信息层级 `/5`、响应式密度 `/5`、状态反馈 `/4`、产品契合
 `/3`、主题一致性 `/3`。

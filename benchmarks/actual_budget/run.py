@@ -32,6 +32,7 @@ from benchmarks.actual_budget.spec import (  # noqa: E402
 )
 from benchmarks.actual_budget.workspace import (  # noqa: E402
     ActualBudgetWorkspace,
+    configure_dependency_environment,
     require_success,
     run_command,
 )
@@ -167,6 +168,7 @@ def _new_manifest(run_id: str, preflight: dict) -> dict:
 def prepare(run_id: str | None, benchmark_base: str | None = None) -> str:
     run_id = run_id or new_run_id(secrets.token_hex(4))
     root = run_root(run_id, base_path=benchmark_base)
+    configure_dependency_environment(root)
     preflight = _preflight()
     workspace = ActualBudgetWorkspace(root)
     workspace_state = workspace.prepare()
@@ -184,7 +186,9 @@ def prepare(run_id: str | None, benchmark_base: str | None = None) -> str:
 
 
 def cleanup(run_id: str, benchmark_base: str | None = None) -> None:
-    ActualBudgetWorkspace(run_root(run_id, base_path=benchmark_base)).cleanup()
+    root = run_root(run_id, base_path=benchmark_base)
+    configure_dependency_environment(root)
+    ActualBudgetWorkspace(root).cleanup()
 
 
 def run_suites(
@@ -197,6 +201,7 @@ def run_suites(
     from benchmarks.actual_budget.runtime import ActualBudgetRunController
 
     root = run_root(run_id, base_path=benchmark_base)
+    configure_dependency_environment(root)
     ActualBudgetWorkspace(root).load()
     keys = list(SUITES) if suite == "all" else [suite]
     return ActualBudgetRunController(
@@ -231,6 +236,7 @@ def report(
     from benchmarks.actual_budget.report import generate_report
 
     root = run_root(run_id, base_path=benchmark_base)
+    configure_dependency_environment(root)
     ActualBudgetWorkspace(root).load()
     return generate_report(
         root,

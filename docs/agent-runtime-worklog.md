@@ -795,3 +795,30 @@ Cache、已经删除的 Tool Result memo、工具协议版本和内部 checkpoin
   build、ESLint、Knip：通过。构建仅保留既有 Mermaid 大 chunk 提示。
 - Ruff、Python compileall 与 `git diff --check`：通过。
 - 未运行真实 API、Actual Budget 外部 worktree、本地模型或 Playwright。
+
+## 23. `fix(benchmark): keep actual budget dependencies on its target drive`
+
+### 做了什么
+
+- Actual Budget 每个 CLI 阶段现在都在访问 worktree 前配置统一依赖环境，将 Corepack、Yarn、
+  npm、Playwright 浏览器、XDG cache 和进程临时目录固定到显式 benchmark base 下的
+  `_cache`。
+- 缓存路径必须位于 `benchmarks/actual-budget`，越界路径直接拒绝；prepare、run、resume、
+  report 和 cleanup 使用同一规则。
+
+### 为什么
+
+首次真实 prepare 虽然使用默认外部目录，但 Yarn 全局 cache 仍位于 C 盘，第三个 worktree
+复制依赖时触发 `ENOSPC`。只把 worktree 切到 D 盘不足以满足“不往 C 盘安装”，依赖管理器和
+浏览器二进制也必须继承同一 D 盘边界。
+
+### 删除
+
+- 已通过受限 cleanup 删除本次失败且未完成的
+  `actual-budget-20260728T172123Z-061a64c1`，没有删除共享用户缓存或其他 benchmark。
+- 不增加磁盘不足后的自动换盘、自动清理用户目录或隐式 fallback。
+
+### 验证
+
+- Actual Budget 路径、清理、依赖缓存边界及全部 harness：31 passed，1.19 秒。
+- Ruff 与 `git diff --check`：通过。

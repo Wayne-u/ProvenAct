@@ -8,7 +8,7 @@ import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, MutableMapping
 
 from .spec import (
     MAX_AGENTS_BYTES,
@@ -55,6 +55,34 @@ def require_success(result: subprocess.CompletedProcess[str], label: str) -> str
         detail = (result.stderr or result.stdout).strip()
         raise RuntimeError(f"{label}失败：{detail[:4_000]}")
     return result.stdout.strip()
+
+
+def configure_dependency_environment(
+    root: Path,
+    environment: MutableMapping[str, str] | None = None,
+) -> dict[str, str]:
+    benchmark_base = root.resolve().parent
+    if (
+        benchmark_base.name != "actual-budget"
+        or benchmark_base.parent.name != "benchmarks"
+    ):
+        raise RuntimeError(f"拒绝在 benchmark 根目录之外配置依赖缓存：{root}")
+    cache = benchmark_base / "_cache"
+    paths = {
+        "COREPACK_HOME": cache / "corepack",
+        "YARN_GLOBAL_FOLDER": cache / "yarn",
+        "npm_config_cache": cache / "npm",
+        "PLAYWRIGHT_BROWSERS_PATH": cache / "playwright",
+        "TEMP": cache / "temp",
+        "TMP": cache / "temp",
+        "XDG_CACHE_HOME": cache / "xdg",
+    }
+    for path in set(paths.values()):
+        path.mkdir(parents=True, exist_ok=True)
+    values = {key: str(path) for key, path in paths.items()}
+    target = os.environ if environment is None else environment
+    target.update(values)
+    return values
 
 
 @dataclass(frozen=True)

@@ -32,6 +32,7 @@ from benchmarks.actual_budget.spec import (  # noqa: E402
 )
 from benchmarks.actual_budget.workspace import (  # noqa: E402
     ActualBudgetWorkspace,
+    configure_dependency_environment,
     platform_command,
 )
 from benchmarks.actual_budget import runtime  # noqa: E402
@@ -131,6 +132,35 @@ def test_run_root_accepts_only_an_explicit_benchmark_base(tmp_path):
     assert run_root(run_id, base_path=str(base)) == base.resolve() / run_id
     with pytest.raises(ValueError, match="benchmarks/actual-budget"):
         run_root(run_id, base_path=str(tmp_path / "arbitrary"))
+
+
+def test_dependency_caches_stay_below_explicit_benchmark_base(tmp_path):
+    root = (
+        tmp_path
+        / "LocalRAG"
+        / "benchmarks"
+        / "actual-budget"
+        / "actual-budget-20260727T120000Z-deadbeef"
+    )
+    environment = {}
+
+    configured = configure_dependency_environment(root, environment)
+
+    cache = root.parent / "_cache"
+    assert configured == environment
+    assert set(configured) == {
+        "COREPACK_HOME",
+        "YARN_GLOBAL_FOLDER",
+        "npm_config_cache",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "TEMP",
+        "TMP",
+        "XDG_CACHE_HOME",
+    }
+    assert all(Path(value).is_relative_to(cache) for value in configured.values())
+    assert all(Path(value).is_dir() for value in configured.values())
+    with pytest.raises(RuntimeError, match="benchmark 根目录之外"):
+        configure_dependency_environment(tmp_path / "unsafe", {})
 
 
 def test_new_run_id_requires_lowercase_hex_suffix():
