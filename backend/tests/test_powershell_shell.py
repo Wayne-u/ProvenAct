@@ -278,14 +278,8 @@ async def test_shell_tool_resolves_read_and_write_execution_profiles(tmp_path: P
         {"shell_plan": readonly_plan.model_dump(mode="json")},
     )
 
-    assert (read_profile.effect, read_profile.access) == (
-        "read_only",
-        "workspace_read",
-    )
-    assert (write_profile.effect, write_profile.access) == (
-        "mutating",
-        "workspace_write",
-    )
+    assert (read_profile.effect, read_profile.access) == ("read_only", "none")
+    assert (write_profile.effect, write_profile.access) == ("mutating", "none")
     assert (deferred_profile.effect, deferred_profile.access) == (
         "read_only",
         "none",

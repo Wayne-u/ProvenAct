@@ -96,12 +96,22 @@ def is_semantic_context_message(message: dict) -> bool:
 def tool_runtime_message(
     *,
     max_calls_per_round: int,
+    shell_foreground_yield_seconds: int | None = None,
 ) -> dict[str, str]:
+    shell = (
+        f"普通 Shell 命令前台等待超过 {shell_foreground_yield_seconds} 秒时会以同一进程转为"
+        " join_required 任务，并继续持有原工作区锁与审计边界；查询完成后再依赖其结果。"
+        "background=true 是显式项目常驻服务：进程成功创建后释放工作区一致性锁，"
+        "独立取消，且排除在 Run 修改审计、checkpoint 和 rollback 之外。"
+        if shell_foreground_yield_seconds is not None
+        else ""
+    )
     return {
         "role": "system",
         "content": (
             f"本轮一次模型响应最多提交 {max_calls_per_round} 个 tool_calls。"
             "只把真正独立的调用放在同一批；整批结果返回后再继续依赖步骤。"
+            f"{shell}"
         ),
     }
 

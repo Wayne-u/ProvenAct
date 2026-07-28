@@ -40,3 +40,15 @@ def test_deprecated_global_rag_name_fails_with_the_exact_replacement(monkeypatch
         get_settings()
 
     get_settings.cache_clear()
+
+
+def test_detached_shell_capacity_reserves_a_foreground_process_slot():
+    with pytest.raises(
+        ValidationError,
+        match="SHELL_DETACHED_PARALLELISM",
+    ):
+        Settings(
+            _env_file=None,
+            shell_process_parallelism=4,
+            shell_detached_parallelism=4,
+        )

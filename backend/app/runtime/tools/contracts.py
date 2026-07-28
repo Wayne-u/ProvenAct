@@ -43,6 +43,7 @@ class ToolContext:
     preflight: dict[str, Any] = field(default_factory=dict)
     resource_versions: dict[str, str] = field(default_factory=dict)
     agent_mode: AgentMode = "default"
+    mutation_recorder: Any | None = field(default=None, repr=False, compare=False)
 
     async def report_progress(self, channel: str, text: str) -> None:
         if self.progress_sink and text:

@@ -7,23 +7,21 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from ...runtime.execution.powershell_analyzer import normalized_shell_command
 from ...runtime.execution.powershell_effects import is_strictly_read_only
-from ...runtime.execution.shell_executor import PowerShellExecutor
 from ...runtime.execution.shell_models import ShellPlan
-from ...runtime.execution.shell_output import ShellOutputCapture
 from ...runtime.tools.contracts import (
     DisplayField,
     ToolContext,
     ToolResult,
     ToolSpec,
 )
-from ...runtime.tools.errors import ToolFailure
 from ...runtime.tools.execution_profile import (
     ToolExecutionProfile,
     workspace_read_profile,
     workspace_write_profile,
 )
 from ...runtime.workspace.paths import Workspace
-from .shell_tasks import shell_result_data, start_shell_task
+from ..tasks.registry import task_registry
+from .shell_tasks import start_join_shell_task, start_shell_task
 
 
 _UNQUOTED_VIRTUAL_PATH = re.compile(
@@ -73,16 +71,20 @@ async def run_shell(
     if not context.call_id:
         raise RuntimeError("Shell 调用缺少产物标识")
     if params.background:
-        task_id = start_shell_task(
+        task_id = await start_shell_task(
             workspace,
             context,
             plan,
             params.timeout_seconds,
         )
+        state = await task_registry.read(context.run_id, task_id)
         data = {
             "task_id": task_id,
-            "status": "queued",
-            "kind": "shell",
+            "status": state["status"],
+            "kind": "detached_service",
+            "pid": state["result"].get("pid"),
+            "workspace_lock": "released_after_spawn",
+            "run_rollback": "excluded",
             "shell_version": plan.shell_version,
         }
         return ToolResult(
@@ -90,44 +92,53 @@ async def run_shell(
             "Shell 后台任务已创建",
             [
                 DisplayField("任务", task_id),
-                DisplayField("状态", "queued"),
+                DisplayField("状态", state["status"]),
             ],
             model_payload=data,
-            context_key=f"runtime:task:{task_id}:queued",
+            context_key=f"runtime:task:{task_id}:{state['status']}",
         )
 
-    async with ShellOutputCapture(
-        context.run_id,
-        context.call_id,
-        progress_sink=context.report_progress if context.progress_sink else None,
-    ) as capture:
-        try:
-            result = await PowerShellExecutor().run(
-                workspace,
-                plan,
-                timeout_seconds=params.timeout_seconds,
-                output_sink=capture.write,
-            )
-        except ValueError as exc:
-            raise ToolFailure(str(exc)) from exc
-        artifact_path = capture.artifact_path
-
-    data = shell_result_data(result, plan, artifact_path)
-    summary = "Shell 命令执行超时" if result.timed_out else f"Shell 命令退出码 {result.exit_code}"
+    task_id, state = await start_join_shell_task(
+        workspace,
+        context,
+        plan,
+        params.timeout_seconds,
+    )
+    if state["status"] in {"queued", "running"}:
+        data = {
+            "task_id": task_id,
+            "status": state["status"],
+            "kind": "shell_join",
+            "join_required": True,
+            "shell_version": plan.shell_version,
+        }
+        return ToolResult(
+            data,
+            "Shell 命令仍在运行，已转为等待任务",
+            [
+                DisplayField("任务", task_id),
+                DisplayField("状态", state["status"]),
+            ],
+            model_payload=data,
+            context_key=f"runtime:task:{task_id}:{state['status']}",
+        )
+    data = dict(state["result"])
+    data["task_id"] = task_id
+    summary = state["error"] or f"Shell 命令退出码 {data.get('exit_code', -1)}"
     return ToolResult(
         data,
         summary,
         [
             DisplayField("Shell", f"PowerShell {plan.shell_version}"),
-            DisplayField("命令", result.command),
+            DisplayField("命令", plan.command),
             DisplayField("工作目录", plan.cwd),
-            DisplayField("退出码", str(result.exit_code)),
-            DisplayField("耗时", f"{result.elapsed_ms / 1000:.1f} 秒"),
+            DisplayField("退出码", str(data.get("exit_code", -1))),
+            DisplayField("耗时", f"{int(data.get('elapsed_ms', 0)) / 1000:.1f} 秒"),
         ],
         model_payload=data,
         context_key=f"workspace:shell:{plan.plan_sha256}",
-        artifact_path=artifact_path,
-        is_error=result.timed_out or result.exit_code != 0,
+        artifact_path=str(data.get("artifact_path") or ""),
+        is_error=state["status"] != "succeeded",
     )
 
 
@@ -152,9 +163,10 @@ def _shell_execution(workspace: Workspace, value: BaseModel, preflight: dict):
         if is_strictly_read_only(plan)
         else workspace_write_profile(workspace.root)
     )
-    if not params.background:
-        return profile
-    return ToolExecutionProfile(effect=profile.effect)
+    return ToolExecutionProfile(
+        effect=profile.effect,
+        batchable=profile.batchable,
+    )
 
 
 def _fields(value: BaseModel) -> list[DisplayField]:

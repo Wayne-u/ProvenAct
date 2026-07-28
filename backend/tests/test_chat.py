@@ -896,7 +896,7 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
         return ShellExecutionResult(plan.command, 0, "", "", 1, False, False)
 
     monkeypatch.setattr(
-        "app.features.tools.shell.PowerShellExecutor.run",
+        "app.features.tools.shell_tasks.PowerShellExecutor.run",
         fake_shell,
     )
 

@@ -227,6 +227,11 @@ def _context_parts(
         system_messages.append(
             tool_runtime_message(
                 max_calls_per_round=settings.agent_tool_max_calls_per_round,
+                shell_foreground_yield_seconds=(
+                    settings.shell_foreground_yield_seconds
+                    if "shell" in effective_names
+                    else None
+                ),
             )
         )
     system_messages.append(agent_mode_message(agent_mode))

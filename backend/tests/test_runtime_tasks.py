@@ -14,7 +14,7 @@ from app.features.chat.runs.models import (
 from app.features.projects.models import Project
 from app.features.tasks.models import RuntimeTask
 from app.features.tasks.registry import TaskCompletion, TaskRegistry, task_registry
-from app.features.tools.shell_tasks import start_shell_task
+from app.features.tools.shell_tasks import start_join_shell_task, start_shell_task
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.execution.powershell_analyzer import PowerShellAnalyzer
@@ -27,7 +27,11 @@ from app.runtime.workspace.locks import workspace_lock
 from tests.context_test_utils import activate_conversation, message_pair
 
 
-def _conversation_runs(count: int = 1) -> list[str]:
+def _conversation_runs(
+    count: int = 1,
+    *,
+    separate_conversations: bool = False,
+) -> list[str]:
     init_database()
     token = uuid4().hex
     with SessionLocal.begin() as session:
@@ -45,13 +49,15 @@ def _conversation_runs(count: int = 1) -> list[str]:
         )
         session.add_all([profile, project])
         session.flush()
-        conversation = Conversation(
-            project_id=project.id,
-            chat_profile_id=profile.id,
-        )
-        activate_conversation(session, conversation)
+        conversation = None
         run_ids = []
         for index in range(count):
+            if conversation is None or separate_conversations:
+                conversation = Conversation(
+                    project_id=project.id,
+                    chat_profile_id=profile.id,
+                )
+                activate_conversation(session, conversation)
             user, assistant = message_pair(
                 conversation,
                 f"task {index}",
@@ -78,8 +84,8 @@ def _conversation_runs(count: int = 1) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_runtime_task_persists_completion_and_allows_same_conversation():
-    owner_run, later_run = _conversation_runs(2)
+async def test_runtime_task_persists_completion_and_allows_same_project():
+    owner_run, later_run = _conversation_runs(2, separate_conversations=True)
     registry = TaskRegistry()
     release = asyncio.Event()
 
@@ -169,7 +175,7 @@ async def test_runtime_task_is_hidden_from_other_conversations():
 
 @pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell 7 is required")
 @pytest.mark.asyncio
-async def test_background_shell_runs_after_creation_audit_is_completed(tmp_path):
+async def test_detached_shell_is_excluded_from_run_mutation_audit(tmp_path):
     run_id = _conversation_runs()[0]
     await task_registry.start()
     call_id = "background-shell-call"
@@ -192,7 +198,7 @@ async def test_background_shell_runs_after_creation_audit_is_completed(tmp_path)
         execution_id = execution.id
 
     try:
-        task_id = start_shell_task(
+        task_id = await start_shell_task(
             workspace,
             ToolContext(run_id, call_id=call_id),
             plan,
@@ -211,17 +217,19 @@ async def test_background_shell_runs_after_creation_audit_is_completed(tmp_path)
                 )
             ).all()
             task = session.get(RuntimeTask, task_id)
-        assert [patch.path for patch in patches] == ["result.txt"]
+        assert patches == []
+        assert task.kind == "detached_service"
         persisted_plan = json.loads(task.execution_plan_json)
         assert persisted_plan["shell_plan"]["plan_sha256"] == plan.plan_sha256
         assert persisted_plan["effect"] == "mutating"
         assert persisted_plan["access"] == "workspace_write"
+        assert persisted_plan["detached"] is True
     finally:
         delete_run_artifacts([run_id])
 
 
 @pytest.mark.asyncio
-async def test_background_read_shell_keeps_lock_until_process_finishes(
+async def test_detached_shell_releases_workspace_lock_after_spawn(
     monkeypatch,
     tmp_path,
 ):
@@ -234,6 +242,7 @@ async def test_background_read_shell_keeps_lock_until_process_finishes(
     writer_acquired = asyncio.Event()
 
     async def controlled_run(_executor, _workspace, current_plan, **_kwargs):
+        _kwargs["spawn_observer"](12345)
         started.set()
         await release.wait()
         return ShellExecutionResult(
@@ -250,7 +259,7 @@ async def test_background_read_shell_keeps_lock_until_process_finishes(
         "app.features.tools.shell_tasks.PowerShellExecutor.run",
         controlled_run,
     )
-    task_id = start_shell_task(
+    task_id = await start_shell_task(
         workspace,
         ToolContext(run_id, call_id="background-read-lock"),
         plan,
@@ -263,14 +272,12 @@ async def test_background_read_shell_keeps_lock_until_process_finishes(
 
     await asyncio.wait_for(started.wait(), timeout=2)
     writer = asyncio.create_task(acquire_writer())
-    await asyncio.sleep(0.05)
-    assert writer_acquired.is_set() is False
+    await asyncio.wait_for(writer, timeout=2)
+    assert writer_acquired.is_set() is True
     release.set()
     completed = await task_registry.read(run_id, task_id, wait_seconds=2)
-    await asyncio.wait_for(writer, timeout=2)
 
     assert completed["status"] == "succeeded"
-    assert writer_acquired.is_set() is True
 
 
 @pytest.mark.asyncio
@@ -285,6 +292,7 @@ async def test_canceling_background_shell_releases_workspace_lock(
     started = asyncio.Event()
 
     async def controlled_run(_executor, _workspace, current_plan, **_kwargs):
+        _kwargs["spawn_observer"](12345)
         started.set()
         await asyncio.Event().wait()
         return ShellExecutionResult(
@@ -301,7 +309,7 @@ async def test_canceling_background_shell_releases_workspace_lock(
         "app.features.tools.shell_tasks.PowerShellExecutor.run",
         controlled_run,
     )
-    task_id = start_shell_task(
+    task_id = await start_shell_task(
         workspace,
         ToolContext(run_id, call_id="background-read-cancel"),
         plan,
@@ -315,3 +323,64 @@ async def test_canceling_background_shell_releases_workspace_lock(
             pass
 
     assert canceled["status"] == "canceled"
+
+
+@pytest.mark.asyncio
+async def test_foreground_shell_yields_without_restarting_and_keeps_its_lock(
+    monkeypatch,
+    tmp_path,
+):
+    run_id = _conversation_runs()[0]
+    await task_registry.start()
+    workspace = Workspace.open(str(tmp_path))
+    plan = await PowerShellAnalyzer().analyze(workspace, "Get-ChildItem")
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def controlled_run(_executor, _workspace, current_plan, **_kwargs):
+        started.set()
+        await release.wait()
+        return ShellExecutionResult(
+            current_plan.command,
+            0,
+            "same-process",
+            "",
+            50,
+            False,
+            False,
+        )
+
+    monkeypatch.setattr(
+        "app.features.tools.shell_tasks.PowerShellExecutor.run",
+        controlled_run,
+    )
+    monkeypatch.setattr(
+        "app.features.tools.shell_tasks.get_settings",
+        lambda: type("Settings", (), {"shell_foreground_yield_seconds": 0.01})(),
+    )
+
+    task_id, state = await start_join_shell_task(
+        workspace,
+        ToolContext(run_id, call_id="foreground-yield"),
+        plan,
+        None,
+    )
+
+    assert started.is_set() is True
+    assert task_id
+    assert state["status"] in {"queued", "running"}
+    writer_acquired = asyncio.Event()
+
+    async def acquire_writer():
+        async with workspace_lock(workspace.root):
+            writer_acquired.set()
+
+    writer = asyncio.create_task(acquire_writer())
+    await asyncio.sleep(0.05)
+    assert writer_acquired.is_set() is False
+    release.set()
+    completed = await task_registry.read(run_id, task_id, wait_seconds=2)
+    await asyncio.wait_for(writer, timeout=2)
+
+    assert completed["status"] == "succeeded"
+    assert completed["result"]["stdout_tail"] == "same-process"

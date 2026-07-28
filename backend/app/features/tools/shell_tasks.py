@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+
 from pydantic import BaseModel, Field, ValidationError
 
+from app.core.config import get_settings
 from app.features.tasks.registry import TaskCompletion, task_registry
-from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
 from app.runtime.execution.powershell_analyzer import verify_shell_plan
 from app.runtime.execution.powershell_effects import is_strictly_read_only
 from app.runtime.execution.shell_executor import PowerShellExecutor, ShellExecutionResult
@@ -39,7 +41,7 @@ def shell_result_data(
     }
 
 
-def start_shell_task(
+async def start_shell_task(
     workspace: Workspace,
     context: ToolContext,
     plan: ShellPlan,
@@ -57,7 +59,9 @@ def start_shell_task(
         "shell_plan": plan.model_dump(mode="json"),
         "effect": profile.effect,
         "access": profile.access,
+        "detached": True,
     }
+    spawned: asyncio.Future[int] = asyncio.get_running_loop().create_future()
 
     async def work(task_id: str) -> TaskCompletion:
         persisted = task_registry.execution_plan(task_id)
@@ -83,25 +87,47 @@ def start_shell_task(
                 context.run_id,
                 context.call_id,
             ) as capture:
+                def observe_spawn(pid: int) -> None:
+                    task_registry.update_running_result(
+                        task_id,
+                        {
+                            "pid": pid,
+                            "detached": True,
+                            "shell_version": persisted_plan.shell_version,
+                        },
+                    )
+                    if not spawned.done():
+                        spawned.set_result(pid)
+
                 result = await PowerShellExecutor().run(
                     workspace,
                     persisted_plan,
                     timeout_seconds=timeout_seconds,
                     output_sink=capture.write,
+                    detached=True,
+                    spawn_observer=observe_spawn,
                 )
                 artifact_path = capture.artifact_path
             return result, artifact_path
 
-        async with workspace_access_lock(persisted_profile):
-            if persisted_profile.records_workspace_mutation:
-                async with WorkspaceMutationRecorder(workspace).record_background_task(
-                    context.run_id,
-                    context.call_id,
-                    "shell",
-                ):
-                    result, artifact_path = await execute()
-            else:
-                result, artifact_path = await execute()
+        execution = asyncio.create_task(execute())
+        try:
+            async with workspace_access_lock(persisted_profile):
+                spawned_wait = asyncio.ensure_future(asyncio.shield(spawned))
+                done, _pending = await asyncio.wait(
+                    {execution, spawned_wait},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if execution in done:
+                    await execution
+            result, artifact_path = await execution
+        except BaseException as exc:
+            if not spawned.done():
+                spawned.set_exception(exc)
+            if not execution.done():
+                execution.cancel()
+                await asyncio.gather(execution, return_exceptions=True)
+            raise
         failed = result.timed_out or result.exit_code != 0
         return TaskCompletion(
             "failed" if failed else "succeeded",
@@ -113,13 +139,98 @@ def start_shell_task(
             ),
         )
 
-    return task_registry.submit(
+    task_id = task_registry.submit(
         context.run_id,
         context.call_id,
-        "shell",
+        "detached_service",
         execution_plan,
         work,
     )
+    await asyncio.shield(spawned)
+    return task_id
+
+
+async def start_join_shell_task(
+    workspace: Workspace,
+    context: ToolContext,
+    plan: ShellPlan,
+    timeout_seconds: int | None,
+) -> tuple[str, dict]:
+    if not context.call_id:
+        raise RuntimeError("Shell 调用缺少产物标识")
+    profile = (
+        workspace_read_profile(workspace.root)
+        if is_strictly_read_only(plan)
+        else workspace_write_profile(workspace.root)
+    )
+    execution_plan = {
+        "shell_plan": plan.model_dump(mode="json"),
+        "effect": profile.effect,
+        "access": profile.access,
+        "detached": False,
+    }
+
+    async def execute_work() -> TaskCompletion:
+        async def execute() -> tuple[ShellExecutionResult, str]:
+            async with ShellOutputCapture(context.run_id, context.call_id) as capture:
+                result = await PowerShellExecutor().run(
+                    workspace,
+                    plan,
+                    timeout_seconds=timeout_seconds,
+                    output_sink=capture.write,
+                )
+                return result, capture.artifact_path
+
+        async with workspace_access_lock(profile):
+            if profile.records_workspace_mutation and context.mutation_recorder:
+                async with context.mutation_recorder.record_background_task(
+                    context.run_id,
+                    context.call_id,
+                    "shell",
+                ):
+                    result, artifact_path = await execute()
+            else:
+                result, artifact_path = await execute()
+        failed = result.timed_out or result.exit_code != 0
+        return TaskCompletion(
+            "failed" if failed else "succeeded",
+            shell_result_data(result, plan, artifact_path),
+            (
+                "Shell 命令执行超时"
+                if result.timed_out
+                else (f"Shell 命令退出码 {result.exit_code}" if failed else "")
+            ),
+        )
+
+    execution = asyncio.create_task(execute_work())
+    try:
+        done, _pending = await asyncio.wait(
+            {execution},
+            timeout=get_settings().shell_foreground_yield_seconds,
+        )
+    except asyncio.CancelledError:
+        execution.cancel()
+        await asyncio.gather(execution, return_exceptions=True)
+        raise
+    if execution in done:
+        completion = await execution
+        return "", {
+            "status": completion.status,
+            "result": completion.result,
+            "error": completion.error,
+        }
+
+    async def join_work(_task_id: str) -> TaskCompletion:
+        return await execution
+
+    task_id = task_registry.submit(
+        context.run_id,
+        context.call_id,
+        "shell_join",
+        execution_plan,
+        join_work,
+    )
+    return task_id, await task_registry.read(context.run_id, task_id)
 
 
 class TaskStatusInput(BaseModel):

@@ -11,7 +11,7 @@ from sqlalchemy import select, update
 from app.features.chat.runs.models import ConversationRun
 from app.features.tasks.models import RuntimeTask
 from app.persistence.database import SessionLocal
-from app.persistence.models import utcnow
+from app.persistence.models import Conversation, utcnow
 from app.runtime.tools.errors import ToolFailure
 
 
@@ -185,6 +185,9 @@ class TaskRegistry:
                 update(RuntimeTask).where(RuntimeTask.id == task_id).values(**values)
             )
 
+    def update_running_result(self, task_id: str, result: dict[str, Any]) -> None:
+        self._update(task_id, status="running", result=result)
+
     async def read(
         self,
         run_id: str,
@@ -244,13 +247,22 @@ class TaskRegistry:
     @staticmethod
     def _authorize(run_id: str, task_id: str) -> None:
         with SessionLocal() as session:
-            current = session.get(ConversationRun, run_id)
-            owner = session.scalar(
-                select(ConversationRun)
+            current_project_id = session.scalar(
+                select(Conversation.project_id)
+                .join(ConversationRun, ConversationRun.conversation_id == Conversation.id)
+                .where(ConversationRun.id == run_id)
+            )
+            owner_project_id = session.scalar(
+                select(Conversation.project_id)
+                .join(ConversationRun, ConversationRun.conversation_id == Conversation.id)
                 .join(RuntimeTask, RuntimeTask.run_id == ConversationRun.id)
                 .where(RuntimeTask.id == task_id)
             )
-            if not current or not owner or current.conversation_id != owner.conversation_id:
+            if (
+                not current_project_id
+                or not owner_project_id
+                or current_project_id != owner_project_id
+            ):
                 raise ToolFailure("后台任务不存在", code="TASK_NOT_FOUND")
 
 

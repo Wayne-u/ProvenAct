@@ -442,3 +442,39 @@ Runtime 所有。先做不改变行为的领域整理，可以让后续 detached
 - Shell 权限、Skills、Workspace Revert 与真实 PowerShell 工作流：80 passed，
   1 个第三方弃用警告，27.73 秒。
 - Ruff、Python compileall 与 `git diff --check`：通过。
+
+## 13. `feat(shell): yield foreground work and detach resident services`
+
+### 做了什么
+
+- 新增 `SHELL_FOREGROUND_YIELD_SECONDS=25` 与 `SHELL_DETACHED_PARALLELISM=3`；detached 槽位
+  必须小于全局 Shell 进程上限，从默认 4 个进程中确定性保留至少 1 个前台槽。
+- 普通前台 Shell 超过 25 秒后不终止、不重启进程，而是返回 `shell_join` task；原进程继续
+  持有只读/写入一致性锁，写命令继续完成精确的 Run 审计。
+- `background=true` 改为显式 `detached_service`：工具只在 OS 进程成功创建后返回 PID 与
+  task_id，随后释放工作区锁；服务独立可取消，并明确排除在 Run 审计、checkpoint 和
+  rollback 之外。
+- Task 工具授权从同一 Conversation 扩展为同一 Project，允许后续 Run 查询或取消常驻服务；
+  其他项目仍返回 `TASK_NOT_FOUND`。
+- 在稳定前缀之后的动态 Runtime 消息说明 25 秒让出、join 依赖和 detached 回滚边界；
+  v4 第一条 system message、ToolSpec 与 canonical hash 均未变化。
+
+### 为什么
+
+进程总时限、前台交互等待和常驻服务生命周期是三个不同问题。普通长任务需要保留一致性与
+审计，只让出模型/Run 的等待；显式服务器则需要在启动后允许继续编辑，并脱离单个 Run 的
+回滚语义。分别建模可以避免把所有超时命令都误变成不受审计的后台进程。
+
+### 删除
+
+- 删除 detached Shell 的全生命周期 workspace lock 和 WorkspaceMutationRecorder。
+- 删除后台任务仅限同一 Conversation 的句柄授权。
+- 不增加超时重启、重复 spawn、轮询列表工具或旧 background 行为兼容分支。
+
+### 验证
+
+- Runtime Task、PowerShell、Chat、ToolContext、配置、Plan、Workspace Revert 与 v4 prefix
+  定向测试：93 passed，36.29 秒。
+- 验证 detached 在 spawn 后释放锁且无 WorkspacePatch、foreground yield 保持锁并在同一
+  task 完成、跨 Conversation 同 Project 可查询、跨 Project 隔离，以及 4/3 槽位约束。
+- Ruff、Python compileall 与 `git diff --check`：通过。

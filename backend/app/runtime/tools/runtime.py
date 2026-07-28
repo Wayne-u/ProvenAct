@@ -193,6 +193,7 @@ class ToolRuntime:
             call_id=artifact_call_id,
             progress_sink=report if progress_observer else None,
             preflight=dict(preflight_context or {}),
+            mutation_recorder=self.mutation_recorder,
         )
         profile = execution_profile or prepared.spec.resolve_execution(
             prepared.parameters,

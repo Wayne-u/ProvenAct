@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -126,6 +126,8 @@ class Settings(BaseSettings):
     agent_tool_parallelism: int = Field(default=4, ge=1, le=8)
     local_inference_parallelism: int = Field(default=1, ge=1, le=8)
     shell_process_parallelism: int = Field(default=4, ge=1, le=16)
+    shell_detached_parallelism: int = Field(default=3, ge=1, le=15)
+    shell_foreground_yield_seconds: int = Field(default=25, ge=1, le=300)
     agent_tool_result_max_tokens: TokenBudget = 12_000
     agent_tool_result_batch_max_tokens: TokenBudget = 48_000
     agent_tool_artifact_preview_chars: int = Field(default=2_000, ge=256, le=8_000)
@@ -150,6 +152,14 @@ class Settings(BaseSettings):
     public_https: bool = False
     origin_token: str = ""
     background_worker_enabled: bool = True
+
+    @model_validator(mode="after")
+    def reserve_foreground_shell_process(self) -> "Settings":
+        if self.shell_detached_parallelism >= self.shell_process_parallelism:
+            raise ValueError(
+                "SHELL_DETACHED_PARALLELISM 必须小于 SHELL_PROCESS_PARALLELISM"
+            )
+        return self
 
     @property
     def database_url(self) -> str:

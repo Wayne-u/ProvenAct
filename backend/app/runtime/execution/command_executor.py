@@ -29,6 +29,7 @@ class CommandRequest:
     lock_root: Path | None = None
     stdin_bytes: bytes | None = None
     output_sink: OutputSink | None = None
+    spawn_observer: Callable[[int], None] | None = None
     native_output_encoding: str = "utf-8"
 
     def __post_init__(self) -> None:
@@ -298,6 +299,8 @@ class CommandExecutor:
             cleanup_task = asyncio.create_task(_terminate_and_close(process_tree))
             await _finish_shielded(cleanup_task)
             raise canceled
+        if request.spawn_observer:
+            request.spawn_observer(process.pid)
         output_tail = _OutputTail(request.max_output_bytes)
         stdin_task = asyncio.create_task(_write_stdin(process.stdin, request.stdin_bytes))
         stdout_task = asyncio.create_task(

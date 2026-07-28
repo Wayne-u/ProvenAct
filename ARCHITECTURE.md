@@ -67,7 +67,11 @@ or environment-mutating commands receive exclusive workspace access. A global pr
 PowerShell processes to four, and foreground results report the analyzer's detected PowerShell
 version. Omitting `timeout_seconds` leaves the process lifetime unbounded; `background=true` is
 reserved for an explicitly requested resident service, not as a workaround for an ordinary long
-foreground command.
+foreground command. A normal foreground process that is still running after 25 seconds becomes a
+join-required task without changing PID; it retains its original consistency lock and mutation
+audit until exit. A detached service has its own limit of three inside the global four-process gate,
+releases the workspace lock only after successful OS spawn, is project-scoped and explicitly
+cancelable, and is excluded from Run mutation audit, checkpoint, and rollback.
 
 Workspace paths are canonicalized by the backend and model tool inputs remain relative. Chat can
 receive knowledge retrieval, code reading, transactional patch, and Shell tools. Approval

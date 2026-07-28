@@ -22,18 +22,33 @@ _PROCESS_GATES: WeakKeyDictionary[
     asyncio.AbstractEventLoop,
     tuple[int, asyncio.Semaphore],
 ] = WeakKeyDictionary()
+_DETACHED_GATES: WeakKeyDictionary[
+    asyncio.AbstractEventLoop,
+    tuple[int, asyncio.Semaphore],
+] = WeakKeyDictionary()
 
 
 @asynccontextmanager
-async def shell_process_slot():
+async def shell_process_slot(*, detached: bool = False):
     loop = asyncio.get_running_loop()
-    limit = get_settings().shell_process_parallelism
+    settings = get_settings()
+    limit = settings.shell_process_parallelism
     configured = _PROCESS_GATES.get(loop)
     if configured is None or configured[0] != limit:
         configured = (limit, asyncio.Semaphore(limit))
         _PROCESS_GATES[loop] = configured
-    async with configured[1]:
-        yield
+    if not detached:
+        async with configured[1]:
+            yield
+        return
+    detached_limit = settings.shell_detached_parallelism
+    detached_gate = _DETACHED_GATES.get(loop)
+    if detached_gate is None or detached_gate[0] != detached_limit:
+        detached_gate = (detached_limit, asyncio.Semaphore(detached_limit))
+        _DETACHED_GATES[loop] = detached_gate
+    async with detached_gate[1]:
+        async with configured[1]:
+            yield
 
 
 @dataclass(frozen=True)
@@ -76,6 +91,8 @@ class PowerShellExecutor:
         timeout_seconds: float | None,
         output_sink: ShellOutputSink | None = None,
         max_output_bytes: int = 50 * 1024,
+        detached: bool = False,
+        spawn_observer: Callable[[int], None] | None = None,
     ) -> ShellExecutionResult:
         if not verify_shell_plan(plan):
             raise ValueError("Shell plan 校验失败")
@@ -104,7 +121,7 @@ class PowerShellExecutor:
                 raise ValueError(str(exc)) from exc
         if not cwd.is_dir():
             raise ValueError("Shell cwd 不是目录")
-        async with shell_process_slot():
+        async with shell_process_slot(detached=detached):
             result = await CommandExecutor().run(
                 CommandRequest(
                     (
@@ -119,6 +136,7 @@ class PowerShellExecutor:
                     timeout_seconds=timeout_seconds,
                     max_output_bytes=max_output_bytes,
                     output_sink=output_sink,
+                    spawn_observer=spawn_observer,
                     native_output_encoding=(
                         locale.getencoding() if os.name == "nt" else "utf-8"
                     ),
