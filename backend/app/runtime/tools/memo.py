@@ -27,7 +27,7 @@ class RunToolMemo:
         spec: ToolSpec,
         parameters: BaseModel,
     ) -> str | None:
-        if spec.effect != "read_only" or spec.cache_scope != "run":
+        if spec.declared_effect != "read_only" or spec.cache_scope != "run":
             return None
         normalized = parameters.model_dump(mode="json")
         payload = json.dumps(
@@ -114,7 +114,7 @@ class RunToolMemo:
         spec: ToolSpec,
         workspace_changes: tuple[str, ...] | None = None,
     ) -> None:
-        if spec.effect != "mutating":
+        if spec.declared_effect != "mutating":
             return
         if workspace_changes is None:
             self.entries.clear()

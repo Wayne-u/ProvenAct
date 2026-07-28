@@ -137,7 +137,7 @@ def test_code_registry_is_read_only_and_has_expected_tools(tmp_path: Path):
         "read_file",
         "git_diff",
     }
-    assert all(spec.effect == "read_only" for spec in specs)
+    assert all(spec.declared_effect == "read_only" for spec in specs)
     assert all(spec.capabilities == frozenset({"workspace_read"}) for spec in specs)
 
 
@@ -164,7 +164,9 @@ def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
     }
     assert specs["edit_file"].capabilities == frozenset({"workspace_write"})
     assert specs["shell"].capabilities == frozenset({"process_execute"})
-    assert {specs[name].concurrency for name in ("edit_file", "shell")} == {"workspace"}
+    assert {
+        specs[name].execution.access for name in ("edit_file", "shell")
+    } == {"workspace_write"}
 
 
 def test_invalid_shell_policy_can_omit_only_shell_tool(tmp_path: Path):

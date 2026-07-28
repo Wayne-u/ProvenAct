@@ -222,7 +222,9 @@ def _context_parts(
     )
     if effective_names:
         settings = get_settings()
-        can_change = any(tool.effect == "mutating" for tool in effective_extra_tools)
+        can_change = any(
+            tool.declared_effect == "mutating" for tool in effective_extra_tools
+        )
         can_execute = any(tool.name == "shell" for tool in effective_extra_tools)
         if capability.tool_policy == "required":
             first_tool_instruction = ""

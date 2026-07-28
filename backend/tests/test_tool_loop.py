@@ -17,6 +17,11 @@ from app.runtime.tools.contracts import (
     ToolSpec,
 )
 from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.execution_profile import (
+    serial_profile,
+    workspace_read_profile,
+    workspace_write_profile,
+)
 from app.runtime.tools.prompt_lineage import record_prompt_request
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolLoopState
@@ -962,7 +967,7 @@ async def test_non_parallel_tool_is_a_barrier_between_parallel_batches(
                     RequiredKnowledgeInput,
                     parallel,
                     lambda _value: [],
-                    workspace_root=tmp_path if barrier_kind == "workspace" else None,
+                    execution=workspace_read_profile(tmp_path),
                 ),
                 ToolSpec(
                     "barrier",
@@ -971,8 +976,11 @@ async def test_non_parallel_tool_is_a_barrier_between_parallel_batches(
                     RequiredKnowledgeInput,
                     barrier,
                     lambda _value: [],
-                    concurrency=barrier_kind,
-                    workspace_root=tmp_path if barrier_kind == "workspace" else None,
+                    execution=(
+                        workspace_write_profile(tmp_path)
+                        if barrier_kind == "workspace"
+                        else serial_profile()
+                    ),
                 ),
             ]
         )

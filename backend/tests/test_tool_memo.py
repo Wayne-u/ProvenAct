@@ -13,6 +13,7 @@ from app.runtime.tools.contracts import (
 )
 from app.runtime.tools.artifacts import artifact_writer, delete_run_artifacts
 from app.runtime.tools.errors import ToolFailure
+from app.runtime.tools.execution_profile import serial_profile
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolLoopState
@@ -233,7 +234,7 @@ async def test_write_invalidates_run_read_cache_before_same_group_read():
                 MemoInput,
                 write,
                 lambda _value: [],
-                effect="mutating",
+                execution=serial_profile(effect="mutating"),
                 result_kind="file_change",
             ),
         ]
@@ -328,7 +329,7 @@ async def test_workspace_change_only_invalidates_dependent_read_cache(
                 MemoInput,
                 write,
                 lambda _value: [],
-                effect="mutating",
+                execution=serial_profile(effect="mutating"),
             ),
         ]
     )
@@ -409,7 +410,7 @@ async def test_resource_change_failure_invalidates_dependent_read_cache():
                 MemoInput,
                 stale_write,
                 lambda _value: [],
-                effect="mutating",
+                execution=serial_profile(effect="mutating"),
             ),
         ]
     )

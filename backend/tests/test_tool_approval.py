@@ -4,6 +4,7 @@ import pytest
 from pydantic import BaseModel, field_validator
 
 from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tools.execution_profile import serial_profile
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.policy import PermissionRequest, PolicyEvaluation
 from app.runtime.tools.runtime import ToolRuntime
@@ -367,8 +368,24 @@ async def test_batch_preflight_prevents_safe_mutation_before_risky_approval():
         return ToolResult({}, "done")
 
     specs = [
-        ToolSpec("safe", "Safe", "", EmptyInput, handler, fields, effect="mutating"),
-        ToolSpec("risky", "Risky", "", EmptyInput, handler, fields, effect="mutating"),
+        ToolSpec(
+            "safe",
+            "Safe",
+            "",
+            EmptyInput,
+            handler,
+            fields,
+            execution=serial_profile(effect="mutating"),
+        ),
+        ToolSpec(
+            "risky",
+            "Risky",
+            "",
+            EmptyInput,
+            handler,
+            fields,
+            execution=serial_profile(effect="mutating"),
+        ),
     ]
     runtime = ToolRuntime(ToolRegistry(specs), policy=ApprovalPolicy())
 

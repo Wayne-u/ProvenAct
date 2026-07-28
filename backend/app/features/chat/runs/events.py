@@ -74,7 +74,7 @@ def _audit_fields(
     try:
         spec = registry.get(tool_name)
         display_name = spec.display_name
-        effect = spec.effect
+        effect = spec.declared_effect
         params = spec.validate(arguments)
         fields = spec.format_parameters(params)
     except ValueError:

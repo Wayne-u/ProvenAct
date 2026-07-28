@@ -8,6 +8,7 @@ from app.runtime.execution.shell_executor import PowerShellExecutor, ShellExecut
 from app.runtime.execution.shell_models import ShellPlan
 from app.runtime.execution.shell_output import ShellOutputCapture
 from app.runtime.tools.contracts import DisplayField, ToolContext, ToolResult, ToolSpec
+from app.runtime.tools.execution_profile import serial_profile
 from app.runtime.workspace.paths import Workspace
 
 
@@ -153,6 +154,6 @@ def shell_task_tools() -> list[ToolSpec]:
             _cancel_fields,
             result_kind="control",
             capabilities=frozenset({"process_execute"}),
-            concurrency="run",
+            execution=serial_profile(),
         ),
     ]

@@ -3,6 +3,7 @@ from pydantic import BaseModel
 
 from app.runtime.tools.doom_loop import DoomLoopGuard
 from app.runtime.tools.contracts import ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tools.execution_profile import serial_profile
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.policy import PermissionRequest, PolicyEvaluation
 from app.runtime.tools.runtime import ToolRuntime
@@ -136,7 +137,7 @@ async def test_intervening_mutation_resets_consecutive_call_count():
                     EmptyInput,
                     handler,
                     lambda _: [],
-                    effect="mutating",
+                    execution=serial_profile(effect="mutating"),
                 ),
             ]
         ),

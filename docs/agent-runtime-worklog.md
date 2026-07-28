@@ -30,3 +30,31 @@
   backend/tests/test_web_fetch.py backend/tests/test_conversation_api.py
   backend/tests/test_tool_protocol_migration.py -q`
 - 结果：45 passed。
+
+## 2. `refactor(runtime): introduce execution profiles and scoped locks`
+
+### 做了什么
+
+- 新增 `ToolExecutionProfile`，统一描述工具的 effect、访问粒度、工作区根、路径集合和是否可组批。
+- 工作区锁支持 `path_read`、`path_write`、`workspace_read` 和 `workspace_write`；不同路径写入
+  可共存，全局读取与任何路径写入互斥。
+- Scheduler 根据已验证参数和 preflight context 解析 Profile，只并发连续且两两兼容的调用，
+  并继续按模型原始顺序投影结果。
+- 精确 `read_file` 使用路径读锁；仓库检查、文件查找、正文搜索和 Git diff 使用一致性工作区读锁。
+
+### 为什么
+
+原来的 `parallel/run/workspace` 同时承担批处理和锁语义，无法表达“不同文件可并发、全局扫描
+必须一致”。执行 Profile 让参数验证之后的真实访问范围成为调度、锁和审计的共同依据。
+
+### 删除
+
+- 删除 ToolSpec 的 `effect`、`concurrency`、`workspace_root` 三套旧字段。
+- 删除 ToolRuntime 按 `concurrency` 二选一获取锁的分支。
+- 删除上下文预算、事件和 memo 对旧 effect 字段的引用。
+
+### 验证
+
+- 并发、工具循环、审计、取消与回滚定向测试：89 passed。
+- 完整 Backend 测试：467 passed。
+- Ruff：通过。

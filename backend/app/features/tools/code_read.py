@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from functools import partial
+from pathlib import Path
 from typing import Callable, Literal
 
 from pydantic import BaseModel, Field
@@ -12,6 +13,11 @@ from ...runtime.tools.contracts import (
     ToolSpec,
 )
 from ...runtime.tools.errors import ToolFailure
+from ...runtime.tools.execution_profile import (
+    parallel_profile,
+    path_read_profile,
+    workspace_read_profile,
+)
 from ...runtime.workspace.authorized_paths import bind_file_path, bind_search_path
 from ...runtime.workspace.git_reader import GitReader
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
@@ -72,6 +78,25 @@ class FindFilesInput(BaseModel):
 class GitDiffInput(BaseModel):
     scope: Literal["working", "staged", "all"] = "all"
     max_files: int = Field(default=30, ge=1, le=50)
+
+
+def _read_file_execution(
+    workspace: Workspace,
+    value: BaseModel,
+    _preflight: dict,
+):
+    params = ReadFileInput.model_validate(value)
+    if params.path.casefold().startswith("@skill/"):
+        return parallel_profile()
+    requested = Path(params.path).expanduser()
+    target = (
+        requested.resolve(strict=False)
+        if requested.is_absolute()
+        else (workspace.root / workspace.validate_relative(params.path)).resolve(
+            strict=False
+        )
+    )
+    return path_read_profile(workspace.root, target)
 
 
 async def inspect_repository(
@@ -368,7 +393,7 @@ def code_read_tools(
             _fields,
             capabilities=capability,
             cache_scope="run",
-            workspace_root=workspace.root,
+            execution=workspace_read_profile(workspace.root),
         ),
         ToolSpec(
             "find_files",
@@ -381,7 +406,7 @@ def code_read_tools(
             partial(find_files, workspace),
             _fields,
             capabilities=capability,
-            workspace_root=workspace.root,
+            execution=workspace_read_profile(workspace.root),
         ),
         ToolSpec(
             "search_code",
@@ -397,7 +422,7 @@ def code_read_tools(
             result_kind="evidence",
             capabilities=capability,
             cache_scope="run",
-            workspace_root=workspace.root,
+            execution=workspace_read_profile(workspace.root),
         ),
         ToolSpec(
             "read_file",
@@ -416,7 +441,7 @@ def code_read_tools(
             cache_scope="run",
             cache_resolver=_project_cached_read,
             cache_aggregator=_combine_cached_reads,
-            workspace_root=workspace.root,
+            execution_resolver=partial(_read_file_execution, workspace),
         ),
         ToolSpec(
             "git_diff",
@@ -428,6 +453,6 @@ def code_read_tools(
             result_kind="evidence",
             capabilities=capability,
             cache_scope="run",
-            workspace_root=workspace.root,
+            execution=workspace_read_profile(workspace.root),
         ),
     ]

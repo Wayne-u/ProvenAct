@@ -252,7 +252,9 @@ async def run_tool_loop(
                 missing_error="模型首轮未有效调用要求的工具",
                 rejected_error="显式知识范围的首批调用只允许知识工具",
             )
-        contains_mutation = any(plan.spec and plan.spec.effect == "mutating" for plan in plans)
+        contains_mutation = any(
+            plan.spec and plan.spec.declared_effect == "mutating" for plan in plans
+        )
         allowed = await keep_budgeted_plans(plans, remaining_budget, contains_mutation, observer)
         if not allowed:
             return _outcome(
@@ -283,7 +285,7 @@ async def run_tool_loop(
                     (
                         plan.call_id,
                         fingerprints[plan.call_id],
-                        bool(plan.spec and plan.spec.effect == "mutating"),
+                        bool(plan.spec and plan.spec.declared_effect == "mutating"),
                     )
                     for plan in allowed
                 ],

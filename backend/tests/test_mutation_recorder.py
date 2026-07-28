@@ -15,6 +15,7 @@ from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tools.execution_profile import workspace_write_profile
 from app.runtime.tools.runtime import ToolRuntime
 from tests.context_test_utils import activate_conversation, message_pair
 from app.runtime.workspace.patcher import PatchOperation, apply_workspace_patch
@@ -123,7 +124,7 @@ async def test_runtime_records_patch_and_build_metadata_inside_reentrant_lock(tm
         MutationInput,
         mutate,
         lambda _value: [],
-        effect="mutating",
+        execution=workspace_write_profile(workspace.root),
     )
     runtime = ToolRuntime(
         ToolRegistry([spec]),
@@ -175,7 +176,7 @@ async def test_missing_git_blocks_mutation_before_side_effect(monkeypatch, tmp_p
         MutationInput,
         mutate,
         lambda _value: [],
-        effect="mutating",
+        execution=workspace_write_profile(workspace.root),
     )
     monkeypatch.setattr("app.runtime.workspace.git_object_store.shutil.which", lambda _: None)
     runtime = ToolRuntime(
@@ -218,7 +219,7 @@ async def test_canceled_mutation_captures_actual_workspace_state(tmp_path: Path)
         MutationInput,
         mutate,
         lambda _value: [],
-        effect="mutating",
+        execution=workspace_write_profile(workspace.root),
     )
     runtime = ToolRuntime(
         ToolRegistry([spec]),
@@ -267,7 +268,7 @@ async def test_cancellation_during_post_snapshot_still_persists_patch(tmp_path: 
         MutationInput,
         mutate,
         lambda _value: [],
-        effect="mutating",
+        execution=workspace_write_profile(workspace.root),
     )
     recorder = WorkspaceMutationRecorder(workspace, tmp_path / "stores")
     original_capture_after = recorder._capture_after

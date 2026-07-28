@@ -16,6 +16,7 @@ from ...runtime.tools.contracts import (
     ToolSpec,
 )
 from ...runtime.tools.errors import ToolFailure
+from ...runtime.tools.execution_profile import workspace_write_profile
 from ...runtime.workspace.paths import Workspace
 from .shell_tasks import shell_result_data, start_shell_task
 
@@ -157,9 +158,7 @@ def shell_tool(workspace: Workspace) -> ToolSpec:
         ShellInput,
         partial(run_shell, workspace),
         _fields,
-        effect="mutating",
+        execution=workspace_write_profile(workspace.root),
         result_kind="execution",
         capabilities=frozenset({"process_execute"}),
-        concurrency="workspace",
-        workspace_root=workspace.root,
     )

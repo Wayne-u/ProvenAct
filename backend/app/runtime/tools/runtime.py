@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel
 
 from app.runtime.tools.contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
+from app.runtime.tools.execution_profile import ToolExecutionProfile
 from app.runtime.tools.state import ToolActivity, ToolObserver
-from app.runtime.workspace.locks import workspace_lock, workspace_read_lock
+from app.runtime.workspace.locks import workspace_access_lock
 
 if TYPE_CHECKING:
     from app.runtime.tools.mutations import MutationRecorder
@@ -151,6 +152,7 @@ class ToolRuntime:
         progress_observer: ToolObserver | None = None,
         progress_call_id: str | None = None,
         preflight_context: dict[str, Any] | None = None,
+        execution_profile: ToolExecutionProfile | None = None,
     ) -> InvokedTool:
         async def report(channel: str, content: str) -> None:
             if progress_observer:
@@ -171,9 +173,13 @@ class ToolRuntime:
             progress_sink=report if progress_observer else None,
             preflight=dict(preflight_context or {}),
         )
+        profile = execution_profile or prepared.spec.resolve_execution(
+            prepared.parameters,
+            preflight_context,
+        )
 
         async def execute_handler():
-            if prepared.spec.effect != "mutating" or not self.mutation_recorder:
+            if not profile.records_workspace_mutation or not self.mutation_recorder:
                 return await prepared.spec.handler(
                     invocation_context,
                     prepared.parameters,
@@ -193,15 +199,7 @@ class ToolRuntime:
             )
             return result
 
-        if prepared.spec.workspace_root is not None:
-            lock = (
-                workspace_lock
-                if prepared.spec.concurrency == "workspace"
-                else workspace_read_lock
-            )
-            async with lock(prepared.spec.workspace_root):
-                result = await execute_handler()
-        else:
+        async with workspace_access_lock(profile):
             result = await execute_handler()
         if result.terminal and not result.terminal_content.strip():
             raise RuntimeError(f"终止工具 {prepared.spec.name} 未提供最终内容")

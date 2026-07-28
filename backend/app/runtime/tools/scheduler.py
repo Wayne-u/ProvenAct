@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.runtime.tools.contracts import InvokedTool, ToolContext
+from app.runtime.tools.execution_profile import ToolExecutionProfile
 from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.runtime import PreparedToolCall, ToolRuntime
 from app.runtime.tools.state import ToolActivity, ToolObserver
@@ -17,6 +18,7 @@ class ScheduledCall:
     arguments: dict[str, Any]
     prepared: PreparedToolCall
     preflight_context: dict[str, Any] | None
+    execution_profile: ToolExecutionProfile
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,7 @@ async def invoke_calls(
                     progress_observer=observer,
                     progress_call_id=call.call_id,
                     preflight_context=call.preflight_context,
+                    execution_profile=call.execution_profile,
                 )
             except ToolFailure as exc:
                 await observer(

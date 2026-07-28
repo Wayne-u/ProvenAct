@@ -17,6 +17,7 @@ from app.runtime.tools.contracts import (
     ToolSpec,
 )
 from app.runtime.tools.errors import ToolFailure
+from app.runtime.tools.execution_profile import serial_profile
 from app.runtime.execution.command_executor import CommandExecutor, CommandRequest
 from app.runtime.execution.shell_output import ShellOutputCapture
 from app.runtime.tools.artifacts import tool_working_directory
@@ -450,10 +451,9 @@ def skill_tools(run_id: str, workspace: Workspace) -> list[ToolSpec]:
             input_model=InstallSkillInput,
             handler=install,
             format_parameters=_install_fields,
-            effect="mutating",
+            execution=serial_profile(effect="mutating"),
             result_kind="file_change",
             capabilities=frozenset({"workspace_write"}),
-            concurrency="run",
         ),
         ToolSpec(
             name="run_skill_script",
@@ -468,6 +468,6 @@ def skill_tools(run_id: str, workspace: Workspace) -> list[ToolSpec]:
             format_parameters=_script_fields,
             result_kind="execution",
             capabilities=frozenset({"process_execute"}),
-            concurrency="run",
+            execution=serial_profile(),
         ),
     ]

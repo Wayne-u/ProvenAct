@@ -289,6 +289,5 @@ def web_fetch_tool(snapshot: RunNetworkSnapshot) -> ToolSpec:
         format_parameters=_parameters,
         result_kind="evidence",
         capabilities=frozenset({"network_read"}),
-        concurrency="parallel",
         cache_scope="run",
     )

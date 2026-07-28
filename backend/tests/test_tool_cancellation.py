@@ -27,6 +27,7 @@ from app.runtime.tools.contracts import (
     ToolSpec,
 )
 from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.execution_profile import serial_profile
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolActivity, ToolLoopState
 from app.runtime.workspace.paths import Workspace
@@ -73,7 +74,7 @@ async def test_completed_tool_observation_survives_run_cancellation():
                 EmptyInput,
                 mutate,
                 lambda _value: [],
-                effect="mutating",
+                execution=serial_profile(effect="mutating"),
             )
         ])
     )
@@ -125,7 +126,7 @@ async def test_finished_side_effect_and_cancel_are_serialized(
             EmptyInput,
             mutate,
             lambda _value: [],
-            effect="mutating",
+            execution=serial_profile(effect="mutating"),
         )
     ])
     with SessionLocal() as session:

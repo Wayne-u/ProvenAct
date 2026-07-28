@@ -3,6 +3,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict
 
 from app.runtime.tools.contracts import ToolContext
+from app.runtime.tools.execution_profile import parallel_profile
 from app.runtime.tools.runtime import PreparedToolCall
 from app.runtime.tools.policy import PolicyEvaluation
 
@@ -13,20 +14,21 @@ def fake_spec(
     result_kind: str = "text",
     effect: str = "read_only",
     cache_scope: str = "none",
-    concurrency: str = "parallel",
 ):
+    profile = parallel_profile()
     return type(
         "Spec",
         (),
         {
             "budget_cost": budget_cost,
             "result_kind": result_kind,
-            "effect": effect,
+            "declared_effect": effect,
+            "execution": profile,
             "cache_scope": cache_scope,
             "cache_resolver": None,
             "cache_aggregator": None,
             "exclusive_round": False,
-            "concurrency": concurrency,
+            "resolve_execution": lambda _self, _parameters, _preflight=None: profile,
         },
     )()
 
@@ -67,11 +69,13 @@ class FakeRuntime:
         progress_observer=None,
         progress_call_id=None,
         preflight_context=None,
+        execution_profile=None,
     ):
         del artifact_call_id
         del progress_observer
         del progress_call_id
         del preflight_context
+        del execution_profile
         return (
             await self.invoker.invoke_many(
                 None,

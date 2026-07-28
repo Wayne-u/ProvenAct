@@ -12,6 +12,7 @@ from ...runtime.tools.contracts import (
     ToolSpec,
 )
 from ...runtime.tools.errors import ToolFailure
+from ...runtime.tools.execution_profile import workspace_write_profile
 from ...runtime.workspace.authorized_paths import bind_edit_paths
 from ...runtime.workspace.patcher import PatchOperation, apply_workspace_patch
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
@@ -155,9 +156,7 @@ def edit_file_tool(workspace: Workspace) -> ToolSpec:
         EditFileInput,
         partial(edit_file, workspace),
         _fields,
-        effect="mutating",
+        execution=workspace_write_profile(workspace.root),
         result_kind="file_change",
         capabilities=frozenset({"workspace_write"}),
-        concurrency="workspace",
-        workspace_root=workspace.root,
     )

@@ -2,15 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
 
 from app.runtime.tools.errors import ToolFailure
+from app.runtime.tools.execution_profile import ToolExecutionProfile, parallel_profile
 
 
-ToolEffect = Literal["read_only", "mutating"]
 ToolResultKind = Literal["text", "evidence", "file_change", "execution", "control"]
 ToolCapability = Literal[
     "workspace_read",
@@ -18,7 +17,6 @@ ToolCapability = Literal[
     "process_execute",
     "network_read",
 ]
-ToolConcurrency = Literal["parallel", "run", "workspace"]
 ToolCacheScope = Literal["none", "run"]
 TOOL_PROTOCOL_VERSION = 3
 ToolStopReason = Literal[
@@ -81,6 +79,10 @@ class ToolResult:
 
 ToolHandler = Callable[[ToolContext, BaseModel], Awaitable[ToolResult]]
 FieldFormatter = Callable[[BaseModel], list[DisplayField]]
+ExecutionProfileResolver = Callable[
+    [BaseModel, dict[str, Any]],
+    ToolExecutionProfile,
+]
 
 
 @dataclass(frozen=True)
@@ -91,14 +93,13 @@ class ToolSpec:
     input_model: type[BaseModel]
     handler: ToolHandler
     format_parameters: FieldFormatter
-    effect: ToolEffect = "read_only"
+    execution: ToolExecutionProfile = field(default_factory=parallel_profile)
+    execution_resolver: ExecutionProfileResolver | None = None
     result_kind: ToolResultKind = "text"
     capabilities: frozenset[ToolCapability] = frozenset()
-    concurrency: ToolConcurrency | None = None
     budget_cost: int = 1
     cache_scope: ToolCacheScope = "none"
     exclusive_round: bool = False
-    workspace_root: Path | None = None
     cache_resolver: Callable[[BaseModel, InvokedTool, BaseModel], InvokedTool | None] | None = None
     cache_aggregator: (
         Callable[[list[tuple[BaseModel, InvokedTool]], BaseModel], InvokedTool | None] | None
@@ -106,17 +107,9 @@ class ToolSpec:
     repeatable: bool = False
 
     def __post_init__(self) -> None:
-        if self.concurrency is None:
-            object.__setattr__(
-                self,
-                "concurrency",
-                "run" if self.effect == "mutating" else "parallel",
-            )
         if self.budget_cost < 0:
             raise ValueError("工具预算成本不能为负数")
-        if self.effect == "mutating" and self.concurrency == "parallel":
-            raise ValueError("修改型工具不能并行执行")
-        if self.effect == "mutating" and self.cache_scope != "none":
+        if self.execution.effect == "mutating" and self.cache_scope != "none":
             raise ValueError("修改型工具不能启用运行内缓存")
         if (self.cache_resolver or self.cache_aggregator) and self.cache_scope != "run":
             raise ValueError("缓存投影只适用于运行内缓存工具")
@@ -139,6 +132,24 @@ class ToolSpec:
                 f"{'.'.join(map(str, item['loc']))}: {item['msg']}" for item in exc.errors()
             )
             raise ToolFailure(f"工具参数无效：{details}") from exc
+
+    @property
+    def declared_effect(self) -> str:
+        return self.execution.effect
+
+    def resolve_execution(
+        self,
+        parameters: BaseModel,
+        preflight_context: dict[str, Any] | None = None,
+    ) -> ToolExecutionProfile:
+        if self.execution_resolver is None:
+            return self.execution
+        profile = self.execution_resolver(parameters, dict(preflight_context or {}))
+        if self.execution.effect == "read_only" and profile.effect == "mutating":
+            raise RuntimeError(
+                f"工具 {self.name} 的动态执行计划超出声明的 effect"
+            )
+        return profile
 
 
 class ToolRegistry:

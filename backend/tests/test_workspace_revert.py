@@ -62,6 +62,7 @@ from app.runtime.tools.artifacts import (
     resolve_artifact,
 )
 from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
+from app.runtime.tools.execution_profile import workspace_write_profile
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
@@ -182,7 +183,7 @@ async def _captured_run(tmp_path: Path):
         ChangeInput,
         mutate,
         lambda _value: [],
-        effect="mutating",
+        execution=workspace_write_profile(workspace.root),
     )
     runtime = ToolRuntime(
         ToolRegistry([spec]),
@@ -260,7 +261,7 @@ async def _append_second_mutation(
                     ChangeInput,
                     mutate,
                     lambda _value: [],
-                    effect="mutating",
+                    execution=workspace_write_profile(workspace.root),
                 )
             ]
         ),
