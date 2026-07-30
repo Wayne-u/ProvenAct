@@ -73,6 +73,7 @@ def run_bfcl(
     store: RunStore,
     profile_id: str,
     config: dict,
+    thinking_options: dict,
 ) -> list[dict]:
     if not runtime_python().is_file():
         raise RuntimeError("缺少 BFCL 独立环境，先执行 setup")
@@ -83,8 +84,19 @@ def run_bfcl(
         environment = os.environ.copy()
         environment["OPENAI_API_KEY"] = connection["api_key"]
         environment["OPENAI_BASE_URL"] = connection["base_url"]
+        environment["BFCL_THINKING_OPTIONS"] = json.dumps(thinking_options)
         source = (
             Path(sources["bfcl"]) / "berkeley-function-call-leaderboard"
+        )
+        selection_path = output / "requested-selection.json"
+        selection_path.parent.mkdir(parents=True, exist_ok=True)
+        selection_path.write_text(
+            json.dumps(
+                config["selected_ids_by_category"],
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
         )
         command = [
             str(runtime_python()),
@@ -95,12 +107,8 @@ def run_bfcl(
             str(output),
             "--model",
             connection["model"],
-            "--categories",
-            ",".join(config["categories"]),
-            "--count",
-            str(config["cases_per_category"]),
-            "--seed",
-            str(config["seed"]),
+            "--selection",
+            str(selection_path),
         ]
         completed = subprocess.run(command, env=environment, check=False)
         if completed.returncode:

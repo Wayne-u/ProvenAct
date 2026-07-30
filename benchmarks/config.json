@@ -1,15 +1,50 @@
 {
-  "formal": {
+  "custom": {
+    "enabled_benchmarks": ["harness_bench", "octobench", "bfcl_v4"],
+    "thinking_effort": "off",
+    "judge_thinking_effort": "off",
     "harness_bench": {
-      "task_ids": "all"
+      "task_ids": ["001-file", "004-meeting-summary"],
+      "tags": [],
+      "max_cases": null
     },
     "octobench": {
+      "case_ids": [],
+      "categories": ["Skill", "AGENTS.md", "SP", "User Query"],
+      "include_conflicts": true,
+      "max_cases_per_category": 1,
+      "max_conflicts": 1
+    },
+    "bfcl": {
+      "case_ids": [],
+      "seed": 20260730,
+      "cases_per_category": 2,
+      "categories": [
+        "multi_turn_base",
+        "multi_turn_miss_param",
+        "irrelevance",
+        "format_sensitivity"
+      ]
+    }
+  },
+  "formal": {
+    "enabled_benchmarks": ["harness_bench", "octobench", "bfcl_v4"],
+    "thinking_effort": "off",
+    "judge_thinking_effort": "off",
+    "harness_bench": {
+      "task_ids": "all",
+      "tags": [],
+      "max_cases": null
+    },
+    "octobench": {
+      "case_ids": [],
       "categories": ["Skill", "AGENTS.md", "SP", "User Query"],
       "include_conflicts": true,
       "max_cases_per_category": null,
       "max_conflicts": null
     },
     "bfcl": {
+      "case_ids": [],
       "seed": 20260730,
       "cases_per_category": 50,
       "categories": [
@@ -21,16 +56,23 @@
     }
   },
   "smoke": {
+    "enabled_benchmarks": ["harness_bench", "octobench", "bfcl_v4"],
+    "thinking_effort": "off",
+    "judge_thinking_effort": "off",
     "harness_bench": {
-      "task_ids": ["001-file", "004-meeting-summary"]
+      "task_ids": ["001-file", "004-meeting-summary"],
+      "tags": [],
+      "max_cases": null
     },
     "octobench": {
+      "case_ids": [],
       "categories": ["Skill", "AGENTS.md", "SP", "User Query"],
       "include_conflicts": true,
       "max_cases_per_category": 1,
       "max_conflicts": 1
     },
     "bfcl": {
+      "case_ids": [],
       "seed": 20260730,
       "cases_per_category": 2,
       "categories": [

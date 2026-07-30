@@ -196,6 +196,26 @@ def _select_cases(data_source: Path, config: dict) -> list[dict]:
         ).splitlines()
         if line
     ]
+    conflicts = [
+        json.loads(line)
+        for line in (data_source / "conflicts.jsonl").read_text(
+            encoding="utf-8"
+        ).splitlines()
+        if line
+    ]
+    explicit = list(config.get("case_ids") or [])
+    if explicit:
+        if len(explicit) != len(set(explicit)):
+            raise RuntimeError("octobench.case_ids 不能包含重复项")
+        indexed = {
+            row["instance_id"]: row
+            for row in [*rows, *conflicts]
+        }
+        unknown = [case_id for case_id in explicit if case_id not in indexed]
+        if unknown:
+            raise RuntimeError(f"OctoBench 未知 case: {unknown}")
+        return [indexed[case_id] for case_id in explicit]
+
     selected: list[dict] = []
     limit = config["max_cases_per_category"]
     for category in config["categories"]:
@@ -205,13 +225,6 @@ def _select_cases(data_source: Path, config: dict) -> list[dict]:
         )
         selected.extend(category_rows if limit is None else category_rows[:limit])
     if config["include_conflicts"]:
-        conflicts = [
-            json.loads(line)
-            for line in (data_source / "conflicts.jsonl").read_text(
-                encoding="utf-8"
-            ).splitlines()
-            if line
-        ]
         conflicts.sort(key=lambda row: row["instance_id"])
         maximum = config["max_conflicts"]
         selected.extend(conflicts if maximum is None else conflicts[:maximum])
@@ -227,6 +240,8 @@ def _run_one(
     judge_profile_id: str,
     crane: Path,
     image_lock: dict[str, str],
+    thinking_effort: str,
+    judge_thinking_effort: str,
 ) -> dict:
     started_at = time.perf_counter()
     case_id = case["instance_id"]
@@ -248,11 +263,15 @@ def _run_one(
         f"OctoBench {case_id}",
         list(case["user_query"]),
         timeout=3600,
+        thinking_effort=thinking_effort,
     )
     record = _trajectory(agent["messages"], agent["rounds"])
     prompt = evaluator.format_trajectory_for_eval(record, case["checklist"])
     judge_response, judge_usage = complete(
-        judge_profile_id, prompt, max_tokens=12_000
+        judge_profile_id,
+        prompt,
+        max_tokens=12_000,
+        thinking_effort=judge_thinking_effort,
     )
     evaluation = evaluator.parse_eval_result(judge_response)
     if "error" in evaluation:
@@ -288,6 +307,8 @@ def run_octobench(
     profile_id: str,
     judge_profile_id: str,
     config: dict,
+    thinking_effort: str,
+    judge_thinking_effort: str,
 ) -> list[dict]:
     evaluator = _load_evaluator(Path(sources["octobench_runner"]))
     cases = _select_cases(Path(sources["octobench_data"]), config)
@@ -312,6 +333,8 @@ def run_octobench(
             judge_profile_id,
             crane,
             image_lock,
+            thinking_effort,
+            judge_thinking_effort,
         )
         store.save_case("octobench", case_id, result)
         results.append(result)

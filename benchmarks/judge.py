@@ -9,7 +9,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def complete(profile_id: str, prompt: str, *, max_tokens: int = 8_000) -> tuple[str, dict]:
+def complete(
+    profile_id: str,
+    prompt: str,
+    *,
+    max_tokens: int = 8_000,
+    thinking_effort: str = "off",
+) -> tuple[str, dict]:
     backend = str(ROOT / "backend")
     if backend not in sys.path:
         sys.path.insert(0, backend)
@@ -31,8 +37,10 @@ def complete(profile_id: str, prompt: str, *, max_tokens: int = 8_000) -> tuple[
             [{"role": "user", "content": prompt}],
             temperature=0.0,
             max_tokens=max_tokens,
-            thinking_enabled=False,
-            thinking_effort="off",
+            thinking_enabled=thinking_effort != "off",
+            thinking_effort=(
+                "medium" if thinking_effort == "off" else thinking_effort
+            ),
         )
     )
 

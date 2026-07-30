@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+from argparse import Namespace
 from pathlib import Path, PurePosixPath
 
 from benchmarks.octobench import _safe_relative, _select_cases
 from benchmarks.report import build_report
 from benchmarks.runtime import RunStore
+from benchmarks.selection import apply_overrides, select_harness_tasks
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +32,7 @@ def test_locked_sources_and_suites_are_explicit():
     config = json.loads(
         (ROOT / "benchmarks" / "config.json").read_text(encoding="utf-8")
     )
+    assert config["custom"]["thinking_effort"] == "off"
     assert config["formal"]["harness_bench"]["task_ids"] == "all"
     assert config["formal"]["bfcl"]["categories"] == [
         "multi_turn_base",
@@ -68,6 +71,73 @@ def test_octobench_selection_and_safe_oci_path(tmp_path):
     assert _safe_relative(
         "workspace/other/main.py", PurePosixPath("workspace/project")
     ) is None
+
+
+def test_explicit_octobench_ids_override_category_limits(tmp_path):
+    rows = [
+        {"instance_id": "skill-a", "category": "Skill"},
+        {"instance_id": "sp-a", "category": "SP"},
+    ]
+    (tmp_path / "OctoBench.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in rows), encoding="utf-8"
+    )
+    (tmp_path / "conflicts.jsonl").write_text("", encoding="utf-8")
+    selected = _select_cases(
+        tmp_path,
+        {
+            "case_ids": ["sp-a"],
+            "categories": ["Skill"],
+            "include_conflicts": False,
+            "max_cases_per_category": 1,
+            "max_conflicts": 1,
+        },
+    )
+    assert [item["instance_id"] for item in selected] == ["sp-a"]
+
+
+def test_cli_overrides_and_harness_filters():
+    config = {
+        "enabled_benchmarks": ["harness_bench"],
+        "thinking_effort": "off",
+        "judge_thinking_effort": "off",
+        "harness_bench": {"task_ids": "all", "tags": [], "max_cases": None},
+        "octobench": {
+            "case_ids": [],
+            "categories": ["Skill"],
+            "include_conflicts": False,
+            "max_cases_per_category": 1,
+            "max_conflicts": 1,
+        },
+        "bfcl": {
+            "case_ids": [],
+            "categories": ["irrelevance"],
+            "cases_per_category": 2,
+            "seed": 1,
+        },
+    }
+    args = Namespace(
+        benchmarks="harness_bench,bfcl_v4",
+        thinking_effort="high",
+        judge_thinking_effort=None,
+        harness_task_ids=None,
+        harness_tags="file",
+        harness_max_cases=1,
+        octo_categories=None,
+        octo_case_ids=None,
+        octo_max_per_category=None,
+        octo_max_conflicts=None,
+        bfcl_categories=None,
+        bfcl_case_ids=None,
+        bfcl_cases_per_category=None,
+    )
+    resolved = apply_overrides(config, args)
+    assert resolved["enabled_benchmarks"] == ["harness_bench", "bfcl_v4"]
+    assert resolved["thinking_effort"] == "high"
+    tasks = {
+        "a": Namespace(tags=["file"]),
+        "b": Namespace(tags=["api"]),
+    }
+    assert select_harness_tasks(tasks, resolved["harness_bench"]) == ["a"]
 
 
 def test_report_aggregates_completed_cases(tmp_path):
@@ -112,6 +182,16 @@ def test_report_aggregates_completed_cases(tmp_path):
             "profiles": {
                 "target": {"id": "target"},
                 "judge": {"id": "judge"},
+            },
+            "thinking": {
+                "target": {
+                    "requested": "off",
+                    "effective_reasoning_effort": "off",
+                },
+                "judge": {
+                    "requested": "off",
+                    "effective_reasoning_effort": "off",
+                },
             },
             "source_commits": {},
         },

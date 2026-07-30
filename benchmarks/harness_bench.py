@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from .runtime import RunStore, wait_agent_run
+from .selection import select_harness_tasks
 
 
 def _load_module(path: Path, name: str) -> Any | None:
@@ -72,7 +73,13 @@ def _compact_events(events: list[dict]) -> list[dict]:
     return compact
 
 
-def _run_one(api, task, profile_id: str, run_root: Path) -> dict:
+def _run_one(
+    api,
+    task,
+    profile_id: str,
+    run_root: Path,
+    thinking_effort: str,
+) -> dict:
     started_at = time.perf_counter()
     workspace = run_root / "workspaces" / "harness-bench" / task.task_id
     _copy_fixtures(task, workspace)
@@ -97,7 +104,9 @@ def _run_one(api, task, profile_id: str, run_root: Path) -> dict:
         project["id"],
         profile_id,
         task.title,
-        thinking_effort="medium",
+        thinking_effort=(
+            "medium" if thinking_effort == "off" else thinking_effort
+        ),
         permission_mode="auto",
         agent_mode="default",
     )
@@ -109,7 +118,7 @@ def _run_one(api, task, profile_id: str, run_root: Path) -> dict:
             started = api.start_run(
                 conversation["id"],
                 prompt,
-                thinking_effort="medium",
+                thinking_effort=thinking_effort,
                 permission_mode="auto",
             )
             run, events = wait_agent_run(
@@ -199,17 +208,14 @@ def run_harness_bench(
     store: RunStore,
     profile_id: str,
     config: dict,
+    thinking_effort: str,
 ) -> list[dict]:
     source = Path(sources["harness_bench"])
     sys.path.insert(0, str(source / "src"))
     from harnessbench.tasks import load_tasks
 
     tasks = load_tasks(source / "tasks")
-    selection = config["task_ids"]
-    task_ids = sorted(tasks) if selection == "all" else list(selection)
-    unknown = [task_id for task_id in task_ids if task_id not in tasks]
-    if unknown:
-        raise RuntimeError(f"Harness-Bench 未知任务: {unknown}")
+    task_ids = select_harness_tasks(tasks, config)
     results: list[dict] = []
     for index, task_id in enumerate(task_ids, start=1):
         previous = store.completed("harness_bench", task_id)
@@ -217,7 +223,13 @@ def run_harness_bench(
             results.append(previous)
             continue
         print(f"[Harness-Bench {index}/{len(task_ids)}] {task_id}", flush=True)
-        result = _run_one(api, tasks[task_id], profile_id, store.root)
+        result = _run_one(
+            api,
+            tasks[task_id],
+            profile_id,
+            store.root,
+            thinking_effort,
+        )
         store.save_case("harness_bench", task_id, result)
         results.append(result)
     return results

@@ -200,6 +200,7 @@ def run_agent_case(
     prompts: list[str],
     *,
     timeout: int,
+    thinking_effort: str,
     requested_skill: str | None = None,
 ) -> dict:
     project = api.create_project(workspace, title)
@@ -207,7 +208,9 @@ def run_agent_case(
         project["id"],
         profile_id,
         title,
-        thinking_effort="medium",
+        thinking_effort=(
+            "medium" if thinking_effort == "off" else thinking_effort
+        ),
         permission_mode="auto",
         agent_mode="default",
     )
@@ -217,7 +220,7 @@ def run_agent_case(
             conversation["id"],
             prompt,
             requested_skill=requested_skill,
-            thinking_effort="medium",
+            thinking_effort=thinking_effort,
             permission_mode="auto",
         )
         run, events = wait_agent_run(api, started["id"], timeout=timeout)

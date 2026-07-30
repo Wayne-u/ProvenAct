@@ -34,6 +34,7 @@ def build_report(store: RunStore, manifest: dict) -> dict:
         "run_id": store.root.name,
         "suite": manifest["suite"],
         "profiles": manifest["profiles"],
+        "thinking": manifest["thinking"],
         "source_commits": manifest["source_commits"],
         "completed_cases": completed,
         "scores": {
@@ -114,7 +115,20 @@ def _markdown(report: dict) -> str:
         "",
         f"- Suite: `{report['suite']}`",
         f"- Target profile: `{report['profiles']['target']['id']}`",
-        f"- Judge profile: `{report['profiles']['judge']['id']}`",
+        (
+            f"- Judge profile: "
+            f"`{report['profiles']['judge']['id'] if report['profiles']['judge'] else 'not used'}`"
+        ),
+        (
+            "- Target thinking: "
+            f"`{report['thinking']['target']['requested']}` → "
+            f"`{report['thinking']['target'].get('effective_reasoning_effort', 'unknown')}`"
+        ),
+        (
+            "- Judge thinking: "
+            f"`{report['thinking']['judge']['requested']}` → "
+            f"`{report['thinking']['judge'].get('effective_reasoning_effort', 'unknown')}`"
+        ),
         "",
         "| Benchmark | Primary score | Cases |",
         "| --- | ---: | ---: |",

@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import random
 import sys
 import types
 from dataclasses import dataclass
@@ -41,6 +40,9 @@ def _install_model_config(source: Path, model: str) -> tuple[str, str]:
 
         def generate_with_backoff(self, **kwargs):
             kwargs.pop("store", None)
+            kwargs.update(
+                json.loads(os.environ.get("BFCL_THINKING_OPTIONS", "{}"))
+            )
             return super().generate_with_backoff(**kwargs)
 
     fc_name = "localrag-bfcl-fc"
@@ -60,20 +62,18 @@ def _install_model_config(source: Path, model: str) -> tuple[str, str]:
     return fc_name, prompt_name
 
 
-def _selected_entries(categories: list[str], count: int, seed: int) -> dict[str, list]:
+def _selected_entries(selection: dict[str, list[str]]) -> dict[str, list]:
     from bfcl_eval.utils import load_dataset_entry
 
     selected: dict[str, list] = {}
-    for category in categories:
-        entries = sorted(load_dataset_entry(category), key=lambda item: item["id"])
-        if count > len(entries):
-            raise RuntimeError(
-                f"{category} 只有 {len(entries)} 条，无法选择 {count} 条"
-            )
-        generator = random.Random(f"{seed}:{category}")
-        selected[category] = sorted(
-            generator.sample(entries, count), key=lambda item: item["id"]
-        )
+    for category, case_ids in selection.items():
+        entries = {
+            item["id"]: item for item in load_dataset_entry(category)
+        }
+        unknown = [case_id for case_id in case_ids if case_id not in entries]
+        if unknown:
+            raise RuntimeError(f"BFCL 未知 case: {unknown}")
+        selected[category] = [entries[case_id] for case_id in case_ids]
     return selected
 
 
@@ -168,9 +168,7 @@ def main() -> None:
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--model", required=True)
-    parser.add_argument("--categories", required=True)
-    parser.add_argument("--count", type=int, required=True)
-    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--selection", type=Path, required=True)
     args = parser.parse_args()
     api_key = os.environ.get("OPENAI_API_KEY")
     base_url = os.environ.get("OPENAI_BASE_URL")
@@ -184,8 +182,9 @@ def main() -> None:
     result_dir.mkdir(parents=True, exist_ok=True)
     score_dir.mkdir(parents=True, exist_ok=True)
     fc_name, prompt_name = _install_model_config(source, args.model)
-    categories = [item for item in args.categories.split(",") if item]
-    selection = _selected_entries(categories, args.count, args.seed)
+    requested = json.loads(args.selection.read_text(encoding="utf-8"))
+    selection = _selected_entries(requested)
+    categories = list(selection)
     (output / "selection.json").write_text(
         json.dumps(
             {
