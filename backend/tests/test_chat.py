@@ -294,18 +294,24 @@ def test_root_agents_snapshot_is_exact_bounded_and_publicly_redacted(tmp_path):
     assert "content" not in public
 
     (tmp_path / "AGENTS.md").write_bytes(b"x" * (MAX_PROJECT_INSTRUCTIONS_BYTES + 1))
-    with SessionLocal() as session, pytest.raises(
-        ScopeError,
-        match="32 KiB",
-    ) as exc_info:
+    with (
+        SessionLocal() as session,
+        pytest.raises(
+            ScopeError,
+            match="32 KiB",
+        ) as exc_info,
+    ):
         resolve_run_scope(session, project_id, [])
     assert exc_info.value.status_code == 422
     assert exc_info.value.code == "invalid_project_instructions"
 
     (tmp_path / "AGENTS.md").write_bytes(b"\xff")
-    with SessionLocal() as session, pytest.raises(
-        ScopeError,
-        match="UTF-8",
+    with (
+        SessionLocal() as session,
+        pytest.raises(
+            ScopeError,
+            match="UTF-8",
+        ),
     ):
         resolve_run_scope(session, project_id, [])
 
@@ -494,7 +500,11 @@ def test_history_does_not_reserve_unused_soft_tool_budget(monkeypatch):
     flat = [message for turn in turns for message in turn]
     total = serialized_tokens(flat)
     monkeypatch.setattr(context_budget, "_previous_messages", lambda *_args: [])
-    monkeypatch.setattr(context_budget, "run_history_turns", lambda *_args: turns)
+    monkeypatch.setattr(
+        context_budget,
+        "run_history_turns",
+        lambda *_args, **_kwargs: turns,
+    )
 
     messages, used = context_budget._recent_history(None, None, None)
 
@@ -516,9 +526,7 @@ def test_explicit_knowledge_scope_does_not_conflict_with_workspace_tool_order(tm
             current_content="核对资料与代码",
             folder_ids=[],
             knowledge_required=True,
-            extra_tools=tuple(
-                chat_workspace_tools(Workspace.open(str(tmp_path)))
-            ),
+            extra_tools=tuple(chat_workspace_tools(Workspace.open(str(tmp_path)))),
         )
 
     prompt = "\n".join(message["content"] for message in prepared.messages)
@@ -615,6 +623,8 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
             "task_cancel",
             "web_search",
             "web_fetch",
+            "install_skill",
+            "invoke_skill",
         }
         assert session.scalar(
             select(RunEvent).where(RunEvent.run_id == run.id, RunEvent.event_type == "done")
@@ -752,8 +762,8 @@ async def test_context_below_l3_watermark_keeps_append_only_raw_tail(tmp_path):
                 ],
                 "context_keys": ["file:large"],
                 "kind": "evidence",
-                }
-            ],
+            }
+        ],
         input_limit=100_000,
     )
 

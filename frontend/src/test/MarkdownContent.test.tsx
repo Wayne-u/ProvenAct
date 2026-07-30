@@ -30,6 +30,16 @@ describe("MarkdownContent", () => {
     expect(screen.getByRole("cell", { name: "很长的说明文本" })).toBeInTheDocument();
   });
 
+  it("renders inline and display LaTeX with KaTeX", () => {
+    const { container } = render(
+      <MarkdownContent enabled text={"行内公式 $r_t = \\sigma(W_r x_t)$。\n\n$$\nh_t = (1-z_t) \\odot h_{t-1} + z_t \\odot \\tilde{h}_t\n$$"} />,
+    );
+
+    expect(container.querySelectorAll(".katex")).toHaveLength(2);
+    expect(container.querySelector(".katex-display .katex")).toBeInTheDocument();
+    expect(container.querySelectorAll(".katex-mathml math")).toHaveLength(2);
+  });
+
   it('renders Mermaid fenced blocks as diagrams', async () => {
     render(<MarkdownContent enabled text={'```mermaid\ngraph TD\nA-->B\nstyle A fill:#000\n```'} />)
 
@@ -43,9 +53,9 @@ describe("MarkdownContent", () => {
       secure: expect.arrayContaining(['theme', 'themeVariables']),
       themeVariables: expect.objectContaining({
         darkMode: false,
-        mainBkg: '#eef3f0',
-        nodeTextColor: '#172521',
-        clusterBkg: '#fffefa',
+        mainBkg: '#ffffff',
+        nodeTextColor: '#242424',
+        clusterBkg: '#fafafa',
       }),
     }))
     expect(mermaid.parse).toHaveBeenCalledWith('graph TD\nA-->B')

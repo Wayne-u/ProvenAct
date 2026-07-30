@@ -4,7 +4,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from app.features.models.client import ModelClient, normalize_model_usage
+from app.features.models.client import (
+    MODEL_MAX_RECONNECTS,
+    ModelClient,
+    normalize_model_usage,
+)
 from app.persistence.models import ModelProfile
 
 
@@ -50,6 +54,28 @@ def test_model_usage_normalizes_cache_details_and_provider_aliases():
         "reasoning_tokens": 0,
         "cached_input_tokens": 40,
     }
+
+
+def test_model_client_enables_five_transient_reconnects(monkeypatch):
+    profile = ModelProfile(
+        name="远程聊天",
+        kind="chat",
+        provider="deepseek",
+        base_url="https://api.deepseek.com/v1",
+        model="deepseek-chat",
+    )
+    captured = {}
+
+    def client_factory(**options):
+        captured.update(options)
+        return object()
+
+    monkeypatch.setattr("app.features.models.client.AsyncOpenAI", client_factory)
+
+    ModelClient(profile)._client()
+
+    assert MODEL_MAX_RECONNECTS == 5
+    assert captured["max_retries"] == 5
 
 
 @pytest.mark.asyncio

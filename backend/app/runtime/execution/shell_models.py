@@ -54,6 +54,7 @@ class ShellPlan(BaseModel):
     shell_path: str
     shell_version: str
     command: str
+    display_command: str = ""
     cwd: str
     commands: list[ShellCommandPlan]
     connectors: list[ShellConnector] = Field(default_factory=list)

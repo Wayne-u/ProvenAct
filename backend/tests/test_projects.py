@@ -13,7 +13,7 @@ from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Document, IngestionJob, Message
 from app.runtime.tools.artifacts import persist_large_tool_output
 from app.runtime.workspace.paths import Workspace, WorkspacePathError
-from tests.api_client import authenticate
+from tests.api_client import authenticate, post_run
 
 
 def test_workspace_rejects_broad_security_boundaries(tmp_path: Path):
@@ -232,9 +232,10 @@ def test_project_archive_and_delete_clean_chat_metadata_and_artifacts(tmp_path: 
         conversation = client.post(
             f"/api/projects/{project['id']}/conversations", json={}
         ).json()
-        run = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "检查项目"},
+        run = post_run(
+            client,
+            conversation["id"],
+            {"content": "检查项目"},
         ).json()["run"]
         assert client.post(f"/api/projects/{project['id']}/archive").status_code == 409
         assert client.post(f"/api/runs/{run['id']}/cancel").status_code == 200
@@ -294,9 +295,10 @@ def test_knowledge_base_delete_blocks_active_run_then_keeps_project_chat(tmp_pat
         conversation = client.post(
             f"/api/projects/{project['id']}/conversations", json={}
         ).json()
-        run = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "保留这段聊天"},
+        run = post_run(
+            client,
+            conversation["id"],
+            {"content": "保留这段聊天"},
         ).json()["run"]
         assert client.delete(
             f"/api/knowledge-bases/{knowledge_base['id']}"

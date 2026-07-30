@@ -50,6 +50,10 @@ from app.features.skills.runtime import (
 )
 from app.features.skills.storage import load_skill_content
 from app.features.skills.tools import skill_tools
+from app.features.chat.attachments import (
+    cleanup_unreferenced_blobs,
+    conversation_storage_keys,
+)
 from app.features.chat.api.schemas import (
     ConversationCreate,
     ConversationContextStateRead,
@@ -249,7 +253,6 @@ def get_context_preview(
         extra_tools = [
             *chat_workspace_tools(
                 resolved.workspace,
-                skill_run_id=active_run.id if active_run else "",
             ),
             *network_tools(network_snapshot),
             *skill_tools(active_run.id if active_run else "", resolved.workspace),
@@ -429,11 +432,13 @@ def update_conversation(
 def clear_conversation(conversation_id: str, session: Session = Depends(get_session)):
     conversation = _active_conversation(session, conversation_id)
     _ensure_no_active_run(session, conversation_id)
+    storage_keys = conversation_storage_keys(session, [conversation_id])
     delete_conversation_runs(session, [conversation_id])
     session.execute(delete(Message).where(Message.conversation_id == conversation_id))
     reset_conversation_context(session, conversation)
     conversation.updated_at = utcnow()
     session.commit()
+    cleanup_unreferenced_blobs(session, storage_keys)
 
 
 @router.post("/conversations/{conversation_id}/archive", response_model=ConversationRead)
@@ -479,6 +484,7 @@ def permanently_delete_conversation(
     if not project or project.archived_at is not None:
         raise HTTPException(409, "请从归档项目中管理该会话")
     _ensure_no_active_run(session, conversation_id)
+    storage_keys = conversation_storage_keys(session, [conversation_id])
     delete_conversation_runs(session, [conversation_id])
     session.execute(
         delete(ConversationPermissionGrant).where(
@@ -489,6 +495,7 @@ def permanently_delete_conversation(
     delete_conversation_context(session, conversation_id)
     session.delete(conversation)
     session.commit()
+    cleanup_unreferenced_blobs(session, storage_keys)
 
 
 @router.get("/conversations/{conversation_id}/messages", response_model=list[MessageRead])
@@ -539,6 +546,7 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
                 status=item.status,
                 error=item.error,
                 references=[next(marked_references) for _ in raw_references[item.id]],
+                attachments=item.attachments,
                 run_id=run.id if run else None,
                 run_status=run.status if run else None,
                 created_at=item.created_at,

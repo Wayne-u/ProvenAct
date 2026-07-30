@@ -92,5 +92,30 @@ def context_limits(
     )
 
 
+def _tokenizable(value: Any) -> tuple[Any, int]:
+    if isinstance(value, list):
+        items = []
+        image_tokens = 0
+        for item in value:
+            normalized, count = _tokenizable(item)
+            items.append(normalized)
+            image_tokens += count
+        return items, image_tokens
+    if isinstance(value, dict):
+        if value.get("type") == "image_url":
+            return {"type": "image_url", "image_url": {"url": "[image]"}}, 2048
+        items = {}
+        image_tokens = 0
+        for key, item in value.items():
+            normalized, count = _tokenizable(item)
+            items[key] = normalized
+            image_tokens += count
+        return items, image_tokens
+    return value, 0
+
+
 def serialized_tokens(messages: list[dict[str, Any]]) -> int:
-    return token_count(json.dumps(messages, ensure_ascii=False, separators=(",", ":")))
+    normalized, image_tokens = _tokenizable(messages)
+    return token_count(
+        json.dumps(normalized, ensure_ascii=False, separators=(",", ":"))
+    ) + image_tokens

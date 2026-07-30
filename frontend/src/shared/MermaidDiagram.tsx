@@ -3,13 +3,13 @@ import { useEffect, useId, useRef, useState, type PointerEvent } from 'react'
 let mermaidPromise: Promise<(typeof import('mermaid'))['default']> | null = null
 
 const lightTheme = {
-  canvas: '#f5f6f3',
-  node: '#eef3f0',
-  nodeText: '#172521',
-  border: '#91aaa2',
-  line: '#52615c',
-  secondary: '#f6f2e8',
-  cluster: '#fffefa',
+  canvas: '#f5f5f4',
+  node: '#ffffff',
+  nodeText: '#242424',
+  border: '#a8a8a5',
+  line: '#555552',
+  secondary: '#ececea',
+  cluster: '#fafafa',
 }
 
 function loadMermaid() {

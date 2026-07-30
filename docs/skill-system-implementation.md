@@ -50,11 +50,11 @@
 完成内容：
 
 - 运行创建时保存有界 Skill 目录快照；显式 Skill 在第一次模型调用前形成活动快照。
-- 增加稳定的 `invoke_skill`；Skill 资源通过现有 `read_file @skill/...` 读取，并受当前 Skill 根目录约束。
+- 增加稳定的 `invoke_skill`；Skill 激活消息提供实际根目录，附属文本继续通过现有 `read_file` 按实际路径读取。
 - 自动 Skill 必须在任务工具前独占一批调用；运行内只允许一个 Skill。
-- Skill 正文作为受基础系统规则约束的系统工作流消息注入，工具结果只保留激活收据。
-- `allowed-tools` 在工具定义和执行守卫两层收紧，不能扩大原有 Shell 或写权限。
-- 活动 Skill、工具白名单和正文进入 ToolLoop checkpoint；Fork 会复制相同快照。
+- Skill 正文作为受基础系统规则约束的运行时工作流消息注入，工具结果只保留激活收据。
+- `allowed-tools` 仅预批准活动 Skill 声明的工具；项目 Shell 规则、敏感路径和写权限仍优先。
+- 活动 Skill、生命周期工具范围和正文进入 ToolLoop checkpoint；Fork 会复制相同快照。
 - Handoff 只增加名称、版本、SHA 和调用方式，不保存正文。
 - Run API 暴露精简的活动 Skill 摘要及活动 Skill、工具 Tail token。
 
@@ -286,14 +286,14 @@
 - 增加独立 OpenAI-compatible 确定性模型服务，对首次目录披露、自动激活后的正文替换、工具权限收紧和 Session Memory 提交做协议级断言。
 - 前端 Skill E2E 不再拦截运行创建请求，实际完成自动 `invoke_skill` 和显式 `/review` 两条运行，并在运行中验证目录 token 为 0、活动 Skill token 大于 0。
 - 前端 E2E 使用独立 data/private-state，避免本机常驻旧 Worker 与测试 Worker 竞争同一数据库运行。
-- 将 Skill resource 读取合并到普通 `read_file`；使用 `@skill/` 命名空间映射当前不可变活动 Skill 根目录，删除独立 `read_skill_resource` Schema、处理器和权限分支。
+- 将 Skill resource 读取合并到普通 `read_file`；激活消息提供当前不可变 Skill 根目录，删除独立 `read_skill_resource` Schema、处理器和权限分支。
 - 用户级目录安装并保留 `pdf`、`playwright` 和 `localrag-skill-probe`。前两项来自 `openai/skills` 的固定提交 `49f948faa9258a0c61caceaf225e179651397431`，探针只允许显式调用和 `read_file`。
 - 增加隔离真实模型验收脚本；配置和凭据只进入临时验收进程，不写入结果 Artifact。
 
 删除与取舍：
 
 - 删除独立 Skill resource 工具及重复分页读取代码，没有为 Skill 增加第二套文件缓存。
-- 不允许普通绝对路径静默访问用户 Skill 目录；只有活动 Skill 的 `@skill/` 路径可直接读取，其他外部路径仍走原审批规则。
+- 普通绝对路径统一进入现有路径分析和权限规则；不为 Skill 建立第二套文件协议。
 - E2E 不复用本机开发服务或日常数据库，也不增加旧 Skill Schema fallback。
 
 验证：
@@ -541,11 +541,14 @@
 
 完成内容：
 
-- 增加 `run_skill_script`，只执行当前活动 Skill 的 `@skill/scripts/*.py`；工作区输入使用 `@workspace/`，脚本工作目录位于该运行的 Artifact 目录，不再把一次性脚本和转换产物写入项目。
-- Skill 脚本每次执行都进入工具审核，不能保存为会话级永久授权；绝对路径输入仍叠加工作区外读取审核。
+- Skill 脚本统一通过 Shell 执行；Skill 根目录、附件和工作区均向模型提供实际文件系统路径，
+  Shell 审核与执行使用同一条命令，不再进行路径协议改写。
+- `allowed-tools` 只为活动 Skill 预批准对应工具，不裁剪工具 Schema；项目 deny/ask、敏感
+  路径和工作区外写入规则仍优先。
 - `pip install/uninstall`、`python -m pip install/uninstall` 和 npm 的安装、删除、更新命令即使命中 Shell 允许规则也必须逐次审核。保留现场已经安装的 Python 包，不进行自动回滚。
 - Session Memory 没有新增原始工具组时不再因任务结束重复调用模型；更新提示以当前用户目标替换旧目标，新任务不再默认继承上一任务的文件、成果、错误、Artifact 和 Skill。
-- Skill 工具白名单同时用于实际工具 Schema、预算统计和缓存前缀哈希，隐藏工具不再造成虚假的缓存失配。
+- Skill 激活后 Schema 保持不变，生命周期 guard 只阻止重复激活和非管理 Skill 安装；任务工具
+  保持可用，避免把 `allowed-tools` 误解为能力白名单。
 - PowerShell AST 输出按本机编码逐行规范化为 UTF-8；聊天“回到底部”按钮改为圆形箭头并使用平滑滚动。
 - 清理最新 Office 读取遗留在 `D:\bz\scripts` 的 `read_pptx.py` 和 `read_doc.py`；后续同类读取不再产生这类工作区文件。
 
@@ -553,7 +556,7 @@
 
 - “任务结束但没有新增工具组”仍生成 Session Memory 的分支。
 - 允许包管理环境修改沿用普通 Shell 自动授权或会话授权的路径。
-- Skill 脚本先复制到项目再执行的必要性。
+- Skill 专用脚本执行工具及其独立参数协议。
 
 验证记录：
 
@@ -603,7 +606,8 @@
   - `description` 语义匹配后由模型自动调用 `review`；
   - 用户消息包含 `reports/candidate.pdf` 时，在第一次模型调用前确定性激活声明 `**/*.pdf` 的 `document-reader`；
   - `/review` 显式调用；
-  - 三条路径均只在激活后注入正文，移除目录与 `invoke_skill`，并按 Skill 工具声明收紧到 `read_file`。
+  - 三条路径均只在激活后注入正文；Schema 保持稳定，生命周期 guard 禁止再次调用
+    `invoke_skill`；`allowed-tools` 仅作为免确认声明。
 - 验收期间修正联网设置 E2E：统一下拉框已经从原生 `select` 改为 `listbox`，测试改为按当前可访问性角色选择“深入/严格”，并使用现行“保存设置”入口。
 
 ## Skill 正文注入与工具路径收尾
@@ -617,7 +621,7 @@
 - 模型调用 `invoke_skill` 时不再删除 Skill 目录或重写固定 system 前缀；正文改为紧跟 Tool Result 的内部 user 消息，保留已有长前缀并减少无意义的缓存失效。
 - 工具组新增单一的 `internal_messages` 槽。checkpoint、上下文 token 统计、Tail 序列化和 Receipt 压缩均保留该消息；正文不进入普通 Tool Result，也不会被压缩成空洞收据。
 - 自动激活后同时统计目录与活动 Skill token；显式首轮激活仍只统计活动 Skill，保持预算分类与真实请求一致。
-- `read_file("@skill/")` 现在明确要求具体附属文件；Shell 在执行前拒绝未加引号的 `@skill/`、`@workspace/` 虚拟路径，并说明应使用 `read_file` 或 `run_skill_script`。
+- `read_file` 统一接收工作区路径或已提供的外部实际路径；Shell 不解释聊天层引用语法。
 - 激活提示明确 `SKILL.md` 已经注入，只在正文引用具体附属资源时继续读取，避免重复扫描 Skill 根目录。
 
 ### 删除内容
@@ -630,4 +634,4 @@
 - Skill、Tail、Memory、PowerShell 聚焦回归：54 项通过。
 - 后端全量：467 项通过、3 项跳过。
 - Ruff、Vulture 与 `git diff --check`：通过。
-- 覆盖自动激活消息顺序、固定目录保留、checkpoint 往返、Receipt 压缩正文保留、显式首轮激活、Skill 根目录误读和 Shell 虚拟路径误用。
+- 覆盖自动激活消息顺序、固定目录保留、checkpoint 往返、Receipt 压缩正文保留、显式首轮激活和真实 Skill/附件路径调用。

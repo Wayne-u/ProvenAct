@@ -3,14 +3,15 @@ from __future__ import annotations
 import asyncio
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.persistence.database import SessionLocal, get_session
-from app.persistence.models import Conversation, Message
+from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.tools.artifacts import resolve_artifact
 from app.features.projects.models import Project
 from app.features.chat.context.compaction import maintain_context
@@ -51,6 +52,13 @@ from app.features.chat.scope import (
 from app.features.chat.runs.events import add_event
 from app.features.chat.runs.lifecycle import claim_run_project_write
 from app.features.skills.runtime import SkillActivation
+from app.features.chat.attachments import (
+    cleanup_unreferenced_blobs,
+    discard_staged,
+    message_attachments,
+    stage_attachments,
+    vision_warnings,
+)
 
 router = APIRouter(tags=["conversation-runs"])
 
@@ -58,9 +66,19 @@ router = APIRouter(tags=["conversation-runs"])
 @router.post("/conversations/{conversation_id}/runs", response_model=RunAccepted, status_code=202)
 async def create_run(
     conversation_id: str,
-    body: RunCreate,
+    payload: str = Form(...),
+    files: list[UploadFile] = File(default=[]),
     session: Session = Depends(get_session),
 ):
+    try:
+        body = RunCreate.model_validate_json(payload)
+    except ValidationError as exc:
+        raise HTTPException(
+            422,
+            {"code": "validation_error", "message": "运行参数无效"},
+        ) from exc
+    if not body.content.strip() and not files:
+        raise HTTPException(422, "消息正文和附件不能同时为空")
     conversation = session.get(Conversation, conversation_id)
     if not conversation:
         raise HTTPException(404, "对话不存在")
@@ -77,39 +95,61 @@ async def create_run(
             session.expire_all()
             conversation = session.get(Conversation, conversation_id)
     try:
-        await maintain_context(
-            conversation_id,
-            current_content=body.content,
-            references=body.references,
-            profile_id=body.chat_profile_id,
-            requested_skill=body.requested_skill,
-            skill_arguments=body.skill_arguments,
-        )
-        session.expire_all()
-        conversation = session.get(Conversation, conversation_id)
-        run = create_conversation_run(session, conversation, body)
-    except ContextCompactionConflict as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except ContextCompactionError as exc:
-        raise HTTPException(502, str(exc)) from exc
-    except ScopeError as exc:
-        raise HTTPException(
-            exc.status_code,
-            {"code": exc.code, "message": str(exc)},
-        ) from exc
+        staged = await stage_attachments(files, body.attachment_ordinals)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    storage_keys = {item.sha256 for item in staged}
+    committed = False
     try:
-        session.commit()
-    except IntegrityError as exc:
-        session.rollback()
-        raise HTTPException(409, "当前会话已有运行中的任务") from exc
-    session.refresh(run)
-    return RunAccepted(
-        run=run_read(session, run),
-        user_message_id=run.user_message_id,
-        assistant_message_id=run.assistant_message_id,
-    )
+        current_content = body.content.strip() or "\n".join(
+            f"[Attachment #{item.ordinal}] {item.display_name}" for item in staged
+        )
+        try:
+            await maintain_context(
+                conversation_id,
+                current_content=current_content,
+                references=body.references,
+                profile_id=body.chat_profile_id,
+                requested_skill=body.requested_skill,
+                skill_arguments=body.skill_arguments,
+            )
+            session.expire_all()
+            conversation = session.get(Conversation, conversation_id)
+            run = create_conversation_run(session, conversation, body, staged)
+        except ContextCompactionConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ContextCompactionError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        except ScopeError as exc:
+            raise HTTPException(
+                exc.status_code,
+                {"code": exc.code, "message": str(exc)},
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            raise HTTPException(409, "当前会话已有运行中的任务") from exc
+        committed = True
+        session.refresh(run)
+        profile = session.get(ModelProfile, run.model_profile_id)
+        attachments = message_attachments(session, run.user_message_id)
+        return RunAccepted(
+            run=run_read(session, run),
+            user_message_id=run.user_message_id,
+            assistant_message_id=run.assistant_message_id,
+            warnings=vision_warnings(
+                attachments,
+                supports_vision=bool(profile and profile.supports_vision),
+            ),
+        )
+    finally:
+        discard_staged(staged)
+        if not committed and storage_keys:
+            session.rollback()
+            cleanup_unreferenced_blobs(session, storage_keys)
 
 
 @router.get("/runs/{run_id}", response_model=ConversationRunRead)
@@ -295,6 +335,7 @@ async def restart_run(run_id: str, session: Session = Depends(get_session)):
                     else ""
                 ),
             ),
+            attachment_source_message_id=user_message.id,
         )
     except ScopeError as exc:
         raise HTTPException(

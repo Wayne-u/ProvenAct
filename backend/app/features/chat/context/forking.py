@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.persistence.models import Conversation, Message
+from app.persistence.models import Conversation, Message, MessageAttachment
 from app.ingestion.chunking import token_count
 from app.runtime.context import serialized_tokens
 from app.runtime.tools.artifacts import (
@@ -213,6 +213,23 @@ def fork_from_checkpoint(
         session.add(copied)
         session.flush()
         message_ids[item.id] = copied.id
+        for attachment in session.scalars(
+            select(MessageAttachment)
+            .where(MessageAttachment.message_id == item.id)
+            .order_by(MessageAttachment.ordinal)
+        ):
+            session.add(
+                MessageAttachment(
+                    message_id=copied.id,
+                    ordinal=attachment.ordinal,
+                    display_name=attachment.display_name,
+                    mime_type=attachment.mime_type,
+                    size_bytes=attachment.size_bytes,
+                    sha256=attachment.sha256,
+                    storage_key=attachment.storage_key,
+                    is_image=attachment.is_image,
+                )
+            )
 
     source_runs = (
         list(

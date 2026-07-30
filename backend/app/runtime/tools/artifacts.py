@@ -332,6 +332,9 @@ def _bounded_json(
         projected["reason"] = reason[:2_000]
         if len(reason) > 2_000:
             projected["reason_sha256"] = hashlib.sha256(reason.encode("utf-8")).hexdigest()
+    continuation = payload.get("continuation")
+    if isinstance(continuation, dict):
+        projected["continuation"] = continuation
     projected["context_projection"] = "artifact" if payload.get("artifact_path") else "bounded"
     projected["truncated"] = True
 
@@ -470,7 +473,15 @@ def _bounded_json(
 
     minimal = {
         key: projected[key]
-        for key in ("summary", "status", "code", "artifact_path", "execution_id", "trust")
+        for key in (
+            "summary",
+            "status",
+            "code",
+            "artifact_path",
+            "execution_id",
+            "continuation",
+            "trust",
+        )
         if key in projected
     }
     minimal["context_projection"] = projected["context_projection"]

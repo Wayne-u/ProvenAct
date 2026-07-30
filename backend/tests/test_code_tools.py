@@ -38,6 +38,27 @@ async def test_read_file_tool_returns_controlled_model_payload(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_read_file_returns_empty_text_file_without_invalid_range(tmp_path: Path):
+    (tmp_path / "err.log").write_text("", encoding="utf-8")
+    registry = ToolRegistry(code_read_tools(Workspace.open(str(tmp_path))))
+    runtime = ToolRuntime(registry)
+
+    invoked = await runtime.invoke(
+        ToolContext("run"),
+        runtime.prepare(
+            "read_file",
+            {"path": "err.log", "start_line": 1, "line_count": 200},
+        ),
+        artifact_call_id="empty-file",
+    )
+
+    assert invoked.result.data["content"] == ""
+    assert invoked.result.data["start_line"] == 1
+    assert invoked.result.data["end_line"] == 1
+    assert invoked.result.context_key.endswith(":err.log:1:1")
+
+
+@pytest.mark.asyncio
 async def test_same_file_edits_serialize_and_second_version_check_fails(tmp_path: Path):
     target = tmp_path / "shared.txt"
     target.write_text("value = 1\n", encoding="utf-8")
@@ -246,7 +267,7 @@ async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
         },
         {
             "operation": "overwrite",
-            "path": "overwrite.py",
+            "path": str(overwrite.resolve()),
             "new_text": "new = 2\n",
         },
         {
@@ -269,6 +290,7 @@ async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
     assert (tmp_path / "created.py").read_text(encoding="utf-8") == "created = True\n"
     assert overwrite.read_text(encoding="utf-8") == "new = 2\n"
     assert replace.read_text(encoding="utf-8") == "left = 10\nright = 2\n"
+    assert results[1].result.workspace_changes == (overwrite.resolve().as_posix(),)
     assert [item.result.data["files"][0]["operation"] for item in results] == [
         "create",
         "overwrite",

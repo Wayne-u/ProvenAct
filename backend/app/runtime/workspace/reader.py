@@ -142,7 +142,11 @@ class WorkspaceReader:
         lines = text.splitlines(keepends=True)
         if start_line > max(1, len(lines)):
             raise WorkspacePathError("start_line 超出文件范围")
-        final_line = min(len(lines), end_line or min(start_line + 399, len(lines)))
+        line_total = max(1, len(lines))
+        final_line = min(
+            line_total,
+            end_line or min(start_line + 399, line_total),
+        )
         if final_line < start_line:
             raise WorkspacePathError("end_line 不能小于 start_line")
         excerpt = "".join(lines[start_line - 1 : final_line])

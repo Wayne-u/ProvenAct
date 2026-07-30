@@ -1,20 +1,19 @@
-import { Database, FilePenLine, Folder, Hand, ListChecks, Send, ShieldAlert, ShieldCheck, Square } from 'lucide-react'
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
-import type { AgentMode, ModelProfile, PermissionMode } from '../../shared/types'
+import { Database, Folder, Hand, ListChecks, Send, ShieldAlert, ShieldCheck, Sparkles, Square, X } from 'lucide-react'
+import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { AgentMode, ModelProfile, PermissionMode, SkillSummary } from '../../shared/types'
 import { SelectMenu, type SelectMenuOption } from '../../shared/SelectMenu'
+import { AttachmentTray } from './AttachmentTray'
 import { CommandMenu } from './CommandMenu'
+import { ComposerAddMenu } from './ComposerAddMenu'
+import { ComposerModelPanel, type ThinkingEffort } from './ComposerModelPanel'
 import { matchingCommands, type SlashCommand } from './commands'
 import { activeMention, type MentionOption } from './mentions'
+import type { DraftAttachment } from './useDraftAttachments'
 
-type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
 const permissionOptions: SelectMenuOption<PermissionMode>[] = [
   { value: 'ask', label: '请求批准', description: '编辑外部文件和使用互联网时始终询问', icon: Hand },
   { value: 'auto', label: '替我审批', description: '仅对检测到的风险操作请求批准', icon: ShieldCheck },
   { value: 'full_access', label: '完全访问权限', description: '可不受限制地访问互联网和您电脑上的文件', icon: ShieldAlert },
-]
-const agentModeOptions: SelectMenuOption<AgentMode>[] = [
-  { value: 'default', label: 'Default', description: '允许在权限范围内读取、修改并验证', icon: FilePenLine },
-  { value: 'plan', label: 'Plan', description: '独立调查与规划，不修改工作区或外部状态', icon: ListChecks },
 ]
 
 export function ChatComposer({
@@ -35,6 +34,12 @@ export function ChatComposer({
   agentMode,
   onAgentMode,
   planCompleted,
+  skills,
+  selectedSkill,
+  onSkill,
+  attachments,
+  onFiles,
+  onRemoveAttachment,
   mentionOptions,
   onMention,
   contextControl,
@@ -58,6 +63,12 @@ export function ChatComposer({
   agentMode: AgentMode
   onAgentMode: (value: AgentMode) => void
   planCompleted: boolean
+  skills: SkillSummary[]
+  selectedSkill: string | null
+  onSkill: (value: string | null) => void
+  attachments: DraftAttachment[]
+  onFiles: (files: File[]) => void
+  onRemoveAttachment: (id: string) => void
   mentionOptions: MentionOption[]
   onMention: (option: MentionOption) => void
   contextControl: ReactNode
@@ -66,28 +77,63 @@ export function ChatComposer({
 }) {
   const [commandIndex, setCommandIndex] = useState(0)
   const [mentionIndex, setMentionIndex] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+  const textarea = useRef<HTMLTextAreaElement>(null)
   const commands = matchingCommands(input, slashCommandOptions)
   const mentionTerm = activeMention(input)?.term
   const mentions = mentionTerm === undefined ? [] : mentionOptions
     .filter((option) => option.label.toLowerCase().includes(mentionTerm.toLowerCase()))
     .slice(0, 8)
+  const userSkills = skills.filter((skill) => skill.enabled && skill.valid && skill.user_invocable)
   useEffect(() => setCommandIndex(0), [input])
   useEffect(() => setCommandIndex((value) => Math.min(value, Math.max(0, commands.length - 1))), [commands.length])
   useEffect(() => setMentionIndex(0), [mentions.length])
+  useLayoutEffect(() => {
+    const element = textarea.current
+    if (!element) return
+    element.style.height = '44px'
+    element.style.height = `${Math.max(44, Math.min(element.scrollHeight, 176))}px`
+  }, [input])
+  useLayoutEffect(() => {
+    const dock = form.current?.parentElement
+    const main = dock?.parentElement
+    if (!dock || !main) return
+    const update = () => main.style.setProperty('--composer-dock-height', `${dock.offsetHeight}px`)
+    const observer = new ResizeObserver(update)
+    observer.observe(dock)
+    update()
+    return () => { observer.disconnect(); main.style.removeProperty('--composer-dock-height') }
+  }, [])
 
-  const selectMention = (option: MentionOption) => onMention(option)
+  const selectCommand = (command: SlashCommand) => {
+    if (command.skill) {
+      onSkill(command.skill)
+      onInput('')
+      return
+    }
+    onInput(`${command.name} `)
+  }
+
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Backspace' && selectedSkill && event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0) {
+      event.preventDefault()
+      onSkill(null)
+      return
+    }
     if (commands.length && ['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
       event.preventDefault()
-      if (event.key === 'Enter' && input.trim().toLowerCase() === commands[commandIndex].name) {
+      if (event.key === 'Enter' && commands[commandIndex].skill) {
+        selectCommand(commands[commandIndex])
+      } else if (event.key === 'Enter' && input.trim().toLowerCase() === commands[commandIndex].name) {
         event.currentTarget.form?.requestSubmit()
-      } else if (event.key === 'Enter') onInput(`${commands[commandIndex].name} `)
+      } else if (event.key === 'Enter') selectCommand(commands[commandIndex])
       else setCommandIndex((value) => (value + (event.key === 'ArrowDown' ? 1 : commands.length - 1)) % commands.length)
       return
     }
     if (mentions.length && ['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
       event.preventDefault()
-      if (event.key === 'Enter') selectMention(mentions[mentionIndex])
+      if (event.key === 'Enter') onMention(mentions[mentionIndex])
       else setMentionIndex((value) => (value + (event.key === 'ArrowDown' ? 1 : mentions.length - 1)) % mentions.length)
       return
     }
@@ -98,39 +144,76 @@ export function ChatComposer({
   }
 
   return (
-    <form className="chat-composer" onSubmit={onSubmit}>
+    <form
+      ref={form}
+      className={`chat-composer${dragging ? ' dragging' : ''}`}
+      onSubmit={onSubmit}
+      onDragEnter={(event) => { event.preventDefault(); if (!disabled) setDragging(true) }}
+      onDragOver={(event) => event.preventDefault()}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false)
+      }}
+      onDrop={(event) => {
+        event.preventDefault()
+        setDragging(false)
+        if (!disabled) onFiles(Array.from(event.dataTransfer.files))
+      }}
+    >
       {floatingControl}
-      <CommandMenu commands={commands} activeIndex={commandIndex} onSelect={(command) => onInput(`${command.name} `)} />
+      <CommandMenu commands={commands} activeIndex={commandIndex} onSelect={selectCommand} />
       {mentions.length > 0 && (
         <div className="suggestion-menu mention-menu" role="listbox">{mentions.map((option, index) => (
-          <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? 'active' : ''} key={option.key} onMouseDown={(event) => { event.preventDefault(); selectMention(option) }}>
+          <button type="button" role="option" aria-selected={index === mentionIndex} className={index === mentionIndex ? 'active' : ''} key={option.key} onMouseDown={(event) => { event.preventDefault(); onMention(option) }}>
             <span className="mention-path">{option.group === '项目文件夹' ? <Folder size={13} /> : <Database size={13} />}@{option.label}</span><span className="mention-count">{option.group}</span>
           </button>
         ))}</div>
       )}
-      <textarea
-        value={input}
-        onChange={(event) => onInput(event.target.value)}
-        onKeyDown={onKeyDown}
-        placeholder={running ? '当前会话正在运行' : disabled ? '当前暂时无法输入' : '输入问题；用 @ 引用项目或知识库'}
-        disabled={disabled}
-        rows={1}
-      />
+      <div className="composer-editor">
+        <AttachmentTray attachments={attachments} onRemove={onRemoveAttachment} />
+        {selectedSkill && (
+          <button type="button" className="composer-skill-chip" aria-label={`移除 Skill ${selectedSkill}`} onClick={() => onSkill(null)}>
+            <Sparkles size={14} /><strong>{selectedSkill}</strong>
+          </button>
+        )}
+        <textarea
+          ref={textarea}
+          value={input}
+          onChange={(event) => onInput(event.target.value)}
+          onKeyDown={onKeyDown}
+          onPaste={(event) => {
+            const files = Array.from(event.clipboardData.files)
+            if (files.length) {
+              event.preventDefault()
+              onFiles(files)
+            }
+          }}
+          placeholder={running ? '当前会话正在运行' : disabled ? '当前暂时无法输入' : '随心输入'}
+          disabled={disabled}
+          rows={2}
+        />
+      </div>
       <div className="composer-footer">
-        <div className="model-controls">
-          <SelectMenu label="模型" className="model-select" placement="above" value={profileId} options={profiles.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` }))} onChange={onProfile} disabled={disabled} />
-          <SelectMenu label="运行模式" className="agent-mode-select" placement="above" value={agentMode} options={agentModeOptions} onChange={onAgentMode} disabled={disabled} active={agentMode === 'plan'} />
-          <SelectMenu label="Thinking" className="thinking-select" placement="above" value={thinking} options={[{ value: 'off', label: 'Thinking 关' }, { value: 'low', label: 'Thinking 低' }, { value: 'medium', label: 'Thinking 中' }, { value: 'high', label: 'Thinking 高' }, { value: 'xhigh', label: 'Thinking 极高' }]} onChange={onThinking} disabled={disabled} active={thinking !== 'off'} />
-          <SelectMenu label="权限模式" className="permission-select" placement="above" value={permissionMode} options={permissionOptions} onChange={onPermissionMode} disabled={disabled} active={permissionMode !== 'auto'} />
+        <div className="composer-left">
+          <ComposerAddMenu
+            disabled={disabled}
+            agentMode={agentMode}
+            onAgentMode={onAgentMode}
+            skills={userSkills}
+            selectedSkill={selectedSkill}
+            onSkill={(name) => onSkill(name)}
+            onFiles={onFiles}
+          />
+          <SelectMenu label="权限模式" className="permission-select" placement="above" value={permissionMode} options={permissionOptions} onChange={onPermissionMode} disabled={disabled} active={permissionMode !== 'auto'} showChevron={false} showTriggerIcon />
+          {agentMode === 'plan' && <button type="button" className="composer-mode-chip" onClick={() => onAgentMode('default')}><ListChecks size={14} />{planCompleted ? '计划完成' : '计划模式'} <X size={11} /></button>}
         </div>
         <div className="composer-actions">
-          {planCompleted && <button type="button" className="plan-complete-action" disabled={disabled} onClick={() => onAgentMode('default')}>切换到 Default</button>}
           {contextControl}
+          <ComposerModelPanel profiles={profiles} profileId={profileId} thinking={thinking} disabled={disabled} onProfile={onProfile} onThinking={onThinking} />
           <button
             className={`send-button${running ? ' stop-button' : ''}`}
             type={running ? 'button' : 'submit'}
             aria-label={running ? '停止回答' : '发送'}
-            disabled={running ? stopDisabled : disabled || !profileId || !input.trim()}
+            disabled={running ? stopDisabled : disabled || !profileId || (!input.trim() && !attachments.length)}
             onClick={running ? onStop : undefined}
           >
             {running ? <Square size={14} fill="currentColor" /> : <Send size={17} />}

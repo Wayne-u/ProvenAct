@@ -17,6 +17,20 @@ class ToolPathBinding:
     external: bool
 
 
+def _workspace_relative(workspace: Workspace, target: Path) -> str | None:
+    root = os.path.normcase(os.path.abspath(workspace.root))
+    resolved = os.path.normcase(os.path.abspath(target))
+    try:
+        if os.path.commonpath((root, resolved)) != root:
+            return None
+    except ValueError:
+        return None
+    relative = Path(os.path.relpath(target, workspace.root)).as_posix()
+    if Workspace.is_sensitive(relative):
+        raise WorkspacePathError("敏感路径不可访问")
+    return relative
+
+
 def _authorized_external_target(
     context: ToolContext,
     raw: str,
@@ -60,6 +74,10 @@ def bind_file_path(
         relative = workspace.validate_relative(raw)
         target = (workspace.root / Path(relative)).resolve(strict=False)
         return ToolPathBinding(workspace, relative, relative, target, False)
+    target = expanded.resolve(strict=False)
+    relative = _workspace_relative(workspace, target)
+    if relative is not None:
+        return ToolPathBinding(workspace, relative, relative, target, False)
     target = _authorized_external_target(context, raw, write=write)
     scope = Workspace.open(str(_existing_scope(target)))
     relative = target.relative_to(scope.root).as_posix()
@@ -76,6 +94,12 @@ def bind_search_path(
         relative = workspace.validate_relative(raw)
         target = workspace.resolve(relative)
         return ToolPathBinding(workspace, relative, relative, target, False)
+    target = expanded.resolve(strict=False)
+    relative = _workspace_relative(workspace, target)
+    if relative is not None:
+        if not target.exists():
+            raise WorkspacePathError("搜索路径不存在")
+        return ToolPathBinding(workspace, relative or ".", relative or ".", target, False)
     target = _authorized_external_target(context, raw, write=False)
     if not target.exists():
         raise WorkspacePathError("外部搜索路径不存在")
@@ -90,11 +114,29 @@ def bind_edit_paths(
     paths: list[str],
 ) -> tuple[Workspace, list[str], dict[str, str]]:
     absolute = [Path(path).expanduser().is_absolute() for path in paths]
-    if not any(absolute):
-        relative = [workspace.validate_relative(path) for path in paths]
-        return workspace, relative, {
-            path.casefold(): path for path in relative
+    targets = [
+        (
+            Path(path).expanduser().resolve(strict=False)
+            if is_absolute
+            else (workspace.root / workspace.validate_relative(path)).resolve(strict=False)
+        )
+        for path, is_absolute in zip(paths, absolute, strict=True)
+    ]
+    local_relative = [_workspace_relative(workspace, target) for target in targets]
+    if all(relative is not None for relative in local_relative):
+        relative = [str(item) for item in local_relative]
+        display = {
+            item.casefold(): (
+                target.as_posix() if is_absolute else item
+            )
+            for item, target, is_absolute in zip(
+                relative,
+                targets,
+                absolute,
+                strict=True,
+            )
         }
+        return workspace, relative, display
     if not all(absolute):
         raise WorkspacePathError("同一次 edit_file 不能混合项目内路径和外部路径")
     targets = [

@@ -13,6 +13,9 @@ from .credentials import read_api_key
 from .providers import provider_adapter
 
 
+MODEL_MAX_RECONNECTS = 5
+
+
 def _usage_member(source: Any, name: str) -> Any:
     if source is None:
         return None
@@ -74,6 +77,7 @@ class ModelClient:
         self._client_options = {
             "base_url": self.provider.normalize_base_url(profile.base_url) + "/",
             "api_key": read_api_key(profile.api_key_ref),
+            "max_retries": MODEL_MAX_RECONNECTS,
         }
 
     def _client(self) -> AsyncOpenAI:

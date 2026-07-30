@@ -186,8 +186,8 @@ Scheduler、工作区锁和审计，才能既提高安全读取的吞吐，又�
   Markdown 计划结构；Default/Plan 使用完全相同、按名称排序的 Tool Schema。
 - ToolRuntime 在工具自身 preflight 完成并解析动态执行 Profile 后强制 Plan 策略：
   所有 `mutating` Profile 在 handler 前返回 `POLICY_DENIED`。
-- `task_cancel` 和 `run_skill_script` 修正为 mutating effect，使 Plan 能确定性拒绝进程取消与
-  Skill 脚本执行；Skill 内容激活、文件读取、仓库扫描、Web 读取和严格只读 Shell 保持可用。
+- `task_cancel` 保持 mutating effect，使 Plan 能确定性拒绝进程取消；Skill 内容激活、文件
+  读取、仓库扫描、Web 读取和严格只读 Shell 保持可用。
 - 数据库迁移为既有 Conversation 和 ConversationRun 增加 `agent_mode`，默认 `default`；
   Fork 会复制会话偏好与历史 Run 快照。
 

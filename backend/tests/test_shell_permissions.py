@@ -11,7 +11,6 @@ from app.features.projects.shell_policy import (
     policy_hash,
 )
 from app.features.tools.shell_permission import ShellPermissionPolicy
-from app.features.skills.tools import RunSkillScriptInput
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from app.runtime.tools.permission_mode import PermissionMode, doom_loop_action
@@ -48,6 +47,7 @@ def _runtime(
     policy: ShellPolicyDocument,
     grants: dict[str, tuple[str, ...]] | None = None,
     permission_mode: PermissionMode = "auto",
+    preapproved_tools: frozenset[str] = frozenset(),
 ) -> ToolRuntime:
     spec = ToolSpec("shell", "Shell", "", ShellInput, _handler, lambda _: [])
     return ToolRuntime(
@@ -58,6 +58,7 @@ def _runtime(
             policy_hash(policy),
             grants,
             permission_mode,
+            preapproved_tools=lambda: preapproved_tools,
         ),
     )
 
@@ -129,9 +130,7 @@ async def test_permission_mode_controls_network_tools(
     )
     prepared = runtime.prepare("web_search", {"query": "permission modes"})
 
-    decision = (
-        await runtime.preflight(ToolContext("network"), [("call", prepared)])
-    )["call"]
+    decision = (await runtime.preflight(ToolContext("network"), [("call", prepared)]))["call"]
 
     assert decision.action == expected
     if expected == "approval":
@@ -159,9 +158,33 @@ async def test_permission_mode_controls_shell_network_commands(
 
     assert decision.action == expected
     if expected == "approval":
-        assert {request.permission for request in decision.requests} == {
-            "network_access"
-        }
+        assert {request.permission for request in decision.requests} == {"network_access"}
+
+
+@pytest.mark.asyncio
+async def test_skill_allowed_tools_preapproves_shell_but_not_explicit_ask_rule(
+    tmp_path: Path,
+):
+    workspace = Workspace.open(str(tmp_path))
+    preapproved = _runtime(
+        workspace,
+        default_shell_policy(),
+        permission_mode="ask",
+        preapproved_tools=frozenset({"shell"}),
+    )
+
+    assert (await _decision(preapproved, "Invoke-WebRequest https://example.com")).action == "allow"
+
+    policy_data = default_shell_policy().model_dump(mode="json")
+    policy_data["permission"]["shell"] = [{"pattern": "*", "action": "ask"}]
+    explicit_ask = _runtime(
+        workspace,
+        ShellPolicyDocument.model_validate(policy_data),
+        permission_mode="ask",
+        preapproved_tools=frozenset({"shell"}),
+    )
+
+    assert (await _decision(explicit_ask, "Write-Output 'review'")).action == "approval"
 
 
 @pytest.mark.asyncio
@@ -194,55 +217,6 @@ async def test_permission_mode_controls_package_environment_changes(
             item for item in decision.requests if item.permission == "environment_modify"
         )
         assert request.risk_types == ("environment_mutation",)
-        assert request.always_patterns == ()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("permission_mode", "expected"),
-    [("ask", "approval"), ("auto", "allow"), ("full_access", "allow")],
-)
-async def test_permission_mode_controls_skill_script_execution(
-    tmp_path: Path,
-    permission_mode: PermissionMode,
-    expected: str,
-):
-    workspace = Workspace.open(str(tmp_path))
-    spec = ToolSpec(
-        "run_skill_script",
-        "运行 Skill 脚本",
-        "",
-        RunSkillScriptInput,
-        _handler,
-        lambda _: [],
-    )
-    runtime = ToolRuntime(
-        ToolRegistry([spec]),
-        policy=ShellPermissionPolicy(
-            workspace,
-            default_shell_policy(),
-            policy_hash(default_shell_policy()),
-            permission_mode=permission_mode,
-        ),
-    )
-    prepared = runtime.prepare(
-        "run_skill_script",
-        {
-            "path": "@skill/scripts/read.py",
-            "arguments": ["@workspace/input.docx"],
-        },
-    )
-
-    decision = (
-        await runtime.preflight(ToolContext("run"), [("call", prepared)])
-    )["call"]
-
-    assert decision.action == expected
-    if expected == "approval":
-        request = next(
-            item for item in decision.requests if item.permission == "skill_script_execute"
-        )
-        assert request.risk_types == ("skill_script_execution",)
         assert request.always_patterns == ()
 
 

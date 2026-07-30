@@ -6,6 +6,7 @@ import type { ModelProfile } from '../shared/types'
 const profile: ModelProfile = {
   id: 'profile-1', name: '远程模型', kind: 'chat', provider: 'openai', base_url: 'https://example.test/v1',
   model: 'test-model', dimensions: null, context_window: 128000, max_output_tokens: 8000,
+  supports_vision: true,
   is_enabled: true, is_default: false, has_api_key: true, is_local: false, created_at: '2026-07-16T00:00:00Z',
 }
 
@@ -92,6 +93,7 @@ describe('ModelSettingsPage', () => {
     expect(await screen.findByText('API Key 已安全保存')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith('/api/network/providers', expect.anything())
     expect(screen.queryByLabelText('Tavily API Key')).not.toBeInTheDocument()
+    expect(screen.getByText('API Key').parentElement).toHaveClass('network-key-field')
     expect(screen.getByText('•••••••••••')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '显示 API Key' }))
     await screen.findByText('tvly-secret')

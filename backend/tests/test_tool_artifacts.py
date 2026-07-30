@@ -247,6 +247,49 @@ async def test_first_exposure_overflow_persists_artifact_and_freezes_projection(
     assert writes == [({"content": full_content}, 0)]
     assert projected["artifact_path"] == "runs/run/tools/call.json"
     assert projected["execution_id"]
+    assert projected["continuation"] == {
+        "tool": "read_tool_output",
+        "arguments": {
+            "execution_id": projected["execution_id"],
+            "offset": 0,
+            "max_chars": 8_000,
+        },
+    }
     assert len(projected["content"]) <= 2_000
     assert projected["content_truncated"] is True
     assert first == second
+
+
+@pytest.mark.asyncio
+async def test_binary_artifact_does_not_offer_text_continuation():
+    async def handler(_context, _value):
+        return ToolResult(
+            {"mime_type": "application/pdf"},
+            "PDF 已保存",
+            artifact_path="runs/run/tools/call.pdf",
+            artifact_media_type="application/pdf",
+        )
+
+    runtime = ToolRuntime(
+        ToolRegistry([ToolSpec("sample", "Sample", "", EmptyInput, handler, _fields)])
+    )
+    context = ToolContext("run")
+    invoked = await runtime.invoke(
+        context,
+        runtime.prepare("sample", {}),
+        artifact_call_id="call",
+    )
+
+    projected = json.loads(
+        project_tool_result(
+            runtime,
+            context,
+            invoked,
+            call_id="call",
+            max_tokens=500,
+            artifact_preview_chars=2_000,
+        )
+    )
+
+    assert projected["execution_id"]
+    assert "continuation" not in projected

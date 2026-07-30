@@ -9,6 +9,12 @@ from app.core.config import get_settings
 from app.features.chat.api.schemas import RunCreate
 from app.features.chat.context.budget import prepare_chat_context
 from app.features.chat.context.models import ContextGeneration
+from app.features.chat.attachments import (
+    StagedAttachment,
+    clone_attachments,
+    persist_staged,
+    prompt_content,
+)
 from app.features.chat.scope import (
     ScopeError,
     knowledge_tool_scopes,
@@ -38,7 +44,7 @@ from app.features.skills.runtime import (
 from app.features.skills.tools import skill_tools
 from app.features.skills.storage import load_skill_content
 from app.persistence.database import SessionLocal
-from app.persistence.models import Conversation, Message, ModelProfile, utcnow
+from app.persistence.models import Conversation, Message, ModelProfile, uid, utcnow
 from app.runtime.tools.artifacts import delete_run_artifacts
 from app.runtime.tools.prompt_lineage import tool_schema_hash
 from app.runtime.tools.contracts import TOOL_PROTOCOL_VERSION
@@ -77,6 +83,8 @@ def create_conversation_run(
     session: Session,
     conversation: Conversation,
     body: RunCreate,
+    staged_attachments: list[StagedAttachment] | None = None,
+    attachment_source_message_id: str | None = None,
 ) -> ConversationRun:
     if conversation.archived_at is not None:
         raise ScopeError(409, "conversation_archived", "对话已归档，请先恢复")
@@ -103,12 +111,8 @@ def create_conversation_run(
     knowledge_scopes = knowledge_tool_scopes(snapshot, profile.id)
     skill_catalog = snapshot_project_skills(session, conversation.project_id)
     network_snapshot = create_run_network_snapshot(session, conversation.project_id)
-    requested_skill = (
-        skill_catalog.get(body.requested_skill) if body.requested_skill else None
-    )
-    if body.requested_skill and (
-        not requested_skill or not requested_skill.user_invocable
-    ):
+    requested_skill = skill_catalog.get(body.requested_skill) if body.requested_skill else None
+    if body.requested_skill and (not requested_skill or not requested_skill.user_invocable):
         raise ValueError("Skill 不存在、已禁用或不允许用户调用")
     selected_skill = requested_skill or unique_path_skill(
         skill_catalog,
@@ -124,13 +128,9 @@ def create_conversation_run(
         if selected_skill
         else None
     )
-    catalog_message = (
-        None
-        if active_skill
-        else catalog_system_message(
-            skill_catalog,
-            context_window=profile.context_window or 200_000,
-        )
+    catalog_message = catalog_system_message(
+        skill_catalog,
+        context_window=profile.context_window or 200_000,
     )
     available_skill_tools = skill_tools("", resolved.workspace)
     workspace_tools = chat_workspace_tools(
@@ -152,12 +152,42 @@ def create_conversation_run(
             skill_catalog,
         )
     )
+    references_json = json.dumps(reference_snapshots(snapshot), ensure_ascii=False)
+    user_message = Message(
+        conversation_id=conversation.id,
+        branch_id=branch_id,
+        seq=next_seq,
+        role="user",
+        content=body.content,
+        references_json=references_json,
+    )
+    session.add(user_message)
+    session.flush()
+    attachments = persist_staged(
+        session,
+        user_message.id,
+        staged_attachments or [],
+    )
+    if attachment_source_message_id:
+        attachments.extend(
+            clone_attachments(
+                session,
+                attachment_source_message_id,
+                user_message.id,
+            )
+        )
+    run_id = uid()
     prepared_context = prepare_chat_context(
         session,
         knowledge_scopes=knowledge_scopes,
         conversation=conversation,
         profile=profile,
-        current_content=body.content,
+        current_content=prompt_content(
+            body.content,
+            attachments,
+            run_id=run_id,
+            supports_vision=profile.supports_vision,
+        ),
         agent_mode=agent_mode,
         folder_ids=[
             folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
@@ -171,9 +201,7 @@ def create_conversation_run(
                 *available_skill_tools,
             ]
         ),
-        project_instructions_message=project_instructions_message(
-            snapshot.project_instructions
-        ),
+        project_instructions_message=project_instructions_message(snapshot.project_instructions),
         skill_catalog_message=catalog_message["content"] if catalog_message else "",
         active_skill_message=(
             activation_system_message(
@@ -185,21 +213,6 @@ def create_conversation_run(
         ),
         tool_allowlist=tool_allowlist,
     )
-    if active_skill:
-        unavailable = set(active_skill.skill.allowed_tools) - prepared_context.registry.names
-        if unavailable:
-            raise ValueError(
-                "Skill 声明了当前运行不可用的工具：" + "、".join(sorted(unavailable))
-            )
-    references_json = json.dumps(reference_snapshots(snapshot), ensure_ascii=False)
-    user_message = Message(
-        conversation_id=conversation.id,
-        branch_id=branch_id,
-        seq=next_seq,
-        role="user",
-        content=body.content,
-        references_json=references_json,
-    )
     assistant = Message(
         conversation_id=conversation.id,
         branch_id=branch_id,
@@ -209,10 +222,11 @@ def create_conversation_run(
         model_label=f"{profile.name} · {profile.model}",
         status="queued",
     )
-    session.add_all([user_message, assistant])
+    session.add(assistant)
     session.flush()
     settings = get_settings()
     run = ConversationRun(
+        id=run_id,
         conversation_id=conversation.id,
         branch_id=branch_id,
         generation_id=generation_id,
@@ -281,7 +295,9 @@ def create_conversation_run(
         conversation.thinking_effort = body.thinking_effort
     conversation.permission_mode = permission_mode
     if conversation.title == "新对话":
-        conversation.title = " ".join(body.content.split())[:32]
+        conversation.title = " ".join(body.content.split())[:32] or (
+            attachments[0].display_name[:32] if attachments else "附件消息"
+        )
     conversation.updated_at = utcnow()
     generation = session.get(ContextGeneration, generation_id)
     if not generation or generation.branch_id != branch_id:
@@ -457,9 +473,7 @@ def _prepare_read_only_replay(
     checkpoint_call_ids: set[str],
 ) -> None:
     if has_checkpoint:
-        replayed_ids = [
-            item.id for item in executions if item.call_id not in checkpoint_call_ids
-        ]
+        replayed_ids = [item.id for item in executions if item.call_id not in checkpoint_call_ids]
         if replayed_ids:
             session.execute(delete(RunEvent).where(RunEvent.tool_execution_id.in_(replayed_ids)))
             session.execute(delete(ToolExecution).where(ToolExecution.id.in_(replayed_ids)))
@@ -481,9 +495,7 @@ def _prepare_read_only_replay(
 
 
 def recover_interrupted_chat_runs(session: Session) -> None:
-    runs = list(
-        session.scalars(select(ConversationRun).where(ConversationRun.status == "running"))
-    )
+    runs = list(session.scalars(select(ConversationRun).where(ConversationRun.status == "running")))
     for run in runs:
         try:
             has_checkpoint, checkpoint_call_ids = _checkpoint_state(run.tool_checkpoint_json)
@@ -511,9 +523,7 @@ def recover_interrupted_chat_runs(session: Session) -> None:
             checkpoint_call_ids,
         )
     waiting_runs = list(
-        session.scalars(
-            select(ConversationRun).where(ConversationRun.status == "waiting_task")
-        )
+        session.scalars(select(ConversationRun).where(ConversationRun.status == "waiting_task"))
     )
     for run in waiting_runs:
         run.status = "queued"
@@ -523,9 +533,7 @@ def recover_interrupted_chat_runs(session: Session) -> None:
 
 def recover_canceling_runs(session: Session) -> None:
     runs = list(
-        session.scalars(
-            select(ConversationRun).where(ConversationRun.status == "canceling")
-        )
+        session.scalars(select(ConversationRun).where(ConversationRun.status == "canceling"))
     )
     for run in runs:
         assistant = session.get(Message, run.assistant_message_id)
@@ -535,9 +543,7 @@ def recover_canceling_runs(session: Session) -> None:
 def delete_conversation_runs(session: Session, conversation_ids: list[str]) -> None:
     run_ids = list(
         session.scalars(
-            select(ConversationRun.id).where(
-                ConversationRun.conversation_id.in_(conversation_ids)
-            )
+            select(ConversationRun.id).where(ConversationRun.conversation_id.in_(conversation_ids))
         )
     )
     if not run_ids:

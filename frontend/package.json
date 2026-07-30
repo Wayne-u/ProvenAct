@@ -12,13 +12,16 @@
     "test:e2e": "..\\.venv\\Scripts\\python.exe ..\\scripts\\run_frontend_e2e.py"
   },
   "dependencies": {
+    "katex": "^0.16.47",
     "lucide-react": "^1.24.0",
     "mermaid": "^11.16.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.1.0",
-    "remark-gfm": "^4.0.1"
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

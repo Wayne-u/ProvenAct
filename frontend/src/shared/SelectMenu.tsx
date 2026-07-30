@@ -17,6 +17,8 @@ export function SelectMenu<T extends string>({
   active = false,
   placement = 'below',
   className = '',
+  showChevron = true,
+  showTriggerIcon = false,
 }: {
   label: string
   value: T
@@ -26,6 +28,8 @@ export function SelectMenu<T extends string>({
   active?: boolean
   placement?: 'above' | 'below'
   className?: string
+  showChevron?: boolean
+  showTriggerIcon?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
@@ -33,6 +37,7 @@ export function SelectMenu<T extends string>({
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([])
   const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value))
   const selected = options[selectedIndex]
+  const SelectedIcon = selected?.icon
 
   useEffect(() => {
     if (!open) return
@@ -81,10 +86,10 @@ export function SelectMenu<T extends string>({
   }
 
   return (
-    <div ref={root} className={`select-menu ${className}${active ? ' active' : ''}${open ? ' open' : ''}`} data-placement={placement}>
+    <div ref={root} className={`select-menu ${className}${active ? ' active' : ''}${open ? ' open' : ''}`} data-placement={placement} data-value={value}>
       <button
         type="button"
-        className="select-menu-trigger"
+        className={`select-menu-trigger${showTriggerIcon ? ' with-icon' : ''}${showChevron ? '' : ' no-chevron'}`}
         aria-label={label}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -92,8 +97,9 @@ export function SelectMenu<T extends string>({
         onKeyDown={onTriggerKeyDown}
         disabled={disabled || !options.length}
       >
+        {showTriggerIcon && SelectedIcon && <SelectedIcon className="select-menu-trigger-icon" size={15} />}
         <span title={selected?.label}>{selected?.label || '未选择'}</span>
-        <ChevronDown size={14} />
+        {showChevron && <ChevronDown className="select-menu-chevron" size={14} />}
       </button>
       {open && (
         <div className="select-menu-popover" role="listbox" aria-label={`${label}选项`}>

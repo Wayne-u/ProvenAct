@@ -55,6 +55,7 @@ from app.runtime.tools.state import (
 )
 from app.runtime.usage import add_model_usage
 
+
 async def run_tool_loop(
     client: ToolDecisionClient,
     state: ToolLoopState,
@@ -115,13 +116,7 @@ async def run_tool_loop(
                 finish_reason=finish_reason,
                 stop_reason=current_limit,
             )
-        definitions = runtime.definitions(
-            allowed_names=(
-                set(state.tool_allowlist)
-                if state.tool_allowlist is not None
-                else None
-            )
-        )
+        definitions = runtime.definitions()
         if tool_policy == "disabled" and definitions:
             raise RuntimeError("禁用工具的运行不应包含工具定义")
         current_choice = (
@@ -196,9 +191,7 @@ async def run_tool_loop(
                 observer,
                 "该控制工具必须单独调用，请在下一批只调用它",
             )
-            append_group(
-                state, buffer, assistant, results, context_keys=set(), kind="control"
-            )
+            append_group(state, buffer, assistant, results, context_keys=set(), kind="control")
             if state_observer:
                 await state_observer(state, buffer.tool_tokens)
                 buffer = build_context_buffer(
@@ -217,9 +210,7 @@ async def run_tool_loop(
                 observer,
                 resume_error,
             )
-            append_group(
-                state, buffer, assistant, results, context_keys=set(), kind="control"
-            )
+            append_group(state, buffer, assistant, results, context_keys=set(), kind="control")
             state.round_index += 1
             if state_observer:
                 await state_observer(state, buffer.tool_tokens)
@@ -302,8 +293,11 @@ async def run_tool_loop(
         )
         tool_policy_decisions = await runtime.preflight(
             context,
-            [(plan.call_id, plan.prepared) for plan in allowed
-             if plan.prepared and not plan.failure],
+            [
+                (plan.call_id, plan.prepared)
+                for plan in allowed
+                if plan.prepared and not plan.failure
+            ],
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
             expected_contexts=(
@@ -368,9 +362,7 @@ async def run_tool_loop(
             cost = plan.spec.budget_cost if plan.spec else 1
             policy_decision = policy_decisions.get(plan.call_id)
             if policy_decision and policy_decision.action == "deny":
-                tool_messages.append(
-                    await project_policy_denial(plan, policy_decision, observer)
-                )
+                tool_messages.append(await project_policy_denial(plan, policy_decision, observer))
                 state.tool_calls_used += cost
                 continue
             if plan.failure or not plan.prepared:
@@ -384,8 +376,12 @@ async def run_tool_loop(
                 error = str(failure)
                 await observer(
                     ToolActivity(
-                        "failed", plan.call_id, plan.name, plan.arguments,
-                        error=error, error_code=failure.code,
+                        "failed",
+                        plan.call_id,
+                        plan.name,
+                        plan.arguments,
+                        error=error,
+                        error_code=failure.code,
                     )
                 )
                 tool_messages.append(
@@ -492,10 +488,7 @@ async def run_tool_loop(
             if transition_failed:
                 continue
             path = str(plan.arguments.get("path") or "")
-            if (
-                plan.name in {"read_file", "edit_file"}
-                and path in state.epoch_resume_paths
-            ):
+            if plan.name in {"read_file", "edit_file"} and path in state.epoch_resume_paths:
                 state.epoch_resume_paths.remove(path)
             await observe_finished_durably(
                 observer,

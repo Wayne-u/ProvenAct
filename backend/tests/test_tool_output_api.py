@@ -10,7 +10,7 @@ from app.features.tasks.models import RuntimeTask
 from app.main import app
 from app.persistence.database import SessionLocal
 from app.runtime.tools.artifacts import artifact_metadata, persist_binary_tool_output
-from tests.api_client import authenticate, create_project
+from tests.api_client import authenticate, create_project, post_run
 
 
 def test_runtime_task_api_lists_status_and_serves_output(tmp_path: Path):
@@ -21,9 +21,10 @@ def test_runtime_task_api_lists_status_and_serves_output(tmp_path: Path):
             f"/api/projects/{project['id']}/conversations",
             json={},
         ).json()
-        run = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "运行后台命令"},
+        run = post_run(
+            client,
+            conversation["id"],
+            {"content": "运行后台命令"},
         ).json()["run"]
         client.post(f"/api/runs/{run['id']}/cancel")
 
@@ -112,9 +113,10 @@ def test_shell_output_endpoint_returns_the_complete_log(tmp_path: Path):
         authenticate(client)
         project = create_project(client, tmp_path / 'shell-output-project')
         conversation = client.post(f"/api/projects/{project['id']}/conversations", json={}).json()
-        run = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "运行命令"},
+        run = post_run(
+            client,
+            conversation["id"],
+            {"content": "运行命令"},
         ).json()['run']
         client.post(f"/api/runs/{run['id']}/cancel")
 
@@ -168,9 +170,10 @@ def test_binary_artifact_endpoint_preserves_pdf_bytes_and_media_type(tmp_path: P
             f"/api/projects/{project['id']}/conversations",
             json={},
         ).json()
-        run = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "读取 PDF"},
+        run = post_run(
+            client,
+            conversation["id"],
+            {"content": "读取 PDF"},
         ).json()["run"]
         client.post(f"/api/runs/{run['id']}/cancel")
 

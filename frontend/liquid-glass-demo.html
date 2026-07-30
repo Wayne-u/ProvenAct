@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>通透模糊 · 材质对比 Demo</title>
+  <style>
+    :root {
+      --classic-blur: 12px;
+      --glass-fill: .42;
+      color: #28231f;
+      background: #f6f3ed;
+      font-family: system-ui, "Microsoft YaHei UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { min-width: 320px; }
+    body { min-height: 260vh; margin: 0; overflow-x: hidden; }
+    button, input { font: inherit; }
+    button { color: inherit; cursor: pointer; }
+
+    body::before {
+      position: fixed;
+      inset: 0;
+      z-index: -2;
+      background:
+        radial-gradient(circle at 12% 18%, rgba(225, 116, 75, .24), transparent 29rem),
+        radial-gradient(circle at 84% 12%, rgba(89, 145, 171, .22), transparent 31rem),
+        linear-gradient(145deg, #fbf8f2, #e9e4dd);
+      content: "";
+    }
+
+    .content { width: min(960px, calc(100% - 40px)); margin: 0 auto; padding: 106px 0 120px; }
+    .eyebrow { color: #9a4a33; font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { max-width: 800px; margin: 12px 0 10px; font-size: clamp(34px, 6vw, 64px); line-height: 1; letter-spacing: -.05em; }
+    .intro { max-width: 720px; margin: 0; color: #746b63; font-size: 14px; line-height: 1.75; }
+    .section-title { margin: 54px 0 14px; font-size: 22px; letter-spacing: -.03em; }
+
+    .poster {
+      position: relative;
+      height: 620px;
+      margin-top: 44px;
+      overflow: hidden;
+      border-radius: 30px;
+      background:
+        linear-gradient(115deg, transparent 46%, rgba(255, 255, 255, .5) 46.2% 48%, transparent 48.2%),
+        radial-gradient(circle at 24% 30%, #f2b36e 0 10%, transparent 10.3%),
+        radial-gradient(circle at 70% 70%, #e67555 0 16%, transparent 16.3%),
+        radial-gradient(circle at 78% 24%, #8fb9c0 0 13%, transparent 13.3%),
+        linear-gradient(132deg, #315f5a 0 34%, #e9d3a4 34% 64%, #9a5146 64%);
+      background-size: 50% 100%;
+      background-repeat: repeat-x;
+      box-shadow: 0 28px 70px rgba(54, 44, 37, .18);
+    }
+    .poster::before, .poster::after {
+      position: absolute;
+      border: 2px solid rgba(255, 255, 255, .7);
+      border-radius: 50%;
+      content: "";
+    }
+    .poster::before {
+      inset: 0;
+      width: auto;
+      height: auto;
+      border: 0;
+      border-radius: 0;
+      background:
+        repeating-linear-gradient(90deg, rgba(255, 255, 255, .2) 0 1px, transparent 1px 32px),
+        repeating-linear-gradient(rgba(255, 255, 255, .2) 0 1px, transparent 1px 32px);
+      background-position: 12px 0, 0 12px;
+    }
+    .poster::after { width: 190px; height: 190px; right: 8%; bottom: -55px; }
+    .poster-copy { position: absolute; inset: 32px; display: flex; flex-direction: column; justify-content: space-between; color: #fff; }
+    .poster-kicker { font-size: 12px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+    .poster-name { width: min-content; font-size: clamp(52px, 10vw, 104px); font-weight: 850; line-height: .78; letter-spacing: -.08em; }
+    .poster-meta { align-self: flex-end; max-width: 260px; text-align: right; font-size: 12px; line-height: 1.5; }
+
+    .card-grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 18px; }
+    .code-card, .note-card {
+      min-height: 220px;
+      padding: 26px;
+      border-radius: 24px;
+      box-shadow: 0 22px 52px rgba(49, 41, 35, .13);
+    }
+    .code-card { color: #efe8df; background: #2d2926; font: 14px/2 ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .code-card b { color: #e89879; }
+    .note-card {
+      color: #253c39;
+      background:
+        linear-gradient(rgba(255, 255, 255, .14) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, .14) 1px, transparent 1px),
+        #89ada8;
+      background-size: 24px 24px;
+    }
+    .note-card strong { display: block; max-width: 280px; font-size: 28px; line-height: 1.05; letter-spacing: -.04em; }
+    .note-card small { display: block; margin-top: 70px; font-size: 12px; line-height: 1.6; }
+    .message { width: min(76%, 620px); margin-top: 22px; padding: 17px 20px; border-radius: 20px; background: rgba(255, 255, 255, .72); box-shadow: 0 10px 30px rgba(57, 48, 41, .09); font-size: 13px; }
+    .message.user { margin-left: auto; color: #fff; background: rgba(45, 41, 38, .9); }
+    .color-band { height: 210px; margin-top: 34px; border-radius: 26px; background: repeating-linear-gradient(100deg, #dfa06d 0 72px, #f0d3a0 72px 144px, #6d9d9e 144px 216px, #cfb7d8 216px 288px); }
+
+    .controls {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      z-index: 8;
+      width: min(760px, calc(100% - 28px));
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 9px 11px;
+      border: 1px solid rgba(255, 255, 255, .68);
+      border-radius: 17px;
+      background: rgba(247, 244, 239, .72);
+      box-shadow: 0 12px 32px rgba(47, 39, 33, .11);
+      backdrop-filter: blur(18px) saturate(140%);
+      transform: translateX(-50%);
+    }
+    .range { min-width: 130px; display: grid; flex: 1; grid-template-columns: 1fr auto; gap: 2px 8px; color: #625a52; font-size: 9px; font-weight: 750; }
+    .range output { color: #9a4a33; font-variant-numeric: tabular-nums; }
+    .range input { width: 100%; grid-column: 1 / -1; accent-color: #c66343; }
+    .reset { min-height: 36px; padding: 0 12px; border: 1px solid rgba(103, 93, 84, .16); border-radius: 11px; color: #994a34; background: rgba(255, 255, 255, .36); font-size: 12px; font-weight: 700; }
+    .source { color: #6f665e; font-size: 10px; white-space: nowrap; }
+    .source a { color: #94452f; }
+
+    .comparison {
+      position: fixed;
+      inset: auto auto 28px 50%;
+      z-index: 6;
+      width: min(960px, calc(100% - 40px));
+      height: 154px;
+      transform: translateX(-50%);
+    }
+    .glass {
+      position: absolute;
+      inset: 0 auto 0 0;
+      z-index: 3;
+      width: calc(50% - 8px);
+      height: 100%;
+      display: block;
+      padding: 24px 26px 18px;
+      border: 1px solid rgba(207, 198, 188, .76);
+      border-radius: 32px;
+      outline: 0;
+      text-align: left;
+      box-shadow: 0 16px 32px rgba(49, 42, 36, .15), inset 0 1px 0 rgba(255, 255, 255, .86);
+    }
+    .tuned {
+      overflow: hidden;
+      border-color: rgba(168, 157, 146, .42);
+      background: rgba(247, 244, 239, var(--glass-fill));
+      box-shadow:
+        0 16px 32px rgba(49, 42, 36, .15),
+        inset 0 1px 0 rgba(255, 255, 255, .88),
+        inset 0 -1px 0 rgba(110, 100, 92, .13),
+        inset 1px 0 0 rgba(255, 255, 255, .3),
+        inset -1px 0 0 rgba(110, 100, 92, .08);
+      backdrop-filter: blur(var(--classic-blur)) saturate(118%);
+      -webkit-backdrop-filter: blur(var(--classic-blur)) saturate(118%);
+    }
+    .classic {
+      inset: 0 0 0 auto;
+      background: linear-gradient(145deg, rgba(248, 247, 245, .72), rgba(238, 236, 232, .68));
+      backdrop-filter: blur(var(--classic-blur)) saturate(120%);
+      -webkit-backdrop-filter: blur(var(--classic-blur)) saturate(120%);
+    }
+    .material-label {
+      position: absolute;
+      top: -25px;
+      z-index: 7;
+      padding: 4px 8px;
+      border-radius: 8px;
+      color: #544b44;
+      background: rgba(247, 244, 239, .7);
+      backdrop-filter: blur(10px);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: .04em;
+      pointer-events: none;
+    }
+    .material-label.left { left: 18px; }
+    .material-label.right { right: 18px; }
+    .placeholder { color: rgba(45, 40, 36, .56); font-size: 18px; }
+    .composer-foot { position: absolute; right: 18px; bottom: 14px; left: 18px; display: flex; align-items: center; justify-content: space-between; }
+    .composer-group { display: flex; align-items: center; gap: 10px; }
+    .composer-action { min-height: 38px; padding: 0 12px; border: 1px solid rgba(255, 255, 255, .54); border-radius: 14px; background: rgba(255, 255, 255, .2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .58); font-size: 12px; font-weight: 650; }
+    .composer-action.round { width: 38px; padding: 0; border-radius: 50%; }
+    .composer-action.send { color: #fff; background: rgba(38, 34, 31, .76); }
+    .model { font-size: 12px; font-weight: 700; }
+
+    @media (max-width: 680px) {
+      .controls { align-items: stretch; flex-wrap: wrap; }
+      .range { min-width: 42%; }
+      .source { display: none; }
+      .comparison { bottom: 36px; width: calc(100% - 20px); height: 142px; }
+      .glass { padding: 20px 18px 15px; border-radius: 26px; }
+      .composer-action:not(.round), .model { display: none; }
+      .content { width: calc(100% - 24px); padding-top: 170px; }
+      .card-grid { grid-template-columns: 1fr; }
+      .poster { height: 520px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="content">
+    <span class="eyebrow">Same background · split comparison</span>
+    <h1>通透模糊与原方案</h1>
+    <p class="intro">左侧是更通透、四边高光连续的普通背景模糊，右侧保留原先填充较重的模糊材质。两个输入框大小相同并共享模糊度，滚动页面即可比较透明度、边缘和文字可读性。</p>
+
+    <div class="poster">
+      <div class="poster-copy">
+        <span class="poster-kicker">Material study · 2026</span>
+        <strong class="poster-name">GLASS<br />FIELD</strong>
+        <span class="poster-meta">几何、文字、曲线与高对比色块共同测试边缘折射和背景模糊。</span>
+      </div>
+    </div>
+
+    <h2 class="section-title">高频内容</h2>
+    <div class="card-grid">
+      <div class="code-card"><b># 使用 Python 内置服务器</b><br />python -m http.server 8000<br /><br /><b># 或使用 Node.js</b><br />npm run dev<br /><br />const material = "frosted-glass"</div>
+      <div class="note-card"><strong>复杂背景能更清楚地暴露位移方向和模糊差异。</strong><small>GRID 08 / REFRACTION STUDY<br />Scroll through the composer</small></div>
+    </div>
+
+    <div class="message user">检查一下这个项目的运行方式和界面材质。</div>
+    <div class="message">我会读取项目结构和启动脚本，然后比较两种玻璃方案的层次与可读性。</div>
+    <div class="color-band"></div>
+
+    <h2 class="section-title">细节与边缘</h2>
+    <div class="card-grid">
+      <div class="note-card"><strong>观察竖线、圆弧和小字穿过输入框边缘时的变化。</strong><small>EDGE BAND / BLUR RADIUS / SURFACE FILL</small></div>
+      <div class="code-card"><b>tuned glass</b><br />uniform translucent fill<br />+ backdrop blur<br />+ continuous inset edge<br /><br /><b>classic</b><br />blur(12px) saturate(120%)</div>
+    </div>
+    <div class="poster">
+      <div class="poster-copy">
+        <span class="poster-kicker">Second field · dense layers</span>
+        <strong class="poster-name">SOFT<br />EDGE</strong>
+        <span class="poster-meta">继续滚动，让同一个输入框经过不同类型的背景。</span>
+      </div>
+    </div>
+  </main>
+
+  <div class="controls" aria-label="材质参数">
+    <label class="range">模糊度 <output id="blur-value">12px</output><input id="blur" type="range" min="0" max="36" value="12" /></label>
+    <label class="range">白色填充 <output id="fill-value">42%</output><input id="fill" type="range" min="0" max="80" value="42" /></label>
+    <button class="reset" type="button">重置</button>
+  </div>
+
+  <div class="comparison">
+    <button class="glass tuned" type="button" aria-label="通透模糊">
+      <span class="placeholder">随心输入</span>
+      <span class="composer-foot">
+        <span class="composer-group"><span class="composer-action round">＋</span><span class="composer-action">完全访问权限</span></span>
+        <span class="composer-group"><span class="model">mimo-v2.5</span><span class="composer-action round send">↑</span></span>
+      </span>
+    </button>
+    <button class="glass classic" type="button" aria-label="原先模糊方案">
+      <span class="placeholder">随心输入</span>
+      <span class="composer-foot">
+        <span class="composer-group"><span class="composer-action round">＋</span><span class="composer-action">完全访问权限</span></span>
+        <span class="composer-group"><span class="model">mimo-v2.5</span><span class="composer-action round send">↑</span></span>
+      </span>
+    </button>
+    <span class="material-label left">通透模糊</span>
+    <span class="material-label right">原先模糊方案</span>
+  </div>
+
+  <script>
+    const blurInput = document.querySelector('#blur')
+    const fillInput = document.querySelector('#fill')
+
+    function applyParameters() {
+      const blur = Number(blurInput.value)
+      const fill = Number(fillInput.value)
+      document.documentElement.style.setProperty('--classic-blur', `${blur}px`)
+      document.documentElement.style.setProperty('--glass-fill', String(fill / 100))
+      document.querySelector('#blur-value').value = `${blur}px`
+      document.querySelector('#fill-value').value = `${fill}%`
+    }
+
+    for (const input of [blurInput, fillInput]) {
+      input.addEventListener('input', applyParameters)
+    }
+    document.querySelector('.reset').addEventListener('click', () => {
+      blurInput.value = '12'
+      fillInput.value = '42'
+      applyParameters()
+    })
+    applyParameters()
+  </script>
+</body>
+</html>

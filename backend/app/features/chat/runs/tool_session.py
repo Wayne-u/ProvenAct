@@ -22,6 +22,7 @@ from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.tools.web_search import network_tools
 from app.features.network.runtime import parse_run_network_snapshot
 from app.features.chat.context.budget import prepare_chat_context
+from app.features.chat.attachments import message_attachments, prompt_content
 from app.features.chat.context.models import ModelCallUsage
 from app.features.models.client import ModelClient
 from app.features.skills.runtime import (
@@ -217,7 +218,6 @@ def prepare_chat_tool_session(
     ]
     workspace_specs = chat_workspace_tools(
         workspace,
-        skill_run_id=run.id,
         mutation_recorder=mutation_recorder,
     )
     network_specs = network_tools(parse_run_network_snapshot(run.network_snapshot_json))
@@ -273,7 +273,12 @@ def prepare_chat_tool_session(
         knowledge_scopes=knowledge_scopes,
         conversation=conversation,
         profile=profile,
-        current_content=user_message.content,
+        current_content=prompt_content(
+            user_message.content,
+            message_attachments(session, user_message.id),
+            run_id=run.id,
+            supports_vision=profile.supports_vision,
+        ),
         current_message_id=user_message.id,
         folder_ids=folder_ids,
         knowledge_required=knowledge_required,

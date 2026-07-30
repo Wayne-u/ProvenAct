@@ -71,10 +71,12 @@ function ProviderCard({ provider, onChanged }: {
           <input autoFocus aria-label={`${provider.display_name} API Key`} type={showKey ? 'text' : 'password'} value={draftKey} disabled={busy} placeholder="粘贴 API Key" onChange={(event) => setDraftKey(event.target.value)} />
           <button type="button" disabled={busy || !draftKey} aria-label={showKey ? '隐藏 API Key' : '显示 API Key'} onMouseDown={(event) => event.preventDefault()} onClick={() => void toggleKeyVisibility()}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button>
         </div>
-      </label> : provider.configured && <div className="network-key-display">
+      </label> : provider.configured && <div className="network-key-field">
         <span>API Key</span>
-        <code>{showKey ? revealedKey : '•'.repeat(provider.api_key_length)}</code>
-        <button type="button" disabled={busy} aria-label={showKey ? '隐藏 API Key' : '显示 API Key'} onClick={() => void toggleKeyVisibility()}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+        <div className="network-key-display">
+          <code>{showKey ? revealedKey : '•'.repeat(provider.api_key_length)}</code>
+          <button type="button" disabled={busy} aria-label={showKey ? '隐藏 API Key' : '显示 API Key'} onClick={() => void toggleKeyVisibility()}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+        </div>
       </div>}
       <div className="network-provider-actions">
         {!editingKey

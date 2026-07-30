@@ -19,6 +19,7 @@ class ModelProfileCreate(BaseModel):
     api_key: str | None = None
     is_enabled: bool = True
     is_default: bool = False
+    supports_vision: bool = False
 
 
 class ModelProfileUpdate(BaseModel):
@@ -33,6 +34,7 @@ class ModelProfileUpdate(BaseModel):
     context_window: int | None = Field(default=None, ge=4096, le=2_000_000)
     api_key: str | None = None
     is_enabled: bool | None = None
+    supports_vision: bool | None = None
 
 
 class ModelProfileRead(ORMModel):
@@ -47,6 +49,7 @@ class ModelProfileRead(ORMModel):
     max_output_tokens: int | None
     is_enabled: bool
     is_default: bool
+    supports_vision: bool
     has_api_key: bool
     is_local: bool
     created_at: datetime

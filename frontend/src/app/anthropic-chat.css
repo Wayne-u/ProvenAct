@@ -93,6 +93,20 @@
   line-height: 1.62;
 }
 
+.message-user-prompt {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.message-user-skill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #9a4d37;
+}
+
 .message-scope {
   color: #837b73;
 }

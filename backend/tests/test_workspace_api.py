@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app.features.chat.runs.models import ConversationRun, ToolApproval
 from app.main import app
 from app.persistence.database import SessionLocal
-from tests.api_client import authenticate
+from tests.api_client import authenticate, post_run
 
 
 def test_workspace_browser_requires_authentication_and_lists_only_directories(tmp_path: Path):
@@ -48,18 +48,20 @@ def test_run_persists_project_workspace_and_code_scope(tmp_path: Path):
             f"/api/projects/{project['id']}/context-preview",
             json={"profile_id": profile["id"], "workspace_root": str(tmp_path)},
         ).status_code == 422
-        assert client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={
+        assert post_run(
+            client,
+            conversation["id"],
+            {
                 "content": "旧字段不能被静默忽略",
                 "workspace_root": str(tmp_path),
                 "code_tools_enabled": False,
                 "retrieval_folder_ids": [],
             },
         ).status_code == 422
-        response = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={
+        response = post_run(
+            client,
+            conversation["id"],
+            {
                 "content": "检查仓库",
                 "chat_profile_id": profile["id"],
             },
@@ -85,9 +87,10 @@ def test_approval_is_call_scoped_and_closes_pending_on_cancel(tmp_path: Path):
             f"/api/projects/{project['id']}/conversations",
             json={"chat_profile_id": profile["id"]},
         ).json()
-        accepted = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={
+        accepted = post_run(
+            client,
+            conversation["id"],
+            {
                 "content": "执行命令",
                 "chat_profile_id": profile["id"],
             },

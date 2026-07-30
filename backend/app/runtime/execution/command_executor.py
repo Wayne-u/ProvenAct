@@ -77,38 +77,83 @@ def _clean_environment() -> dict[str, str]:
     return environment
 
 
-class _OutputTail:
+def _truncation_marker(omitted_bytes: int) -> bytes:
+    return f"\n... {omitted_bytes} bytes omitted ...\n".encode("utf-8")
+
+
+def _utf8_prefix(value: bytes, limit: int) -> bytes:
+    return value[:limit].decode("utf-8", errors="ignore").encode("utf-8")
+
+
+def _utf8_suffix(value: bytes, limit: int) -> bytes:
+    return value[-limit:].decode("utf-8", errors="ignore").encode("utf-8") if limit else b""
+
+
+class _OutputWindow:
     def __init__(self, limit: int) -> None:
         self.limit = limit
-        self.chunks = {"stdout": deque(), "stderr": deque()}
-        self.sizes = {"stdout": 0, "stderr": 0}
+        self.head_limit = limit // 2
+        self.tail_limit = limit - self.head_limit
+        self.heads = {"stdout": bytearray(), "stderr": bytearray()}
+        self.tails = {"stdout": deque(), "stderr": deque()}
+        self.tail_sizes = {"stdout": 0, "stderr": 0}
         self.seen = {"stdout": 0, "stderr": 0}
         self.lock = asyncio.Lock()
 
     async def append(self, stream_name: str, chunk: bytes) -> None:
         async with self.lock:
             self.seen[stream_name] += len(chunk)
-            self.chunks[stream_name].append(chunk)
-            self.sizes[stream_name] += len(chunk)
-            while self.sizes[stream_name] > self.limit and self.chunks[stream_name]:
-                oldest = self.chunks[stream_name].popleft()
-                overflow = self.sizes[stream_name] - self.limit
+            head = self.heads[stream_name]
+            head_remaining = self.head_limit - len(head)
+            if head_remaining:
+                head.extend(chunk[:head_remaining])
+                chunk = chunk[head_remaining:]
+            if not chunk:
+                return
+            tail = self.tails[stream_name]
+            tail.append(chunk)
+            self.tail_sizes[stream_name] += len(chunk)
+            while self.tail_sizes[stream_name] > self.tail_limit and tail:
+                oldest = tail.popleft()
+                overflow = self.tail_sizes[stream_name] - self.tail_limit
                 if len(oldest) > overflow:
                     kept = oldest[overflow:]
-                    self.chunks[stream_name].appendleft(kept)
-                    self.sizes[stream_name] -= overflow
+                    tail.appendleft(kept)
+                    self.tail_sizes[stream_name] -= overflow
                     break
-                self.sizes[stream_name] -= len(oldest)
+                self.tail_sizes[stream_name] -= len(oldest)
+
+    def _excerpt(self, stream_name: str, stream_limit: int) -> bytes:
+        head = bytes(self.heads[stream_name])
+        tail = b"".join(self.tails[stream_name])
+        if self.seen[stream_name] <= stream_limit:
+            return head + tail
+        marker = _truncation_marker(self.seen[stream_name])
+        prefix = b""
+        suffix = b""
+        for _ in range(3):
+            data_budget = max(0, stream_limit - len(marker))
+            prefix_budget = data_budget // 2
+            prefix = _utf8_prefix(head, prefix_budget)
+            suffix = _utf8_suffix(tail, data_budget - prefix_budget)
+            updated = _truncation_marker(
+                self.seen[stream_name] - len(prefix) - len(suffix)
+            )
+            if updated == marker:
+                break
+            marker = updated
+        return prefix + marker + suffix
 
     def streams(self) -> tuple[bytes, bytes]:
-        values = [b"".join(self.chunks[name]) for name in ("stdout", "stderr")]
-        if sum(map(len, values)) <= self.limit:
-            return values[0], values[1]
-        reserves = [min(len(value), self.limit // 4) for value in values]
+        names = ("stdout", "stderr")
+        sizes = [min(self.seen[name], self.limit) for name in names]
+        if sum(sizes) <= self.limit:
+            return tuple(self._excerpt(name, size) for name, size in zip(names, sizes, strict=True))
+        reserves = [min(size, self.limit // 4) for size in sizes]
         remaining = self.limit - sum(reserves)
         extras = [
-            len(value) - reserve
-            for value, reserve in zip(values, reserves, strict=True)
+            size - reserve
+            for size, reserve in zip(sizes, reserves, strict=True)
         ]
         extra_total = sum(extras)
         stdout_extra = round(remaining * extras[0] / extra_total) if extra_total else 0
@@ -116,10 +161,7 @@ class _OutputTail:
             reserves[0] + stdout_extra,
             self.limit - reserves[0] - stdout_extra,
         ]
-        bounded = [
-            value[-stream_limit:] if stream_limit else b""
-            for value, stream_limit in zip(values, limits, strict=True)
-        ]
+        bounded = [self._excerpt(name, limit) for name, limit in zip(names, limits, strict=True)]
         return bounded[0], bounded[1]
 
     @property
@@ -187,7 +229,7 @@ class _TextOutputNormalizer:
 
 async def _read_stream(
     stream: asyncio.StreamReader | None,
-    tail: _OutputTail,
+    output: _OutputWindow,
     stream_name: str,
     output_sink: OutputSink | None,
     native_output_encoding: str,
@@ -201,12 +243,12 @@ async def _read_stream(
             continue
         if output_sink:
             await output_sink(stream_name, chunk)
-        await tail.append(stream_name, chunk)
+        await output.append(stream_name, chunk)
     final = normalizer.feed(b"", final=True)
     if output_sink and final:
         await output_sink(stream_name, final)
     if final:
-        await tail.append(stream_name, final)
+        await output.append(stream_name, final)
 
 
 async def _write_stdin(
@@ -301,12 +343,12 @@ class CommandExecutor:
             raise canceled
         if request.spawn_observer:
             request.spawn_observer(process.pid)
-        output_tail = _OutputTail(request.max_output_bytes)
+        output_window = _OutputWindow(request.max_output_bytes)
         stdin_task = asyncio.create_task(_write_stdin(process.stdin, request.stdin_bytes))
         stdout_task = asyncio.create_task(
             _read_stream(
                 process.stdout,
-                output_tail,
+                output_window,
                 "stdout",
                 request.output_sink,
                 request.native_output_encoding,
@@ -315,7 +357,7 @@ class CommandExecutor:
         stderr_task = asyncio.create_task(
             _read_stream(
                 process.stderr,
-                output_tail,
+                output_window,
                 "stderr",
                 request.output_sink,
                 request.native_output_encoding,
@@ -365,7 +407,7 @@ class CommandExecutor:
             raise
         finally:
             process_tree.close()
-        stdout, stderr = output_tail.streams()
+        stdout, stderr = output_window.streams()
         return CommandResult(
             argv,
             process.returncode if process.returncode is not None else -1,
@@ -373,5 +415,5 @@ class CommandExecutor:
             stderr.decode("utf-8", errors="replace"),
             int((time.perf_counter() - started) * 1000),
             timed_out,
-            output_tail.truncated,
+            output_window.truncated,
         )

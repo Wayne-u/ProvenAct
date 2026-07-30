@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -40,3 +41,17 @@ def create_project(client: TestClient, root: Path) -> dict:
     response = client.post("/api/projects", json={"root_path": str(root)})
     assert response.status_code == 201
     return response.json()
+
+
+def post_run(
+    client: TestClient,
+    conversation_id: str,
+    payload: dict,
+    *,
+    files: list[tuple[str, tuple[str, bytes, str]]] | None = None,
+):
+    return client.post(
+        f"/api/conversations/{conversation_id}/runs",
+        data={"payload": json.dumps(payload, ensure_ascii=False)},
+        files=files or [],
+    )

@@ -1,6 +1,9 @@
 import { isValidElement, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
+import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import 'katex/dist/katex.min.css'
 import { MermaidDiagram } from './MermaidDiagram'
 
 function MarkdownPre({ children }: { children?: ReactNode }) {
@@ -16,7 +19,7 @@ export function MarkdownContent({ text, enabled }: { text: string; enabled: bool
   if (!enabled) return <div className="answer-text">{text}</div>
   return (
     <div className="answer-text markdown-content">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ pre: MarkdownPre }}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{ pre: MarkdownPre }}>{text}</ReactMarkdown>
     </div>
   )
 }

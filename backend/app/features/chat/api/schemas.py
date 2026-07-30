@@ -48,6 +48,15 @@ class ConversationRead(ORMModel):
     updated_at: datetime
 
 
+class MessageAttachmentRead(ORMModel):
+    id: str
+    ordinal: int
+    display_name: str
+    mime_type: str
+    size_bytes: int
+    is_image: bool
+
+
 class MessageRead(ORMModel):
     id: str
     role: str
@@ -57,6 +66,7 @@ class MessageRead(ORMModel):
     status: str = "succeeded"
     error: str | None = None
     references: list[dict[str, Any]] = Field(default_factory=list)
+    attachments: list[MessageAttachmentRead] = Field(default_factory=list)
     run_id: str | None = None
     run_status: str | None = None
     created_at: datetime
@@ -168,7 +178,7 @@ class ContextPreviewCreate(BaseModel):
 class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    content: str = Field(min_length=1, max_length=100_000)
+    content: str = Field(default="", max_length=100_000)
     chat_profile_id: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
     permission_mode: PermissionMode | None = None
@@ -180,6 +190,7 @@ class RunCreate(BaseModel):
         pattern=r"^[a-z0-9][a-z0-9-]{0,63}$",
     )
     skill_arguments: str = Field(default="", max_length=10_000)
+    attachment_ordinals: list[int] = Field(default_factory=list, max_length=10)
 
 
 class DisplayFieldRead(BaseModel):
@@ -314,3 +325,4 @@ class RunAccepted(BaseModel):
     run: ConversationRunRead
     user_message_id: str
     assistant_message_id: str
+    warnings: list[str] = Field(default_factory=list)

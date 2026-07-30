@@ -1,10 +1,11 @@
-import { GitFork, RotateCcw } from 'lucide-react'
+import { GitFork, RotateCcw, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, Message, MessageReference, RunEvent } from '../../shared/types'
 import { RunDisclosure } from './RunDisclosure'
 import { CodeChangesCard } from './CodeChangesCard'
 import { citationHref, citationKey, citationLabel } from './citations'
+import { MessageAttachments } from './MessageAttachments'
 
 function messageText(message: Message, run?: ConversationRun) {
   if (message.content) return message.content
@@ -65,7 +66,10 @@ export function MessageCard({
         {message.role === 'assistant' && run && (
           <RunDisclosure run={run} events={events} citationCount={message.citations.length} onRestart={onRestart} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
         )}
-        {text && <MarkdownContent enabled={message.role === 'assistant'} text={text} />}
+        {message.role === 'user' && <MessageAttachments attachments={message.attachments || []} />}
+        {message.role === 'user' && run?.active_skill?.invocation === 'manual' ? (
+          <div className="message-user-prompt"><span className="message-user-skill"><Sparkles size={14} /><strong>{run.active_skill.name}</strong></span>{text && <MarkdownContent enabled={false} text={text} />}</div>
+        ) : text && <MarkdownContent enabled={message.role === 'assistant'} text={text} />}
         {message.role === 'user' && message.references.length ? (
           <small className="message-scope">
             {message.references.map(referenceLabel).join('、')}

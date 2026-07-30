@@ -84,7 +84,9 @@ async def test_command_executor_closes_stdin_and_streams_full_output_before_tail
     streamed = b"".join(chunk for channel, chunk in chunks if channel == "stdout")
     assert streamed.startswith(b"prefix-")
     assert len(streamed) > len(result.stdout.encode("utf-8"))
-    assert result.stdout == "x" * 1024
+    assert result.stdout.startswith("prefix-")
+    assert "bytes omitted" in result.stdout
+    assert result.stdout.endswith("x" * 100)
     assert result.truncated is True
 
 

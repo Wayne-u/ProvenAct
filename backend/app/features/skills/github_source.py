@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import re
 import tarfile
@@ -9,16 +10,20 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote, urlsplit
 
-from app.features.network.downloader import download_public_url
+from app.features.network.downloader import WebAccessError, download_public_url
 
 
 GITHUB_ARCHIVE_BYTES = 128 * 1024 * 1024
 GITHUB_EXTRACTED_BYTES = 256 * 1024 * 1024
 MAX_ARCHIVE_FILES = 4_096
 MAX_DISCOVERED_SKILLS = 64
+GITHUB_DOWNLOAD_ATTEMPTS = 5
 _SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9_.-]+$")
 _ARCHIVE_MIME_TYPES = frozenset(
     {"application/gzip", "application/x-gzip", "application/octet-stream"}
+)
+_TRANSIENT_WEB_ERRORS = frozenset(
+    {"web_connection_failed", "web_dns_failed", "web_timeout"}
 )
 
 
@@ -75,7 +80,23 @@ def parse_github_skill_url(url: str) -> GitHubSkillSource:
     return GitHubSkillSource(owner, repository, ref, path)
 
 
-def _extract_archive(content: bytes, destination: Path) -> Path:
+def _selected_member(
+    relative_parts: tuple[str, ...],
+    selected_path: tuple[str, ...],
+) -> bool:
+    if not selected_path:
+        return True
+    return (
+        relative_parts[: len(selected_path)] == selected_path
+        or selected_path[: len(relative_parts)] == relative_parts
+    )
+
+
+def _extract_archive(
+    content: bytes,
+    destination: Path,
+    selected_path: tuple[str, ...] = (),
+) -> Path:
     extracted_bytes = 0
     extracted_files = 0
     archive_root = ""
@@ -100,8 +121,13 @@ def _extract_archive(content: bytes, destination: Path) -> Path:
                 for part in relative_parts
             ):
                 raise GitHubSkillSourceError("GitHub 仓库归档包含不安全路径")
+            if not _selected_member(relative_parts, selected_path):
+                continue
             if member.issym() or member.islnk() or member.isdev():
-                raise GitHubSkillSourceError("GitHub Skill 不能包含链接或设备文件")
+                relative = PurePosixPath(*relative_parts).as_posix()
+                raise GitHubSkillSourceError(
+                    f"GitHub Skill 不能包含链接或设备文件：{relative}"
+                )
             target = destination.joinpath(*relative_parts)
             if destination.resolve() not in target.resolve().parents:
                 raise GitHubSkillSourceError("GitHub 仓库归档路径越界")
@@ -123,6 +149,29 @@ def _extract_archive(content: bytes, destination: Path) -> Path:
             with source, target.open("wb") as output:
                 output.write(source.read())
     return destination
+
+
+async def _download_archive(
+    url: str,
+    *,
+    blocked_domains: tuple[str, ...],
+):
+    for attempt in range(GITHUB_DOWNLOAD_ATTEMPTS):
+        try:
+            return await download_public_url(
+                url,
+                blocked_domains=blocked_domains,
+                accepted_mime_types=_ARCHIVE_MIME_TYPES,
+                max_bytes=GITHUB_ARCHIVE_BYTES,
+            )
+        except WebAccessError as exc:
+            if (
+                exc.code not in _TRANSIENT_WEB_ERRORS
+                or attempt == GITHUB_DOWNLOAD_ATTEMPTS - 1
+            ):
+                raise
+            await asyncio.sleep(0.25 * (2**attempt))
+    raise RuntimeError("GitHub Skill 下载重试状态无效")
 
 
 def discover_skill_directories(root: Path) -> tuple[Path, ...]:
@@ -155,13 +204,15 @@ async def github_skill_directories(
     blocked_domains: tuple[str, ...],
 ):
     source = parse_github_skill_url(url)
-    download = await download_public_url(
+    download = await _download_archive(
         source.archive_url,
         blocked_domains=blocked_domains,
-        accepted_mime_types=_ARCHIVE_MIME_TYPES,
-        max_bytes=GITHUB_ARCHIVE_BYTES,
     )
     with tempfile.TemporaryDirectory(prefix="localrag-skill-") as temporary:
-        root = _extract_archive(download.content, Path(temporary) / "repository")
+        root = _extract_archive(
+            download.content,
+            Path(temporary) / "repository",
+            source.path,
+        )
         selected = root.joinpath(*source.path)
         yield discover_skill_directories(selected)

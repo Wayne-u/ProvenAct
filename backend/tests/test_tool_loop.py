@@ -132,6 +132,14 @@ async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
     tool_message = next(message for message in client.final_messages if message["role"] == "tool")
     payload = json.loads(tool_message["content"])
     assert payload["execution_id"] == tool_execution_id("test-run", "large-call")
+    assert payload["continuation"] == {
+        "tool": "read_tool_output",
+        "arguments": {
+            "execution_id": payload["execution_id"],
+            "offset": 0,
+            "max_chars": 8_000,
+        },
+    }
 
 
 @pytest.mark.asyncio

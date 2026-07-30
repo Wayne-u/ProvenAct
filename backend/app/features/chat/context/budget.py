@@ -26,6 +26,11 @@ from app.features.chat.prompts import (
     tool_runtime_message,
 )
 from app.features.chat.context.history import history_token_breakdown, run_history_turns
+from app.features.chat.attachments import (
+    MAX_PROMPT_IMAGES,
+    image_block_count,
+    limit_history_images,
+)
 from app.features.tasks.context import active_service_system_message
 
 
@@ -154,14 +159,8 @@ def _context_parts(
     )
     knowledge_specs = tuple(knowledge_tools(knowledge_scopes))
     registry = ToolRegistry([*knowledge_specs, *extra_tools])
-    effective_names = (
-        registry.names
-        if tool_allowlist is None
-        else registry.names.intersection(tool_allowlist)
-    )
-    effective_registry = ToolRegistry(
-        [spec for spec in registry.specs if spec.name in effective_names]
-    )
+    effective_names = registry.names
+    effective_registry = registry
     tool_policy: ToolPolicy = (
         "required"
         if capability.tool_policy == "required"
@@ -280,11 +279,11 @@ def _context_parts(
     if skill_catalog_message:
         system_messages.append({"role": "system", "content": skill_catalog_message})
         skill_catalog_tokens = serialized_tokens(system_messages) - base_system_tokens
-    before_active_skill = serialized_tokens(system_messages)
-    active_skill_tokens = 0
-    if active_skill_message:
-        system_messages.append({"role": "system", "content": active_skill_message})
-        active_skill_tokens = serialized_tokens(system_messages) - before_active_skill
+    active_skill_tokens = (
+        serialized_tokens([{"role": "user", "content": active_skill_message}])
+        if active_skill_message
+        else 0
+    )
     return _ChatContextParts(
         registry=effective_registry,
         tool_policy=tool_policy,
@@ -302,14 +301,23 @@ def _recent_history(
     session: Session,
     conversation: Conversation,
     current_message_id: str | None,
-) -> tuple[list[dict[str, str]], int]:
+    *,
+    supports_vision: bool = False,
+    current_image_count: int = 0,
+) -> tuple[list[dict[str, object]], int]:
     previous = _previous_messages(session, conversation, current_message_id)
     recent_turns = run_history_turns(
         session,
         conversation,
         previous,
+        supports_vision=supports_vision,
     )
     history = [message for turn in recent_turns for message in turn]
+    if supports_vision:
+        history = limit_history_images(
+            history,
+            MAX_PROMPT_IMAGES - current_image_count,
+        )
     return history, serialized_tokens(history) if history else 0
 
 
@@ -454,7 +462,7 @@ def prepare_chat_context(
     knowledge_scopes: tuple[KnowledgeScope, ...],
     conversation: Conversation,
     profile: ModelProfile,
-    current_content: str,
+    current_content: str | list[dict[str, object]],
     folder_ids: list[str],
     knowledge_required: bool = False,
     agent_mode: AgentMode = "default",
@@ -481,6 +489,15 @@ def prepare_chat_context(
         active_skill_message=active_skill_message,
         tool_allowlist=tool_allowlist,
     )
+    if active_skill_message:
+        current_content = (
+            [
+                {"type": "text", "text": active_skill_message},
+                *current_content,
+            ]
+            if isinstance(current_content, list)
+            else f"{active_skill_message}\n\n{current_content}"
+        )
     user_message = {"role": "user", "content": current_content}
     bare_limits = context_limits(
         profile,
@@ -506,6 +523,8 @@ def prepare_chat_context(
         session,
         conversation,
         current_message_id,
+        supports_vision=profile.supports_vision,
+        current_image_count=image_block_count(current_content),
     )
     messages = [*parts.system_messages, *history, user_message]
     actual_input = serialized_tokens(messages) + parts.tool_schema_tokens

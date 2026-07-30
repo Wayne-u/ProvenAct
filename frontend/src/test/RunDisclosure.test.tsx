@@ -167,7 +167,7 @@ describe('RunDisclosure', () => {
 describe('MessageCard', () => {
   it('shows only run input and output beside the model label', () => {
     const message: Message = {
-      id: 'assistant-1', role: 'assistant', content: '完成。', citations: [], references: [], model_label: 'MiMo 2.5',
+      id: 'assistant-1', role: 'assistant', content: '完成。', citations: [], references: [], attachments: [], model_label: 'MiMo 2.5',
     }
     render(<MessageCard message={message} run={{ ...run, workspace_change_count: 0, can_revert: false }} events={[]} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
@@ -180,7 +180,7 @@ describe('MessageCard', () => {
   it('offers the three rollback modes and fork', () => {
     const onRollback = vi.fn()
     const onFork = vi.fn()
-    const message: Message = { id: 'assistant-1', role: 'assistant', content: '完成。', citations: [], references: [] }
+    const message: Message = { id: 'assistant-1', role: 'assistant', content: '完成。', citations: [], references: [], attachments: [] }
     render(<MessageCard message={message} run={{ ...run, workspace_change_count: 0, can_revert: false }} events={[]} onRestart={vi.fn()} onLoadEvents={vi.fn()} onRollback={onRollback} onFork={onFork} />)
 
     fireEvent.click(screen.getByRole('button', { name: '回滚' }))
@@ -205,6 +205,7 @@ describe('MessageCard', () => {
         content_hash: 'a'.repeat(64),
       }],
       references: [],
+      attachments: [],
     }
     render(<MessageCard message={message} events={[]} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 

@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 from functools import partial
-import re
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError
 
 from ...runtime.execution.powershell_analyzer import normalized_shell_command
 from ...runtime.execution.powershell_effects import is_strictly_read_only
@@ -28,12 +27,6 @@ if TYPE_CHECKING:
     from ...runtime.tools.mutations import MutationRecorder
 
 
-_UNQUOTED_VIRTUAL_PATH = re.compile(
-    r"(?<![\w'\"`])@(?:skill|workspace)/(?:[^\s|;&]*)",
-    re.IGNORECASE,
-)
-
-
 class ShellInput(BaseModel):
     command: str = Field(min_length=1, max_length=100_000)
     cwd: str = Field(default=".", min_length=1, max_length=500)
@@ -45,25 +38,6 @@ class ShellInput(BaseModel):
             "必须用 task_status 检查状态或用 task_cancel 终止"
         ),
     )
-
-    @field_validator("command")
-    @classmethod
-    def reject_virtual_tool_paths(cls, value: str) -> str:
-        if _UNQUOTED_VIRTUAL_PATH.search(value):
-            raise ValueError(
-                "Shell 不解析 @skill/ 或 @workspace/ 虚拟路径；"
-                "Skill 文件使用 read_file，Skill 脚本使用 run_skill_script，"
-                "项目文件使用实际工作区相对路径"
-            )
-        return value
-
-    @field_validator("cwd")
-    @classmethod
-    def reject_virtual_working_directory(cls, value: str) -> str:
-        if value.casefold().startswith(("@skill/", "@workspace/")):
-            raise ValueError("Shell 工作目录必须使用实际工作区相对路径")
-        return value
-
 
 async def run_shell(
     workspace: Workspace,
@@ -136,7 +110,7 @@ async def run_shell(
         summary,
         [
             DisplayField("Shell", f"PowerShell {plan.shell_version}"),
-            DisplayField("命令", plan.command),
+            DisplayField("命令", plan.display_command or plan.command),
             DisplayField("工作目录", plan.cwd),
             DisplayField("退出码", str(data.get("exit_code", -1))),
             DisplayField("耗时", f"{int(data.get('elapsed_ms', 0)) / 1000:.1f} 秒"),
@@ -156,7 +130,7 @@ def _validated_plan(params: ShellInput, preflight: dict) -> ShellPlan:
         plan = ShellPlan.model_validate(raw_plan)
     except ValidationError as exc:
         raise RuntimeError("Shell preflight 计划无效") from exc
-    if plan.command != normalized_shell_command(params.command):
+    if (plan.display_command or plan.command) != normalized_shell_command(params.command):
         raise RuntimeError("Shell 命令与 preflight 计划不一致")
     return plan
 
@@ -206,8 +180,8 @@ def shell_tool(
             "background=true 仅用于显式项目常驻服务，使用返回的 task_id 查询或取消；不要把"
             "只是执行较久的普通命令设为后台。返回真实退出码和输出尾部，"
             "完整输出保存为日志；退出码 0 仍需核对业务结果。源码修改必须使用 edit_file。"
-            "@skill/ 和 @workspace/ 是工具虚拟路径，不能直接交给 Shell。工作区外访问、"
-            "不透明命令和权限规则可能需要批准。"
+            "Skill 根目录和附件清单会提供实际文件系统路径，命令必须直接使用这些路径。"
+            "工作区外访问、不透明命令和权限规则可能需要批准。"
         ),
         ShellInput,
         partial(run_shell, workspace, mutation_recorder=mutation_recorder),

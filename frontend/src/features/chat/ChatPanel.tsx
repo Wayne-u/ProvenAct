@@ -13,16 +13,15 @@ import type {
   Message,
   ModelProfile,
   Project,
-  PermissionMode,
-  AgentMode,
+  PermissionMode, AgentMode,
   RunEvent,
-  RunReference,
-  RollbackResult,
+  RunReference, RollbackResult,
   SkillSummary,
 } from '../../shared/types'
 import { ApprovalPopover } from './ApprovalPopover'
 import { approvalActions } from './approvalActions'
 import { ChatComposer } from './ChatComposer'
+import type { ThinkingEffort } from './ComposerModelPanel'
 import { isActiveRunStatus, loadConversationHistory } from './conversationHistory'
 import { ContextPanel } from './ContextPanel'
 import { MessageCard } from './MessageCard'
@@ -32,17 +31,14 @@ import {
   insertMention,
   reconcileMentionTokens,
   stripStructuredMentions,
-  type MentionOption,
-  type MentionToken,
+  type MentionOption, type MentionToken,
 } from './mentions'
 import { useChatScroll } from './useChatScroll'
 import { useChatAction } from './useChatAction'
 import { useAgentMode } from './useAgentMode'
 import { useMentionOptions } from './useMentionOptions'
-
-type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
+import { useDraftAttachments } from './useDraftAttachments'
 const disabledProfileMessage = '当前会话使用的模型已被禁用，请重新选择模型。'
-
 export function ChatPanel({ project, knowledgeBases, conversationId, conversations, profiles, skills, refreshConversations, upsertConversation }: {
   project: Project
   knowledgeBases: KnowledgeBase[]
@@ -63,6 +59,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   const [profileId, setProfileId] = useState('')
   const [thinking, setThinking] = useState<ThinkingEffort>('off')
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('auto')
+  const [selectedSkill, setSelectedSkill] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyFailed, setHistoryFailed] = useState(false)
@@ -88,13 +85,13 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     handleScroll,
   } = useChatScroll()
   const navigate = useNavigate()
+  const { attachments, addFiles, removeAttachment, clearAttachments } = useDraftAttachments()
   const { options: mentionOptions, error: mentionError } = useMentionOptions(project, knowledgeBases, folders, input)
   const { busy: actionBusy, isBusy: isActionBusy, run: performChatAction } = useChatAction((key, message) => {
     setCommandFeedback(message)
     if (key === 'clear') setClearError(message)
   }, () => setCommandFeedback(''))
   const { decideApproval, resetToolGrants } = approvalActions(conversation?.id, setRuns, performChatAction)
-
   const loadMessages = useCallback(async (conversationId: string) => {
     const request = ++requestSequence.current
     const snapshot = await loadConversationHistory(conversationId)
@@ -107,10 +104,8 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     setRuns((current) => ({ ...current, ...Object.fromEntries(snapshot.runs.map((run) => [run.id, run])) }))
     setEvents((current) => ({ ...current, ...Object.fromEntries(snapshot.activeEvents.map((item) => [item.run.id, item.events])) }))
   }, [])
-
   const indexedConversation = conversationId ? conversations.find((item) => item.id === conversationId) : undefined
   const indexedConversationId = indexedConversation?.id
-
   useEffect(() => {
     let active = true
     setFolders([])
@@ -124,14 +119,13 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     })
     return () => { active = false }
   }, [project.knowledge_bases])
-
   useEffect(() => {
     requestSequence.current += 1
     eventCursor.current = {}
     loadedRunEvents.current.clear()
     refreshedTerminalRuns.current.clear()
     refreshingTerminalRuns.current.clear()
-    setMessages([]); setRuns({}); setEvents({}); setInput(''); setMentionTokens([]); setHistoryLoading(false); setHistoryFailed(false)
+    setMessages([]); setRuns({}); setEvents({}); setInput(''); setMentionTokens([]); setSelectedSkill(null); clearAttachments(); setHistoryLoading(false); setHistoryFailed(false)
     if (!indexedConversationId) { setConversation(null); return }
     pinLatest()
     let active = true
@@ -141,8 +135,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       .catch((reason) => { if (active) { setHistoryFailed(true); setCommandFeedback(`加载对话失败：${(reason as Error).message}`) } })
       .finally(() => { if (active) setHistoryLoading(false) })
     return () => { active = false; requestSequence.current += 1 }
-  }, [indexedConversationId, loadMessages, pinLatest, project.id])
-
+  }, [clearAttachments, indexedConversationId, loadMessages, pinLatest, project.id])
   const retryHistory = async () => {
     if (!indexedConversationId || historyLoading) return
     setHistoryLoading(true)
@@ -157,7 +150,6 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       setHistoryLoading(false)
     }
   }
-
   useEffect(() => {
     if (indexedConversation) {
       setConversation(indexedConversation)
@@ -176,17 +168,12 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       setPermissionMode('auto')
     }
   }, [conversationId, indexedConversation, profiles])
-
   useEffect(() => {
     if (mentionError) setCommandFeedback(`浏览项目目录失败：${mentionError}`)
   }, [mentionError])
   useEffect(() => { followContent() }, [events, followContent, messages])
-
-  const runByMessage = useMemo(() => Object.fromEntries(Object.values(runs).map((run) => [run.assistant_message_id, run])), [runs])
-  const commandOptions = useMemo(
-    () => projectCommands(skills),
-    [skills],
-  )
+  const runByMessage = useMemo(() => Object.fromEntries(Object.values(runs).flatMap((run) => [[run.user_message_id, run], [run.assistant_message_id, run]])), [runs])
+  const commandOptions = useMemo(() => projectCommands(skills), [skills])
   const activeRun = Object.values(runs).find((run) => run.conversation_id === conversation?.id && isActiveRunStatus(run.status))
   const activeRunId = activeRun?.id
   useEffect(() => {
@@ -326,15 +313,10 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     setRuns((current) => Object.fromEntries(Object.entries(current).filter(([, run]) => run.conversation_id !== conversationId)))
     setEvents((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))))
   }
-  const startRun = async (
-    content: string,
-    references: RunReference[],
-    requestedSkill?: string,
-    skillArguments = '',
-  ) => {
+  const startRun = async (content: string, references: RunReference[], requestedSkill = selectedSkill) => {
     if (submitLock.current) return
     if (!profileId) { setCommandFeedback('请先在模型设置中启用对话模型。'); return }
-    if (!content.trim()) { setCommandFeedback('请输入研究目标或实际问题。'); return }
+    if (!content.trim() && !attachments.length) { setCommandFeedback('请输入内容或添加附件。'); return }
     submitLock.current = true
     pinLatest()
     setSubmitting(true); setCommandFeedback('')
@@ -347,23 +329,28 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         permission_mode: permissionMode,
         agent_mode: agentMode,
         references,
+        attachment_ordinals: attachments.map((item) => item.ordinal),
         ...(requestedSkill ? {
           requested_skill: requestedSkill,
-          skill_arguments: skillArguments,
+          skill_arguments: content.trim(),
         } : {}),
-      })
+      }, attachments.map((item) => ({ ordinal: item.ordinal, file: item.file })))
       setRuns((current) => ({ ...current, [accepted.run.id]: accepted.run }))
       setEvents((current) => ({ ...current, [accepted.run.id]: [] }))
       setContextRefreshVersion((value) => value + 1)
       refreshedTerminalRuns.current.delete(accepted.run.id)
-      setInput(''); setMentionTokens([])
+      setInput(''); setMentionTokens([]); setSelectedSkill(null); clearAttachments()
       const refreshes = await Promise.allSettled([loadMessages(target.id), refreshConversations()])
       const refreshErrors = refreshes.flatMap((result) => (
         result.status === 'rejected'
           ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
           : []
       ))
-      if (refreshErrors.length) setCommandFeedback(`运行已创建，但界面刷新失败：${refreshErrors.join('；')}`)
+      const notices = [
+        ...(accepted.warnings || []),
+        ...(refreshErrors.length ? [`运行已创建，但界面刷新失败：${refreshErrors.join('；')}`] : []),
+      ]
+      if (notices.length) setCommandFeedback(notices.join('\n\n'))
     } catch (error) {
       setCommandFeedback(`创建运行失败：${(error as Error).message}`)
     } finally {
@@ -375,10 +362,17 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     event.preventDefault()
     const references = draftReferences({ text: input, tokens: mentionTokens })
     const value = stripStructuredMentions({ text: input, tokens: mentionTokens })
-    if (!value || submitting || activeRun || isActionBusy()) return
+    if ((!value && !attachments.length) || submitting || activeRun || isActionBusy()) return
+    if (attachments.length || selectedSkill) { await startRun(value, references); return }
     const slash = parseSlashCommand(value)
     if (!slash) { await startRun(value, references); return }
     try {
+      const skillCommand = commandOptions.find((command) => command.name === slash.name && command.skill)
+      if (skillCommand?.skill) {
+        setSelectedSkill(skillCommand.skill); setInput(slash.argument)
+        if (slash.argument) await startRun(slash.argument, references, skillCommand.skill)
+        return
+      }
       if (slash.name === '/clear') { setClearError(''); setConfirmClear(true); return }
       if (slash.name === '/new') {
         setInput(''); setMentionTokens([]); setNewConversationTitle(slash.argument || '新对话')
@@ -416,14 +410,11 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         return
       }
       if (slash.name === '/help') { setCommandFeedback(commandOptions.map((item) => `- \`${item.usage}\` — ${item.description}`).join('\n')); return }
-      const skill = skills.find((item) => item.enabled && item.valid && item.user_invocable && `/${item.name}` === slash.name)
-      if (skill) { await startRun(value, references, skill.name, slash.argument); return }
       setCommandFeedback(`未知命令：\`${slash.name}\`。输入 \`/help\` 查看可用命令。`)
     } catch (error) {
       setCommandFeedback((error as Error).message)
     }
   }
-
   const clearConversation = async () => {
     if (!conversation) return
     setClearError('')
@@ -545,7 +536,6 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     setInput(inserted.text)
     setMentionTokens([...preserved, ...inserted.tokens])
   }
-
   return (
     <div className="chat-layout">
       <section className="chat-main">
@@ -561,7 +551,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
             })}
           </div>
         </div>
-        {activeRun?.pending_approvals.length ? (
+        <div className="chat-composer-dock">{activeRun?.pending_approvals.length ? (
           <ApprovalPopover
             approvals={activeRun.pending_approvals}
             disabled={Boolean(actionBusy)}
@@ -587,12 +577,22 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
           agentMode={agentMode}
           onAgentMode={(value) => void changeAgentMode(value)}
           planCompleted={planCompleted}
+          skills={skills}
+          selectedSkill={selectedSkill}
+          onSkill={setSelectedSkill}
+          attachments={attachments}
+          onFiles={(files) => {
+            const error = addFiles(files)
+            if (error) setCommandFeedback(error)
+          }}
+          onRemoveAttachment={removeAttachment}
           mentionOptions={mentionOptions}
           onMention={selectMention}
           contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} activeRun={activeRun} />}
           floatingControl={showJumpToLatest ? <button type="button" className="chat-jump-latest" aria-label="回到底部" title="回到底部" onClick={jumpToLatest}><ArrowDown size={19} /></button> : null}
           slashCommandOptions={commandOptions}
         />
+        </div>
       </section>
       {confirmClear && <ConfirmDialog title="清空当前会话" description="确定清空当前会话的全部消息和运行轨迹？" busy={actionBusy === 'clear'} error={clearError} onClose={() => { if (!actionBusy) setConfirmClear(false) }} onConfirm={() => void clearConversation()} />}
     </div>

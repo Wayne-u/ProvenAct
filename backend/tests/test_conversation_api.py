@@ -13,7 +13,7 @@ from app.persistence.database import SessionLocal
 from app.ingestion.chunking import token_count
 from app.persistence.models import Conversation, Message
 from app.features.rag.runtime import rag_runtime
-from tests.api_client import authenticate, create_project
+from tests.api_client import authenticate, create_project, post_run
 
 
 def test_plan_mode_preference_and_run_snapshot_are_independent(tmp_path: Path):
@@ -39,9 +39,10 @@ def test_plan_mode_preference_and_run_snapshot_are_independent(tmp_path: Path):
             f"/api/conversations/{conversation['id']}/messages"
         ).json() == []
 
-        accepted = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "调查项目并给出实施计划"},
+        accepted = post_run(
+            client,
+            conversation["id"],
+            {"content": "调查项目并给出实施计划"},
         )
         assert accepted.status_code == 202
         first_run = accepted.json()["run"]
@@ -51,9 +52,10 @@ def test_plan_mode_preference_and_run_snapshot_are_independent(tmp_path: Path):
             f"/api/projects/{project['id']}/conversations",
             json={"agent_mode": "default"},
         ).json()
-        default_run = client.post(
-            f"/api/conversations/{default_conversation['id']}/runs",
-            json={"content": "检查项目并直接处理"},
+        default_run = post_run(
+            client,
+            default_conversation["id"],
+            {"content": "检查项目并直接处理"},
         ).json()["run"]
         assert default_run["agent_mode"] == "default"
         assert default_run["tool_schema_hash"] == first_run["tool_schema_hash"]
@@ -80,9 +82,10 @@ def test_plan_mode_preference_and_run_snapshot_are_independent(tmp_path: Path):
         assert switched_back.json()["agent_mode"] == "default"
         assert client.get(f"/api/runs/{first_run['id']}").json()["agent_mode"] == "plan"
 
-        explicit = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={
+        explicit = post_run(
+            client,
+            conversation["id"],
+            {
                 "content": "再次规划",
                 "agent_mode": "plan",
             },
@@ -99,9 +102,10 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
         authenticate(client)
         project = create_project(client, tmp_path / "context-transfer-project")
         conversation = client.post(f"/api/projects/{project['id']}/conversations", json={}).json()
-        accepted = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "读取项目"},
+        accepted = post_run(
+            client,
+            conversation["id"],
+            {"content": "读取项目"},
         ).json()
         assert accepted["run"]["generation_id"]
         assert (
@@ -337,9 +341,10 @@ def test_conversation_management(tmp_path: Path):
         assert updated["thinking_enabled"] is True
         assert updated["thinking_effort"] == "high"
         assert updated["permission_mode"] == "full_access"
-        accepted = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "敏感上下文"},
+        accepted = post_run(
+            client,
+            conversation["id"],
+            {"content": "敏感上下文"},
         )
         assert accepted.status_code == 202
         run_id = accepted.json()["run"]["id"]
@@ -405,9 +410,10 @@ def test_conversation_management(tmp_path: Path):
             for item in client.get("/api/conversations", params={"archived": True}).json()
         )
         assert client.get(f"/api/conversations/{conversation['id']}/messages").status_code == 404
-        assert client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "归档后不能运行", "thinking_effort": "off"},
+        assert post_run(
+            client,
+            conversation["id"],
+            {"content": "归档后不能运行", "thinking_effort": "off"},
         ).status_code == 409
         restored = client.post(f"/api/conversations/{conversation['id']}/restore")
         assert restored.status_code == 200
@@ -445,9 +451,10 @@ def test_retrieval_folder_scope_applies_only_to_the_current_run(monkeypatch, tmp
             json={},
         ).json()
 
-        first = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={
+        first = post_run(
+            client,
+            conversation["id"],
+            {
                 "content": "只查这个文件夹",
                 "references": [
                     {
@@ -463,9 +470,10 @@ def test_retrieval_folder_scope_applies_only_to_the_current_run(monkeypatch, tmp
         ]
         client.post(f"/api/runs/{first['id']}/cancel")
 
-        second = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "下一轮不限定范围"},
+        second = post_run(
+            client,
+            conversation["id"],
+            {"content": "下一轮不限定范围"},
         ).json()["run"]
         assert second["scope"]["knowledge_bases"][0]["folders"] == []
         client.post(f"/api/runs/{second['id']}/cancel")
@@ -508,9 +516,10 @@ def test_current_message_over_profile_input_limit_returns_422(tmp_path: Path):
             json={"chat_profile_id": profile["id"]},
         ).json()
 
-        response = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "问" * 100_000},
+        response = post_run(
+            client,
+            conversation["id"],
+            {"content": "问" * 100_000},
         )
         assert response.status_code == 422
         assert response.json()["detail"]["message"] == "当前消息超过模型输入上限"
@@ -526,9 +535,10 @@ def test_deep_research_mode_is_rejected(tmp_path: Path):
             json={"title": "普通聊天"},
         ).json()
 
-        run = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"mode": "deep_research", "content": "比较两种方法"},
+        run = post_run(
+            client,
+            conversation["id"],
+            {"mode": "deep_research", "content": "比较两种方法"},
         )
         assert run.status_code == 422
         assert run.json()["detail"]["code"] == "validation_error"

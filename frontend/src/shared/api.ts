@@ -55,10 +55,17 @@ export function getModelProfiles(refresh = false): Promise<ModelProfile[]> {
   return modelProfilesRequest
 }
 
-export function createRun(conversationId: string, input: RunCreateInput): Promise<RunAccepted> {
+export function createRun(
+  conversationId: string,
+  input: RunCreateInput,
+  attachments: Array<{ ordinal: number; file: File }> = [],
+): Promise<RunAccepted> {
+  const body = new FormData()
+  body.append('payload', JSON.stringify(input))
+  attachments.forEach((attachment) => body.append('files', attachment.file))
   return api(`/conversations/${conversationId}/runs`, {
     method: 'POST',
-    body: JSON.stringify(input),
+    body,
   })
 }
 

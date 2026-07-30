@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.persistence.models import Conversation, Message
+from app.features.chat.attachments import message_attachments, prompt_content
 from app.runtime.context import serialized_tokens
 from app.runtime.internal_protocol import contains_internal_tool_protocol
 
@@ -166,9 +167,21 @@ def run_history_turn(
     run: ConversationRun,
     user: Message,
     assistant: Message,
+    *,
+    supports_vision: bool = False,
 ) -> list[dict[str, Any]]:
+    attachments = message_attachments(session, user.id)
     turn: list[dict[str, Any]] = [
-        {"role": "user", "content": user.content, "status": "succeeded"},
+        {
+            "role": "user",
+            "content": prompt_content(
+                user.content,
+                attachments,
+                run_id=run.id,
+                supports_vision=supports_vision,
+            ),
+            "status": "succeeded",
+        },
         *_run_tool_messages(run),
     ]
     turn.append(
@@ -207,6 +220,7 @@ def run_history_turns(
     messages: list[Message],
     *,
     limit: int | None = None,
+    supports_vision: bool = False,
 ) -> list[list[dict[str, Any]]]:
     by_id = {message.id: message for message in messages}
     if not by_id:
@@ -227,7 +241,10 @@ def run_history_turns(
         if not run:
             continue
         assistant = by_id.get(run.assistant_message_id)
-        if not assistant or not message.content.strip():
+        if not assistant or (
+            not message.content.strip()
+            and not message_attachments(session, message.id)
+        ):
             continue
         if run.status == "succeeded" and (
             assistant.status != "succeeded" or not assistant.content.strip()
@@ -255,6 +272,7 @@ def run_history_turns(
                 run,
                 user,
                 assistant,
+                supports_vision=supports_vision,
             )
         )
     return turns

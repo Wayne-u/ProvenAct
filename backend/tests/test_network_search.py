@@ -22,7 +22,7 @@ from app.main import app
 from app.persistence.database import SessionLocal
 from app.runtime.tools.contracts import ToolContext
 from app.runtime.tools.errors import ToolFailure
-from tests.api_client import authenticate, create_project
+from tests.api_client import authenticate, create_project, post_run
 
 
 @pytest.mark.asyncio
@@ -281,9 +281,10 @@ def test_run_freezes_network_tool_snapshot(tmp_path: Path, monkeypatch):
             f"/api/projects/{project['id']}/conversations",
             json={},
         ).json()
-        accepted = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "搜索最新资料"},
+        accepted = post_run(
+            client,
+            conversation["id"],
+            {"content": "搜索最新资料"},
         )
         assert accepted.status_code == 202
         run_id = accepted.json()["run"]["id"]

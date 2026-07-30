@@ -75,10 +75,24 @@ def _bounded_lines(stdout: str, stderr: str) -> tuple[str, str, bool]:
     if stderr_limit > len(streams[1]):
         stdout_limit += stderr_limit - len(streams[1])
         stderr_limit = len(streams[1])
-    bounded = [
-        "".join(lines[-limit:]) if limit else ""
-        for lines, limit in zip(streams, (stdout_limit, stderr_limit), strict=True)
-    ]
+    bounded = []
+    for lines, limit in zip(streams, (stdout_limit, stderr_limit), strict=True):
+        if len(lines) <= limit:
+            bounded.append("".join(lines))
+            continue
+        data_limit = max(0, limit - 1)
+        head_limit = data_limit // 2
+        tail_limit = data_limit - head_limit
+        omitted = len(lines) - head_limit - tail_limit
+        bounded.append(
+            "".join(
+                [
+                    *lines[:head_limit],
+                    f"... {omitted} lines omitted ...\n",
+                    *(lines[-tail_limit:] if tail_limit else []),
+                ]
+            )
+        )
     return bounded[0], bounded[1], True
 
 
@@ -137,14 +151,12 @@ class PowerShellExecutor:
                     max_output_bytes=max_output_bytes,
                     output_sink=output_sink,
                     spawn_observer=spawn_observer,
-                    native_output_encoding=(
-                        locale.getencoding() if os.name == "nt" else "utf-8"
-                    ),
+                    native_output_encoding=(locale.getencoding() if os.name == "nt" else "utf-8"),
                 )
             )
         stdout, stderr, line_truncated = _bounded_lines(result.stdout, result.stderr)
         return ShellExecutionResult(
-            plan.command,
+            plan.display_command or plan.command,
             result.exit_code,
             stdout,
             stderr,

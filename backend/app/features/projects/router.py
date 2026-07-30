@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...persistence.database import get_session
@@ -30,6 +31,11 @@ from .service import (
     replace_knowledge_bases,
     restore_project,
 )
+from app.features.chat.attachments import (
+    cleanup_unreferenced_blobs,
+    conversation_storage_keys,
+)
+from app.persistence.models import Conversation
 from .shell_policy import (
     POLICY_RELATIVE_PATH,
     ShellPolicyFileError,
@@ -170,11 +176,16 @@ def reveal_project(
 
 @router.delete("/{project_id}", status_code=204)
 def delete_project(project_id: str, session: Session = Depends(get_session)) -> Response:
+    conversation_ids = list(
+        session.scalars(select(Conversation.id).where(Conversation.project_id == project_id))
+    )
+    storage_keys = conversation_storage_keys(session, conversation_ids)
     try:
         permanently_delete_project(session, project_id)
     except ProjectError as exc:
         _raise_http(exc)
     session.commit()
+    cleanup_unreferenced_blobs(session, storage_keys)
     return Response(status_code=204)
 
 

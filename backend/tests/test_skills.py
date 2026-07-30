@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,16 +24,22 @@ from app.features.skills.loader import (
     load_effective_skills,
     load_skill_root,
 )
-from app.features.skills.policy import SkillToolGuard, skill_tool_allowlist
+from app.features.skills.policy import (
+    SkillToolGuard,
+    skill_preapproved_tools,
+    skill_tool_allowlist,
+)
 from app.features.skills.matching import path_matches, referenced_paths, unique_path_skill
 from app.features.skills.runtime import (
     SkillActivation,
     SkillCatalogSnapshot,
     SkillSnapshot,
+    activation_context_message,
     catalog_system_message,
 )
 from app.features.skills.storage import SkillContentBlob
 from app.features.projects.models import ProjectDisabledSkill
+from app.features.projects.shell_policy import default_shell_policy, policy_hash
 from app.ingestion.chunking import token_count
 from app.features.skills.tools import InstallSkillInput, skill_tools
 from app.features.chat.runs.models import ConversationRun
@@ -51,7 +60,9 @@ from app.runtime.tools.artifacts import delete_run_artifacts
 from app.runtime.tools.state import ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.workspace_tools import chat_workspace_tools
-from tests.api_client import authenticate, create_project
+from app.features.tools.shell import shell_tool
+from app.features.tools.shell_permission import ShellPermissionPolicy
+from tests.api_client import authenticate, create_project, post_run
 
 
 def _write_skill(
@@ -66,12 +77,7 @@ def _write_skill(
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "SKILL.md"
     path.write_text(
-        "---\n"
-        f"name: {name}\n"
-        f"description: {description}\n"
-        f"{extra}"
-        "---\n\n"
-        f"{body}\n",
+        f"---\nname: {name}\ndescription: {description}\n{extra}---\n\n{body}\n",
         encoding="utf-8",
     )
     return path
@@ -112,9 +118,7 @@ def test_skill_loader_rejects_invalid_and_oversized_files(tmp_path: Path):
     _write_skill(skill_root, "escaped", extra="paths: [../secrets/**]\n")
     _write_skill(skill_root, "mismatch", extra="", body="内容")
     mismatch = skill_root / "mismatch" / "SKILL.md"
-    mismatch.write_text(
-        "---\nname: another\ndescription: 不匹配\n---\n正文\n", encoding="utf-8"
-    )
+    mismatch.write_text("---\nname: another\ndescription: 不匹配\n---\n正文\n", encoding="utf-8")
     oversized = _write_skill(skill_root, "oversized")
     oversized.write_bytes(oversized.read_bytes() + b"x" * (64 * 1024))
 
@@ -199,18 +203,14 @@ def test_skill_api_lists_details_and_persists_project_disable(
             )
             assert disabled.status_code == 200
             assert disabled.json()["enabled"] is False
-            refreshed = {
-                item["name"]: item for item in client.get(endpoint).json()
-            }
+            refreshed = {item["name"]: item for item in client.get(endpoint).json()}
             assert refreshed["review"]["enabled"] is False
 
             enabled = client.put(
                 f"{endpoint}/review",
                 json={
                     "enabled": True,
-                    "expected_sha256": hashlib.sha256(
-                        project_skill.read_bytes()
-                    ).hexdigest(),
+                    "expected_sha256": hashlib.sha256(project_skill.read_bytes()).hexdigest(),
                 },
             )
             assert enabled.status_code == 200
@@ -255,7 +255,17 @@ def test_bundled_management_skills_are_valid_system_skills():
     assert "不得搜索工作区" in message["content"]
     assert "skill-creator" in message["content"]
     assert "skill-installer" in message["content"]
-    tool_names = {"invoke_skill", "install_skill", "read_file"}
+    tool_names = {
+        "edit_file",
+        "find_files",
+        "install_skill",
+        "invoke_skill",
+        "read_file",
+        "read_tool_output",
+        "shell",
+        "web_fetch",
+        "web_search",
+    }
     assert "install_skill" not in skill_tool_allowlist(tool_names, None, catalog)
     installer = catalog.get("skill-installer")
     creator = catalog.get("skill-creator")
@@ -266,14 +276,55 @@ def test_bundled_management_skills_are_valid_system_skills():
         invocation="model",
     )
     active_tools = skill_tool_allowlist(tool_names, activation, catalog)
-    assert "install_skill" in active_tools
-    assert "invoke_skill" not in active_tools
+    assert active_tools == [
+        "find_files",
+        "install_skill",
+        "read_file",
+        "read_tool_output",
+        "web_fetch",
+        "web_search",
+    ]
     creator_tools = skill_tool_allowlist(
         tool_names,
         SkillActivation(skill=creator, invocation="model"),
         catalog,
     )
     assert "install_skill" in creator_tools
+
+
+@pytest.mark.asyncio
+async def test_skill_installer_blocks_workspace_mutation_at_call_guard():
+    records = load_bundled_skills()
+    installer = SkillSnapshot.from_record(
+        records["skill-installer"],
+        content_tokens=token_count(records["skill-installer"].content or ""),
+    )
+    catalog = SkillCatalogSnapshot(skills=(installer,))
+    allowlist = skill_tool_allowlist(
+        {"edit_file", "install_skill", "shell", "web_search"},
+        SkillActivation(skill=installer, invocation="model"),
+        catalog,
+    )
+    state = ToolLoopState([], tool_allowlist=allowlist)
+    guard = SkillToolGuard(state)
+
+    edit_decision = await guard.evaluate(
+        ToolContext("run"),
+        "edit_file",
+        {},
+        "edit",
+        1,
+    )
+    install_decision = await guard.evaluate(
+        ToolContext("run"),
+        "install_skill",
+        {},
+        "install",
+        1,
+    )
+
+    assert edit_decision.action == "deny"
+    assert install_decision.action == "allow"
 
 
 def test_bundled_skill_cannot_be_shadowed_or_installed(tmp_path: Path, monkeypatch):
@@ -358,6 +409,51 @@ def test_path_routing_uses_skill_owned_patterns_without_extension_table():
     assert message is not None and "**/*.pdf" in message["content"]
 
 
+def test_activation_prompt_keeps_only_runtime_specific_skill_guidance():
+    skill = SkillSnapshot(
+        name="document-reader",
+        description="读取文档",
+        source="project",
+        root="D:/skills/document-reader",
+        relative_path=".claude/skills/document-reader/SKILL.md",
+        sha256="a" * 64,
+        content_tokens=100,
+    )
+    message = activation_context_message(
+        SkillActivation(skill=skill, invocation="model"),
+        "运行 ${CLAUDE_SKILL_DIR}/scripts/read.py 处理输入文件。",
+    )
+    content = message["content"]
+
+    assert "SKILL.md 正文已完整注入" in content
+    assert "Skill 根目录（实际文件系统路径）" in content
+    assert "D:/skills/document-reader" in content
+    assert "${CLAUDE_SKILL_DIR}" not in content
+    assert "D:/skills/document-reader/scripts/read.py" in content
+    assert "@skill/" not in content
+    assert "@attachment/" not in content
+    assert "@workspace/" not in content
+    assert "PowerShell 7" in content
+    assert "Bash 管道、head、/tmp" in content
+    assert "run_skill_script" not in content
+
+
+def test_claude_allowed_tool_names_map_to_native_tools():
+    assert skill_preapproved_tools(
+        ["Read", "Edit", "Write", "Bash", "Grep", "Glob", "WebFetch", "WebSearch"]
+    ) == frozenset(
+        {
+            "read_file",
+            "edit_file",
+            "shell",
+            "search_code",
+            "find_files",
+            "web_fetch",
+            "web_search",
+        }
+    )
+
+
 def test_path_routing_leaves_overlapping_workflows_for_semantic_choice():
     common = dict(
         description="处理文档",
@@ -392,15 +488,16 @@ def test_run_activates_unique_path_skill_before_first_model_call(tmp_path: Path)
             f"/api/projects/{project['id']}/conversations",
             json={},
         ).json()
-        accepted = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": r"C:\Users\Wayne\Desktop\candidate.pdf 这份材料怎么样"},
+        accepted = post_run(
+            client,
+            conversation["id"],
+            {"content": r"C:\Users\Wayne\Desktop\candidate.pdf 这份材料怎么样"},
         )
 
     assert accepted.status_code == 202
     run = accepted.json()["run"]
     assert run["active_skill"]["name"] == "document-reader"
-    assert run["skill_catalog_tokens"] == 0
+    assert run["skill_catalog_tokens"] > 0
 
 
 @pytest.mark.asyncio
@@ -459,17 +556,18 @@ def test_user_skill_install_is_atomic_and_reenables_current_project(
             scope="user",
         )
         session.commit()
-        assert session.get(
-            ProjectDisabledSkill,
-            (project["id"], "portable"),
-        ) is None
+        assert (
+            session.get(
+                ProjectDisabledSkill,
+                (project["id"], "portable"),
+            )
+            is None
+        )
 
     assert installed.scope == "user"
     assert installed.record.valid is True
     assert (user_root / "portable" / "SKILL.md").is_file()
-    assert (user_root / "portable" / "reference.md").read_text(
-        encoding="utf-8"
-    ) == "参考内容"
+    assert (user_root / "portable" / "reference.md").read_text(encoding="utf-8") == "参考内容"
 
 
 @pytest.mark.asyncio
@@ -504,9 +602,10 @@ async def test_installer_accepts_github_repository_without_workspace_copy(
             f"/api/projects/{project['id']}/conversations",
             json={},
         ).json()
-        run_id = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={
+        run_id = post_run(
+            client,
+            conversation["id"],
+            {
                 "content": "/skill-installer 从 GitHub 安装一个 Skill",
                 "requested_skill": "skill-installer",
                 "skill_arguments": "从 GitHub 安装一个 Skill",
@@ -526,22 +625,28 @@ async def test_installer_accepts_github_repository_without_workspace_copy(
     assert not (project_root / "temp-skills").exists()
 
 
+@pytest.mark.skipif(
+    os.name != "nt" or shutil.which("pwsh") is None,
+    reason="Skill Shell chain requires PowerShell 7",
+)
 @pytest.mark.asyncio
-async def test_active_skill_script_runs_in_artifact_directory(tmp_path: Path):
-    project_root = tmp_path / "skill-script-project"
-    skill_root = project_root / ".claude" / "skills"
-    _write_skill(skill_root, "office-reader", description="读取 Office 文档")
-    scripts = skill_root / "office-reader" / "scripts"
+async def test_active_skill_script_uses_generic_shell_resource_protocol(tmp_path: Path):
+    project_root = tmp_path / "skill-shell-project"
+    skill_file = _write_skill(
+        project_root / ".claude" / "skills",
+        "text-reader",
+        extra="allowed-tools: [shell]\n",
+        body="使用脚本读取输入。",
+    )
+    scripts = skill_file.parent / "scripts"
     scripts.mkdir()
-    (scripts / "inspect.py").write_text(
+    (scripts / "read.py").write_text(
         "from pathlib import Path\n"
         "import sys\n"
-        "source = Path(sys.argv[1])\n"
-        "Path('result.txt').write_text(source.read_text(encoding='utf-8'), encoding='utf-8')\n"
-        "print(source.name)\n",
+        "print(Path(sys.argv[1]).read_text(encoding='utf-8'))\n",
         encoding="utf-8",
     )
-    (project_root / "input.txt").write_text("document", encoding="utf-8")
+    (project_root / "input.txt").write_text("通用脚本执行", encoding="utf-8")
     with TestClient(app) as client:
         authenticate(client)
         project = create_project(client, project_root)
@@ -549,34 +654,46 @@ async def test_active_skill_script_runs_in_artifact_directory(tmp_path: Path):
             f"/api/projects/{project['id']}/conversations",
             json={},
         ).json()
-        run_id = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={
-                "content": "/office-reader 读取 input.txt",
-                "requested_skill": "office-reader",
+        run_id = post_run(
+            client,
+            conversation["id"],
+            {
+                "content": "/text-reader 读取 input.txt",
+                "requested_skill": "text-reader",
                 "skill_arguments": "读取 input.txt",
             },
         ).json()["run"]["id"]
 
-    spec = ToolRegistry(skill_tools(run_id, Workspace.open(str(project_root)))).get(
-        "run_skill_script"
+    workspace = Workspace.open(str(project_root))
+    policy = default_shell_policy()
+    runtime = ToolRuntime(
+        ToolRegistry([shell_tool(workspace)]),
+        policy=ShellPermissionPolicy(
+            workspace,
+            policy,
+            policy_hash(policy),
+            preapproved_tools=lambda: frozenset({"shell"}),
+        ),
     )
+    executable = str(sys.executable).replace("'", "''")
+    script_path = str((scripts / "read.py").resolve()).replace("'", "''")
+    input_path = str((project_root / "input.txt").resolve()).replace("'", "''")
+    command = f"& '{executable}' '{script_path}' '{input_path}'"
+    prepared = runtime.prepare("shell", {"command": command})
+    decision = (await runtime.preflight(ToolContext(run_id), [("call", prepared)]))["call"]
+
     try:
-        result = await spec.handler(
-            ToolContext(run_id, call_id="skill-script"),
-            spec.validate(
-                {
-                    "path": "@skill/scripts/inspect.py",
-                    "arguments": ["@workspace/input.txt"],
-                }
-            ),
+        assert decision.action == "allow"
+        plan = decision.execution_context["shell_plan"]
+        assert plan["command"] == command
+        invoked = await runtime.invoke(
+            ToolContext(run_id),
+            prepared,
+            artifact_call_id="call",
+            preflight_context=decision.execution_context,
         )
-        working_directory = Path(result.data["working_directory"])
-        assert result.data["exit_code"] == 0
-        assert result.data["generated_files"] == ["result.txt"]
-        assert (working_directory / "result.txt").read_text(encoding="utf-8") == "document"
-        assert not (project_root / "result.txt").exists()
-        assert result.artifact_path.endswith("/tools/skill-script.log")
+        assert invoked.result.data["exit_code"] == 0
+        assert invoked.result.data["stdout_tail"].strip() == "通用脚本执行"
     finally:
         delete_run_artifacts([run_id])
 
@@ -635,9 +752,10 @@ def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
             f"/api/projects/{project['id']}/conversations",
             json={},
         ).json()
-        accepted = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={
+        accepted = post_run(
+            client,
+            conversation["id"],
+            {
                 "content": "/review backend",
                 "requested_skill": "review",
                 "skill_arguments": "backend",
@@ -663,12 +781,12 @@ def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
         assert {"label": "调用方式", "value": "manual"} in skill_event["fields"]
         budget = client.post(
             f"/api/projects/{project['id']}/context-preview",
-                json={
-                    "profile_id": conversation["chat_profile_id"],
-                    "conversation_id": conversation["id"],
-                },
+            json={
+                "profile_id": conversation["chat_profile_id"],
+                "conversation_id": conversation["id"],
+            },
         ).json()
-        assert budget["skill_catalog_tokens"] == 0
+        assert budget["skill_catalog_tokens"] > 0
         assert budget["active_skill_tokens"] == run["active_skill_tokens"]
         assert budget["tool_schema_tokens"] == run["tool_schema_tokens"]
         _write_skill(
@@ -707,9 +825,10 @@ def test_large_manual_skill_is_admitted_by_context_budget(tmp_path: Path):
             f"/api/projects/{project['id']}/conversations",
             json={},
         ).json()
-        accepted = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={
+        accepted = post_run(
+            client,
+            conversation["id"],
+            {
                 "content": "/long-workflow",
                 "requested_skill": "long-workflow",
             },
@@ -717,7 +836,7 @@ def test_large_manual_skill_is_admitted_by_context_budget(tmp_path: Path):
 
     assert accepted.status_code == 202
     run = accepted.json()["run"]
-    assert run["skill_catalog_tokens"] == 0
+    assert run["skill_catalog_tokens"] > 0
     with SessionLocal() as session:
         stored = session.get(ConversationRun, run["id"])
         active = SkillActivation.model_validate_json(stored.active_skill_json)
@@ -725,7 +844,7 @@ def test_large_manual_skill_is_admitted_by_context_budget(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path: Path):
+async def test_model_skill_activation_updates_state_and_lifecycle_scope(tmp_path: Path):
     project_root = tmp_path / "automatic-skill-project"
     skill_file = _write_skill(
         project_root / ".claude" / "skills",
@@ -740,9 +859,10 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
             f"/api/projects/{project['id']}/conversations",
             json={},
         ).json()
-        accepted = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "检查代码"},
+        accepted = post_run(
+            client,
+            conversation["id"],
+            {"content": "检查代码"},
         ).json()
         run_id = accepted["run"]["id"]
 
@@ -751,7 +871,6 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
         [
             *chat_workspace_tools(
                 workspace,
-                skill_run_id=run_id,
             ),
             *skill_tools(run_id, workspace),
         ]
@@ -761,6 +880,8 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
         stored.status = "running"
         catalog = SkillCatalogSnapshot.model_validate_json(stored.skill_catalog_json)
         catalog_message = catalog_system_message(catalog, context_window=200_000)
+        schema_tokens = stored.tool_schema_tokens
+        schema_hash = stored.tool_schema_hash
         session.commit()
     state = ToolLoopState(
         [
@@ -770,7 +891,7 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
         ],
         tool_allowlist=sorted(registry.names),
         input_limit=180_000,
-        tool_schema_tokens=1_000,
+        tool_schema_tokens=schema_tokens,
     )
 
     class Client:
@@ -784,14 +905,11 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
                 self.schema_names = names
                 assert "invoke_skill" in names
                 assert any(
-                    str(item.get("content") or "").startswith(
-                        "以下是本次运行已启用 Skill"
-                    )
+                    str(item.get("content") or "").startswith("以下是本次运行已启用 Skill")
                     for item in messages
                 )
                 assert not any(
-                    "按顺序检查当前代码" in str(item.get("content") or "")
-                    for item in messages
+                    "按顺序检查当前代码" in str(item.get("content") or "") for item in messages
                 )
                 return {
                     "content": "",
@@ -805,15 +923,10 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
                         }
                     ],
                 }, {}
-            assert names == {"read_file"}
+            assert names == self.schema_names
+            assert any("按顺序检查当前代码" in str(item.get("content") or "") for item in messages)
             assert any(
-                "按顺序检查当前代码" in str(item.get("content") or "")
-                for item in messages
-            )
-            assert not any(
-                str(item.get("content") or "").startswith(
-                    "以下是本次运行已启用 Skill"
-                )
+                str(item.get("content") or "").startswith("以下是本次运行已启用 Skill")
                 for item in messages
             )
             assert messages[-1]["role"] == "user"
@@ -842,49 +955,53 @@ async def test_model_skill_activation_updates_state_and_hard_tool_scope(tmp_path
     assert outcome.content == "检查完成"
     assert client.calls == 2
     assert state.active_skill["skill"]["name"] == "review"
-    assert state.tool_allowlist == ["read_file"]
-    assert not any(
-        "按顺序检查当前代码" in item["content"] for item in state.initial_messages
-    )
-    assert not any(
+    assert state.tool_allowlist == sorted(registry.names - {"invoke_skill", "install_skill"})
+    assert not any("按顺序检查当前代码" in item["content"] for item in state.initial_messages)
+    assert any(
         str(item.get("content") or "").startswith("以下是本次运行已启用 Skill")
         for item in state.initial_messages
     )
     assert state.groups[0]["internal_messages"][0]["role"] == "user"
-    assert (
-        "按顺序检查当前代码"
-        in state.groups[0]["internal_messages"][0]["content"]
-    )
+    assert "按顺序检查当前代码" in state.groups[0]["internal_messages"][0]["content"]
     restored = ToolLoopState.from_dict(state.to_dict())
     assert restored.active_skill == state.active_skill
     assert restored.tool_allowlist == state.tool_allowlist
     assert restored.initial_messages == state.initial_messages
     assert restored.groups == state.groups
     read_spec = registry.get("read_file")
+    skill_reference = str((skill_file.parent / "reference.md").resolve())
     read_result = await read_spec.handler(
         ToolContext(run_id),
-        read_spec.validate({"path": "@skill/reference.md"}),
+        read_spec.validate({"path": skill_reference}),
     )
     assert read_result.model_payload["content"].splitlines() == ["第一行", "第二行"]
-    with pytest.raises(ToolFailure, match="需要具体的 Skill 文件"):
+    with pytest.raises(ToolFailure, match="文件"):
         await read_spec.handler(
             ToolContext(run_id),
-            read_spec.validate({"path": "@skill/"}),
+            read_spec.validate({"path": str(skill_file.parent.resolve())}),
         )
-    denied = await SkillToolGuard(state).evaluate(
+    task_tool = await SkillToolGuard(state).evaluate(
         ToolContext(run_id),
         "edit_file",
         {},
         "fingerprint",
         1,
     )
-    assert denied.action == "deny"
+    repeated_skill = await SkillToolGuard(state).evaluate(
+        ToolContext(run_id),
+        "invoke_skill",
+        {},
+        "fingerprint",
+        1,
+    )
+    assert task_tool.action == "allow"
+    assert repeated_skill.action == "deny"
     with SessionLocal() as session:
         stored = session.get(ConversationRun, run_id)
         assert stored.active_skill_tokens > 0
-        assert stored.skill_catalog_tokens == 0
+        assert stored.skill_catalog_tokens > 0
         assert stored.tool_schema_tokens == state.tool_schema_tokens
-        assert stored.tool_schema_hash == state.tool_schema_hash
+        assert stored.tool_schema_hash == schema_hash
         assert '"invocation":"model"' in stored.active_skill_json
 
 
@@ -899,9 +1016,10 @@ async def test_model_skill_budget_rejection_does_not_commit_activation(tmp_path:
             f"/api/projects/{project['id']}/conversations",
             json={},
         ).json()
-        run_id = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "检查代码"},
+        run_id = post_run(
+            client,
+            conversation["id"],
+            {"content": "检查代码"},
         ).json()["run"]["id"]
 
     workspace = Workspace.open(str(project_root))
@@ -973,9 +1091,10 @@ def test_read_only_tool_preserves_late_skill_activation(tmp_path: Path):
             f"/api/projects/{project['id']}/conversations",
             json={},
         ).json()
-        run_id = client.post(
-            f"/api/conversations/{conversation['id']}/runs",
-            json={"content": "读取代码"},
+        run_id = post_run(
+            client,
+            conversation["id"],
+            {"content": "读取代码"},
         ).json()["run"]["id"]
     workspace = Workspace.open(str(project_root))
     registry = ToolRegistry(

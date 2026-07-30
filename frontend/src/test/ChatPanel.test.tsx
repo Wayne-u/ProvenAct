@@ -50,6 +50,7 @@ const profile: ModelProfile = {
   id: 'chat-profile', name: 'API 模型', kind: 'chat', provider: 'openai',
   base_url: 'https://api.example.com/v1', model: 'large-chat', dimensions: null,
   context_window: 128000, max_output_tokens: 16000, is_enabled: true, is_default: true,
+  supports_vision: true,
   has_api_key: true, is_local: false, created_at: '2026-07-14T00:00:00Z',
 }
 const activeRun: ConversationRun = {
@@ -100,11 +101,11 @@ describe('ChatPanel model selection', () => {
     const { rerender } = render(<MemoryRouter><ChatPanel {...props} profiles={[]} /></MemoryRouter>)
 
     expect(await screen.findByText('当前会话使用的模型已被禁用，请重新选择模型。')).toBeInTheDocument()
-    expect(screen.getByLabelText('模型')).toHaveTextContent('未选择')
+    expect(screen.getByLabelText('模型')).toHaveTextContent('选择模型')
 
     rerender(<MemoryRouter><ChatPanel {...props} profiles={[profile]} /></MemoryRouter>)
     await waitFor(() => expect(screen.queryByText('当前会话使用的模型已被禁用，请重新选择模型。')).not.toBeInTheDocument())
-    expect(screen.getByLabelText('模型')).toHaveTextContent('API 模型')
+    expect(screen.getByLabelText('模型')).toHaveTextContent('large-chat')
   })
 
   it('shows a history load failure instead of an empty-conversation welcome', async () => {
@@ -117,7 +118,7 @@ describe('ChatPanel model selection', () => {
   })
 
   it('shares a terminal refresh between the SSE result and delayed snapshot without losing the final message', async () => {
-    const initialMessage: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], run_id: activeRun.id }
+    const initialMessage: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
     const finalMessage: Message = { ...initialMessage, content: '最终答案已持久化', status: 'succeeded', run_status: 'succeeded' }
     let messageLoads = 0
     vi.mocked(api).mockImplementation((path) => {
@@ -140,7 +141,7 @@ describe('ChatPanel model selection', () => {
   })
 
   it('refreshes the authoritative tool count instead of incrementing every finished event', async () => {
-    const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], run_id: activeRun.id }
+    const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
     let resolveSnapshot!: (value: ConversationRun) => void
     const snapshot = new Promise<ConversationRun>((resolve) => { resolveSnapshot = resolve })
     vi.mocked(api).mockImplementation((path) => Promise.resolve(path.includes('/messages') ? [message] : []) as never)
@@ -203,9 +204,9 @@ describe('ChatPanel model selection', () => {
     })
     render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
 
-    await waitFor(() => expect(screen.getByLabelText('运行模式')).toBeEnabled())
-    fireEvent.click(screen.getByLabelText('运行模式'))
-    fireEvent.click(screen.getByRole('option', { name: /Plan/ }))
+    await waitFor(() => expect(screen.getByLabelText('添加')).toBeEnabled())
+    fireEvent.click(screen.getByLabelText('添加'))
+    fireEvent.click(screen.getByRole('button', { name: /计划模式/ }))
 
     await waitFor(() => expect(api).toHaveBeenCalledWith(
       `/conversations/${conversation.id}`,
@@ -228,6 +229,7 @@ describe('ChatPanel model selection', () => {
       content: '# 实施计划',
       citations: [],
       references: [],
+      attachments: [],
       run_id: planRun.id,
     }
     vi.mocked(api).mockImplementation((path, options) => {
@@ -240,7 +242,7 @@ describe('ChatPanel model selection', () => {
     vi.mocked(getRun).mockResolvedValue(planRun)
     render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[planConversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
 
-    fireEvent.click(await screen.findByRole('button', { name: '切换到 Default' }))
+    fireEvent.click(await screen.findByRole('button', { name: /计划完成/ }))
 
     await waitFor(() => expect(api).toHaveBeenCalledWith(
       `/conversations/${conversation.id}`,
@@ -250,11 +252,18 @@ describe('ChatPanel model selection', () => {
   })
 
   it('sends a dynamic Skill command as a structured run request', async () => {
-    vi.mocked(api).mockResolvedValue([] as never)
+    const userMessage: Message = { id: 'user-1', role: 'user', content: 'backend', citations: [], references: [], attachments: [] }
+    let messageLoads = 0
+    vi.mocked(api).mockImplementation((path) => {
+      if (!path.includes('/messages')) return Promise.resolve([] as never)
+      messageLoads += 1
+      return Promise.resolve((messageLoads > 1 ? [userMessage] : []) as never)
+    })
     vi.mocked(createRun).mockResolvedValue({
-      run: { ...activeRun, status: 'succeeded', finished_at: '2026-07-14T00:00:02Z' },
+      run: { ...activeRun, active_skill: { name: 'review', version: '1', source: 'project', sha256: 'a'.repeat(64), invocation: 'manual' }, status: 'succeeded', finished_at: '2026-07-14T00:00:02Z' },
       user_message_id: 'user-1',
       assistant_message_id: 'assistant-1',
+      warnings: [],
     })
     render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[reviewSkill]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
     const composer = await screen.findByRole('textbox')
@@ -264,14 +273,45 @@ describe('ChatPanel model selection', () => {
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
     await waitFor(() => expect(createRun).toHaveBeenCalledWith(conversation.id, expect.objectContaining({
-      content: '/review backend',
+      content: 'backend',
       requested_skill: 'review',
       skill_arguments: 'backend',
-    })))
+      attachment_ordinals: [],
+    }), []))
+    expect(await screen.findByText('backend')).toBeInTheDocument()
+    expect(screen.getByText('review')).toBeInTheDocument()
+  })
+
+  it('keeps a plus-selected Skill and its user text together after sending', async () => {
+    const userMessage: Message = { id: 'user-1', role: 'user', content: '检查这里', citations: [], references: [], attachments: [] }
+    let messageLoads = 0
+    vi.mocked(api).mockImplementation((path) => {
+      if (!path.includes('/messages')) return Promise.resolve([] as never)
+      messageLoads += 1
+      return Promise.resolve((messageLoads > 1 ? [userMessage] : []) as never)
+    })
+    vi.mocked(createRun).mockResolvedValue({
+      run: { ...activeRun, active_skill: { name: 'review', version: '1', source: 'project', sha256: 'a'.repeat(64), invocation: 'manual' }, status: 'succeeded', finished_at: '2026-07-14T00:00:02Z' },
+      user_message_id: 'user-1', assistant_message_id: 'assistant-1', warnings: [],
+    })
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[reviewSkill]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+    const composer = await screen.findByRole('textbox')
+    await waitFor(() => expect(composer).toBeEnabled())
+
+    fireEvent.click(screen.getByLabelText('添加'))
+    fireEvent.click(screen.getByRole('button', { name: /review/ }))
+    fireEvent.change(composer, { target: { value: '检查这里' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => expect(createRun).toHaveBeenCalledWith(conversation.id, expect.objectContaining({
+      content: '检查这里', requested_skill: 'review', skill_arguments: '检查这里',
+    }), []))
+    expect(await screen.findByText('检查这里')).toBeInTheDocument()
+    expect(screen.getByText('review')).toBeInTheDocument()
   })
 
   it('uses the composer stop icon as the only active-run cancellation action', async () => {
-    const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], run_id: activeRun.id }
+    const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
     vi.mocked(api).mockImplementation((path, options) => {
       if (path.includes('/messages')) return Promise.resolve([message] as never)
       if (path === `/runs/${activeRun.id}/cancel` && options?.method === 'POST') {
@@ -286,7 +326,7 @@ describe('ChatPanel model selection', () => {
 
     const stop = await screen.findByRole('button', { name: '停止回答' })
     expect(screen.queryByRole('button', { name: '取消回答' })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('运行模式')).toBeDisabled()
+    expect(screen.getByLabelText('添加')).toBeDisabled()
     fireEvent.click(stop)
     await waitFor(() => expect(api).toHaveBeenCalledWith(`/runs/${activeRun.id}/cancel`, { method: 'POST' }))
   })

@@ -174,6 +174,10 @@ class Settings(BaseSettings):
         return self.data_dir / "uploads"
 
     @property
+    def chat_attachment_dir(self) -> Path:
+        return self.upload_dir / "chat-attachments"
+
+    @property
     def artifact_dir(self) -> Path:
         return self.data_dir / "artifacts"
 
@@ -198,6 +202,7 @@ class Settings(BaseSettings):
             self.data_dir,
             self.lance_dir,
             self.upload_dir,
+            self.chat_attachment_dir,
             self.artifact_dir,
             self.workspace_snapshot_dir,
             self.private_state_dir,

@@ -357,6 +357,7 @@ def _automatic_review(reasons: list[str]) -> bool:
 def plan_hash(payload: dict[str, Any]) -> str:
     hashed_payload = {
         **payload,
+        "display_command": "",
         "commands": [
             {key: value for key, value in command.items() if key != "review_reasons"}
             for command in payload["commands"]
@@ -531,6 +532,7 @@ class PowerShellAnalyzer:
             "shell_path": shell_path.as_posix(),
             "shell_version": version,
             "command": normalized,
+            "display_command": normalized,
             "cwd": _display_cwd(workspace, cwd_path),
             "commands": [item.model_dump(mode="json") for item in command_plans],
             "connectors": [item.model_dump(mode="json") for item in connectors],

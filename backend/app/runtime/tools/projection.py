@@ -67,10 +67,26 @@ def project_tool_result(
             threshold_tokens=0,
         )
     if invoked.result.artifact_path:
+        execution_id = tool_execution_id(context.run_id, call_id)
         visible_payload = {
             **visible_payload,
-            "execution_id": tool_execution_id(context.run_id, call_id),
+            "execution_id": execution_id,
         }
+        media_type = invoked.result.artifact_media_type.partition(";")[0].strip().lower()
+        if (
+            not media_type
+            or media_type.startswith("text/")
+            or media_type == "application/json"
+            or media_type.endswith("+json")
+        ):
+            visible_payload["continuation"] = {
+                "tool": "read_tool_output",
+                "arguments": {
+                    "execution_id": execution_id,
+                    "offset": 0,
+                    "max_chars": 8_000,
+                },
+            }
     return render_tool_payload(
         visible_payload,
         summary=invoked.result.summary,

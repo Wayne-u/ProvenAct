@@ -27,7 +27,6 @@ from app.runtime.execution.shell_executor import (
 from app.runtime.execution.shell_output import ShellOutputCapture
 from app.runtime.tools.artifacts import delete_run_artifacts
 from app.runtime.tools.contracts import ToolContext, ToolRegistry
-from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.workspace.paths import Workspace
 
@@ -160,10 +159,7 @@ async def test_powershell_analyzer_uses_utf8_under_legacy_console_code_page(
         ),
     ]
 
-    plans = [
-        await PowerShellAnalyzer().analyze(workspace, command)
-        for command in commands
-    ]
+    plans = [await PowerShellAnalyzer().analyze(workspace, command) for command in commands]
 
     assert [plan.commands[-1].name for plan in plans] == [
         "Test-Path",
@@ -314,9 +310,7 @@ async def test_shell_contract_has_no_default_lifetime_and_invalid_policy_denies_
     decisions = await runtime.preflight(ToolContext("run"), [("shell", prepared)])
 
     assert prepared.parameters.timeout_seconds is None
-    assert "不要把只是执行较久的普通命令设为后台" in (
-        runtime.registry.get("shell").description
-    )
+    assert "不要把只是执行较久的普通命令设为后台" in (runtime.registry.get("shell").description)
     assert decisions["shell"].action == "deny"
     assert decisions["shell"].failure_code == "CAPABILITY_UNAVAILABLE"
 
@@ -353,9 +347,7 @@ async def test_shell_process_gate_limits_all_workspaces(monkeypatch, tmp_path: P
     monkeypatch.setattr(shell_executor.CommandExecutor, "run", controlled_run)
 
     tasks = [
-        asyncio.create_task(
-            PowerShellExecutor().run(workspace, plan, timeout_seconds=30)
-        )
+        asyncio.create_task(PowerShellExecutor().run(workspace, plan, timeout_seconds=30))
         for _ in range(3)
     ]
     await asyncio.wait_for(two_started.wait(), timeout=2)
@@ -414,18 +406,11 @@ async def test_shell_runtime_parallelizes_reads_and_serializes_writes(
             root.mkdir()
         other_workspaces = [Workspace.open(str(root)) for root in roots]
         other_runtimes = [
-            ToolRuntime(ToolRegistry([shell_tool(current)]))
-            for current in other_workspaces
+            ToolRuntime(ToolRegistry([shell_tool(current)])) for current in other_workspaces
         ]
         command = "Set-Content output.txt changed"
-        plans = [
-            await analyzer.analyze(current, command)
-            for current in other_workspaces
-        ]
-        prepared = [
-            current.prepare("shell", {"command": command})
-            for current in other_runtimes
-        ]
+        plans = [await analyzer.analyze(current, command) for current in other_workspaces]
+        prepared = [current.prepare("shell", {"command": command}) for current in other_runtimes]
         peak = 0
         await asyncio.gather(
             *[
@@ -433,9 +418,7 @@ async def test_shell_runtime_parallelizes_reads_and_serializes_writes(
                     ToolContext("shell-separate-workspaces"),
                     call,
                     artifact_call_id=f"separate-{index}",
-                    preflight_context={
-                        "shell_plan": plan.model_dump(mode="json")
-                    },
+                    preflight_context={"shell_plan": plan.model_dump(mode="json")},
                 )
                 for index, (current, call, plan) in enumerate(
                     zip(other_runtimes, prepared, plans, strict=True)
@@ -444,9 +427,7 @@ async def test_shell_runtime_parallelizes_reads_and_serializes_writes(
         )
         assert peak == 2
     finally:
-        delete_run_artifacts(
-            ["shell-read", "shell-write", "shell-separate-workspaces"]
-        )
+        delete_run_artifacts(["shell-read", "shell-write", "shell-separate-workspaces"])
 
 
 @pytest.mark.asyncio
@@ -698,7 +679,7 @@ async def test_powershell7_normalizes_native_and_managed_output_to_utf8(tmp_path
 
 
 @pytest.mark.asyncio
-async def test_powershell_executor_limits_model_tail_to_two_thousand_lines(
+async def test_powershell_executor_limits_model_excerpt_to_two_thousand_lines(
     tmp_path: Path,
 ):
     workspace = Workspace.open(str(tmp_path))
@@ -715,7 +696,9 @@ async def test_powershell_executor_limits_model_tail_to_two_thousand_lines(
 
     assert result.exit_code == 0
     assert len(result.stdout_tail.splitlines()) == 2_000
-    assert result.stdout_tail.startswith("line 501")
+    assert result.stdout_tail.startswith("line 1")
+    assert "... 501 lines omitted ..." in result.stdout_tail
+    assert result.stdout_tail.rstrip().endswith("line 2500")
     assert result.truncated is True
 
 
@@ -761,14 +744,66 @@ async def test_shell_tool_executes_verified_plan_and_returns_nonzero_result(tmp_
         delete_run_artifacts(["shell-tool-test"])
 
 
-def test_shell_tool_rejects_unquoted_virtual_paths(tmp_path: Path):
-    spec = shell_tool(Workspace.open(str(tmp_path)))
-
-    with pytest.raises(ToolFailure, match="Shell 不解析"):
-        spec.validate({"command": "Get-ChildItem @skill/"})
-    with pytest.raises(ToolFailure, match="工作目录必须使用实际工作区相对路径"):
-        spec.validate({"command": "Get-ChildItem", "cwd": "@workspace/src"})
-
-    assert spec.validate({"command": 'rg "@skill/" backend'}).command == (
-        'rg "@skill/" backend'
+@pytest.mark.asyncio
+async def test_shell_tool_uses_real_absolute_workspace_path(tmp_path: Path):
+    source = tmp_path / "input.txt"
+    source.write_text("通用 Skill 链路", encoding="utf-8")
+    workspace = Workspace.open(str(tmp_path))
+    policy = default_shell_policy()
+    runtime = ToolRuntime(
+        ToolRegistry([shell_tool(workspace)]),
+        policy=ShellPermissionPolicy(
+            workspace,
+            policy,
+            policy_hash(policy),
+            preapproved_tools=lambda: frozenset({"shell"}),
+        ),
     )
+    escaped = str(source.resolve()).replace("'", "''")
+    command = f"Get-Content -Raw -Encoding utf8 '{escaped}'"
+    prepared = runtime.prepare("shell", {"command": command})
+    decision = (await runtime.preflight(ToolContext("virtual-workspace"), [("call", prepared)]))[
+        "call"
+    ]
+
+    try:
+        assert decision.action == "allow"
+        plan = decision.execution_context["shell_plan"]
+        assert plan["command"] == command
+        invoked = await runtime.invoke(
+            ToolContext("virtual-workspace"),
+            prepared,
+            artifact_call_id="call",
+            preflight_context=decision.execution_context,
+        )
+        assert invoked.result.data["exit_code"] == 0
+        assert invoked.result.data["stdout_tail"].strip() == "通用 Skill 链路"
+        assert invoked.result.fields[1].value == command
+    finally:
+        delete_run_artifacts(["virtual-workspace"])
+
+
+@pytest.mark.asyncio
+async def test_shell_tool_does_not_reinterpret_at_prefixed_text(tmp_path: Path):
+    workspace = Workspace.open(str(tmp_path))
+    policy = default_shell_policy()
+    runtime = ToolRuntime(
+        ToolRegistry([shell_tool(workspace)]),
+        policy=ShellPermissionPolicy(
+            workspace,
+            policy,
+            policy_hash(policy),
+        ),
+    )
+    command = "Write-Output '@skill/example'"
+    prepared = runtime.prepare("shell", {"command": command})
+    decision = (await runtime.preflight(ToolContext("literal-at"), [("call", prepared)]))["call"]
+
+    assert decision.action == "allow"
+    assert decision.execution_context["shell_plan"]["command"] == command
+
+
+def test_shell_tool_accepts_real_absolute_working_directory(tmp_path: Path):
+    spec = shell_tool(Workspace.open(str(tmp_path)))
+    validated = spec.validate({"command": "Get-ChildItem", "cwd": str(tmp_path.resolve())})
+    assert validated.cwd == str(tmp_path.resolve())

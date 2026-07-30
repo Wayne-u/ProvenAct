@@ -101,13 +101,6 @@ async def test_plan_mode_allows_reads_and_denies_every_mutating_profile(
             ),
         ),
         (
-            "script",
-            runtime.prepare(
-                "run_skill_script",
-                {"path": "@skill/scripts/check.py"},
-            ),
-        ),
-        (
             "install",
             runtime.prepare(
                 "install_skill",
@@ -128,7 +121,6 @@ async def test_plan_mode_allows_reads_and_denies_every_mutating_profile(
         "shell-write",
         "shell-background-write",
         "cancel",
-        "script",
         "install",
     ):
         assert decisions[call_id].action == "deny"
@@ -227,9 +219,7 @@ async def test_plan_run_rejects_model_write_and_finishes_with_markdown_plan(
             )
         )
         patch_count = session.scalar(
-            select(func.count(WorkspacePatch.id)).where(
-                WorkspacePatch.run_id == run_id
-            )
+            select(func.count(WorkspacePatch.id)).where(WorkspacePatch.run_id == run_id)
         )
     assert run.status == "succeeded"
     assert run.agent_mode == "plan"
@@ -239,8 +229,7 @@ async def test_plan_run_rejects_model_write_and_finishes_with_markdown_plan(
     assert patch_count == 0
     assert not (tmp_path / "forbidden.txt").exists()
     assert any(
-        message["role"] == "system"
-        and str(message["content"]).startswith("AgentMode=plan")
+        message["role"] == "system" and str(message["content"]).startswith("AgentMode=plan")
         for message in captured_messages
     )
 
@@ -311,7 +300,10 @@ def test_protocol_v4_workspace_and_web_prefix_is_a_canonical_snapshot(tmp_path):
         "web_fetch",
         "web_search",
     ]
-    assert stable_prefix_hash(
-        [{"role": "system", "content": f"{BASE_PROMPT}\n\n{EVIDENCE_PROMPT}"}],
-        definitions,
-    ) == "1c235f89a6f85a6859d87ca9258ba3700debdf77df7d1bd50ca79429cff2404e"
+    assert (
+        stable_prefix_hash(
+            [{"role": "system", "content": f"{BASE_PROMPT}\n\n{EVIDENCE_PROMPT}"}],
+            definitions,
+        )
+        == "a3a3dc127f34243197636c39381742150d6c72d1a4b8665c8bc555508694bf04"
+    )

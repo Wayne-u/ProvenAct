@@ -168,6 +168,7 @@ export interface Message {
   status?: 'queued' | 'running' | 'canceling' | 'canceled' | 'succeeded' | 'failed'
   error?: string | null
   references: MessageReference[]
+  attachments: MessageAttachment[]
   run_id?: string | null
   run_status?: RunStatus | null
   created_at?: string
@@ -186,6 +187,15 @@ export interface Conversation {
   archived_at: string | null
   created_at: string
   updated_at: string
+}
+
+export interface MessageAttachment {
+  id: string
+  ordinal: number
+  display_name: string
+  mime_type: string
+  size_bytes: number
+  is_image: boolean
 }
 
 export type PermissionMode = 'ask' | 'auto' | 'full_access'
@@ -282,6 +292,7 @@ export interface ModelProfile {
   max_output_tokens: number | null
   is_enabled: boolean
   is_default: boolean
+  supports_vision: boolean
   has_api_key: boolean
   is_local: boolean
   created_at: string
@@ -450,6 +461,7 @@ export interface RunAccepted {
   run: ConversationRun
   user_message_id: string
   assistant_message_id: string
+  warnings: string[]
 }
 
 export interface RunCreateInput {
@@ -461,6 +473,7 @@ export interface RunCreateInput {
   references: RunReference[]
   requested_skill?: string
   skill_arguments?: string
+  attachment_ordinals: number[]
 }
 
 interface ActiveSkill {

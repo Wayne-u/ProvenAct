@@ -213,6 +213,7 @@ def migrate_database() -> None:
             "context_window": "INTEGER",
             "max_output_tokens": "INTEGER",
             "is_enabled": "BOOLEAN NOT NULL DEFAULT 1",
+            "supports_vision": "BOOLEAN NOT NULL DEFAULT 0",
         },
         "documents": {
             "primary_folder_id": "VARCHAR(36)",
