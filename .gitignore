@@ -17,7 +17,11 @@ data/
 frontend/playwright-report/
 frontend/test-results/
 output/playwright/
-benchmarks/agent_runtime/output/
+benchmarks/.sources/
+benchmarks/.tools/
+benchmarks/.bfcl-runtime/
+benchmarks/.cache/
+benchmarks/results/
 .playwright-cli/
 logs/
 hosting/public/index.html

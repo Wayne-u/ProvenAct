@@ -1,0 +1,28 @@
+{
+  "harness_bench": {
+    "url": "https://github.com/Qihoo360/harness-bench.git",
+    "commit": "1025086a446653702b80cfb48babbeec35db6b2c",
+    "directory": "harness-bench"
+  },
+  "octobench_runner": {
+    "url": "https://github.com/MiniMax-AI/mini-vela.git",
+    "commit": "ddbf5cf03b7e5953589cfdf93ccea8a06617cde6",
+    "directory": "mini-vela"
+  },
+  "octobench_data": {
+    "url": "https://huggingface.co/datasets/MiniMaxAI/OctoBench",
+    "commit": "2b103b6b0f1e6bbcb5520c50f96d548e67cbd7ef",
+    "directory": "octobench-data"
+  },
+  "bfcl": {
+    "url": "https://github.com/ShishirPatil/gorilla.git",
+    "commit": "6ea57973c7a6097fd7c5915698c54c17c5b1b6c8",
+    "directory": "gorilla",
+    "sparse_path": "berkeley-function-call-leaderboard"
+  },
+  "crane": {
+    "version": "v0.21.7",
+    "url": "https://github.com/google/go-containerregistry/releases/download/v0.21.7/go-containerregistry_Windows_x86_64.tar.gz",
+    "executable_sha256": "92990d1620b8701142d0a5af22e03d25b38162d8a491f8958699af6f9cc4a348"
+  }
+}

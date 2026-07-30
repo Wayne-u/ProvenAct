@@ -147,7 +147,8 @@ File-management state should remain in its feature module rather than expanding 
 
 ## Long-horizon acceptance
 
-`benchmarks/actual_budget/` exercises the same runtime against a pinned, external Actual Budget
+`benchmarks/` exercises the runtime through pinned Harness-Bench and OctoBench adapters,
+and measures the configured model protocol with a pinned BFCL V4 subset.
 worktree. Every suite begins with an immutable Plan Run and, only after it succeeds, explicitly
 switches the Conversation preference to Default before submitting the implementation request. The
 selected design Skill travels as Run metadata; user messages contain only product goals, constraints,

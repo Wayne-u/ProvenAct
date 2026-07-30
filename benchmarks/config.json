@@ -1,0 +1,44 @@
+{
+  "formal": {
+    "harness_bench": {
+      "task_ids": "all"
+    },
+    "octobench": {
+      "categories": ["Skill", "AGENTS.md", "SP", "User Query"],
+      "include_conflicts": true,
+      "max_cases_per_category": null,
+      "max_conflicts": null
+    },
+    "bfcl": {
+      "seed": 20260730,
+      "cases_per_category": 50,
+      "categories": [
+        "multi_turn_base",
+        "multi_turn_miss_param",
+        "irrelevance",
+        "format_sensitivity"
+      ]
+    }
+  },
+  "smoke": {
+    "harness_bench": {
+      "task_ids": ["001-file", "004-meeting-summary"]
+    },
+    "octobench": {
+      "categories": ["Skill", "AGENTS.md", "SP", "User Query"],
+      "include_conflicts": true,
+      "max_cases_per_category": 1,
+      "max_conflicts": 1
+    },
+    "bfcl": {
+      "seed": 20260730,
+      "cases_per_category": 2,
+      "categories": [
+        "multi_turn_base",
+        "multi_turn_miss_param",
+        "irrelevance",
+        "format_sensitivity"
+      ]
+    }
+  }
+}

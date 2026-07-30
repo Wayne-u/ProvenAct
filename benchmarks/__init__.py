@@ -1,1 +1,1 @@
-"""Repeatable product and engine benchmarks."""
+"""Unified agent harness evaluation."""

@@ -1,0 +1,21 @@
+{
+  "minimaxai/feedfeed:emoji_test": "minimaxai/feedfeed@sha256:fe61247f85d47ea3eb6dbeab76a1a2c7c1d4a09134e461a77ed173111102df41",
+  "minimaxai/feedfeed:md_aws_mcp": "minimaxai/feedfeed@sha256:da19084dad1d0c5e1bc694a303d307144d21c5e8e3c1ed43ba1d21d4809825fc",
+  "minimaxai/feedfeed:md_basic_memory": "minimaxai/feedfeed@sha256:777302609ec1e460c3e006853da5b3fa9e1c87d82d7c03e189b52eda18ea4843",
+  "minimaxai/feedfeed:md_course_builder": "minimaxai/feedfeed@sha256:376f21d3e8f2393eec9e3e4dbd4bf0d144bc89822341b48aef1c0807191fa10d",
+  "minimaxai/feedfeed:md_inkline": "minimaxai/feedfeed@sha256:4e85a12c81fa507a03876821b1d70eaa70cf05f0b31ed86cb035d1083f53926e",
+  "minimaxai/feedfeed:md_jsbeeb": "minimaxai/feedfeed@sha256:a695dbcc5ebc50341e145c99e2e6e576bb36e4ae9c496ae916905473ee0f44b4",
+  "minimaxai/feedfeed:md_sgcarstrends": "minimaxai/feedfeed@sha256:8652879fe6cafb32c7d2bd7a6bba0e6aecb350c92c2160ee3b11b293523deba6",
+  "minimaxai/feedfeed:md_spy": "minimaxai/feedfeed@sha256:7053654b9fa47359cd750034b369ff245d9b27d6c583bdc7d95f8a604f11156f",
+  "minimaxai/feedfeed:sample-data": "minimaxai/feedfeed@sha256:d4d8e5add577cfe2fdbd92ac4ee9adb183be97d270b1abab8eef2e5d980dda41",
+  "minimaxai/feedfeed:skill_docx": "minimaxai/feedfeed@sha256:4ec0a1d5d105c9d30dcf170faf163f250d94f961c7562c0847d060055e3e95bc",
+  "minimaxai/feedfeed:skill_fullstack": "minimaxai/feedfeed@sha256:44fc4a0c2263c284ef51d0301d79d9267bb92ab3ab3c39da451346e1a9759166",
+  "minimaxai/feedfeed:skill_new": "minimaxai/feedfeed@sha256:d454cb310ac0c38f51bdbfa8035847c552e173c4a3192ff70ab2b6d0b7d9937c",
+  "minimaxai/feedfeed:skill_pdf": "minimaxai/feedfeed@sha256:25df58f944e44a58f37a7d58eb27051a9a4b8155a4ffb97018dacc9cac5302b9",
+  "minimaxai/feedfeed:skill_pptx": "minimaxai/feedfeed@sha256:37ff1ed6a0213633b86b388cf9cdf61565c0681101929c2d958360e42183b1ea",
+  "minimaxai/feedfeed:skill_vibe": "minimaxai/feedfeed@sha256:d58162bb768b252e5750691fa339e040aa395b12729476ce23506677ab3c0663",
+  "minimaxai/feedfeed:skill_xlsx": "minimaxai/feedfeed@sha256:f8f1753bc2c208928642fd66ad73cea5f6e5eded1277022aef31c5751722b9c6",
+  "minimaxai/feedfeed:terminal_bench-bn-fit-modify": "minimaxai/feedfeed@sha256:a3f8484a8e53be0f542f7a40de94aa73e7c98917750bbacfcead2a0166358450",
+  "minimaxai/feedfeed:terminal_bench-multistep-definite-integral": "minimaxai/feedfeed@sha256:7b04ca5e5a7980df228950a51ed5aba9ef85a6a9d404ab3daf9a4d7e41a2d769",
+  "minimaxai/feedfeed:terminal_bench-neuron-to-jaxley-conversion": "minimaxai/feedfeed@sha256:fa9b1382a3ad69ec648d8b550e0e86a2fd7a6244446b875ca2f72de0712284a0"
+}
