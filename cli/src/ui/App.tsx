@@ -18,7 +18,7 @@ const help = `# 快捷操作
 - **Ctrl+E**：使用系统编辑器编写多行提示
 - **Ctrl+C**：取消运行、清空草稿或退出
 - **/file <路径>**：为下一条消息添加附件
-- **/ref <作用域>**：引用工作区路径或知识库
+- **/ref <作用域>**：引用工作区目录或知识库
 - **/clear-scope**：清空待发送附件与引用
 - **/details**：切换后续工具的参数与结果显示
 - **/attach <run-id>**：续接已有运行
@@ -216,7 +216,7 @@ export function App({
       } catch (error) { setNotice((error as Error).message) }
       return
     }
-    if (value === '/ref') { setNotice('用法：/ref <路径|kb:id|folder:kb:folder>'); return }
+    if (value === '/ref') { setNotice('用法：/ref <目录|kb:id|folder:kb:folder>'); return }
     if (value === '/clear-scope') {
       setFiles([]); setReferences([]); setDraft(''); setNotice('')
       return

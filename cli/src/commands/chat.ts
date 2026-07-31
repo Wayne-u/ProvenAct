@@ -142,7 +142,7 @@ export function registerChatCommands(program: Command, runtime: () => Promise<Cl
     .option('-c, --conversation <id-or-title>', '对话 ID 或标题')
     .option('-m, --model <id-or-name>', '模型配置 ID 或名称')
     .option('-f, --file <path>', '添加附件，可重复', collect, [])
-    .option('-r, --ref <scope>', '引用路径、kb:<id> 或 folder:<kb>:<folder>，可重复', collect, [])
+    .option('-r, --ref <scope>', '引用项目目录、kb:<id> 或 folder:<kb>:<folder>，可重复', collect, [])
     .option('--json', '以 NDJSON 输出事件和结果')
     .option('-q, --quiet', '只输出最终回答')
     .action(async (words: string[], options: AskOptions) => ask(await runtime(), words, options))
