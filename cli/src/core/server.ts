@@ -13,6 +13,7 @@ const API_PROTOCOL_VERSION = 1
 const serverRecordSchema = z.object({
   pid: z.number().int().positive(),
   startedAt: z.string(),
+  serverUrl: z.url(),
 })
 
 export class ProtocolError extends Error {}
@@ -50,6 +51,7 @@ export class BackendManager {
   private async ownedPid(): Promise<number | undefined> {
     try {
       const record = serverRecordSchema.parse(JSON.parse(await readFile(this.paths.serverRecord, 'utf8')))
+      if (record.serverUrl !== this.api.baseUrl) return undefined
       if (processExists(record.pid)) return record.pid
       await rm(this.paths.serverRecord, {force: true})
       return undefined
@@ -110,7 +112,7 @@ export class BackendManager {
     child.unref()
     await writeFile(
       this.paths.serverRecord,
-      `${JSON.stringify({pid: child.pid, startedAt: new Date().toISOString()}, null, 2)}\n`,
+      `${JSON.stringify({pid: child.pid, startedAt: new Date().toISOString(), serverUrl: this.api.baseUrl}, null, 2)}\n`,
       'utf8',
     )
     const deadline = Date.now() + 30_000
