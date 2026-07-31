@@ -29,6 +29,8 @@ def test_health_and_knowledge_base_crud():
     with TestClient(app) as client:
         health = client.get("/api/health")
         assert health.status_code == 200
+        assert health.json()["app_version"] == "0.1.0"
+        assert health.json()["api_protocol_version"] == 1
         assert health.json()["database"] is True
         assert health.json()["rag_state"] in {
             "disabled",

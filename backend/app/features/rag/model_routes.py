@@ -13,6 +13,7 @@ from ..models.client import ModelClient
 from ..models.credentials import delete_api_key, read_api_key, save_api_key
 from ..models.providers import provider_adapter
 from ..models.schemas import ModelProfileCreate, ModelProfileRead, ModelProfileUpdate
+from ...version import API_PROTOCOL_VERSION, APP_VERSION
 from .schemas import HealthRead, RagRuntimeRead, RagRuntimeUpdate
 
 settings = get_settings()
@@ -55,6 +56,8 @@ async def health(session: Session = Depends(get_session)) -> HealthRead:
     )
     rag_status = rag_runtime.status
     return HealthRead(
+        app_version=APP_VERSION,
+        api_protocol_version=API_PROTOCOL_VERSION,
         status="ok" if database_ok else "error",
         database=database_ok,
         ollama=rag_status.embedding_ready,

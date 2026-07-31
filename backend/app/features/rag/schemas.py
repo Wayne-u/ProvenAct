@@ -128,6 +128,8 @@ class EvaluationRunRead(ORMModel):
 
 
 class HealthRead(BaseModel):
+    app_version: str
+    api_protocol_version: int
     status: str
     database: bool
     ollama: bool

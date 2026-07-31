@@ -33,6 +33,7 @@ from .features.tasks.registry import task_registry
 from .features.tasks.router import router as task_router
 from .persistence.database import init_database
 from .runtime.worker import worker
+from .version import APP_VERSION
 
 settings = get_settings()
 logger = logging.getLogger("local_rag.api")
@@ -65,7 +66,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.1.0",
+    version=APP_VERSION,
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
