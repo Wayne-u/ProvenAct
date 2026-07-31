@@ -167,7 +167,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       onResume={onResume}
       onCancel={async (runId) => { await chat.cancel(runId) }}
     />,
-    {incrementalRendering: true, maxFps: 20},
+    {incrementalRendering: true, maxFps: 20, exitOnCtrlC: false},
   )
   await instance.waitUntilExit()
 }

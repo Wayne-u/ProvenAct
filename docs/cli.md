@@ -1,0 +1,103 @@
+# Local RAG CLI
+
+CLI 与网页端共享同一个 FastAPI 后端、项目、对话、模型配置和运行记录。CLI 只在 `cli/` 内实现终端交互；后端通过 `/api/health` 的协议版本字段明确校验兼容性。
+
+## 安装
+
+需要 Windows 10/11、Python 3.12+ 和 Node.js 22.12+。完整首次安装会同时安装 CLI：
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\setup.ps1
+```
+
+只重新安装或更新 CLI：
+
+```powershell
+.\scripts\install-cli.ps1
+```
+
+安装脚本构建 `cli/` 并通过 npm link 注册 `my-rag`。它保留到当前仓库的链接，因此 CLI 能使用仓库内的 Python 环境、后端与凭据桥接脚本。
+
+## 首次使用
+
+```powershell
+my-rag doctor
+my-rag auth login
+my-rag
+```
+
+若 8000 端口已有兼容的 Local RAG 后端，CLI 会直接共享；否则会静默启动仓库内的 FastAPI。`my-rag server stop` 只停止由 CLI 自己启动且通过健康检查确认的进程。
+
+会话 Cookie 存入 Windows Credential Manager，CLI 配置存入 `%APPDATA%\my-rag\config.json`，后端日志位于仓库 `logs/`。API Key 仍由后端的系统凭据库管理，不写入 CLI 配置。
+
+## 交互模式
+
+- `Ctrl+P`：切换项目、对话或模型
+- `Ctrl+E`：在 `$VISUAL`、`$EDITOR` 或记事本中编辑多行提示
+- `Ctrl+C`：运行中取消；有草稿时清空；空闲时退出
+- `/file <路径>`：为下一条消息添加附件
+- `/ref <路径>`：引用工作区路径
+- `/ref kb:<id>`：引用整个知识库
+- `/ref folder:<kb-id>:<folder-id>`：引用知识库文件夹
+- `/details`：切换后续工具调用的参数和结果显示
+- `/attach <run-id>`：续接当前对话中的已有运行
+- `/cancel`、`/help`、`/exit`：运行控制与帮助
+
+工具调用默认显示紧凑摘要。命令需要审批时，终端会展示原因、命令、工作目录、目标和风险，并要求选择“仅本次”“本对话”或“拒绝”。关闭 CLI 不会取消运行；再次进入对应对话会从持久化事件流恢复，不丢失已完成事件。
+
+## 无头与脚本模式
+
+直接提问：
+
+```powershell
+my-rag ask "概括这个项目的架构"
+Get-Content .\prompt.md | my-rag ask --quiet
+my-rag ask "检查附件" --file .\report.pdf --ref src
+```
+
+机器读取使用 NDJSON；每行是 `event` 或最终 `result`：
+
+```powershell
+my-rag ask "运行测试并说明失败" --json > run.ndjson
+my-rag attach <run-id> --json
+```
+
+无头模式不会自动批准工具。运行进入审批状态时退出码为 6，运行保持等待；可用以下命令显式处理后再接入：
+
+```powershell
+my-rag run status <run-id>
+my-rag run approve <run-id> <approval-id> --decision once
+my-rag attach <run-id>
+```
+
+`--decision` 只接受 `once`、`conversation` 或 `reject`。运行控制还包括 `run cancel` 和 `run retry`。
+
+## 管理命令
+
+```text
+my-rag project       项目列表、创建、重命名、归档、恢复和删除
+my-rag conversation  对话列表、创建、重命名、归档、清空和删除
+my-rag model         模型列表、CLI 默认模型、服务端默认模型和连接测试
+my-rag knowledge     知识库列表、创建和删除（别名 kb）
+my-rag config        CLI 本地主题、Thinking、权限、模式和服务地址
+my-rag auth          登录、状态、改密和退出
+my-rag server        后端状态、启动、停止和日志路径
+```
+
+永久删除和清空必须显式传入 `--yes`。`model test` 会执行真实模型回答和工具调用测试，会产生 API 用量。
+
+## 退出码
+
+| 退出码 | 含义 |
+| ---: | --- |
+| 0 | 成功 |
+| 1 | 参数、输入或本地执行错误 |
+| 3 | 登录、权限或 API 协议/响应契约错误 |
+| 4 | 无法连接后端 |
+| 5 | API 请求或 Agent 运行失败 |
+| 6 | 无头运行正在等待工具审批 |
+
+## 终端兼容
+
+推荐 Windows Terminal 或新版 PowerShell 终端。CLI 使用终端原生滚屏，不接管鼠标滚轮；窄窗口会自动压缩标题栏。设置 `NO_COLOR=1` 可完全关闭显式颜色。交互模式需要 TTY，CI 和管道中请使用 `ask`、`attach` 或管理子命令。

@@ -19,7 +19,7 @@
 
 - Windows 10/11
 - Python 3.12+
-- Node.js 20+
+- Node.js 22.12+（CLI 使用 Ink 7）
 - [Ollama](https://ollama.com/download)（仅使用本地模型时需要）
 
 首次安装会下载 Python 与前端依赖，耗时取决于网络速度。本地模型不会自动安装或启动。
@@ -58,6 +58,25 @@ Set-ExecutionPolicy -Scope Process Bypass
 ```
 
 脚本会先停止开发服务、执行前端生产构建，再以单实例后台运行 FastAPI。访问 `http://127.0.0.1:8000`。
+
+### CLI
+
+首次安装后可直接进入共享同一后端、项目和对话的终端 Agent：
+
+```powershell
+my-rag auth login
+my-rag
+```
+
+无头调用支持流式文本、NDJSON、stdin、附件和结构化引用：
+
+```powershell
+my-rag ask "概括当前项目"
+Get-Content .\prompt.md | my-rag ask --quiet
+my-rag ask "检查报告" --file .\report.pdf --ref src --json
+```
+
+CLI 默认使用暖色品牌主题、终端原生滚屏和折叠工具摘要；危险命令会在终端内明确审批。完整安装、快捷键、管理命令和退出码见 [CLI 使用文档](docs/cli.md)。
 
 ## 停止和重启
 
@@ -157,6 +176,12 @@ Hugging Face、Docling 和 PyTorch 模型缓存保存在项目内的 `model_cach
 .\.venv\Scripts\python.exe -m pytest backend\tests
 cd frontend
 npm test
+npm run build
+cd ..\cli
+npm test
+npm run typecheck
+npm run lint
+npm run lint:dead-code
 npm run build
 ```
 
