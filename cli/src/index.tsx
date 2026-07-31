@@ -4,6 +4,7 @@ import {Command} from 'commander'
 
 import {registerSystemCommands} from './commands/system.js'
 import {registerChatCommands} from './commands/chat.js'
+import {registerManagementCommands} from './commands/manage.js'
 import {ApiContractError, ApiError, ApiNetworkError} from './core/api.js'
 import {createRuntime} from './core/runtime.js'
 import {ProtocolError} from './core/server.js'
@@ -18,6 +19,7 @@ const program = new Command()
 
 registerSystemCommands(program, createRuntime)
 registerChatCommands(program, createRuntime)
+registerManagementCommands(program, createRuntime)
 program.action(async () => launchInteractive(await createRuntime()))
 
 program.parseAsync().catch((error: unknown) => {

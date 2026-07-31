@@ -4,18 +4,36 @@ import {interactiveLogin, interactivePasswordChange} from '../core/auth.js'
 import type {CliRuntime} from '../core/runtime.js'
 
 export function registerSystemCommands(program: Command, runtime: () => Promise<CliRuntime>): void {
-  program.command('doctor').description('检查 CLI、本地服务与凭据环境').action(async () => {
+  program.command('doctor').description('检查 CLI、本地服务与凭据环境').option('--json', '输出 JSON 报告').action(async (options: {json?: boolean}) => {
     const context = await runtime()
     await context.sessions.verify()
     const status = await context.backend.status()
-    console.log(`仓库       ${context.paths.repository}`)
-    console.log(`Node       ${process.version}`)
-    console.log(`Credential 可用`)
-    console.log(`服务       ${status.running ? '运行中' : '未运行'}`)
-    if (status.health) {
-      console.log(`应用       ${status.health.app_version}`)
-      console.log(`API 协议   ${status.health.api_protocol_version}`)
-      console.log(`模型       ${status.health.chat_model || '未配置'}`)
+    const report = {
+      repository: context.paths.repository,
+      node: process.version,
+      credential_manager: true,
+      server_url: context.api.baseUrl,
+      server_running: status.running,
+      server_owned_by_cli: status.owned,
+      app_version: status.health?.app_version ?? null,
+      api_protocol_version: status.health?.api_protocol_version ?? null,
+      chat_model: status.health?.chat_model || null,
+      rag_state: status.health?.rag_state ?? null,
+      rag_error: status.health?.rag_error || null,
+    }
+    if (options.json) {
+      console.log(JSON.stringify(report, null, 2))
+    } else {
+      console.log(`仓库       ${report.repository}`)
+      console.log(`Node       ${report.node}`)
+      console.log('Credential 可用')
+      console.log(`服务       ${report.server_running ? '运行中' : '未运行'} · ${report.server_url}`)
+      if (status.health) {
+        console.log(`应用       ${report.app_version}`)
+        console.log(`API 协议   ${report.api_protocol_version}`)
+        console.log(`模型       ${report.chat_model ?? '未配置'}`)
+        console.log(`RAG        ${report.rag_state}${report.rag_error ? ` · ${report.rag_error}` : ''}`)
+      }
     }
   })
 

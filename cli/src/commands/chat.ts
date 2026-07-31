@@ -1,11 +1,12 @@
 import type {Command} from 'commander'
 
-import {ensureAuthenticated} from '../core/auth.js'
 import type {CliConfig} from '../core/config.js'
+import {ensureReady} from '../core/ready.js'
 import type {CliRuntime} from '../core/runtime.js'
 import {ChatClient, parseReference, type ApprovalDecision, type ConversationRun, type Message} from '../domain/chat.js'
 import {NavigationClient} from '../domain/navigation.js'
 import {ApprovalRequiredError, followRun, RunFailedError, type StreamState} from '../domain/runSession.js'
+import {selectContext, selectItem} from '../domain/select.js'
 
 interface AskOptions {
   project?: string
@@ -27,25 +28,8 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-function select<T extends {id: string}>(items: T[], query: string | undefined, label: (item: T) => string): T | undefined {
-  if (!query) return items[0]
-  const selected = items.find((item) => item.id === query) ?? items.find((item) => label(item) === query)
-  if (!selected) throw new Error(`找不到：${query}`)
-  return selected
-}
-
-function selectContext<T extends {id: string}>(
-  items: T[],
-  explicit: string | undefined,
-  configured: string | undefined,
-  label: (item: T) => string,
-): T | undefined {
-  return explicit ? select(items, explicit, label) : items.find((item) => item.id === configured) ?? items[0]
-}
-
 async function prepare(runtime: CliRuntime, options: AskOptions) {
-  await runtime.backend.ensure()
-  await ensureAuthenticated(runtime.api)
+  await ensureReady(runtime)
   const navigation = new NavigationClient(runtime.api)
   const chat = new ChatClient(runtime.api)
   const projects = await navigation.projects()
@@ -63,7 +47,7 @@ async function prepare(runtime: CliRuntime, options: AskOptions) {
   )
   const chatProfiles = profiles.filter((item) => item.kind === 'chat' && item.is_enabled)
   const profile = options.model
-    ? select(chatProfiles, options.model, (item) => item.name)
+    ? selectItem(chatProfiles, options.model, (item) => item.name)
     : chatProfiles.find((item) => item.id === runtime.config.modelProfileId)
       ?? chatProfiles.find((item) => item.id === conversation?.chat_profile_id)
       ?? chatProfiles.find((item) => item.is_default)
@@ -81,8 +65,7 @@ async function prepare(runtime: CliRuntime, options: AskOptions) {
 }
 
 async function connect(runtime: CliRuntime): Promise<ChatClient> {
-  await runtime.backend.ensure()
-  await ensureAuthenticated(runtime.api)
+  await ensureReady(runtime)
   return new ChatClient(runtime.api)
 }
 

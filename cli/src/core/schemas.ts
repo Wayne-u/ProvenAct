@@ -64,6 +64,19 @@ export const modelProfileSchema = z.object({
   created_at: z.string(),
 })
 
+export const knowledgeBaseSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  embedding_profile_id: z.string().nullable(),
+  evidence_threshold: z.number(),
+  retrieval_available: z.boolean(),
+  retrieval_unavailable_reason: z.string().nullable(),
+  rag_state: z.string(),
+  created_at: z.string(),
+  updated_at: z.string(),
+})
+
 export type Health = z.infer<typeof healthSchema>
 export type AuthUser = z.infer<typeof authUserSchema>
 export type SessionCookies = z.infer<typeof sessionCookiesSchema>
