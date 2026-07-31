@@ -48,6 +48,7 @@ SENSITIVE_DIRECTORIES = {
     ".svn",
 }
 SENSITIVE_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".keystore"}
+PUBLIC_ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
 
 
 class WorkspacePathError(ValueError):
@@ -167,7 +168,7 @@ class Workspace:
         name = parts[-1] if parts else ""
         return (
             name in SENSITIVE_NAMES
-            or name.startswith(".env.")
+            or (name.startswith(".env.") and name not in PUBLIC_ENV_TEMPLATES)
             or "credential" in name
             or name.endswith((".secret", ".token"))
             or Path(name).suffix.casefold() in SENSITIVE_SUFFIXES

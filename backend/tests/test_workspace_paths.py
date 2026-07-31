@@ -33,6 +33,10 @@ def test_workspace_allows_build_directories_but_keeps_vcs_metadata_sensitive(
     assert workspace.resolve("build/build.log", require_file=True) == generated
     assert Workspace.is_traversal_excluded("build/build.log") is True
     assert Workspace.is_sensitive("build/build.log") is False
+    assert Workspace.is_sensitive(".env.example") is False
+    assert Workspace.is_sensitive(".env.sample") is False
+    assert Workspace.is_sensitive(".env.template") is False
+    assert Workspace.is_sensitive(".env.production") is True
     with pytest.raises(WorkspacePathError, match="敏感路径"):
         workspace.resolve(".git/config")
 

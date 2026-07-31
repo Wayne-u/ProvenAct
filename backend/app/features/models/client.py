@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -11,6 +12,7 @@ from ...runtime.inference import local_inference_slot
 from ...runtime.local_model_lease import register_local_model, release_local_model
 from .credentials import read_api_key
 from .providers import provider_adapter
+from .streaming import collect_chat_completion
 
 
 MODEL_MAX_RECONNECTS = 5
@@ -152,6 +154,7 @@ class ModelClient:
         thinking_enabled: bool = False,
         thinking_effort: str = "medium",
         response_format: dict[str, Any] | None = None,
+        on_text_snapshot: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         kwargs = {
             "model": self.profile.model,
@@ -172,18 +175,37 @@ class ModelClient:
         async with local_inference_slot(self.provider.is_local):
             try:
                 async with self._client() as client:
-                    response = await client.chat.completions.create(**kwargs)
+                    if on_text_snapshot:
+                        stream = await client.chat.completions.create(
+                            **kwargs,
+                            stream=True,
+                            stream_options={"include_usage": True},
+                        )
+                        streamed = await collect_chat_completion(
+                            stream,
+                            visible_text=self.provider.visible_stream_text,
+                            on_text_snapshot=on_text_snapshot,
+                        )
+                    else:
+                        response = await client.chat.completions.create(**kwargs)
             finally:
                 await self._unload()
-        usage = response.usage
-        message = response.choices[0].message
-        reasoning_content = getattr(message, "reasoning_content", None)
-        if not reasoning_content and message.model_extra:
-            reasoning_content = message.model_extra.get("reasoning_content")
-        content = message.content or ""
+        if on_text_snapshot:
+            usage = streamed.usage
+            content = streamed.message.get("content") or ""
+            reasoning_content = streamed.reasoning_content
+            finish_reason = streamed.finish_reason
+        else:
+            usage = response.usage
+            message = response.choices[0].message
+            reasoning_content = getattr(message, "reasoning_content", None)
+            if not reasoning_content and message.model_extra:
+                reasoning_content = message.model_extra.get("reasoning_content")
+            content = message.content or ""
+            finish_reason = response.choices[0].finish_reason or ""
         return content, {
             **normalize_model_usage(usage),
-            "finish_reason": response.choices[0].finish_reason or "",
+            "finish_reason": finish_reason,
             "latency_ms": int((time.perf_counter() - started) * 1000),
             "content_chars": len(content),
             "reasoning_chars": len(reasoning_content or ""),
@@ -213,6 +235,7 @@ class ModelClient:
         thinking_effort: str = "medium",
         tool_choice: str = "auto",
         max_tokens: int = 1600,
+        on_text_snapshot: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         kwargs: dict[str, Any] = {
             "model": self.profile.model,
@@ -238,15 +261,32 @@ class ModelClient:
         async with local_inference_slot(self.provider.is_local):
             try:
                 async with self._client() as client:
-                    response = await client.chat.completions.create(**kwargs)
+                    if on_text_snapshot:
+                        stream = await client.chat.completions.create(
+                            **kwargs,
+                            stream=True,
+                            stream_options={"include_usage": True},
+                        )
+                        streamed = await collect_chat_completion(
+                            stream,
+                            visible_text=self.provider.visible_stream_text,
+                            on_text_snapshot=on_text_snapshot,
+                        )
+                    else:
+                        response = await client.chat.completions.create(**kwargs)
             finally:
                 await self._unload()
-        usage = response.usage
-        decision = self.provider.normalize_tool_decision(
-            response.choices[0].message.model_dump(exclude_none=True)
-        )
+        if on_text_snapshot:
+            usage = streamed.usage
+            finish_reason = streamed.finish_reason
+            raw_decision = streamed.message
+        else:
+            usage = response.usage
+            finish_reason = response.choices[0].finish_reason or ""
+            raw_decision = response.choices[0].message.model_dump(exclude_none=True)
+        decision = self.provider.normalize_tool_decision(raw_decision)
         return decision, {
             **normalize_model_usage(usage),
-            "finish_reason": response.choices[0].finish_reason or "",
+            "finish_reason": finish_reason,
             "latency_ms": int((time.perf_counter() - started) * 1000),
         }

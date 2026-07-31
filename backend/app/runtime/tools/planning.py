@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.runtime.tools.contracts import ToolResultKind, ToolSpec, ToolStopReason
-from app.runtime.tools.errors import ToolFailure
+from app.runtime.tools.errors import ToolErrorCode, ToolFailure
 from app.runtime.tools.failures import render_failure_payload
 from app.runtime.tools.runtime import PreparedToolCall, ToolRuntime
 from app.runtime.tools.state import ToolActivity, ToolObserver
@@ -234,6 +234,8 @@ async def rejected_tool_group(
     runtime: ToolRuntime,
     observer: ToolObserver,
     error: str,
+    *,
+    error_code: ToolErrorCode = "INVALID_ARGUMENT",
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     plans = [plan_tool_call(call, runtime) for call in calls]
     await observe_planned_calls(plans, [], observer)
@@ -247,6 +249,7 @@ async def rejected_tool_group(
                 plan.name,
                 plan.arguments,
                 error=error,
+                error_code=error_code,
                 counts_toward_budget=False,
             )
         )
@@ -254,7 +257,40 @@ async def rejected_tool_group(
             {
                 "role": "tool",
                 "tool_call_id": plan.call_id,
-                "content": render_failure_payload(ToolFailure(error)),
+                "content": render_failure_payload(
+                    ToolFailure(error, code=error_code)
+                ),
             }
         )
     return assistant, results
+
+
+async def deferred_tool_message(
+    plan: ToolCallPlan,
+    observer: ToolObserver,
+) -> dict[str, Any]:
+    message = "已因 Skill 上下文屏障延后；Skill 激活后请根据新上下文重新规划"
+    await observer(
+        ToolActivity(
+            "deferred",
+            plan.call_id,
+            plan.name,
+            plan.arguments,
+            error=message,
+            error_code="SKILL_CONTEXT_BARRIER",
+            counts_toward_budget=False,
+        )
+    )
+    return {
+        "role": "tool",
+        "tool_call_id": plan.call_id,
+        "content": json.dumps(
+            {
+                "status": "deferred",
+                "code": "SKILL_CONTEXT_BARRIER",
+                "message": message,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ),
+    }

@@ -16,5 +16,7 @@ class DeepSeekAdapter(ProviderAdapter):
             "extra_body": {"thinking": {"type": "enabled" if enabled else "disabled"}}
         }
         if enabled:
-            options["reasoning_effort"] = "max" if effort == "xhigh" else "high"
+            options["reasoning_effort"] = (
+                "max" if effort in {"xhigh", "max"} else "high"
+            )
         return options

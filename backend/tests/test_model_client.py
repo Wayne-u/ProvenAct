@@ -254,6 +254,100 @@ async def test_tool_decision_does_not_unload_rag_before_local_generation(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_tool_decision_stream_accumulates_text_tools_and_usage(monkeypatch):
+    profile = ModelProfile(
+        name="streaming chat",
+        kind="chat",
+        provider="openai",
+        base_url="https://api.example.com/v1",
+        model="stream-model",
+    )
+
+    async def chunks():
+        yield SimpleNamespace(
+            usage=None,
+            choices=[
+                SimpleNamespace(
+                    finish_reason=None,
+                    delta=SimpleNamespace(
+                        content="你",
+                        reasoning_content="想",
+                        tool_calls=[
+                            SimpleNamespace(
+                                index=0,
+                                id="call-1",
+                                type="function",
+                                function=SimpleNamespace(name="read_file", arguments='{"pa'),
+                            )
+                        ],
+                    ),
+                )
+            ],
+        )
+        yield SimpleNamespace(
+            usage=None,
+            choices=[
+                SimpleNamespace(
+                    finish_reason="tool_calls",
+                    delta=SimpleNamespace(
+                        content="好",
+                        reasoning_content="好了",
+                        tool_calls=[
+                            SimpleNamespace(
+                                index=0,
+                                id=None,
+                                type=None,
+                                function=SimpleNamespace(name=None, arguments='th":"a.py"}'),
+                            )
+                        ],
+                    ),
+                )
+            ],
+        )
+        yield SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=7, completion_tokens=3, total_tokens=10),
+            choices=[],
+        )
+
+    openai_client = AsyncMock()
+    openai_client.chat.completions.create.return_value = chunks()
+    context = AsyncMock()
+    context.__aenter__.return_value = openai_client
+    unload = AsyncMock()
+    monkeypatch.setattr(ModelClient, "_client", lambda _self: context)
+    monkeypatch.setattr(ModelClient, "_unload", unload)
+    snapshots = []
+
+    async def observe(text: str):
+        snapshots.append(text)
+
+    decision, usage = await ModelClient(profile).tool_decision_with_usage(
+        [{"role": "user", "content": "你好"}],
+        [{"type": "function", "function": {"name": "read_file"}}],
+        thinking_effort="off",
+        on_text_snapshot=observe,
+    )
+
+    assert snapshots == ["你", "你好"]
+    assert decision["content"] == "你好"
+    assert decision["reasoning_content"] == "想好了"
+    assert decision["tool_calls"] == [
+        {
+            "id": "call-1",
+            "type": "function",
+            "function": {"name": "read_file", "arguments": '{"path":"a.py"}'},
+        }
+    ]
+    assert usage["input_tokens"] == 7
+    assert usage["output_tokens"] == 3
+    assert usage["finish_reason"] == "tool_calls"
+    call = openai_client.chat.completions.create.await_args.kwargs
+    assert call["stream"] is True
+    assert call["stream_options"] == {"include_usage": True}
+    unload.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
 async def test_opencode_go_sends_required_tool_choice_when_thinking_is_off(monkeypatch):
     profile = ModelProfile(
         name="OpenCode Go",

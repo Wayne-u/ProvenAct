@@ -166,6 +166,8 @@ class WorkspaceReader:
             "path": citation["path"],
             "start_line": start_line,
             "end_line": final_line,
+            "total_lines": line_total,
+            "has_more": final_line < line_total,
             "content": excerpt,
             "content_hash": content_hash,
             "citation": citation,

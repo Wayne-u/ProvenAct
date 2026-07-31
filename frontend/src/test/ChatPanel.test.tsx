@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatPanel } from '../features/chat/ChatPanel'
 import { api, createRun, getRun, getRunEvents, streamRun } from '../shared/api'
-import type { Conversation, ConversationRun, KnowledgeBase, Message, ModelProfile, RunEvent, SkillSummary } from '../shared/types'
+import type { Conversation, ConversationRun, KnowledgeBase, Message, ModelProfile, RunAccepted, RunEvent, SkillSummary } from '../shared/types'
 
 vi.mock('../shared/api', () => ({
   api: vi.fn(() => Promise.resolve([])),
@@ -308,6 +308,29 @@ describe('ChatPanel model selection', () => {
     }), []))
     expect(await screen.findByText('检查这里')).toBeInTheDocument()
     expect(screen.getByText('review')).toBeInTheDocument()
+  })
+
+  it('shows the user message before run creation finishes', async () => {
+    const userMessage: Message = { id: 'user-1', role: 'user', content: '立即显示', citations: [], references: [], attachments: [] }
+    let messageLoads = 0
+    let resolveRun!: (value: RunAccepted) => void
+    vi.mocked(api).mockImplementation((path) => {
+      if (!path.includes('/messages')) return Promise.resolve([] as never)
+      messageLoads += 1
+      return Promise.resolve((messageLoads > 1 ? [userMessage] : []) as never)
+    })
+    vi.mocked(createRun).mockReturnValue(new Promise((resolve) => { resolveRun = resolve }))
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+    const composer = await screen.findByRole('textbox')
+    await waitFor(() => expect(composer).toBeEnabled())
+
+    fireEvent.change(composer, { target: { value: '立即显示' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    expect(screen.getByText('立即显示')).toBeInTheDocument()
+    expect(composer).toHaveValue('')
+    await act(async () => resolveRun({ run: activeRun, user_message_id: 'user-1', assistant_message_id: 'assistant-1', warnings: [] }))
+    await waitFor(() => expect(createRun).toHaveBeenCalledOnce())
   })
 
   it('uses the composer stop icon as the only active-run cancellation action', async () => {

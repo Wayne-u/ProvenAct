@@ -18,6 +18,7 @@ def test_deepseek_adapter_uses_official_api_and_thinking_contract():
     enabled = adapter.thinking_options(True, "xhigh")
     assert enabled["reasoning_effort"] == "max"
     assert enabled["extra_body"]["thinking"]["type"] == "enabled"
+    assert adapter.thinking_options(True, "max")["reasoning_effort"] == "max"
     assert adapter.rejects_tool_choice_with_thinking is True
 
 
@@ -26,14 +27,41 @@ def test_opencode_go_adapter_uses_go_openai_endpoint():
     assert adapter.normalize_base_url("https://example.com") == "https://opencode.ai/zen/go/v1"
     assert adapter.supports_tool_choice is True
     assert adapter.rejects_tool_choice_with_thinking is True
-    mimo_thinking = adapter.thinking_options_for_model("mimo-v2.5", True, "medium")
-    assert mimo_thinking["reasoning_effort"] == "medium"
+    mimo_thinking = adapter.thinking_options_for_model("mimo-v2.5", True, "xhigh")
+    assert mimo_thinking["reasoning_effort"] == "high"
     assert mimo_thinking["extra_body"]["thinking"]["type"] == "enabled"
     deepseek_thinking = adapter.thinking_options_for_model(
         "deepseek-v4-flash", True, "xhigh"
     )
-    assert deepseek_thinking["reasoning_effort"] == "max"
+    assert deepseek_thinking["reasoning_effort"] == "xhigh"
     assert deepseek_thinking["extra_body"]["thinking"]["type"] == "enabled"
+    assert (
+        adapter.thinking_options_for_model("mimo-v2.5", True, "max")[
+            "reasoning_effort"
+        ]
+        == "high"
+    )
+    assert (
+        adapter.thinking_options_for_model("deepseek-v4-flash", True, "max")[
+            "reasoning_effort"
+        ]
+        == "max"
+    )
+
+
+def test_opencode_go_stream_projection_never_exposes_partial_dsml():
+    adapter = provider_adapter("opencode_go", "https://example.com")
+
+    assert adapter.visible_stream_text("我先读取文件。\n<｜") == "我先读取文件。"
+    assert (
+        adapter.visible_stream_text(
+            "我先读取文件。\n<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke"
+        )
+        == "我先读取文件。"
+    )
+    assert adapter.visible_stream_text("普通回答包含 a < b，不是工具协议。") == (
+        "普通回答包含 a < b，不是工具协议。"
+    )
 
 
 def test_global_output_migration_normalizes_every_chat_profile(

@@ -176,3 +176,12 @@ def state_context_capacity(state: ToolLoopState, fallback: int) -> int:
     if state.input_limit and state.tool_schema_tokens:
         return state.input_limit - state.tool_schema_tokens
     return fallback
+
+
+def visible_context_keys(state: ToolLoopState) -> frozenset[str]:
+    return frozenset(
+        key
+        for group in state.groups
+        for key in group.get("context_keys") or []
+        if key
+    )

@@ -5,8 +5,13 @@ from typing import Any, Literal
 
 ToolErrorCode = Literal[
     "INVALID_ARGUMENT",
+    "PATH_NOT_FOUND",
+    "RANGE_INVALID",
+    "NOT_TEXT_FILE",
     "RESOURCE_NOT_READ",
     "RESOURCE_CHANGED",
+    "SKILL_CONTEXT_BARRIER",
+    "MULTIPLE_SKILLS_IN_BATCH",
     "CAPABILITY_UNAVAILABLE",
     "WRONG_TRANSPORT",
     "POLICY_DENIED",

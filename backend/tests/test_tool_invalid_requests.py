@@ -309,7 +309,6 @@ def test_unknown_tool_error_lists_the_actual_registry():
 def test_large_tool_arguments_remain_exact_in_followup_context():
     arguments = json.dumps(
         {
-            "operation": "create",
             "path": "src/model.cpp",
             "new_text": "x" * 20_000,
         }

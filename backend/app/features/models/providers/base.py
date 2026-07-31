@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.runtime.internal_protocol import visible_text_before_internal_protocol
+
 
 class ProviderAdapter:
     is_local = False
@@ -24,3 +26,6 @@ class ProviderAdapter:
 
     def normalize_tool_decision(self, decision: dict[str, Any]) -> dict[str, Any]:
         return decision
+
+    def visible_stream_text(self, content: str) -> str:
+        return visible_text_before_internal_protocol(content)

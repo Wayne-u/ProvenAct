@@ -49,7 +49,6 @@ class WorkflowClient:
                 "patch",
                 "edit_file",
                 {
-                    "operation": "replace",
                     "path": "calculator.py",
                     "old_text": "return left - right",
                     "new_text": "return left + right",
@@ -85,7 +84,6 @@ class RunCodeClient:
                 "patch",
                 "edit_file",
                 {
-                    "operation": "create",
                     "path": "quicksort.py",
                     "old_text": "",
                     "new_text": source,

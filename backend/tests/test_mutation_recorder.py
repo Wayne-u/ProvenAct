@@ -149,7 +149,6 @@ async def test_parallel_edit_receipts_are_attributed_to_exact_executions(
             runtime.prepare(
                 "edit_file",
                 {
-                    "operation": "replace",
                     "path": "first.txt",
                     "old_text": "first",
                     "new_text": "FIRST",
@@ -161,7 +160,6 @@ async def test_parallel_edit_receipts_are_attributed_to_exact_executions(
             runtime.prepare(
                 "edit_file",
                 {
-                    "operation": "replace",
                     "path": "second.txt",
                     "old_text": "second",
                     "new_text": "SECOND",

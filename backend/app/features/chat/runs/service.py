@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -15,6 +16,11 @@ from app.runtime.tools.doom_loop import DoomLoopGuard
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
+from app.runtime.tools.state import (
+    AssistantStreamObserver,
+    AssistantStreamUpdate,
+    observe_assistant_stream_durably,
+)
 from app.runtime.usage import add_model_usage
 from app.features.models.client import ModelClient
 from app.features.projects.shell_policy import ShellPolicyDocument, default_shell_policy
@@ -29,7 +35,12 @@ from app.features.chat.runs.models import (
     ConversationRun,
     ToolApproval,
 )
-from app.features.chat.runs.events import add_event, narrative_observer, tool_observer
+from app.features.chat.runs.events import (
+    add_event,
+    assistant_stream_observer,
+    narrative_observer,
+    tool_observer,
+)
 from app.features.chat.runs.lifecycle import mark_run_canceled, mark_run_failed
 from app.features.chat.context.reconciliation import complete_workspace_reread
 from app.features.chat.scope import (
@@ -86,20 +97,36 @@ async def write_ledger_answer(
     max_tokens: int,
     *,
     completed: bool,
+    assistant_stream: AssistantStreamObserver,
 ) -> ToolLoopOutcome:
-    content, usage = await client.complete_with_usage(
-        _ledger_answer_messages(ledger, completed=completed),
-        max_tokens=max_tokens,
-        thinking_enabled=False,
-        thinking_effort="off",
-    )
-    purpose = "final_answer" if completed else "incomplete_answer"
-    add_model_usage(outcome.state, usage)
-    outcome.state.call_usages.append({**usage, "purpose": purpose})
-    if not content.strip():
-        raise RuntimeError("模型在运行答复阶段没有返回正文")
-    if usage.get("finish_reason") == "length":
-        raise RuntimeError("运行答复达到模型输出上限，未持久化不完整内容")
+    await assistant_stream(AssistantStreamUpdate("started"))
+    try:
+        content, usage = await client.complete_with_usage(
+            _ledger_answer_messages(ledger, completed=completed),
+            max_tokens=max_tokens,
+            thinking_enabled=False,
+            thinking_effort="off",
+            on_text_snapshot=lambda text: assistant_stream(
+                AssistantStreamUpdate("delta", text)
+            ),
+        )
+        purpose = "final_answer" if completed else "incomplete_answer"
+        add_model_usage(outcome.state, usage)
+        outcome.state.call_usages.append({**usage, "purpose": purpose})
+        if not content.strip():
+            raise RuntimeError("模型在运行答复阶段没有返回正文")
+        if usage.get("finish_reason") == "length":
+            raise RuntimeError("运行答复达到模型输出上限，未持久化不完整内容")
+    except asyncio.CancelledError:
+        await observe_assistant_stream_durably(
+            assistant_stream,
+            AssistantStreamUpdate("finished", disposition="canceled"),
+        )
+        raise
+    except Exception:
+        await assistant_stream(AssistantStreamUpdate("finished", disposition="failed"))
+        raise
+    await assistant_stream(AssistantStreamUpdate("finished", content.strip(), "answer"))
     outcome.content = content.strip()
     outcome.finish_reason = usage.get("finish_reason", "")
     return outcome
@@ -274,6 +301,7 @@ async def process_chat_run(run_id: str) -> None:
         session.commit()
 
     client = ModelClient(profile)
+    stream_observer = assistant_stream_observer(run_id)
     grant_patterns = group_conversation_grants(grants)
     runtime = ToolRuntime(
         registry,
@@ -324,6 +352,7 @@ async def process_chat_run(run_id: str) -> None:
             thinking_effort=thinking_effort,
             observer=tool_observer(run_id, registry),
             narrative=narrative_observer(run_id),
+            assistant_stream=stream_observer,
             tool_policy=tool_session.tool_policy,
             required_first_tool_names=tool_session.required_first_tool_names,
             max_calls_per_round=get_settings().agent_tool_max_calls_per_round,
@@ -415,6 +444,7 @@ async def process_chat_run(run_id: str) -> None:
                 ledger,
                 tool_session.max_output_tokens,
                 completed=False,
+                assistant_stream=stream_observer,
             )
         if contains_internal_tool_protocol(loop.content):
             raise RuntimeError("聊天回答包含内部工具协议")
@@ -427,6 +457,7 @@ async def process_chat_run(run_id: str) -> None:
                 ledger,
                 tool_session.max_output_tokens,
                 completed=True,
+                assistant_stream=stream_observer,
             )
         answer, citations = used_citations(loop.content, loop.citations)
         if not answer.strip():

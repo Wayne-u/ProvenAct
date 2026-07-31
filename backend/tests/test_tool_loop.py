@@ -24,7 +24,7 @@ from app.runtime.tools.execution_profile import (
 )
 from app.runtime.tools.prompt_lineage import record_prompt_request
 from app.runtime.tools.runtime import ToolRuntime
-from app.runtime.tools.state import ToolLoopState
+from app.runtime.tools.state import AssistantStreamUpdate, ToolLoopState
 from tests.tool_runtime_support import FakeRuntime, fake_spec, tool_context
 
 
@@ -35,6 +35,7 @@ def test_tool_context_only_carries_orchestration_state():
         "progress_sink",
         "preflight",
         "resource_versions",
+        "visible_context_keys",
         "agent_mode",
     }
 
@@ -77,6 +78,81 @@ def test_tool_payload_truncation_keeps_valid_complete_entries():
 
 
 @pytest.mark.asyncio
+async def test_tool_loop_projects_model_snapshots_and_final_disposition():
+    class Client:
+        async def tool_decision_with_usage(self, *_args, **kwargs):
+            observe = kwargs["on_text_snapshot"]
+            await observe("正在")
+            await observe("正在回答")
+            return {"content": "正在回答", "tool_calls": []}, {"finish_reason": "stop"}
+
+    updates = []
+
+    async def observe_stream(update: AssistantStreamUpdate):
+        updates.append(update)
+
+    async def observe_tool(_activity):
+        return None
+
+    outcome = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "回答"}]),
+        ToolRuntime(ToolRegistry([])),
+        tool_context(),
+        max_rounds=1,
+        max_tool_calls=1,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=10_000,
+        thinking_effort="off",
+        observer=observe_tool,
+        assistant_stream=observe_stream,
+    )
+
+    assert outcome.content == "正在回答"
+    assert updates == [
+        AssistantStreamUpdate("started"),
+        AssistantStreamUpdate("delta", "正在"),
+        AssistantStreamUpdate("delta", "正在回答"),
+        AssistantStreamUpdate("finished", "正在回答", "answer"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_tool_loop_closes_partial_stream_when_canceled():
+    class Client:
+        async def tool_decision_with_usage(self, *_args, **kwargs):
+            await kwargs["on_text_snapshot"]("部分回答")
+            raise asyncio.CancelledError
+
+    updates = []
+
+    async def observe_stream(update: AssistantStreamUpdate):
+        updates.append(update)
+
+    async def observe_tool(_activity):
+        return None
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_tool_loop(
+            Client(),
+            ToolLoopState([{"role": "user", "content": "回答"}]),
+            ToolRuntime(ToolRegistry([])),
+            tool_context(),
+            max_rounds=1,
+            max_tool_calls=1,
+            max_output_tokens=1_000,
+            max_tool_result_tokens=1_000,
+            max_context_tokens=10_000,
+            thinking_effort="off",
+            observer=observe_tool,
+            assistant_stream=observe_stream,
+        )
+
+    assert updates[-1] == AssistantStreamUpdate("finished", disposition="canceled")
+
+
+@pytest.mark.asyncio
 async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
     class EmptyInput(BaseModel):
         pass
@@ -85,6 +161,8 @@ async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
         return ToolResult(
             {"path": "large.txt"},
             "大型结果已保存",
+            context_key="read-receipt",
+            context_key_requires_inline=True,
             artifact_path="runs/test-run/tools/large.json",
         )
 
@@ -115,7 +193,7 @@ async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
         return None
 
     client = Client()
-    await run_tool_loop(
+    outcome = await run_tool_loop(
         client,
         ToolLoopState([{"role": "user", "content": "读取"}]),
         runtime,
@@ -140,6 +218,10 @@ async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
             "max_chars": 8_000,
         },
     }
+    assert all(
+        "read-receipt" not in group.get("context_keys", [])
+        for group in outcome.state.groups
+    )
 
 
 @pytest.mark.asyncio
@@ -1011,6 +1093,99 @@ async def test_non_parallel_tool_is_a_barrier_between_parallel_batches(
         "start-last",
         "end-last",
     ]
+
+
+@pytest.mark.asyncio
+async def test_exclusive_skill_executes_and_defers_mixed_siblings():
+    executed = []
+
+    async def invoke(_context, value):
+        executed.append(value.query)
+        return ToolResult({"query": value.query}, f"完成 {value.query}")
+
+    runtime = ToolRuntime(
+        ToolRegistry(
+            [
+                ToolSpec(
+                    "invoke_skill",
+                    "Skill",
+                    "",
+                    RequiredKnowledgeInput,
+                    invoke,
+                    lambda _value: [],
+                    budget_cost=0,
+                    exclusive_round=True,
+                ),
+                ToolSpec(
+                    "read_file",
+                    "读取文件",
+                    "",
+                    RequiredKnowledgeInput,
+                    invoke,
+                    lambda _value: [],
+                ),
+            ]
+        )
+    )
+
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, messages, _tools, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "tool_calls": [
+                        {
+                            "id": "skill",
+                            "function": {
+                                "name": "invoke_skill",
+                                "arguments": '{"query":"office"}',
+                            },
+                        },
+                        {
+                            "id": "read",
+                            "function": {
+                                "name": "read_file",
+                                "arguments": '{"query":"report.docx"}',
+                            },
+                        },
+                    ]
+                }, {}
+            results = [
+                json.loads(item["content"])
+                for item in messages
+                if item["role"] == "tool"
+            ]
+            assert results[1]["status"] == "deferred"
+            return {"content": "已按 Skill 上下文重新规划", "tool_calls": []}, {}
+
+    activities = []
+
+    async def observe(activity):
+        activities.append((activity.call_id, activity.phase))
+
+    result = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "处理报告"}]),
+        runtime,
+        tool_context(),
+        max_rounds=2,
+        max_tool_calls=2,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert result.content == "已按 Skill 上下文重新规划"
+    assert executed == ["office"]
+    assert ("read", "deferred") in activities
+    assert not any(
+        call_id == "read" and phase == "failed"
+        for call_id, phase in activities
+    )
 
 
 @pytest.mark.asyncio

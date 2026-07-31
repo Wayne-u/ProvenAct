@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 from contextlib import ExitStack
@@ -64,6 +65,26 @@ class RunStore:
         if not directory.is_dir():
             return []
         return [read_json(path) for path in sorted(directory.glob("*.json"))]
+
+
+def reset_incomplete_workspace(workspace: Path, boundary: Path) -> None:
+    boundary = boundary.resolve()
+    target = workspace.resolve()
+    if target == boundary or not target.is_relative_to(boundary):
+        raise RuntimeError(f"拒绝清理运行目录外的 workspace: {target}")
+    if workspace.is_symlink():
+        workspace.unlink()
+    elif workspace.exists():
+        shutil.rmtree(workspace)
+    workspace.mkdir(parents=True)
+
+
+def ensure_project(api, workspace: Path, name: str) -> dict:
+    root = workspace.resolve()
+    for project in api.json("GET", "/projects"):
+        if Path(project["root_path"]).resolve() == root:
+            return project
+    return api.create_project(workspace, name)
 
 
 def _free_port() -> int:
@@ -173,11 +194,22 @@ def acceptance_api(base_url: str):
 def wait_agent_run(api, run_id: str, *, timeout: int):
     from api import approve_internal_opaque
 
-    return api.wait_run(
-        run_id,
-        timeout=timeout,
-        approval_handler=approve_internal_opaque,
-    )
+    def decide(approval: dict) -> str:
+        return approve_internal_opaque(approval) or "reject"
+
+    try:
+        return api.wait_run(
+            run_id,
+            timeout=timeout,
+            approval_handler=decide,
+        )
+    except TimeoutError:
+        api.json("POST", f"/runs/{run_id}/cancel")
+        run = api.json("GET", f"/runs/{run_id}")
+        run["status"] = "timed_out"
+        run["timeout_seconds"] = timeout
+        events = api.json("GET", f"/runs/{run_id}/events")
+        return run, events
 
 
 def profile_or_raise(api, profile_id: str) -> dict:
@@ -203,7 +235,7 @@ def run_agent_case(
     thinking_effort: str,
     requested_skill: str | None = None,
 ) -> dict:
-    project = api.create_project(workspace, title)
+    project = ensure_project(api, workspace, title)
     conversation = api.create_conversation(
         project["id"],
         profile_id,
@@ -211,7 +243,7 @@ def run_agent_case(
         thinking_effort=(
             "medium" if thinking_effort == "off" else thinking_effort
         ),
-        permission_mode="auto",
+        permission_mode="full_access",
         agent_mode="default",
     )
     rounds: list[dict] = []
@@ -221,7 +253,7 @@ def run_agent_case(
             prompt,
             requested_skill=requested_skill,
             thinking_effort=thinking_effort,
-            permission_mode="auto",
+            permission_mode="full_access",
         )
         run, events = wait_agent_run(api, started["id"], timeout=timeout)
         rounds.append({"run": run, "events": events})

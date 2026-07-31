@@ -33,7 +33,8 @@ async def test_read_file_tool_returns_controlled_model_payload(tmp_path: Path):
     assert "sha256" not in payload
     assert "content_hash" not in payload
     assert len(next(iter(invoked.result.resource_versions.values()))) == 64
-    assert invoked.result.context_key.endswith(":main.py:1:1")
+    assert ":1:1:" in invoked.result.context_key
+    assert invoked.result.context_key_requires_inline is True
     assert str(tmp_path) not in str(payload)
 
 
@@ -55,7 +56,37 @@ async def test_read_file_returns_empty_text_file_without_invalid_range(tmp_path:
     assert invoked.result.data["content"] == ""
     assert invoked.result.data["start_line"] == 1
     assert invoked.result.data["end_line"] == 1
-    assert invoked.result.context_key.endswith(":err.log:1:1")
+    assert ":1:1:" in invoked.result.context_key
+
+
+@pytest.mark.asyncio
+async def test_file_unchanged_requires_a_model_visible_full_read(tmp_path: Path):
+    (tmp_path / "state.txt").write_text("stable\n", encoding="utf-8")
+    runtime = ToolRuntime(ToolRegistry(code_read_tools(Workspace.open(str(tmp_path)))))
+    prepared = runtime.prepare("read_file", {"path": "state.txt"})
+
+    first = await runtime.invoke(
+        ToolContext("run"),
+        prepared,
+        artifact_call_id="first",
+    )
+    repeated = await runtime.invoke(
+        ToolContext(
+            "run",
+            visible_context_keys=frozenset({first.result.context_key}),
+        ),
+        prepared,
+        artifact_call_id="repeated",
+    )
+    after_compaction = await runtime.invoke(
+        ToolContext("run"),
+        prepared,
+        artifact_call_id="after-compaction",
+    )
+
+    assert repeated.result.visible_payload()["status"] == "file_unchanged"
+    assert repeated.result.context_key == ""
+    assert after_compaction.result.visible_payload()["content"] == "stable"
 
 
 @pytest.mark.asyncio
@@ -78,7 +109,6 @@ async def test_same_file_edits_serialize_and_second_version_check_fails(tmp_path
         runtime.prepare(
             "edit_file",
             {
-                "operation": "replace",
                 "path": "shared.txt",
                 "old_text": "value = 1",
                 "new_text": replacement,
@@ -130,6 +160,7 @@ def test_tool_context_contains_only_orchestration_identity():
         "progress_sink",
         "preflight",
         "resource_versions",
+        "visible_context_keys",
         "agent_mode",
     ]
 
@@ -171,7 +202,7 @@ def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
     assert specs["shell"].capabilities == frozenset({"process_execute"})
     edit_profile = specs["edit_file"].resolve_execution(
         specs["edit_file"].validate(
-            {"operation": "create", "path": "new.txt", "new_text": "content"}
+            {"path": "new.txt", "new_text": "content"}
         )
     )
     assert edit_profile.access == "path_write"
@@ -240,7 +271,7 @@ async def test_find_files_locates_names_without_reading_contents(tmp_path: Path)
 
 
 @pytest.mark.asyncio
-async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
+async def test_edit_file_create_and_replace_use_flat_calls(
     tmp_path: Path,
 ):
     overwrite = tmp_path / "overwrite.py"
@@ -261,17 +292,15 @@ async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
 
     calls = [
         {
-            "operation": "create",
             "path": "created.py",
             "new_text": "created = True\n",
         },
         {
-            "operation": "overwrite",
             "path": str(overwrite.resolve()),
+            "old_text": "old = 1\n",
             "new_text": "new = 2\n",
         },
         {
-            "operation": "replace",
             "path": "replace.py",
             "old_text": "left = 1",
             "new_text": "left = 10",
@@ -293,13 +322,13 @@ async def test_edit_file_create_overwrite_and_replace_use_flat_calls(
     assert results[1].result.workspace_changes == (overwrite.resolve().as_posix(),)
     assert [item.result.data["files"][0]["operation"] for item in results] == [
         "create",
-        "overwrite",
+        "replace",
         "replace",
     ]
 
 
 @pytest.mark.asyncio
-async def test_edit_file_requires_current_runtime_version_to_overwrite(tmp_path: Path):
+async def test_edit_file_requires_current_runtime_version(tmp_path: Path):
     target = tmp_path / "module.py"
     target.write_text("value = 1\n", encoding="utf-8")
     runtime = ToolRuntime(
@@ -310,29 +339,14 @@ async def test_edit_file_requires_current_runtime_version_to_overwrite(tmp_path:
         )
     )
 
-    with pytest.raises(ToolFailure, match="目标已存在"):
-        await runtime.invoke(
-            ToolContext("run"),
-            runtime.prepare(
-                "edit_file",
-                {
-                    "operation": "create",
-                    "path": "module.py",
-                    "old_text": "",
-                    "new_text": "value = 2\n",
-                },
-            ),
-            artifact_call_id="rewrite",
-        )
     with pytest.raises(ToolFailure, match="必须先用 read_file") as unread:
         await runtime.invoke(
             ToolContext("run"),
             runtime.prepare(
                 "edit_file",
                 {
-                    "operation": "overwrite",
                     "path": "module.py",
-                    "old_text": "",
+                    "old_text": "value = 1",
                     "new_text": "value = 2\n",
                 },
             ),
@@ -352,14 +366,40 @@ async def test_edit_file_requires_current_runtime_version_to_overwrite(tmp_path:
             runtime.prepare(
                 "edit_file",
                 {
-                    "operation": "overwrite",
                     "path": "module.py",
+                    "old_text": "value = 1",
                     "new_text": "value = 2\n",
                 },
             ),
             artifact_call_id="stale-rewrite",
         )
     assert stale.value.code == "RESOURCE_CHANGED"
+
+
+@pytest.mark.asyncio
+async def test_edit_file_allows_empty_old_text_for_a_read_empty_file(tmp_path: Path):
+    target = tmp_path / "empty.txt"
+    target.write_text("", encoding="utf-8")
+    runtime = ToolRuntime(
+        ToolRegistry(chat_workspace_tools(Workspace.open(str(tmp_path))))
+    )
+    read = await runtime.invoke(
+        ToolContext("run"),
+        runtime.prepare("read_file", {"path": "empty.txt"}),
+        artifact_call_id="read-empty",
+    )
+
+    result = await runtime.invoke(
+        ToolContext("run", resource_versions=read.result.resource_versions),
+        runtime.prepare(
+            "edit_file",
+            {"path": "empty.txt", "old_text": "", "new_text": "filled\n"},
+        ),
+        artifact_call_id="fill-empty",
+    )
+
+    assert target.read_text(encoding="utf-8") == "filled\n"
+    assert result.result.data["files"][0]["operation"] == "replace"
 
 
 @pytest.mark.asyncio
@@ -374,7 +414,6 @@ async def test_edit_file_cannot_modify_shell_policy_file(tmp_path: Path):
     prepared = runtime.prepare(
         "edit_file",
         {
-            "operation": "create",
             "path": ".my-rag/permissions.json",
             "old_text": "",
             "new_text": "{}",
@@ -389,15 +428,10 @@ def test_edit_file_schema_is_flat_and_explicit():
     schema = EditFileInput.model_json_schema()
     assert "$defs" not in schema
     assert set(schema["required"]) == {
-        "operation",
         "path",
         "new_text",
     }
-    assert set(schema["properties"]["operation"]["enum"]) == {
-        "create",
-        "overwrite",
-        "replace",
-    }
+    assert "operation" not in schema["properties"]
     assert "sha256" not in schema["properties"]
     assert "expected_sha256" not in schema["properties"]
     assert schema["additionalProperties"] is False
@@ -419,7 +453,6 @@ async def test_replace_failure_keeps_original_file(tmp_path: Path):
     prepared = runtime.prepare(
         "edit_file",
         {
-            "operation": "replace",
             "path": "module.py",
             "old_text": "missing = 2",
             "new_text": "right = 20",
@@ -470,10 +503,9 @@ async def test_auto_mode_reads_external_code_and_requests_external_write(tmp_pat
     edit = runtime.prepare(
         "edit_file",
         {
-            "operation": "overwrite",
             "path": str(target),
-            "old_text": "",
-            "new_text": "value = 2\n",
+            "old_text": "value = 1",
+            "new_text": "value = 2",
         },
     )
     edit_decision = (

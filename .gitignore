@@ -14,6 +14,8 @@ model_cache/
 coverage/
 .env
 data/
+tmp/
+benchmarks/
 frontend/playwright-report/
 frontend/test-results/
 output/playwright/
@@ -28,3 +30,4 @@ hosting/public/index.html
 hosting/public/assets/
 hosting/.wrangler/
 .codex-remote-attachments/
+output/

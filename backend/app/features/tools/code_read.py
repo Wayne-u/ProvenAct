@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -22,6 +23,50 @@ from ...runtime.workspace.git_reader import GitReader
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from ...runtime.workspace.reader import WorkspaceReader
 from ...runtime.workspace.resources import resource_key
+
+
+def _read_failure(workspace: Workspace, raw_path: str, exc: Exception) -> ToolFailure:
+    message = str(exc)
+    details = {}
+    code = "INVALID_ARGUMENT"
+    if "不存在或不可访问" in message:
+        code = "PATH_NOT_FOUND"
+        requested = Path(raw_path)
+        if not requested.is_absolute() and requested.name:
+            try:
+                parent = workspace.root / requested.parent
+                names = [item.name for item in parent.iterdir()]
+                suggestions = difflib.get_close_matches(
+                    requested.name,
+                    names,
+                    n=3,
+                    cutoff=0.55,
+                )
+                if suggestions:
+                    details["suggestions"] = [
+                        (requested.parent / name).as_posix() for name in suggestions
+                    ]
+            except OSError:
+                pass
+    elif "start_line" in message or "end_line" in message:
+        code = "RANGE_INVALID"
+    elif "二进制" in message or "UTF-8" in message:
+        code = "NOT_TEXT_FILE"
+    return ToolFailure(message, code=code, details=details)
+
+
+def _read_receipt(
+    target: Path,
+    *,
+    start_line: int,
+    end_line: int,
+    content_hash: str,
+) -> str:
+    return (
+        f"workspace:read:{resource_key(target)}:"
+        f"{start_line}:{end_line}:{content_hash}"
+    )
+
 
 class InspectRepositoryInput(BaseModel):
     include_git_status: bool = True
@@ -130,13 +175,38 @@ async def read_file(
             params.start_line + params.line_count - 1,
         )
     except (ValueError, WorkspacePathError) as exc:
-        raise ToolFailure(str(exc)) from exc
+        raise _read_failure(workspace, params.path, exc) from exc
     if external:
         data["path"] = display
         data["citation"]["path"] = display
     citation = data.pop("citation")
+    receipt = _read_receipt(
+        target,
+        start_line=data["start_line"],
+        end_line=data["end_line"],
+        content_hash=data["content_hash"],
+    )
     model_payload = dict(data)
     model_payload.pop("content_hash")
+    if receipt in context.visible_context_keys:
+        unchanged = {
+            "status": "file_unchanged",
+            "path": data["path"],
+            "start_line": data["start_line"],
+            "end_line": data["end_line"],
+            "total_lines": data["total_lines"],
+            "has_more": data["has_more"],
+        }
+        return ToolResult(
+            unchanged,
+            f"{data['path']} 未变化",
+            [
+                DisplayField("文件", data["path"]),
+                DisplayField("状态", "未变化"),
+            ],
+            model_payload=unchanged,
+            resource_versions={resource_key(target): data["content_hash"]},
+        )
     return ToolResult(
         data,
         f"读取 {data['path']} 第 {data['start_line']}-{data['end_line']} 行",
@@ -146,7 +216,8 @@ async def read_file(
         ],
         [citation],
         model_payload=model_payload,
-        context_key=f"workspace:file:{data['path']}:{data['start_line']}:{data['end_line']}",
+        context_key=receipt,
+        context_key_requires_inline=True,
         resource_versions={resource_key(target): data["content_hash"]},
     )
 

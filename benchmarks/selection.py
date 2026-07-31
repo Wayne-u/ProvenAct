@@ -1,13 +1,8 @@
 from __future__ import annotations
 
 import copy
-import random
-import sys
-from pathlib import Path
-
-
-BENCHMARKS = {"harness_bench", "octobench", "bfcl_v4"}
-THINKING_EFFORTS = {"off", "low", "medium", "high", "xhigh"}
+BENCHMARKS = {"harness_bench", "skill_harness"}
+THINKING_EFFORTS = {"off", "low", "medium", "high", "xhigh", "max"}
 
 
 def _require_unique(values: list[str], label: str) -> None:
@@ -24,24 +19,13 @@ def _csv(value: str | None) -> list[str] | None:
 def apply_overrides(config: dict, args) -> dict:
     resolved = copy.deepcopy(config)
     mappings = (
-        ("benchmarks", None, "enabled_benchmarks", _csv),
         ("thinking_effort", None, "thinking_effort", str),
-        ("judge_thinking_effort", None, "judge_thinking_effort", str),
         ("harness_task_ids", "harness_bench", "task_ids", _csv),
         ("harness_tags", "harness_bench", "tags", _csv),
         ("harness_max_cases", "harness_bench", "max_cases", int),
-        ("octo_categories", "octobench", "categories", _csv),
-        ("octo_case_ids", "octobench", "case_ids", _csv),
-        (
-            "octo_max_per_category",
-            "octobench",
-            "max_cases_per_category",
-            int,
-        ),
-        ("octo_max_conflicts", "octobench", "max_conflicts", int),
-        ("bfcl_categories", "bfcl", "categories", _csv),
-        ("bfcl_case_ids", "bfcl", "case_ids", _csv),
-        ("bfcl_cases_per_category", "bfcl", "cases_per_category", int),
+        ("skill_task_ids", "skill_harness", "task_ids", _csv),
+        ("skill_tags", "skill_harness", "tags", _csv),
+        ("skill_max_cases", "skill_harness", "max_cases", int),
     )
     for argument, section, key, converter in mappings:
         value = getattr(args, argument, None)
@@ -61,27 +45,35 @@ def validate_config(config: dict) -> None:
     unknown = sorted(set(enabled) - BENCHMARKS)
     if unknown:
         raise RuntimeError(f"未知 benchmark: {unknown}")
-    for key in ("thinking_effort", "judge_thinking_effort"):
-        if config.get(key) not in THINKING_EFFORTS:
-            raise RuntimeError(f"{key} 必须是 {sorted(THINKING_EFFORTS)}")
-    for section, key in (
-        ("harness_bench", "max_cases"),
-        ("octobench", "max_cases_per_category"),
-        ("octobench", "max_conflicts"),
-        ("bfcl", "cases_per_category"),
-    ):
-        value = config[section].get(key)
-        if value is not None and value < 1:
-            raise RuntimeError(f"{section}.{key} 必须大于 0 或为 null")
+    if config.get("thinking_effort") not in THINKING_EFFORTS:
+        raise RuntimeError(
+            f"thinking_effort 必须是 {sorted(THINKING_EFFORTS)}"
+        )
+    for section in enabled:
+        maximum = config[section].get("max_cases")
+        if maximum is not None and maximum < 1:
+            raise RuntimeError(f"{section}.max_cases 必须大于 0 或为 null")
 
 
-def select_harness_tasks(tasks: dict, config: dict) -> list[str]:
+def select_harness_tasks(
+    tasks: dict,
+    config: dict,
+    *,
+    label: str = "harness_bench",
+) -> list[str]:
     selection = config.get("task_ids", "all")
     task_ids = sorted(tasks) if selection == "all" else list(selection)
-    _require_unique(task_ids, "harness_bench.task_ids")
+    _require_unique(task_ids, f"{label}.task_ids")
     unknown = [task_id for task_id in task_ids if task_id not in tasks]
     if unknown:
-        raise RuntimeError(f"Harness-Bench 未知任务: {unknown}")
+        raise RuntimeError(f"{label} 未知任务: {unknown}")
+    excluded = list(config.get("exclude_task_ids") or [])
+    _require_unique(excluded, f"{label}.exclude_task_ids")
+    unknown_excluded = [task_id for task_id in excluded if task_id not in tasks]
+    if unknown_excluded:
+        raise RuntimeError(f"{label} 未知排除任务: {unknown_excluded}")
+    excluded_set = set(excluded)
+    task_ids = [task_id for task_id in task_ids if task_id not in excluded_set]
     tags = set(config.get("tags") or [])
     if tags:
         task_ids = [
@@ -91,44 +83,3 @@ def select_harness_tasks(tasks: dict, config: dict) -> list[str]:
         ]
     maximum = config.get("max_cases")
     return task_ids if maximum is None else task_ids[:maximum]
-
-
-def select_bfcl_cases(source: Path, config: dict) -> dict[str, list[str]]:
-    package_root = source / "berkeley-function-call-leaderboard"
-    if str(package_root) not in sys.path:
-        sys.path.insert(0, str(package_root))
-    from bfcl_eval.utils import load_dataset_entry
-
-    categories = list(config["categories"])
-    entries = {
-        category: load_dataset_entry(category)
-        for category in categories
-    }
-    indexed = {
-        row["id"]: (category, row)
-        for category, rows in entries.items()
-        for row in rows
-    }
-    explicit = list(config.get("case_ids") or [])
-    if explicit:
-        _require_unique(explicit, "bfcl.case_ids")
-        unknown = [case_id for case_id in explicit if case_id not in indexed]
-        if unknown:
-            raise RuntimeError(f"BFCL 未知或不在已选类别的 case: {unknown}")
-        result: dict[str, list[str]] = {category: [] for category in categories}
-        for case_id in explicit:
-            result[indexed[case_id][0]].append(case_id)
-        return {key: value for key, value in result.items() if value}
-
-    count = config["cases_per_category"]
-    selected: dict[str, list[str]] = {}
-    for category, rows in entries.items():
-        if count > len(rows):
-            raise RuntimeError(
-                f"{category} 只有 {len(rows)} 条，无法选择 {count} 条"
-            )
-        generator = random.Random(f"{config['seed']}:{category}")
-        selected[category] = sorted(
-            row["id"] for row in generator.sample(rows, count)
-        )
-    return selected

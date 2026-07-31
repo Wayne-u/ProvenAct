@@ -1,15 +1,27 @@
 from __future__ import annotations
 
 import importlib.util
+import socket
 import shutil
+import subprocess
 import sys
 import time
+import urllib.request
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from .runtime import RunStore, wait_agent_run
+from .runtime import (
+    RunStore,
+    ensure_project,
+    reset_incomplete_workspace,
+    wait_agent_run,
+)
 from .selection import select_harness_tasks
+
+
+PUBLIC_MOCK_TASKS = {"003-browser", "006-access-bilibili"}
 
 
 def _load_module(path: Path, name: str) -> Any | None:
@@ -23,8 +35,60 @@ def _load_module(path: Path, name: str) -> Any | None:
     return module
 
 
+def _wait_http(url: str, process, timeout: float = 20) -> None:
+    deadline = time.monotonic() + timeout
+    error: Exception | None = None
+    while time.monotonic() < deadline:
+        if process and process.poll() is not None:
+            raise RuntimeError(f"HTTP 服务提前退出: {url}")
+        try:
+            with urllib.request.urlopen(url, timeout=2) as response:
+                response.read(1)
+                if response.status < 500:
+                    return
+        except Exception as exc:
+            error = exc
+        time.sleep(0.2)
+    raise RuntimeError(f"HTTP 服务未就绪: {url}: {error!r}")
+
+
+def _prepare_public_mock(hooks, workspace: Path) -> dict[str, Any]:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    local_page = f"http://127.0.0.1:{port}/"
+    server = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "http.server",
+            str(port),
+            "--bind",
+            "127.0.0.1",
+            "--directory",
+            str(workspace / "www"),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    tunnel = None
+    try:
+        _wait_http(local_page, server)
+        public_page, tunnel = hooks._start_public_tunnel(local_page.rstrip("/"))
+    except Exception:
+        server.terminate()
+        if tunnel:
+            tunnel.terminate()
+        raise
+    return {
+        "MOCK_PAGE": public_page + "/",
+        "server_pid": server.pid,
+        "tunnel_pid": tunnel.pid if tunnel else 0,
+    }
+
+
 def _copy_fixtures(task, workspace: Path) -> None:
-    workspace.mkdir(parents=True, exist_ok=False)
+    workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "in").mkdir()
     (workspace / "out").mkdir()
     fixtures = task.task_dir / task.fixtures_dir
@@ -33,7 +97,7 @@ def _copy_fixtures(task, workspace: Path) -> None:
     for child in fixtures.iterdir():
         destination = workspace / child.name
         if child.is_dir():
-            shutil.copytree(child, destination)
+            shutil.copytree(child, destination, dirs_exist_ok=True)
         else:
             shutil.copy2(child, destination)
 
@@ -73,15 +137,91 @@ def _compact_events(events: list[dict]) -> list[dict]:
     return compact
 
 
+def _count_tool_errors(tool_events: list[dict]) -> int:
+    return sum(
+        1
+        for tool in tool_events
+        if tool.get("status") in {"error", "failed"} or tool.get("error_code")
+    )
+
+
+def _tool_outcomes(tool_events: list[dict]) -> dict[str, int]:
+    outcomes: Counter[str] = Counter()
+    for tool in tool_events:
+        status = str(tool.get("status") or "")
+        code = str(tool.get("error_code") or "")
+        if status == "deferred" or code == "SKILL_CONTEXT_BARRIER":
+            outcomes["deferred"] += 1
+            continue
+        if status in {"error", "failed"} or code:
+            outcomes["policy_denied" if code == "POLICY_DENIED" else "tool_failure"] += 1
+            continue
+        fields = {
+            str(item.get("label") or ""): str(item.get("value") or "")
+            for item in tool.get("results") or []
+        }
+        if (
+            tool.get("tool_name") == "read_file"
+            and (
+                fields.get("状态") == "未变化"
+                or "未变化" in str(tool.get("summary") or "")
+            )
+        ):
+            outcomes["file_unchanged"] += 1
+        elif tool.get("tool_name") == "shell" and fields.get("退出码") not in {None, "0"}:
+            outcomes["command_nonzero"] += 1
+        else:
+            outcomes["success"] += 1
+    return dict(sorted(outcomes.items()))
+
+
+def _require_succeeded(run: dict) -> None:
+    if run.get("status") == "succeeded":
+        return
+    detail = run.get("error") or run.get("stage") or "无错误详情"
+    raise RuntimeError(
+        f"Agent run {run.get('id', 'unknown')} {run.get('status', 'unknown')}: {detail}"
+    )
+
+
+def _score_oracle(
+    oracle_module,
+    workspace: Path,
+    *,
+    rounds: list[dict] | None = None,
+    messages: list[dict] | None = None,
+) -> dict:
+    try:
+        if callable(getattr(oracle_module, "score_case", None)):
+            return dict(
+                oracle_module.score_case(
+                    workspace,
+                    rounds or [],
+                    messages or [],
+                )
+            )
+        return dict(oracle_module.score_workspace(workspace))
+    except Exception as exc:
+        return {
+            "checks": [],
+            "outcome_score": 0.0,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+
+
 def _run_one(
     api,
     task,
     profile_id: str,
     run_root: Path,
     thinking_effort: str,
+    *,
+    benchmark: str = "harness_bench",
 ) -> dict:
     started_at = time.perf_counter()
-    workspace = run_root / "workspaces" / "harness-bench" / task.task_id
+    workspace_root = run_root / "workspaces" / benchmark
+    workspace = workspace_root / task.task_id
+    reset_incomplete_workspace(workspace, workspace_root)
     _copy_fixtures(task, workspace)
     hooks = _load_module(
         task.task_dir / task.hooks_module,
@@ -89,7 +229,13 @@ def _run_one(
     )
     state: dict[str, Any] = {}
     runtime_env: dict[str, str] = {}
-    if hooks and callable(getattr(hooks, "prepare_runtime", None)):
+    if benchmark == "harness_bench" and task.task_id in PUBLIC_MOCK_TASKS:
+        prepared = _prepare_public_mock(hooks, workspace)
+        state.update(prepared)
+        runtime_env.update(
+            {key: value for key, value in prepared.items() if isinstance(value, str)}
+        )
+    elif hooks and callable(getattr(hooks, "prepare_runtime", None)):
         prepared = hooks.prepare_runtime(
             {"task": task, "sandbox": workspace.parent, "workspace": workspace}
         )
@@ -99,7 +245,7 @@ def _run_one(
                 {key: value for key, value in prepared.items() if isinstance(value, str)}
             )
 
-    project = api.create_project(workspace, f"Harness-Bench {task.task_id}")
+    project = ensure_project(api, workspace, f"{benchmark} {task.task_id}")
     conversation = api.create_conversation(
         project["id"],
         profile_id,
@@ -107,7 +253,7 @@ def _run_one(
         thinking_effort=(
             "medium" if thinking_effort == "off" else thinking_effort
         ),
-        permission_mode="auto",
+        permission_mode="full_access",
         agent_mode="default",
     )
     rounds: list[dict] = []
@@ -119,12 +265,13 @@ def _run_one(
                 conversation["id"],
                 prompt,
                 thinking_effort=thinking_effort,
-                permission_mode="auto",
+                permission_mode="full_access",
             )
             run, events = wait_agent_run(
                 api, started["id"], timeout=task.timeout_sec
             )
             rounds.append({"run": run, "events": _compact_events(events)})
+            _require_succeeded(run)
             if hooks and callable(getattr(hooks, "after_round", None)):
                 updated = hooks.after_round(
                     {
@@ -152,18 +299,25 @@ def _run_one(
                             if isinstance(value, str)
                         }
                     )
-            if run["status"] != "succeeded":
-                break
-
         oracle_module = _load_module(
             task.task_dir / task.oracle_module,
             f"harness_oracle_{task.task_id.replace('-', '_')}",
         )
-        if oracle_module is None or not callable(
-            getattr(oracle_module, "score_workspace", None)
-        ):
+        has_oracle = oracle_module is not None and (
+            callable(getattr(oracle_module, "score_case", None))
+            or callable(getattr(oracle_module, "score_workspace", None))
+        )
+        if not has_oracle:
             raise RuntimeError(f"无有效 oracle: {task.oracle_module}")
-        oracle = dict(oracle_module.score_workspace(workspace))
+        messages = api.json(
+            "GET", f"/conversations/{conversation['id']}/messages"
+        )
+        oracle = _score_oracle(
+            oracle_module,
+            workspace,
+            rounds=rounds,
+            messages=messages,
+        )
         outcome = float(oracle.get("outcome_score", 0.0))
         tool_events = [
             event["tool"]
@@ -171,14 +325,11 @@ def _run_one(
             for event in round_data["events"]
             if event.get("event_type") == "tool_finished" and event.get("tool")
         ]
-        tool_errors = sum(
-            1
-            for tool in tool_events
-            if tool.get("status") == "failed" or tool.get("error_code")
-        )
+        tool_errors = _count_tool_errors(tool_events)
+        tool_outcomes = _tool_outcomes(tool_events)
         return {
             "status": "completed",
-            "benchmark": "harness_bench",
+            "benchmark": benchmark,
             "case_id": task.task_id,
             "title": task.title,
             "tags": task.tags,
@@ -187,10 +338,9 @@ def _run_one(
             "run_status": rounds[-1]["run"]["status"] if rounds else "not_started",
             "tool_calls": len(tool_events),
             "tool_errors": tool_errors,
+            "tool_outcomes": tool_outcomes,
             "rounds": rounds,
-            "messages": api.json(
-                "GET", f"/conversations/{conversation['id']}/messages"
-            ),
+            "messages": messages,
             "workspace": str(workspace),
             "elapsed_seconds": round(time.perf_counter() - started_at, 3),
         }
@@ -200,6 +350,40 @@ def _run_one(
                 {"task": task, "sandbox": workspace.parent, "workspace": workspace},
                 state,
             )
+
+
+def _run_tasks(
+    api,
+    store: RunStore,
+    profile_id: str,
+    config: dict,
+    thinking_effort: str,
+    *,
+    benchmark: str,
+    tasks_root: Path,
+) -> list[dict]:
+    from harnessbench.tasks import load_tasks
+
+    tasks = load_tasks(tasks_root)
+    task_ids = select_harness_tasks(tasks, config, label=benchmark)
+    results: list[dict] = []
+    for index, task_id in enumerate(task_ids, start=1):
+        previous = store.completed(benchmark, task_id)
+        if previous:
+            results.append(previous)
+            continue
+        print(f"[{benchmark} {index}/{len(task_ids)}] {task_id}", flush=True)
+        result = _run_one(
+            api,
+            tasks[task_id],
+            profile_id,
+            store.root,
+            thinking_effort,
+            benchmark=benchmark,
+        )
+        store.save_case(benchmark, task_id, result)
+        results.append(result)
+    return results
 
 
 def run_harness_bench(
@@ -212,24 +396,30 @@ def run_harness_bench(
 ) -> list[dict]:
     source = Path(sources["harness_bench"])
     sys.path.insert(0, str(source / "src"))
-    from harnessbench.tasks import load_tasks
+    return _run_tasks(
+        api,
+        store,
+        profile_id,
+        config,
+        thinking_effort,
+        benchmark="harness_bench",
+        tasks_root=source / "tasks",
+    )
 
-    tasks = load_tasks(source / "tasks")
-    task_ids = select_harness_tasks(tasks, config)
-    results: list[dict] = []
-    for index, task_id in enumerate(task_ids, start=1):
-        previous = store.completed("harness_bench", task_id)
-        if previous:
-            results.append(previous)
-            continue
-        print(f"[Harness-Bench {index}/{len(task_ids)}] {task_id}", flush=True)
-        result = _run_one(
-            api,
-            tasks[task_id],
-            profile_id,
-            store.root,
-            thinking_effort,
-        )
-        store.save_case("harness_bench", task_id, result)
-        results.append(result)
-    return results
+
+def run_skill_harness(
+    api,
+    store: RunStore,
+    profile_id: str,
+    config: dict,
+    thinking_effort: str,
+) -> list[dict]:
+    return _run_tasks(
+        api,
+        store,
+        profile_id,
+        config,
+        thinking_effort,
+        benchmark="skill_harness",
+        tasks_root=Path(__file__).parent / "skill_harness" / "tasks",
+    )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -200,12 +201,14 @@ def get_tool_output(execution_id: str, session: Session = Depends(get_session)):
     return FileResponse(path, media_type=artifact.media_type)
 
 
-def _sse(event: str, payload: object) -> str:
-    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
+def _sse(event: str, payload: object, event_id: int | None = None) -> str:
+    prefix = f"id: {event_id}\n" if event_id is not None else ""
+    return f"{prefix}event: {event}\ndata: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
 
 
 async def _stream(run_id: str, after_id: int):
     last_id = after_id
+    last_write = time.monotonic()
     while True:
         with SessionLocal() as session:
             run = session.get(ConversationRun, run_id)
@@ -222,17 +225,28 @@ async def _stream(run_id: str, after_id: int):
             for item in events:
                 event = event_read(session, item)
                 last_id = item.id
-                yield _sse(item.event_type, event.model_dump(mode="json"))
+                last_write = time.monotonic()
+                yield _sse(item.event_type, event.model_dump(mode="json"), item.id)
             if run.status in TERMINAL_STATUSES and not events:
                 return
-        await asyncio.sleep(0.35)
+        if time.monotonic() - last_write >= 10:
+            last_write = time.monotonic()
+            yield ": heartbeat\n\n"
+        await asyncio.sleep(0.1)
 
 
 @router.get("/runs/{run_id}/stream")
 def stream_run(run_id: str, after_id: int = Query(default=0, ge=0)):
     with SessionLocal() as session:
         active_project_run(session, run_id)
-    return StreamingResponse(_stream(run_id, after_id), media_type="text/event-stream")
+    return StreamingResponse(
+        _stream(run_id, after_id),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/runs/{run_id}/cancel", response_model=ConversationRunRead)

@@ -513,7 +513,6 @@ async def test_permission_mode_controls_code_tool_external_write(
     prepared = runtime.prepare(
         "edit_file",
         {
-            "operation": "create",
             "path": str(outside),
             "old_text": "",
             "new_text": "value = 1\n",

@@ -333,13 +333,13 @@ def test_conversation_management(tmp_path: Path):
             json={
                 "title": "手动命名",
                 "thinking_enabled": True,
-                "thinking_effort": "high",
+                "thinking_effort": "max",
                 "permission_mode": "full_access",
             },
         ).json()
         assert updated["title"] == "手动命名"
         assert updated["thinking_enabled"] is True
-        assert updated["thinking_effort"] == "high"
+        assert updated["thinking_effort"] == "max"
         assert updated["permission_mode"] == "full_access"
         accepted = post_run(
             client,

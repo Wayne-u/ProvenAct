@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 import subprocess
 import sys
@@ -242,7 +243,7 @@ class AcceptanceApi:
         return self.json(
             "POST",
             f"/conversations/{conversation_id}/runs",
-            json=payload,
+            data={"payload": json.dumps(payload, ensure_ascii=False)},
         )["run"]
 
     def wait_run(

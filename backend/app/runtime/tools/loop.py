@@ -5,6 +5,7 @@ from typing import Any
 from app.runtime.tools.batch import execute_ready_batch
 from app.runtime.tools.planning import (
     assistant_tool_message,
+    deferred_tool_message,
     epoch_resume_error,
     group_kind,
     invalid_stop_detail,
@@ -19,6 +20,7 @@ from app.runtime.tools.citations import citation_key
 from app.runtime.tools.context import (
     build_context_buffer,
     state_context_capacity,
+    visible_context_keys,
 )
 from app.runtime.tools.contracts import (
     ToolContext,
@@ -29,6 +31,7 @@ from app.runtime.tools.denials import project_policy_denial
 from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.failures import render_failure_payload
 from app.runtime.tools.groups import append_group
+from app.runtime.tools.model_stream import request_tool_decision
 from app.runtime.tools.outcome import ToolPolicy, tool_loop_outcome as _outcome
 from app.runtime.tools.transitions import apply_after_tool
 from app.runtime.tools.policy import (
@@ -44,6 +47,8 @@ from app.runtime.tools.prompt_lineage import record_prompt_request
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import (
     AfterTool,
+    AssistantStreamObserver,
+    AssistantStreamUpdate,
     NarrativeObserver,
     PendingPreflight,
     StateObserver,
@@ -70,6 +75,7 @@ async def run_tool_loop(
     thinking_effort: str,
     observer: ToolObserver,
     narrative: NarrativeObserver | None = None,
+    assistant_stream: AssistantStreamObserver | None = None,
     tool_choice: str = "auto",
     tool_policy: ToolPolicy = "auto",
     required_first_tool_names: frozenset[str] = frozenset(),
@@ -129,12 +135,14 @@ async def run_tool_loop(
         else:
             request_messages = buffer.messages
             record_prompt_request(state, request_messages, definitions)
-            decision, usage = await client.tool_decision_with_usage(
+            decision, usage = await request_tool_decision(
+                client,
                 request_messages,
                 definitions,
                 thinking_effort=thinking_effort,
                 tool_choice=current_choice,
                 max_tokens=max_output_tokens,
+                observer=assistant_stream,
             )
             add_model_usage(state, usage)
             state.call_usages.append(
@@ -168,6 +176,10 @@ async def run_tool_loop(
                         ),
                     )
                 raise RuntimeError("模型既未调用工具，也未返回正文")
+            if assistant_stream and not resuming_pending_batch:
+                await assistant_stream(
+                    AssistantStreamUpdate("finished", content, "answer")
+                )
             return _outcome(
                 state,
                 buffer,
@@ -175,23 +187,34 @@ async def run_tool_loop(
                 finish_reason=finish_reason,
                 stop_reason="completed",
             )
+        if assistant_stream and not resuming_pending_batch:
+            await assistant_stream(
+                AssistantStreamUpdate(
+                    "finished",
+                    (decision.get("content") or "").strip(),
+                    "continued",
+                )
+            )
 
         overflow_calls = []
         if max_calls_per_round is not None:
             overflow_calls = calls[max_calls_per_round:]
             calls = calls[:max_calls_per_round]
         plans = [plan_tool_call(call, runtime) for call in calls]
+        original_plans = list(plans)
         overflow_plans = [plan_tool_call(call, runtime) for call in overflow_calls]
         exclusive = [plan for plan in plans if plan.spec and plan.spec.exclusive_round]
-        if exclusive and len(plans) != 1:
+        if len(exclusive) > 1:
             assistant, results = await rejected_tool_group(
                 decision,
                 calls,
                 runtime,
                 observer,
-                "该控制工具必须单独调用，请在下一批只调用它",
+                "同一批只能激活一个 Skill，请重新选择并单独调用",
+                error_code="MULTIPLE_SKILLS_IN_BATCH",
             )
             append_group(state, buffer, assistant, results, context_keys=set(), kind="control")
+            state.round_index += 1
             if state_observer:
                 await state_observer(state, buffer.tool_tokens)
                 buffer = build_context_buffer(
@@ -201,6 +224,11 @@ async def run_tool_loop(
                 )
             buffer.ensure_within_limits()
             continue
+        deferred_plans = []
+        if exclusive and len(plans) > 1:
+            selected = exclusive[0]
+            deferred_plans = [plan for plan in plans if plan.call_id != selected.call_id]
+            plans = [selected]
         resume_error = epoch_resume_error(plans, state.epoch_resume_paths)
         if resume_error:
             assistant, results = await rejected_tool_group(
@@ -226,7 +254,7 @@ async def run_tool_loop(
             if narrative_text:
                 await narrative(narrative_text)
         if not resuming_pending_batch:
-            await observe_planned_calls(plans, overflow_plans, observer)
+            await observe_planned_calls(original_plans, overflow_plans, observer)
         if state.round_index == 0 and required_first_tool_names:
             plans = await keep_required_plans(
                 plans,
@@ -244,7 +272,11 @@ async def run_tool_loop(
                 stop_reason="budget_exhausted",
             )
 
-        assistant_message = assistant_tool_message(decision, allowed)
+        included_ids = {plan.call_id for plan in [*allowed, *deferred_plans]}
+        assistant_plans = [
+            plan for plan in original_plans if plan.call_id in included_ids
+        ]
+        assistant_message = assistant_tool_message(decision, assistant_plans)
         fingerprints = {
             plan.call_id: canonical_call_fingerprint(
                 plan.name,
@@ -349,6 +381,8 @@ async def run_tool_loop(
         state.pending_preflights = {}
         state.pending_finish_reason = ""
         tool_messages: list[dict[str, Any]] = []
+        for deferred in deferred_plans:
+            tool_messages.append(await deferred_tool_message(deferred, observer))
         internal_messages: list[dict[str, Any]] = []
         context_keys: set[str] = set()
         kind: ToolResultKind = "text"
@@ -405,6 +439,7 @@ async def run_tool_loop(
                         runtime=runtime,
                         context=context,
                         resource_versions=state.resource_versions,
+                        visible_context_keys=visible_context_keys(state),
                         policy_decisions=policy_decisions,
                         max_parallel=max_parallel_tools,
                         observer=observer,
@@ -436,8 +471,6 @@ async def run_tool_loop(
                     state.evidence_ids[key] = f"E{len(state.evidence_ids) + 1}"
                 citation["evidence_id"] = state.evidence_ids[key]
             state.citations.extend(invoked.result.citations)
-            if invoked.result.context_key:
-                context_keys.add(invoked.result.context_key)
             kind = group_kind(kind, plan.spec.result_kind)
             remaining_slots = (
                 max(1, max_tool_calls - state.tool_calls_used + 1)
@@ -453,17 +486,26 @@ async def run_tool_loop(
                 single_max_tokens=max_single_tool_result_tokens,
                 remaining_slots=remaining_slots,
             )
+            projected_content = project_tool_result(
+                runtime,
+                context,
+                invoked,
+                call_id=plan.call_id,
+                max_tokens=result_tokens,
+                artifact_preview_chars=artifact_preview_chars,
+            )
+            if (
+                invoked.result.context_key
+                and (
+                    not invoked.result.context_key_requires_inline
+                    or not invoked.result.artifact_path
+                )
+            ):
+                context_keys.add(invoked.result.context_key)
             tool_message = {
                 "role": "tool",
                 "tool_call_id": plan.call_id,
-                "content": project_tool_result(
-                    runtime,
-                    context,
-                    invoked,
-                    call_id=plan.call_id,
-                    max_tokens=result_tokens,
-                    artifact_preview_chars=artifact_preview_chars,
-                ),
+                "content": projected_content,
             }
             (
                 transition_detail,
@@ -505,6 +547,14 @@ async def run_tool_loop(
                 terminal_tool = invoked.name
 
         state.invalid_call_fingerprints = sorted(round_invalid)
+        message_by_call = {
+            str(message.get("tool_call_id") or ""): message
+            for message in tool_messages
+        }
+        tool_messages = [
+            message_by_call[str(call.get("id") or "")]
+            for call in assistant_message.get("tool_calls") or []
+        ]
         append_group(
             state,
             buffer,

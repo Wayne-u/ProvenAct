@@ -17,7 +17,7 @@ class ConversationCreate(BaseModel):
     title: str = Field(default="新对话", min_length=1, max_length=200)
     chat_profile_id: str | None = None
     thinking_enabled: bool = False
-    thinking_effort: Literal["low", "medium", "high", "xhigh"] = "medium"
+    thinking_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
     agent_mode: AgentMode = "default"
 
@@ -28,7 +28,7 @@ class ConversationUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     chat_profile_id: str | None = None
     thinking_enabled: bool | None = None
-    thinking_effort: Literal["low", "medium", "high", "xhigh"] | None = None
+    thinking_effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
     permission_mode: PermissionMode | None = None
     agent_mode: AgentMode | None = None
 
@@ -180,7 +180,9 @@ class RunCreate(BaseModel):
 
     content: str = Field(default="", max_length=100_000)
     chat_profile_id: str | None = None
-    thinking_effort: Literal["off", "low", "medium", "high", "xhigh"] = "off"
+    thinking_effort: Literal[
+        "off", "low", "medium", "high", "xhigh", "max"
+    ] = "off"
     permission_mode: PermissionMode | None = None
     agent_mode: AgentMode | None = None
     references: list[RunReference] = Field(default_factory=list, max_length=100)

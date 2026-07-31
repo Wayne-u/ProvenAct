@@ -2,9 +2,9 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ModelProfile } from '../../shared/types'
 
-export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh'
-const levels: ThinkingEffort[] = ['off', 'low', 'medium', 'high', 'xhigh']
-const labels: Record<ThinkingEffort, string> = { off: '关', low: '低', medium: '中', high: '高', xhigh: '极高' }
+export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+const levels: ThinkingEffort[] = ['off', 'low', 'medium', 'high', 'xhigh', 'max']
+const labels: Record<ThinkingEffort, string> = { off: '关', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大' }
 const providerLabels: Record<string, string> = {
   ollama: 'Ollama',
   openai: 'OpenAI',
@@ -75,7 +75,13 @@ export function ComposerModelPanel({
               <div className="composer-model-list">
                 {profiles.map((item) => (
                   <button type="button" key={item.id} onClick={() => { onProfile(item.id); setAdvanced(false) }}>
-                    <span><strong>{item.model}</strong><small>{providerLabels[item.provider] || item.provider} · {item.name}{item.supports_vision ? ' · 视觉' : ''}</small></span>
+                    <span>
+                      <strong>
+                        <span className="composer-model-name">{item.model}</span>
+                        {item.supports_vision && <span className="composer-vision-tag">视觉</span>}
+                      </strong>
+                      <small>{providerLabels[item.provider] || item.provider} · {item.name}{item.supports_vision ? ' · 视觉' : ''}</small>
+                    </span>
                     {item.id === profileId && <Check size={15} />}
                   </button>
                 ))}
@@ -88,13 +94,13 @@ export function ComposerModelPanel({
               </button>
               <div className="thinking-control">
                 <div className="thinking-slider">
-                  <span style={{ width: `${level * 25}%` }} />
+                  <span style={{ width: `${level * 20}%` }} />
                   <div className="thinking-dots" aria-hidden="true">{levels.map((item, index) => <i className={index <= level ? 'active' : ''} key={item} />)}</div>
                   <input
                     aria-label="Thinking 强度"
                     type="range"
                     min={0}
-                    max={4}
+                    max={5}
                     step={1}
                     value={level}
                     aria-valuetext={labels[draftThinking]}

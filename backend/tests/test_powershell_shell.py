@@ -738,7 +738,9 @@ async def test_shell_tool_executes_verified_plan_and_returns_nonzero_result(tmp_
         assert "工具输出" in invoked.result.data["stdout_tail"]
         assert "错误输出" in invoked.result.data["stderr_tail"]
         assert invoked.result.context_key.startswith("workspace:shell:")
-        assert invoked.result.is_error is True
+        assert invoked.result.is_error is False
+        assert invoked.result.data["completion_status"] == "command_nonzero"
+        assert invoked.result.data["command_succeeded"] is False
         assert (get_settings().context_artifact_dir / invoked.result.artifact_path).is_file()
     finally:
         delete_run_artifacts(["shell-tool-test"])

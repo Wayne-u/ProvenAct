@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import shutil
@@ -22,7 +23,11 @@ from app.features.chat.runs.service import (
     write_ledger_answer,
 )
 from app.features.chat.runs.dispatcher import process_conversation_run
-from app.features.chat.runs.events import _cap_display, _field_dicts
+from app.features.chat.runs.events import (
+    _cap_display,
+    _field_dicts,
+    assistant_stream_observer,
+)
 from app.features.chat.scope import ScopeError, public_scope_snapshot, resolve_run_scope
 from app.features.projects.instructions import MAX_PROJECT_INSTRUCTIONS_BYTES
 from app.features.projects.models import Project, ProjectKnowledgeBase
@@ -47,11 +52,15 @@ from app.runtime.execution.shell_executor import ShellExecutionResult
 from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.features.rag.runtime import rag_runtime
 from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
+from app.runtime.tools.state import AssistantStreamUpdate
 from app.runtime.workspace.paths import Workspace
 
 
 @pytest.mark.asyncio
 async def test_truncated_chat_answer_uses_audited_ledger_finalizer():
+    async def observe(_update: AssistantStreamUpdate):
+        return None
+
     class Client:
         async def complete_with_usage(self, messages, **kwargs):
             assert "不超过 800 个汉字" in messages[0]["content"]
@@ -69,6 +78,7 @@ async def test_truncated_chat_answer_uses_audited_ledger_finalizer():
         {"status": "completed"},
         4_000,
         completed=True,
+        assistant_stream=observe,
     )
 
     assert result.content == "已完成实现并通过测试。"
@@ -78,6 +88,9 @@ async def test_truncated_chat_answer_uses_audited_ledger_finalizer():
 
 @pytest.mark.asyncio
 async def test_truncated_ledger_finalizer_fails_but_keeps_model_usage():
+    async def observe(_update: AssistantStreamUpdate):
+        return None
+
     class Client:
         @staticmethod
         async def complete_with_usage(*_args, **_kwargs):
@@ -95,6 +108,7 @@ async def test_truncated_ledger_finalizer_fails_but_keeps_model_usage():
             {},
             4_000,
             completed=True,
+            assistant_stream=observe,
         )
 
     assert outcome.model_calls == 1
@@ -151,6 +165,74 @@ def test_run_event_display_caps_oversized_tool_output():
     assert _field_dicts([DisplayField("输出", ["y" * 3_000])])[0]["value"] == ["y" * 2_000 + " …"]
     assert _cap_display("e" * 1_500, 1_000) == "e" * 1_000 + " …"
     assert _cap_display("short", 1_000) == "short"
+
+
+@pytest.mark.asyncio
+async def test_assistant_stream_events_keep_increasing_cursor(monkeypatch, tmp_path):
+    init_database()
+    monkeypatch.setattr("app.features.chat.runs.events._STREAM_FLUSH_SECONDS", 0.01)
+    with SessionLocal() as session:
+        profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        project = _project(session, tmp_path, "stream-snapshot")
+        conversation = _conversation(session, project, profile)
+        user, assistant = _messages(session, conversation, "流式回答")
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            model_profile_id=profile.id,
+            scope_json=resolve_run_scope(session, project.id, []).snapshot.model_dump_json(),
+            workspace_root=project.root_path,
+            status="running",
+        )
+        session.add(run)
+        session.commit()
+        ids = run.id, assistant.id, conversation.id, project.id
+
+    observe = assistant_stream_observer(ids[0])
+    await observe(AssistantStreamUpdate("started"))
+    await observe(AssistantStreamUpdate("delta", "你"))
+    await asyncio.sleep(0.02)
+    await observe(AssistantStreamUpdate("delta", "你好"))
+    await asyncio.sleep(0.02)
+
+    with SessionLocal() as session:
+        snapshots = session.scalars(
+            select(RunEvent).where(
+                RunEvent.run_id == ids[0],
+                RunEvent.event_type == "assistant_stream_delta",
+            )
+        ).all()
+        assert [item.detail for item in snapshots] == ["你", "你好"]
+        assert snapshots[0].id < snapshots[1].id
+        assert session.get(Message, ids[1]).content == "你好"
+
+    await observe(AssistantStreamUpdate("finished", "你好", "continued"))
+
+    with SessionLocal() as session:
+        assert session.get(Message, ids[1]).content == ""
+        stream_events = session.scalars(
+            select(RunEvent).where(
+                RunEvent.run_id == ids[0],
+                RunEvent.event_type.like("assistant_stream_%"),
+            ).order_by(RunEvent.id)
+        ).all()
+        assert [item.event_type for item in stream_events] == [
+            "assistant_stream_started",
+            "assistant_stream_delta",
+            "assistant_stream_delta",
+            "assistant_stream_finished",
+        ]
+        assert [item.id for item in stream_events] == sorted(
+            {item.id for item in stream_events}
+        )
+        session.execute(delete(RunEvent).where(RunEvent.run_id == ids[0]))
+        session.delete(session.get(ConversationRun, ids[0]))
+        session.execute(delete(Message).where(Message.conversation_id == ids[2]))
+        session.execute(delete(Conversation).where(Conversation.id == ids[2]))
+        session.execute(delete(Project).where(Project.id == ids[3]))
+        session.commit()
 
 
 def test_only_citations_used_in_answer_are_persisted():
@@ -659,8 +741,12 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
                 {"content": "项目结构已确认，回答完毕。", "tool_calls": []},
             ]
 
-        async def tool_decision_with_usage(self, _messages, tools, **_kwargs):
-            return self.responses.pop(0), {"input_tokens": 6, "output_tokens": 2}
+        async def tool_decision_with_usage(self, _messages, tools, **kwargs):
+            response = self.responses.pop(0)
+            observe = kwargs["on_text_snapshot"]
+            await observe(response["content"][:5])
+            await observe(response["content"])
+            return response, {"input_tokens": 6, "output_tokens": 2}
 
     monkeypatch.setattr("app.features.chat.runs.service.ModelClient", NarrativeClient)
     with SessionLocal() as session:
@@ -706,6 +792,18 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
         ).all()
         assert len(notes) == 1
         assert notes[0].detail == "我先查看项目结构，再决定下一步。"
+        stream_finishes = session.scalars(
+            select(RunEvent)
+            .where(
+                RunEvent.run_id == ids[0],
+                RunEvent.event_type == "assistant_stream_finished",
+            )
+            .order_by(RunEvent.id)
+        ).all()
+        assert [(item.status, item.detail) for item in stream_finishes] == [
+            ("continued", "我先查看项目结构，再决定下一步。"),
+            ("answer", "项目结构已确认，回答完毕。"),
+        ]
         session.execute(delete(RunEvent).where(RunEvent.run_id == ids[0]))
         session.execute(delete(ToolExecution).where(ToolExecution.run_id == ids[0]))
         session.delete(run)

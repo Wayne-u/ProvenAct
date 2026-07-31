@@ -69,7 +69,6 @@ async def test_plan_mode_allows_reads_and_denies_every_mutating_profile(
             runtime.prepare(
                 "edit_file",
                 {
-                    "operation": "create",
                     "path": "created.txt",
                     "new_text": "changed",
                 },
@@ -146,10 +145,10 @@ async def test_plan_run_rejects_model_write_and_finishes_with_markdown_plan(
                         {
                             "id": "forbidden-edit",
                             "function": {
-                                "name": "edit_file",
-                                "arguments": (
-                                    '{"operation":"create","path":"forbidden.txt",'
-                                    '"new_text":"changed"}'
+                                    "name": "edit_file",
+                                    "arguments": (
+                                        '{"path":"forbidden.txt",'
+                                        '"new_text":"changed"}'
                                 ),
                             },
                         }
@@ -305,5 +304,5 @@ def test_protocol_v4_workspace_and_web_prefix_is_a_canonical_snapshot(tmp_path):
             [{"role": "system", "content": f"{BASE_PROMPT}\n\n{EVIDENCE_PROMPT}"}],
             definitions,
         )
-        == "a3a3dc127f34243197636c39381742150d6c72d1a4b8665c8bc555508694bf04"
+        == "aef2f43b9d050f0ed3eae691645ed151ea6880d6ff55beec8efd6580a5f6a468"
     )

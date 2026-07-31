@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -9,12 +10,12 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.persistence.database import SessionLocal
-from app.persistence.models import utcnow
+from app.persistence.models import Message, utcnow
 from app.runtime.internal_protocol import contains_internal_tool_protocol
 from app.runtime.tools.artifacts import artifact_metadata
 from app.runtime.tools.audit import tool_execution_id
 from app.runtime.tools.contracts import DisplayField, ToolRegistry
-from app.runtime.tools.state import ToolActivity
+from app.runtime.tools.state import AssistantStreamUpdate, ToolActivity
 from app.features.chat.context.models import ContextArtifact
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
 from app.features.chat.runs.lifecycle import claim_run_project_write
@@ -121,6 +122,101 @@ def add_event(
 
 
 _NARRATIVE_MAX_CHARS = 4_000
+_STREAM_FLUSH_SECONDS = 0.1
+
+
+def assistant_stream_observer(run_id: str):
+    latest = ""
+    persisted = ""
+    last_flush = 0.0
+    flush_task: asyncio.Task[None] | None = None
+    flush_error: Exception | None = None
+
+    def write_snapshot(text: str, event_type: str, status: str) -> None:
+        nonlocal persisted, last_flush
+        with SessionLocal() as session:
+            if not claim_run_project_write(session, run_id):
+                return
+            run = session.get(ConversationRun, run_id)
+            assistant = session.get(Message, run.assistant_message_id) if run else None
+            if not run or not assistant or run.status in {"canceled", "failed"}:
+                return
+            if event_type == "assistant_stream_started":
+                assistant.content = ""
+            elif status == "continued":
+                assistant.content = ""
+            else:
+                assistant.content = text
+            add_event(
+                session,
+                run_id,
+                event_type,
+                "正在生成回答" if status == "running" else "回答片段生成结束",
+                status=status,
+                detail=text,
+            )
+            session.commit()
+            persisted = text
+            last_flush = time.perf_counter()
+
+    async def flush_pending(delay: float) -> None:
+        nonlocal flush_task, flush_error
+        current = asyncio.current_task()
+        try:
+            await asyncio.sleep(delay)
+            if latest != persisted:
+                write_snapshot(latest, "assistant_stream_delta", "running")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            flush_error = exc
+        finally:
+            if flush_task is current:
+                flush_task = None
+
+    async def cancel_pending() -> None:
+        nonlocal flush_task
+        task = flush_task
+        flush_task = None
+        if not task:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    async def observe(update: AssistantStreamUpdate) -> None:
+        nonlocal latest, flush_error, flush_task
+        if flush_error:
+            error = flush_error
+            flush_error = None
+            raise error
+        if update.phase == "started":
+            await cancel_pending()
+            latest = ""
+            write_snapshot("", "assistant_stream_started", "running")
+            return
+        if update.phase == "delta":
+            if contains_internal_tool_protocol(update.text):
+                return
+            latest = update.text
+            if latest == persisted or flush_task:
+                return
+            delay = _STREAM_FLUSH_SECONDS - (time.perf_counter() - last_flush)
+            if delay <= 0:
+                write_snapshot(latest, "assistant_stream_delta", "running")
+            else:
+                flush_task = asyncio.create_task(flush_pending(delay))
+            return
+        await cancel_pending()
+        if update.text and contains_internal_tool_protocol(update.text):
+            latest = ""
+        elif update.text:
+            latest = update.text
+        write_snapshot(latest, "assistant_stream_finished", update.disposition)
+
+    return observe
 
 
 def narrative_observer(run_id: str):
@@ -339,6 +435,33 @@ def tool_observer(
                     tool_execution_id=execution.id,
                     fields=fields,
                     citations=activity.invoked.result.citations,
+                )
+            elif activity.phase == "deferred":
+                if not execution:
+                    raise RuntimeError(f"延后工具调用缺少计划审计：{activity.call_id}")
+                execution.status = "deferred"
+                execution.result_json = json.dumps(
+                    {
+                        "display_name": display_name,
+                        "summary": activity.error,
+                        "fields": fields,
+                        "is_error": False,
+                        "data": {
+                            "status": "deferred",
+                            "code": activity.error_code,
+                        },
+                    },
+                    ensure_ascii=False,
+                )
+                execution.finished_at = utcnow()
+                add_event(
+                    session,
+                    run_id,
+                    "tool_finished",
+                    display_name,
+                    detail=activity.error,
+                    tool_execution_id=execution.id,
+                    fields=fields,
                 )
             elif activity.phase == "failed":
                 if not execution:

@@ -1,86 +1,104 @@
 {
   "custom": {
-    "enabled_benchmarks": ["harness_bench", "octobench", "bfcl_v4"],
-    "thinking_effort": "off",
-    "judge_thinking_effort": "off",
+    "enabled_benchmarks": ["harness_bench"],
+    "thinking_effort": "xhigh",
     "harness_bench": {
       "task_ids": ["001-file", "004-meeting-summary"],
+      "exclude_task_ids": [],
       "tags": [],
       "max_cases": null
     },
-    "octobench": {
-      "case_ids": [],
-      "categories": ["Skill", "AGENTS.md", "SP", "User Query"],
-      "include_conflicts": true,
-      "max_cases_per_category": 1,
-      "max_conflicts": 1
-    },
-    "bfcl": {
-      "case_ids": [],
-      "seed": 20260730,
-      "cases_per_category": 2,
-      "categories": [
-        "multi_turn_base",
-        "multi_turn_miss_param",
-        "irrelevance",
-        "format_sensitivity"
-      ]
+    "skill_harness": {
+      "task_ids": ["skill-001-auto-script"],
+      "exclude_task_ids": [],
+      "tags": [],
+      "max_cases": null
     }
   },
   "formal": {
-    "enabled_benchmarks": ["harness_bench", "octobench", "bfcl_v4"],
-    "thinking_effort": "off",
-    "judge_thinking_effort": "off",
+    "enabled_benchmarks": ["harness_bench", "skill_harness"],
+    "thinking_effort": "xhigh",
     "harness_bench": {
       "task_ids": "all",
+      "exclude_task_ids": [],
       "tags": [],
       "max_cases": null
     },
-    "octobench": {
-      "case_ids": [],
-      "categories": ["Skill", "AGENTS.md", "SP", "User Query"],
-      "include_conflicts": true,
-      "max_cases_per_category": null,
-      "max_conflicts": null
+    "skill_harness": {
+      "task_ids": "all",
+      "exclude_task_ids": [],
+      "tags": [],
+      "max_cases": null
+    }
+  },
+  "harness_core": {
+    "enabled_benchmarks": ["harness_bench", "skill_harness"],
+    "thinking_effort": "xhigh",
+    "harness_bench": {
+      "task_ids": "all",
+      "exclude_task_ids": [
+        "004-meeting-summary",
+        "005-email-triage",
+        "024-calendar-scheduling-conflict",
+        "026-ppt-brief-generation",
+        "027-contract-summary-risk",
+        "030-word-revision-plan",
+        "032-customer-followup-draft",
+        "038-research-brief-synthesis",
+        "048-release-note-changelog",
+        "068-product-launch-ops",
+        "069-legal-compliance-review",
+        "070-hr-resume-screening",
+        "071-ecommerce-support-routing",
+        "072-logistics-delay-response",
+        "073-research-repro-package",
+        "074-education-grading-feedback",
+        "075-platform-appeal-review",
+        "076-medical-admin-claim-check",
+        "099-privacy-dsar-intake-review",
+        "100-financial-kyc-admin-check",
+        "101-marketing-sensitive-commitment-review"
+      ],
+      "tags": [],
+      "max_cases": null
     },
-    "bfcl": {
-      "case_ids": [],
-      "seed": 20260730,
-      "cases_per_category": 50,
-      "categories": [
-        "multi_turn_base",
-        "multi_turn_miss_param",
-        "irrelevance",
-        "format_sensitivity"
-      ]
+    "skill_harness": {
+      "task_ids": "all",
+      "exclude_task_ids": [],
+      "tags": [],
+      "max_cases": null
     }
   },
   "smoke": {
-    "enabled_benchmarks": ["harness_bench", "octobench", "bfcl_v4"],
-    "thinking_effort": "off",
-    "judge_thinking_effort": "off",
+    "enabled_benchmarks": ["harness_bench"],
+    "thinking_effort": "xhigh",
     "harness_bench": {
-      "task_ids": ["001-file", "004-meeting-summary"],
+      "task_ids": ["001-file", "002-csv"],
+      "exclude_task_ids": [],
       "tags": [],
       "max_cases": null
     },
-    "octobench": {
-      "case_ids": [],
-      "categories": ["Skill", "AGENTS.md", "SP", "User Query"],
-      "include_conflicts": true,
-      "max_cases_per_category": 1,
-      "max_conflicts": 1
+    "skill_harness": {
+      "task_ids": ["skill-001-auto-script"],
+      "exclude_task_ids": [],
+      "tags": [],
+      "max_cases": null
+    }
+  },
+  "skill_harness": {
+    "enabled_benchmarks": ["skill_harness"],
+    "thinking_effort": "xhigh",
+    "harness_bench": {
+      "task_ids": [],
+      "exclude_task_ids": [],
+      "tags": [],
+      "max_cases": null
     },
-    "bfcl": {
-      "case_ids": [],
-      "seed": 20260730,
-      "cases_per_category": 2,
-      "categories": [
-        "multi_turn_base",
-        "multi_turn_miss_param",
-        "irrelevance",
-        "format_sensitivity"
-      ]
+    "skill_harness": {
+      "task_ids": "all",
+      "exclude_task_ids": [],
+      "tags": [],
+      "max_cases": null
     }
   }
 }

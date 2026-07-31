@@ -180,7 +180,7 @@ export interface Conversation {
   title: string
   chat_profile_id: string | null
   thinking_enabled: boolean
-  thinking_effort: 'low' | 'medium' | 'high' | 'xhigh'
+  thinking_effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   permission_mode: PermissionMode
   agent_mode: AgentMode
   active_run_status?: RunStatus | null
@@ -415,7 +415,7 @@ export interface ConversationRun {
   context_epoch: number
   context_used_tokens: number
   model_profile_id: string
-  thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
+  thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   permission_mode: PermissionMode
   agent_mode: AgentMode
   scope: RunScope
@@ -467,7 +467,7 @@ export interface RunAccepted {
 export interface RunCreateInput {
   content: string
   chat_profile_id?: string
-  thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh'
+  thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   permission_mode: PermissionMode
   agent_mode?: AgentMode
   references: RunReference[]

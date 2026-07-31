@@ -25,6 +25,7 @@ import type { ThinkingEffort } from './ComposerModelPanel'
 import { isActiveRunStatus, loadConversationHistory } from './conversationHistory'
 import { ContextPanel } from './ContextPanel'
 import { MessageCard } from './MessageCard'
+import { mergeRunEvent } from './assistantStream'
 import { parseSlashCommand, projectCommands } from './commands'
 import {
   draftReferences,
@@ -209,10 +210,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       if (event.id <= lastId) return
       lastId = Math.max(lastId, event.id)
       eventCursor.current[activeRunId] = lastId
-      setEvents((current) => {
-        const prior = current[activeRunId] || []
-        return prior.some((item) => item.id === event.id) ? current : { ...current, [activeRunId]: [...prior, event] }
-      })
+      setEvents((current) => mergeRunEvent(current, activeRunId, event))
       if (event.event_type === 'context_compaction' || event.event_type === 'context_compaction_finished') {
         setContextRefreshVersion((value) => value + 1)
       }
@@ -285,7 +283,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       method: 'POST',
       body: JSON.stringify({ title, chat_profile_id: profileId || null, thinking_enabled: thinking !== 'off', thinking_effort: thinking === 'off' ? 'medium' : thinking, permission_mode: permissionMode, agent_mode: agentMode }),
     })
-    setConversation(created); setMessages([]); upsertConversation(created); setNewConversationTitle('新对话')
+    setConversation(created); upsertConversation(created); setNewConversationTitle('新对话')
     navigate(`/projects/${project.id}/chat/${created.id}`, { replace: true })
     return created
   }
@@ -317,9 +315,10 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     if (submitLock.current) return
     if (!profileId) { setCommandFeedback('请先在模型设置中启用对话模型。'); return }
     if (!content.trim() && !attachments.length) { setCommandFeedback('请输入内容或添加附件。'); return }
-    submitLock.current = true
-    pinLatest()
-    setSubmitting(true); setCommandFeedback('')
+    submitLock.current = true; pinLatest(); setSubmitting(true); setCommandFeedback('')
+    const pendingId = `pending-${Date.now()}`; const draftInput = input; const draftTokens = mentionTokens
+    setMessages((current) => [...current, { id: pendingId, role: 'user', content: content.trim(), citations: [], references: [], attachments: [], status: 'queued' }])
+    setInput(''); setMentionTokens([])
     try {
       const target = await ensureConversation()
       const accepted = await createRun(target.id, {
@@ -339,7 +338,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       setEvents((current) => ({ ...current, [accepted.run.id]: [] }))
       setContextRefreshVersion((value) => value + 1)
       refreshedTerminalRuns.current.delete(accepted.run.id)
-      setInput(''); setMentionTokens([]); setSelectedSkill(null); clearAttachments()
+      setSelectedSkill(null); clearAttachments()
       const refreshes = await Promise.allSettled([loadMessages(target.id), refreshConversations()])
       const refreshErrors = refreshes.flatMap((result) => (
         result.status === 'rejected'
@@ -352,6 +351,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       ]
       if (notices.length) setCommandFeedback(notices.join('\n\n'))
     } catch (error) {
+      setMessages((current) => current.filter((message) => message.id !== pendingId)); setInput(draftInput); setMentionTokens(draftTokens)
       setCommandFeedback(`创建运行失败：${(error as Error).message}`)
     } finally {
       submitLock.current = false
@@ -387,7 +387,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       if (slash.name === '/model') { setCommandFeedback('请在输入框下方选择模型。'); return }
       if (slash.name === '/thinking') {
         const level = slash.argument as ThinkingEffort
-        if (!['off', 'low', 'medium', 'high', 'xhigh'].includes(level)) throw new Error('用法：/thinking <off|low|medium|high|xhigh>')
+        if (!['off', 'low', 'medium', 'high', 'xhigh', 'max'].includes(level)) throw new Error('用法：/thinking <off|low|medium|high|xhigh|max>')
         setInput(''); setMentionTokens([]); setThinking(level)
         const updated = await performChatAction('thinking', '更新 Thinking', () => patchConversation({ thinking_enabled: level !== 'off', ...(level === 'off' ? {} : { thinking_effort: level }) }))
         if (!updated) setThinking(conversation?.thinking_enabled ? conversation.thinking_effort : 'off')

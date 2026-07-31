@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { ChatComposer } from '../features/chat/ChatComposer'
@@ -88,7 +88,7 @@ describe('ChatComposer', () => {
     expect(input).toHaveStyle({ height: '64px' })
   })
 
-  it('uses a five-stop Thinking slider and advanced model list', () => {
+  it('uses a six-stop Thinking slider and advanced model list', () => {
     const onProfile = vi.fn()
     const onThinking = vi.fn()
     renderComposer({ onProfile, onThinking })
@@ -102,9 +102,14 @@ describe('ChatComposer', () => {
     expect(onThinking).not.toHaveBeenCalled()
     fireEvent.pointerUp(slider)
     expect(onThinking).toHaveBeenCalledWith('high')
+    fireEvent.change(slider, { target: { value: '5' } })
+    fireEvent.pointerUp(slider)
+    expect(onThinking).toHaveBeenLastCalledWith('max')
 
     fireEvent.click(screen.getByRole('button', { name: '高级' }))
-    fireEvent.click(screen.getByRole('button', { name: /备用模型/ }))
+    const visionModel = screen.getByRole('button', { name: /备用模型/ })
+    expect(within(visionModel).getByText('视觉', { selector: '.composer-vision-tag' })).toBeInTheDocument()
+    fireEvent.click(visionModel)
     expect(onProfile).toHaveBeenCalledWith('profile-1')
   })
 

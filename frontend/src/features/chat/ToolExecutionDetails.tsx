@@ -46,8 +46,9 @@ function toolPresentation(toolName: string) {
 export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecution; progress?: string }) {
   const running = tool.status === 'running'
   const planned = tool.status === 'planned'
+  const deferred = tool.status === 'deferred'
   const failed = tool.status === 'error' || tool.status === 'canceled'
-  const stateLabel = failed ? (tool.status === 'canceled' ? '已取消' : '失败') : running ? '执行中' : planned ? '等待执行' : '完成'
+  const stateLabel = failed ? (tool.status === 'canceled' ? '已取消' : '失败') : running ? '执行中' : planned ? '等待执行' : deferred ? '已延后' : '完成'
   const shell = tool.tool_name === 'shell'
   const presentation = toolPresentation(tool.tool_name)
   const ToolIcon = presentation.Icon

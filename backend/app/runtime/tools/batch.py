@@ -21,6 +21,7 @@ async def execute_ready_batch(
     runtime: ToolRuntime,
     context: ToolContext,
     resource_versions: dict[str, str],
+    visible_context_keys: frozenset[str],
     policy_decisions: dict[str, Any],
     max_parallel: int,
     observer: ToolObserver,
@@ -71,7 +72,11 @@ async def execute_ready_batch(
 
     invoked = await invoke_calls(
         runtime,
-        replace(context, resource_versions=dict(resource_versions)),
+        replace(
+            context,
+            resource_versions=dict(resource_versions),
+            visible_context_keys=visible_context_keys,
+        ),
         scheduled,
         max_parallel=max_parallel if first_profile.batchable else 1,
         observer=observer,

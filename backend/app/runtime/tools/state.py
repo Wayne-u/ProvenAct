@@ -10,7 +10,7 @@ from app.runtime.tools.contracts import InvokedTool, ToolStopReason
 
 @dataclass(frozen=True)
 class ToolActivity:
-    phase: Literal["planned", "started", "progress", "finished", "failed"]
+    phase: Literal["planned", "started", "progress", "finished", "deferred", "failed"]
     call_id: str
     tool_name: str
     arguments: dict[str, Any]
@@ -20,6 +20,15 @@ class ToolActivity:
     progress_channel: str = ""
     progress_text: str = ""
     counts_toward_budget: bool = True
+
+
+@dataclass(frozen=True)
+class AssistantStreamUpdate:
+    phase: Literal["started", "delta", "finished"]
+    text: str = ""
+    disposition: Literal["streaming", "answer", "continued", "canceled", "failed"] = (
+        "streaming"
+    )
 
 
 @dataclass(frozen=True)
@@ -157,6 +166,7 @@ class ToolLoopOutcome:
 
 ToolObserver = Callable[[ToolActivity], Awaitable[None]]
 NarrativeObserver = Callable[[str], Awaitable[None]]
+AssistantStreamObserver = Callable[[AssistantStreamUpdate], Awaitable[None]]
 AfterTool = Callable[
     [InvokedTool, ToolLoopState, dict[str, Any], dict[str, Any], int],
     str | AfterToolTransition | None,
@@ -169,6 +179,18 @@ async def observe_finished_durably(
     activity: ToolActivity,
 ) -> None:
     observation = asyncio.create_task(observer(activity))
+    try:
+        await asyncio.shield(observation)
+    except asyncio.CancelledError:
+        await observation
+        raise
+
+
+async def observe_assistant_stream_durably(
+    observer: AssistantStreamObserver,
+    update: AssistantStreamUpdate,
+) -> None:
+    observation = asyncio.create_task(observer(update))
     try:
         await asyncio.shield(observation)
     except asyncio.CancelledError:

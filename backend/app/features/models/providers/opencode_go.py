@@ -23,8 +23,6 @@ _PARAMETER = re.compile(
     rf'string\s*=\s*"(true|false)"\s*>(.*?)</{_DSML}parameter>',
     re.DOTALL | re.IGNORECASE,
 )
-
-
 def _only_whitespace_between(value: str, matches: list[re.Match[str]]) -> bool:
     cursor = 0
     for match in matches:
@@ -32,6 +30,12 @@ def _only_whitespace_between(value: str, matches: list[re.Match[str]]) -> bool:
             return False
         cursor = match.end()
     return not value[cursor:].strip()
+
+
+def _effective_reasoning_effort(model: str, effort: str) -> str:
+    if model.startswith("mimo-v2.5") and effort in {"xhigh", "max"}:
+        return "high"
+    return effort
 
 
 class OpenCodeGoAdapter(ProviderAdapter):
@@ -53,10 +57,7 @@ class OpenCodeGoAdapter(ProviderAdapter):
             "extra_body": {"thinking": {"type": "enabled" if enabled else "disabled"}}
         }
         if enabled:
-            if model.startswith("deepseek-v4"):
-                options["reasoning_effort"] = "max" if effort == "xhigh" else "high"
-            else:
-                options["reasoning_effort"] = "high" if effort == "xhigh" else effort
+            options["reasoning_effort"] = _effective_reasoning_effort(model, effort)
         return options
 
     def normalize_tool_decision(self, decision: dict[str, Any]) -> dict[str, Any]:

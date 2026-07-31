@@ -118,7 +118,7 @@ async def run_shell(
         model_payload=data,
         context_key=f"workspace:shell:{plan.plan_sha256}",
         artifact_path=str(data.get("artifact_path") or ""),
-        is_error=state["status"] != "succeeded",
+        is_error=bool(data.get("timed_out")),
     )
 
 

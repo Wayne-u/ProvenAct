@@ -41,6 +41,7 @@ class ToolContext:
     )
     preflight: dict[str, Any] = field(default_factory=dict)
     resource_versions: dict[str, str] = field(default_factory=dict)
+    visible_context_keys: frozenset[str] = frozenset()
     agent_mode: AgentMode = "default"
 
     async def report_progress(self, channel: str, text: str) -> None:
@@ -64,6 +65,7 @@ class ToolResult:
     terminal_content: str = ""
     terminal: bool = False
     context_key: str = ""
+    context_key_requires_inline: bool = False
     artifact_path: str = ""
     artifact_media_type: str = ""
     model_usages: list[dict[str, Any]] = field(default_factory=list)
