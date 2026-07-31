@@ -42,4 +42,32 @@ describe('run session', () => {
     expect(cursors).toEqual([0, 1])
     expect(snapshots).toContain('你好')
   })
+
+  it('pauses for approval and resumes the same run after a decision', async () => {
+    let connection = 0
+    const stream = vi.fn(async (_runId, _afterId: number, onEvent: (item: RunEvent) => void) => {
+      connection += 1
+      if (connection === 1) {
+        onEvent({...event(1, ''), event_type: 'awaiting_approval', title: '等待批准'})
+        return 1
+      }
+      onEvent(event(2, '已完成'))
+      return 2
+    })
+    const approval = {
+      id: 'approval-1', call_id: 'call-1', tool_name: 'shell', status: 'pending', decision: '',
+      reason: '命令需要确认', risk_types: ['write'], targets: ['src'], command: 'npm test', cwd: '.',
+      permission_requests: [], plan_hash: '', policy_hash: '', can_grant_conversation: false,
+    }
+    const run = vi.fn()
+      .mockResolvedValueOnce({...completedRun(), status: 'awaiting_approval', pending_approvals: [approval]})
+      .mockResolvedValueOnce(completedRun())
+    const client = {stream, run} as unknown as ChatClient
+    const onApproval = vi.fn(async () => undefined)
+
+    await followRun(client, 'run-1', () => undefined, {onApproval})
+
+    expect(onApproval).toHaveBeenCalledOnce()
+    expect(stream).toHaveBeenCalledTimes(2)
+  })
 })

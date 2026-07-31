@@ -3,7 +3,7 @@ import type {Command} from 'commander'
 import {ensureAuthenticated} from '../core/auth.js'
 import type {CliConfig} from '../core/config.js'
 import type {CliRuntime} from '../core/runtime.js'
-import {ChatClient, parseReference, type ConversationRun, type Message} from '../domain/chat.js'
+import {ChatClient, parseReference, type ApprovalDecision, type ConversationRun, type Message} from '../domain/chat.js'
 import {NavigationClient} from '../domain/navigation.js'
 import {ApprovalRequiredError, followRun, RunFailedError, type StreamState} from '../domain/runSession.js'
 
@@ -78,6 +78,12 @@ async function prepare(runtime: CliRuntime, options: AskOptions) {
   }
   await runtime.configs.write(config)
   return {chat, conversation, profile, config}
+}
+
+async function connect(runtime: CliRuntime): Promise<ChatClient> {
+  await runtime.backend.ensure()
+  await ensureAuthenticated(runtime.api)
+  return new ChatClient(runtime.api)
 }
 
 class Reporter {
@@ -164,8 +170,43 @@ export function registerChatCommands(program: Command, runtime: () => Promise<Cl
     .option('-q, --quiet', '只输出最终回答')
     .action(async (runId: string, options: Pick<AskOptions, 'json' | 'quiet'>) => {
       const current = await runtime()
-      await current.backend.ensure()
-      await ensureAuthenticated(current.api)
-      await attach(new ChatClient(current.api), runId, new Reporter(Boolean(options.json), Boolean(options.quiet)))
+      await attach(await connect(current), runId, new Reporter(Boolean(options.json), Boolean(options.quiet)))
+    })
+
+  const runs = program.command('run').description('控制、恢复或审批运行')
+  runs.command('status <run-id>')
+    .description('查看运行状态和待审批调用')
+    .action(async (runId: string) => {
+      const run = await (await connect(await runtime())).run(runId)
+      process.stdout.write(`${JSON.stringify(run, null, 2)}\n`)
+    })
+  runs.command('cancel <run-id>')
+    .description('取消活动运行')
+    .action(async (runId: string) => {
+      const run = await (await connect(await runtime())).cancel(runId)
+      process.stdout.write(`${JSON.stringify({id: run.id, status: run.status})}\n`)
+    })
+  runs.command('retry <run-id>')
+    .description('重新开始已结束的运行并接入输出')
+    .option('--json', '以 NDJSON 输出事件和结果')
+    .option('-q, --quiet', '只输出最终回答')
+    .action(async (runId: string, options: Pick<AskOptions, 'json' | 'quiet'>) => {
+      const chat = await connect(await runtime())
+      const restarted = await chat.restart(runId)
+      await attach(chat, restarted.id, new Reporter(Boolean(options.json), Boolean(options.quiet)))
+    })
+  runs.command('approve <run-id> <approval-id>')
+    .description('明确处理一个待审批工具调用')
+    .requiredOption('-d, --decision <decision>', 'once、conversation 或 reject')
+    .action(async (runId: string, approvalId: string, options: {decision: string}) => {
+      if (!['once', 'conversation', 'reject'].includes(options.decision)) {
+        throw new Error('decision 必须是 once、conversation 或 reject')
+      }
+      const run = await (await connect(await runtime())).decideApproval(
+        runId,
+        approvalId,
+        options.decision as ApprovalDecision,
+      )
+      process.stdout.write(`${JSON.stringify({id: run.id, status: run.status})}\n`)
     })
 }

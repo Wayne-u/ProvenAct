@@ -49,6 +49,29 @@ const approvalSchema = z.object({
   can_grant_conversation: z.boolean(),
 })
 
+const displayFieldSchema = z.object({
+  label: z.string(),
+  value: z.union([z.string(), z.array(z.string())]),
+})
+
+const toolExecutionSchema = z.object({
+  id: z.string(),
+  call_id: z.string(),
+  tool_name: z.string(),
+  display_name: z.string(),
+  status: z.string(),
+  summary: z.string(),
+  elapsed_ms: z.number().int(),
+  parameters: z.array(displayFieldSchema),
+  results: z.array(displayFieldSchema),
+  citations: z.array(recordSchema),
+  artifact_available: z.boolean(),
+  artifact_media_type: z.string().nullable(),
+  artifact_byte_count: z.number().int().nullable(),
+  error: z.string().nullable(),
+  error_code: z.string(),
+})
+
 const runSchema = z.object({
   id: z.string(),
   conversation_id: z.string(),
@@ -71,9 +94,9 @@ const runEventSchema = z.object({
   status: z.string(),
   title: z.string(),
   detail: z.string(),
-  fields: z.array(z.object({label: z.string(), value: z.union([z.string(), z.array(z.string())])})),
+  fields: z.array(displayFieldSchema),
   citations: z.array(recordSchema),
-  tool: recordSchema.nullable(),
+  tool: toolExecutionSchema.nullable(),
   created_at: z.string(),
 })
 
@@ -91,6 +114,8 @@ export type RunReference =
 export type Message = z.infer<typeof messageSchema>
 export type ConversationRun = z.infer<typeof runSchema>
 export type RunEvent = z.infer<typeof runEventSchema>
+export type ToolApproval = z.infer<typeof approvalSchema>
+export type ApprovalDecision = 'once' | 'conversation' | 'reject'
 
 export interface RunInput {
   content: string
@@ -124,6 +149,17 @@ export class ChatClient {
 
   cancel(runId: string): Promise<ConversationRun> {
     return this.api.request(`/runs/${runId}/cancel`, runSchema, {method: 'POST'})
+  }
+
+  restart(runId: string): Promise<ConversationRun> {
+    return this.api.request(`/runs/${runId}/restart`, runSchema, {method: 'POST'})
+  }
+
+  decideApproval(runId: string, approvalId: string, decision: ApprovalDecision): Promise<ConversationRun> {
+    return this.api.request(`/runs/${runId}/approvals/${approvalId}`, runSchema, {
+      method: 'POST',
+      body: JSON.stringify({decision}),
+    })
   }
 
   async createRun(conversationId: string, input: RunInput) {

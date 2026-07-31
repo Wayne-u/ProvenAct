@@ -12,6 +12,11 @@ export interface StreamState {
   event?: RunEvent
 }
 
+interface FollowRunOptions {
+  signal?: AbortSignal
+  onApproval?: (run: ConversationRun) => Promise<void>
+}
+
 export class ApprovalRequiredError extends Error {
   constructor(readonly run: ConversationRun) {
     super('运行正在等待命令批准')
@@ -33,8 +38,9 @@ export async function followRun(
   client: ChatClient,
   runId: string,
   onUpdate: (state: StreamState) => void,
-  signal?: AbortSignal,
+  options: FollowRunOptions = {},
 ): Promise<ConversationRun> {
+  const {signal, onApproval} = options
   let cursor = 0
   let text = ''
   let reconnects = 0
@@ -81,7 +87,12 @@ export async function followRun(
       continue
     }
     onUpdate({runId, cursor, text, status: run.status, activity: run.current_activity})
-    if (run.status === 'awaiting_approval') throw new ApprovalRequiredError(run)
+    if (run.status === 'awaiting_approval') {
+      if (!onApproval) throw new ApprovalRequiredError(run)
+      await onApproval(run)
+      reconnects = 0
+      continue
+    }
     if (terminalRunStatuses.has(run.status)) return run
     reconnects += 1
     if (reconnects > 5) throw new ApiNetworkError('运行事件流连续中断，未能恢复')

@@ -4,7 +4,9 @@ import {describe, expect, it, vi} from 'vitest'
 
 import type {NavigationSnapshot} from '../domain/navigation.js'
 import {App} from './App.js'
+import {ApprovalPrompt} from './ApprovalPrompt.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
+import {Transcript} from './Transcript.js'
 import {createTheme} from './theme.js'
 
 const timestamp = '2026-07-31T00:00:00Z'
@@ -42,6 +44,7 @@ describe('terminal UI', () => {
       <App
         initial={context}
         themeMode="dark"
+        toolDetails={false}
         onProject={onProject}
         onConversation={async () => context}
         onProfile={async () => context}
@@ -66,6 +69,7 @@ describe('terminal UI', () => {
       <App
         initial={context}
         themeMode="dark"
+        toolDetails={false}
         onProject={async () => context}
         onConversation={async () => context}
         onProfile={async () => context}
@@ -100,5 +104,49 @@ describe('terminal UI', () => {
     const instance = render(<Text color={theme.accent ?? undefined}>状态文本</Text>)
     expect(theme.colorEnabled).toBe(false)
     expect(instance.lastFrame()).toBe('状态文本')
+  })
+
+  it('shows approval risk context and accepts a one-time decision', async () => {
+    const onDecision = vi.fn()
+    const instance = render(
+      <ApprovalPrompt
+        theme={createTheme('dark')}
+        approval={{
+          id: 'approval-1', call_id: 'call-1', tool_name: 'shell', status: 'pending', decision: '',
+          reason: '将修改工作区', risk_types: ['write'], targets: ['src/app.ts'],
+          command: 'npm test', cwd: 'D:\\work', permission_requests: [], plan_hash: '',
+          policy_hash: '', can_grant_conversation: true,
+        }}
+        onDecision={onDecision}
+      />,
+    )
+
+    expect(instance.lastFrame()).toContain('npm test')
+    expect(instance.lastFrame()).toContain('src/app.ts')
+    instance.stdin.write('1')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onDecision).toHaveBeenCalledWith('once')
+  })
+
+  it('keeps tool details collapsed until explicitly enabled', () => {
+    const event = {
+      id: 9, event_type: 'tool_finished', status: 'succeeded', title: '读取文件', detail: '',
+      fields: [], citations: [], created_at: timestamp,
+      tool: {
+        id: 'tool-1', call_id: 'call-1', tool_name: 'read_file', display_name: '读取文件',
+        status: 'succeeded', summary: '读取 src/app.ts', elapsed_ms: 12,
+        parameters: [{label: '路径', value: 'src/app.ts'}], results: [], citations: [],
+        artifact_available: false, artifact_media_type: null, artifact_byte_count: null,
+        error: null, error_code: '',
+      },
+    }
+    const items = [{kind: 'event' as const, id: 'event-9', event}]
+    const theme = createTheme('dark')
+    const instance = render(<Transcript items={items} theme={theme} details={false} renderKey="collapsed" />)
+
+    expect(instance.lastFrame()).toContain('✓ 读取文件 · 读取 src/app.ts')
+    expect(instance.lastFrame()).not.toContain('参数 ·')
+    const expanded = render(<Transcript items={items} theme={theme} details renderKey="expanded" />)
+    expect(expanded.lastFrame()).toContain('参数 · 路径: src/app.ts')
   })
 })
