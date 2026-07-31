@@ -11,6 +11,7 @@ import {Picker, type PickerItem} from './Picker.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {Transcript, type TranscriptItem} from './Transcript.js'
 import {createTheme, inkColor, type ThemeMode} from './theme.js'
+import {WelcomePanel} from './WelcomePanel.js'
 
 const help = `# 快捷操作
 
@@ -96,6 +97,13 @@ export function App({
   const [files, setFiles] = useState<string[]>([])
   const [references, setReferences] = useState<RunReference[]>([])
   const [details, setDetails] = useState(toolDetails)
+  const narrow = columns < 80
+  const hasStatus = !navigation.project
+    || !navigation.conversation
+    || Boolean(notice)
+    || files.length > 0
+    || references.length > 0
+    || (busy && !active)
   const approvalResolver = useRef<(decision: ApprovalDecision) => void>(undefined)
   const resuming = useRef(false)
   const pickerItems = useMemo<PickerItem[]>(() => [
@@ -254,14 +262,16 @@ export function App({
 
   return (
     <Box flexDirection="column" paddingX={1}>
-      <BrandHeader navigation={navigation} theme={theme} narrow={columns < 100} />
+      {mode === 'chat' && items.length === 0 && !active && !approval
+        ? <Box justifyContent="center"><WelcomePanel navigation={navigation} theme={theme} narrow={narrow} /></Box>
+        : <BrandHeader navigation={navigation} theme={theme} narrow={columns < 100} />}
       {mode === 'chat' && <Transcript items={items} theme={theme} details={details} renderKey={`${navigation.conversation?.id ?? 'new'}-${transcriptVersion}`} {...(active ? {active} : {})} />}
       {approval && <ApprovalPrompt approval={approval} theme={theme} onDecision={decideApproval} />}
       {mode === 'picker' ? (
         <Picker title="切换上下文" items={pickerItems} theme={theme} active={!busy} onSelect={select} onCancel={() => setMode('chat')} />
       ) : mode === 'help' ? (
         <Box flexDirection="column" marginTop={1}><TerminalMarkdown text={help} theme={theme} /><Text dimColor>按 Esc 返回</Text></Box>
-      ) : !approval && (
+      ) : !approval && hasStatus && (
         <Box flexDirection="column" marginTop={1}>
           {!navigation.project && <Text {...inkColor(theme.warning)}>尚无项目，请先使用 my-rag project create 创建项目。</Text>}
           {navigation.project && !navigation.conversation && <Text dimColor>当前项目没有对话。</Text>}
@@ -270,7 +280,7 @@ export function App({
           {busy && !active && <Text {...inkColor(theme.accent)}>● 正在处理…</Text>}
         </Box>
       )}
-      {mode === 'chat' && !approval && <Composer theme={theme} active={Boolean(onPrompt) && !busy} value={draft} allowEmpty={files.length > 0} onChange={setDraft} onSubmit={submit} />}
+      {mode === 'chat' && !approval && <Composer theme={theme} active={Boolean(onPrompt) && !busy} narrow={narrow} value={draft} allowEmpty={files.length > 0} onChange={setDraft} onSubmit={submit} />}
     </Box>
   )
 }

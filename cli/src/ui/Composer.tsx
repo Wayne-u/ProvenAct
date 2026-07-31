@@ -16,9 +16,10 @@ function runEditor(command: string, file: string): Promise<void> {
   })
 }
 
-export function Composer({theme, active, value, allowEmpty = false, onChange, onSubmit}: {
+export function Composer({theme, active, narrow, value, allowEmpty = false, onChange, onSubmit}: {
   theme: Theme
   active: boolean
+  narrow: boolean
   value: string
   allowEmpty?: boolean
   onChange: (value: string) => void
@@ -43,14 +44,16 @@ export function Composer({theme, active, value, allowEmpty = false, onChange, on
   }, {isActive: active})
   return (
     <Box flexDirection="column" marginTop={1}>
-      <Text dimColor>────────────────────────────────────────────────────────────</Text>
-      <Box>
+      <Box borderStyle="round" borderColor={active ? theme.accent : theme.secondary} paddingX={1}>
         <Text bold {...inkColor(theme.accent)}>❯ </Text>
         {active
-          ? <TextInput value={value} onChange={onChange} onSubmit={() => (value.trim() || allowEmpty) && onSubmit(value)} placeholder="输入消息，/ 使用命令，@ 添加范围" />
+          ? <TextInput value={value} onChange={onChange} onSubmit={() => (value.trim() || allowEmpty) && onSubmit(value)} placeholder="描述你的任务，或输入 /help 查看命令" />
           : <Text dimColor>Ctrl+P 选择项目、对话和模型</Text>}
       </Box>
-      <Text dimColor>Ctrl+P 切换上下文 · Ctrl+E 多行编辑 · /help 帮助</Text>
+      <Box flexDirection={narrow ? 'column' : 'row'} justifyContent="space-between" paddingX={1}>
+        <Text dimColor><Text bold>Enter</Text> 发送 · <Text bold>Ctrl+E</Text> 多行编辑 · <Text bold>Ctrl+P</Text> 切换</Text>
+        {!narrow && <Text dimColor>/help 查看全部命令</Text>}
+      </Box>
     </Box>
   )
 }

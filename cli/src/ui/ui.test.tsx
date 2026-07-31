@@ -8,6 +8,7 @@ import {ApprovalPrompt} from './ApprovalPrompt.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {Transcript} from './Transcript.js'
 import {createTheme} from './theme.js'
+import {WelcomePanel} from './WelcomePanel.js'
 
 const timestamp = '2026-07-31T00:00:00Z'
 const navigation: NavigationSnapshot = {
@@ -48,11 +49,15 @@ describe('terminal UI', () => {
         onProject={onProject}
         onConversation={async () => context}
         onProfile={async () => context}
+        onPrompt={async () => { throw new Error('not called') }}
       />,
     )
 
     expect(instance.lastFrame()).toContain('MY RAG')
-    expect(instance.lastFrame()).toContain('示例项目 / 修复测试')
+    expect(instance.lastFrame()).toContain('从这里开始')
+    expect(instance.lastFrame()).toContain('示例项目')
+    expect(instance.lastFrame()).toContain('OpenCode Go')
+    expect(instance.lastFrame()).toContain('描述你的任务')
     instance.stdin.write('\x10')
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(instance.lastFrame()).toContain('切换上下文')
@@ -83,6 +88,15 @@ describe('terminal UI', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(onPrompt).toHaveBeenCalledOnce()
     expect(instance.lastFrame()).toContain('正在检查代码')
+  })
+
+  it('keeps the welcome panel concise on narrow terminals', () => {
+    const instance = render(<WelcomePanel navigation={navigation} theme={createTheme('dark')} narrow />)
+
+    expect(instance.lastFrame()).toContain('从这里开始')
+    expect(instance.lastFrame()).toContain('梳理当前项目')
+    expect(instance.lastFrame()).not.toContain('分析一个文件')
+    expect(instance.lastFrame()).not.toContain('本地优先 · 流式响应')
   })
 
   it('renders terminal markdown without emitting HTML', () => {
