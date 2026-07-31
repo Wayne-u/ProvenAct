@@ -1,0 +1,217 @@
+import {openAsBlob} from 'node:fs'
+import {stat} from 'node:fs/promises'
+import {basename} from 'node:path'
+import {z} from 'zod'
+
+import {ApiContractError, type ApiClient} from '../core/api.js'
+import {conversationSchema, type Conversation} from '../core/schemas.js'
+
+const recordSchema = z.record(z.string(), z.unknown())
+
+const attachmentSchema = z.object({
+  id: z.string(),
+  ordinal: z.number().int(),
+  display_name: z.string(),
+  mime_type: z.string(),
+  size_bytes: z.number().int(),
+  is_image: z.boolean(),
+})
+
+const messageSchema = z.object({
+  id: z.string(),
+  role: z.enum(['user', 'assistant']),
+  content: z.string(),
+  citations: z.array(recordSchema),
+  model_label: z.string(),
+  status: z.string(),
+  error: z.string().nullable(),
+  references: z.array(recordSchema),
+  attachments: z.array(attachmentSchema),
+  run_id: z.string().nullable(),
+  run_status: z.string().nullable(),
+  created_at: z.string(),
+})
+
+const approvalSchema = z.object({
+  id: z.string(),
+  call_id: z.string(),
+  tool_name: z.string(),
+  status: z.string(),
+  decision: z.string(),
+  reason: z.string(),
+  risk_types: z.array(z.string()),
+  targets: z.array(z.string()),
+  command: z.string(),
+  cwd: z.string(),
+  permission_requests: z.array(recordSchema),
+  plan_hash: z.string(),
+  policy_hash: z.string(),
+  can_grant_conversation: z.boolean(),
+})
+
+const runSchema = z.object({
+  id: z.string(),
+  conversation_id: z.string(),
+  user_message_id: z.string(),
+  assistant_message_id: z.string(),
+  status: z.string(),
+  stage: z.string(),
+  current_activity: z.string(),
+  model_profile_id: z.string(),
+  thinking_effort: z.string(),
+  permission_mode: z.enum(['ask', 'auto', 'full_access']),
+  agent_mode: z.enum(['default', 'plan']),
+  pending_approvals: z.array(approvalSchema),
+  error: z.string().nullable(),
+})
+
+const runEventSchema = z.object({
+  id: z.number().int(),
+  event_type: z.string(),
+  status: z.string(),
+  title: z.string(),
+  detail: z.string(),
+  fields: z.array(z.object({label: z.string(), value: z.union([z.string(), z.array(z.string())])})),
+  citations: z.array(recordSchema),
+  tool: recordSchema.nullable(),
+  created_at: z.string(),
+})
+
+const acceptedSchema = z.object({
+  run: runSchema,
+  user_message_id: z.string(),
+  assistant_message_id: z.string(),
+  warnings: z.array(z.string()),
+})
+
+export type RunReference =
+  | {kind: 'workspace_path'; path: string}
+  | {kind: 'knowledge_base'; knowledge_base_id: string}
+  | {kind: 'knowledge_folder'; knowledge_base_id: string; folder_id: string}
+export type Message = z.infer<typeof messageSchema>
+export type ConversationRun = z.infer<typeof runSchema>
+export type RunEvent = z.infer<typeof runEventSchema>
+
+export interface RunInput {
+  content: string
+  profileId: string
+  thinkingEffort: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  permissionMode: 'ask' | 'auto' | 'full_access'
+  agentMode: 'default' | 'plan'
+  references: RunReference[]
+  files: string[]
+}
+
+export const terminalRunStatuses = new Set(['succeeded', 'failed', 'canceled'])
+
+export class ChatClient {
+  constructor(private readonly api: ApiClient) {}
+
+  messages(conversationId: string): Promise<Message[]> {
+    return this.api.request(`/conversations/${conversationId}/messages`, z.array(messageSchema))
+  }
+
+  createConversation(projectId: string, title: string, profileId: string): Promise<Conversation> {
+    return this.api.request(`/projects/${projectId}/conversations`, conversationSchema, {
+      method: 'POST',
+      body: JSON.stringify({title, chat_profile_id: profileId}),
+    })
+  }
+
+  run(runId: string): Promise<ConversationRun> {
+    return this.api.request(`/runs/${runId}`, runSchema)
+  }
+
+  cancel(runId: string): Promise<ConversationRun> {
+    return this.api.request(`/runs/${runId}/cancel`, runSchema, {method: 'POST'})
+  }
+
+  async createRun(conversationId: string, input: RunInput) {
+    const body = new FormData()
+    body.append('payload', JSON.stringify({
+      content: input.content,
+      chat_profile_id: input.profileId,
+      thinking_effort: input.thinkingEffort,
+      permission_mode: input.permissionMode,
+      agent_mode: input.agentMode,
+      references: input.references,
+      attachment_ordinals: input.files.map((_file, index) => index + 1),
+    }))
+    for (const path of input.files) {
+      const info = await stat(path)
+      if (!info.isFile()) throw new Error(`附件不是文件：${path}`)
+      body.append('files', await openAsBlob(path), basename(path))
+    }
+    return this.api.request(`/conversations/${conversationId}/runs`, acceptedSchema, {
+      method: 'POST',
+      body,
+    })
+  }
+
+  async stream(runId: string, afterId: number, onEvent: (event: RunEvent) => void, signal: AbortSignal) {
+    const response = await this.api.fetch(`/runs/${runId}/stream?after_id=${afterId}`, {
+      headers: {Accept: 'text/event-stream'},
+      signal,
+    })
+    if (!response.body) throw new ApiContractError('运行事件流没有响应体')
+    try {
+      return await consumeSse(response.body, afterId, onEvent)
+    } catch (error) {
+      if ((error as Error).name === 'AbortError') throw error
+      if (error instanceof SyntaxError || error instanceof z.ZodError) {
+        throw new ApiContractError('运行事件流与 CLI 契约不兼容', {cause: error})
+      }
+      throw error
+    }
+  }
+}
+
+export async function consumeSse(
+  stream: ReadableStream<Uint8Array>,
+  afterId: number,
+  onEvent: (event: RunEvent) => void,
+): Promise<number> {
+  const reader = stream.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let cursor = afterId
+  const consume = (block: string) => {
+    const data = block.split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart())
+      .join('\n')
+    if (!data) return
+    const event = runEventSchema.parse(JSON.parse(data))
+    if (event.id <= cursor) return
+    cursor = event.id
+    onEvent(event)
+  }
+  while (true) {
+    const {done, value} = await reader.read()
+    buffer += decoder.decode(value, {stream: !done})
+    const blocks = buffer.split(/\r?\n\r?\n/)
+    buffer = blocks.pop() ?? ''
+    blocks.forEach(consume)
+    if (done) {
+      if (buffer.trim()) consume(buffer)
+      return cursor
+    }
+  }
+}
+
+export function parseReference(value: string): RunReference {
+  if (!value) throw new Error('引用不能为空')
+  if (value.startsWith('kb:')) {
+    const knowledgeBaseId = value.slice(3)
+    if (!knowledgeBaseId) throw new Error('知识库引用格式：kb:<knowledge-base-id>')
+    return {kind: 'knowledge_base', knowledge_base_id: knowledgeBaseId}
+  }
+  if (value.startsWith('folder:')) {
+    const [knowledgeBaseId, folderId, extra] = value.slice(7).split(':')
+    if (!knowledgeBaseId || !folderId || extra) {
+      throw new Error('知识库文件夹引用格式：folder:<knowledge-base-id>:<folder-id>')
+    }
+    return {kind: 'knowledge_folder', knowledge_base_id: knowledgeBaseId, folder_id: folderId}
+  }
+  return {kind: 'workspace_path', path: value}
+}

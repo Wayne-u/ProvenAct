@@ -36,14 +36,15 @@ navigation.profile = navigation.profiles[0]
 
 describe('terminal UI', () => {
   it('renders the branded context and opens the context picker', async () => {
-    const onProject = vi.fn(async () => navigation)
+    const context = {navigation, messages: []}
+    const onProject = vi.fn(async () => context)
     const instance = render(
       <App
-        initial={navigation}
+        initial={context}
         themeMode="dark"
         onProject={onProject}
-        onConversation={async () => navigation}
-        onProfile={async () => navigation}
+        onConversation={async () => context}
+        onProfile={async () => context}
       />,
     )
 
@@ -53,6 +54,31 @@ describe('terminal UI', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(instance.lastFrame()).toContain('切换上下文')
     expect(instance.lastFrame()).toContain('OpenCode Go')
+  })
+
+  it('renders the latest streaming assistant snapshot', async () => {
+    const context = {navigation, messages: []}
+    const onPrompt = vi.fn(async (_value, _files, _references, onUpdate) => {
+      onUpdate({runId: 'run-1', cursor: 2, text: '正在检查代码', status: 'running', activity: '生成回答'})
+      return new Promise<never>(() => undefined)
+    })
+    const instance = render(
+      <App
+        initial={context}
+        themeMode="dark"
+        onProject={async () => context}
+        onConversation={async () => context}
+        onProfile={async () => context}
+        onPrompt={onPrompt}
+      />,
+    )
+
+    instance.stdin.write('检查')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    instance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onPrompt).toHaveBeenCalledOnce()
+    expect(instance.lastFrame()).toContain('正在检查代码')
   })
 
   it('renders terminal markdown without emitting HTML', () => {

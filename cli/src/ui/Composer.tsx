@@ -16,10 +16,11 @@ function runEditor(command: string, file: string): Promise<void> {
   })
 }
 
-export function Composer({theme, active, value, onChange, onSubmit}: {
+export function Composer({theme, active, value, allowEmpty = false, onChange, onSubmit}: {
   theme: Theme
   active: boolean
   value: string
+  allowEmpty?: boolean
   onChange: (value: string) => void
   onSubmit: (value: string) => void
 }) {
@@ -46,7 +47,7 @@ export function Composer({theme, active, value, onChange, onSubmit}: {
       <Box>
         <Text bold {...inkColor(theme.accent)}>❯ </Text>
         {active
-          ? <TextInput value={value} onChange={onChange} onSubmit={() => value.trim() && onSubmit(value)} placeholder="输入消息，/ 使用命令，@ 添加范围" />
+          ? <TextInput value={value} onChange={onChange} onSubmit={() => (value.trim() || allowEmpty) && onSubmit(value)} placeholder="输入消息，/ 使用命令，@ 添加范围" />
           : <Text dimColor>Ctrl+P 选择项目、对话和模型</Text>}
       </Box>
       <Text dimColor>Ctrl+P 切换上下文 · Ctrl+E 多行编辑 · /help 帮助</Text>

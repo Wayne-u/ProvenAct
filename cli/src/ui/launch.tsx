@@ -4,7 +4,9 @@ import {ensureAuthenticated} from '../core/auth.js'
 import type {CliRuntime} from '../core/runtime.js'
 import type {CliConfig} from '../core/config.js'
 import {NavigationClient, type NavigationSnapshot} from '../domain/navigation.js'
-import {App} from './App.js'
+import {ChatClient, type RunReference} from '../domain/chat.js'
+import {followRun, type StreamState} from '../domain/runSession.js'
+import {App, type AppContext, type PromptResult} from './App.js'
 
 function selectSnapshot(
   projects: NavigationSnapshot['projects'],
@@ -37,6 +39,12 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
   const conversations = project ? await client.conversations(project.id) : []
   let config = runtime.config
   let snapshot = selectSnapshot(projects, conversations, profiles, config)
+  const chat = new ChatClient(runtime.api)
+
+  const context = async (next: NavigationSnapshot): Promise<AppContext> => ({
+    navigation: next,
+    messages: next.conversation ? await chat.messages(next.conversation.id) : [],
+  })
 
   const persist = async (next: NavigationSnapshot, values: Partial<CliConfig>) => {
     config = withSelection(config, values)
@@ -52,28 +60,67 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       projectId: id,
       conversationId: nextConversations[0]?.id,
     }))
-    return persist(next, {projectId: id, conversationId: next.conversation?.id})
+    return context(await persist(next, {projectId: id, conversationId: next.conversation?.id}))
   }
   const onConversation = async (id: string) => {
     const selected = snapshot.conversations.find((item) => item.id === id)
     if (!selected) throw new Error('对话不存在')
     const next = {...snapshot, conversation: selected}
-    return persist(next, {conversationId: id})
+    return context(await persist(next, {conversationId: id}))
   }
   const onProfile = async (id: string) => {
     const selected = profiles.find((item) => item.id === id)
     if (!selected) throw new Error('模型不存在')
     const next = {...snapshot, profile: selected}
-    return persist(next, {modelProfileId: id})
+    return context(await persist(next, {modelProfileId: id}))
+  }
+
+  const onPrompt = async (
+    value: string,
+    files: string[],
+    references: RunReference[],
+    onUpdate: (state: StreamState) => void,
+  ): Promise<PromptResult> => {
+    const project = snapshot.project
+    const profile = snapshot.profile
+    if (!project) throw new Error('尚无项目，请先创建项目')
+    if (!profile) throw new Error('尚无已启用的对话模型')
+    let conversation = snapshot.conversation
+    if (!conversation) {
+      conversation = await chat.createConversation(project.id, 'CLI 对话', profile.id)
+      const nextConversations = await client.conversations(project.id)
+      const next = selectSnapshot(projects, nextConversations, profiles, {
+        ...config,
+        conversationId: conversation.id,
+      })
+      await persist(next, {conversationId: conversation.id})
+    }
+    const accepted = await chat.createRun(conversation.id, {
+      content: value,
+      profileId: profile.id,
+      thinkingEffort: config.thinkingEffort,
+      permissionMode: config.permissionMode,
+      agentMode: config.agentMode,
+      references,
+      files,
+    })
+    await followRun(chat, accepted.run.id, onUpdate)
+    const nextMessages = await chat.messages(conversation.id)
+    const userMessage = nextMessages.find((item) => item.id === accepted.user_message_id)
+    const assistantMessage = nextMessages.find((item) => item.id === accepted.assistant_message_id)
+    if (!userMessage || !assistantMessage) throw new Error('运行结束后未找到对应消息')
+    return {context: await context(snapshot), userMessage, assistantMessage}
   }
 
   const instance = render(
     <App
-      initial={snapshot}
+      initial={await context(snapshot)}
       themeMode={config.theme}
       onProject={onProject}
       onConversation={onConversation}
       onProfile={onProfile}
+      onPrompt={onPrompt}
+      onCancel={async (runId) => { await chat.cancel(runId) }}
     />,
     {incrementalRendering: true, maxFps: 20},
   )

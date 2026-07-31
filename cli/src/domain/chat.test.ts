@@ -1,0 +1,58 @@
+import {describe, expect, it} from 'vitest'
+
+import {consumeSse, parseReference, type RunEvent} from './chat.js'
+import {projectAssistantText} from './runSession.js'
+
+function event(id: number, eventType: string, detail = '', status = 'running'): RunEvent {
+  return {
+    id,
+    event_type: eventType,
+    status,
+    title: '生成回答',
+    detail,
+    fields: [],
+    citations: [],
+    tool: null,
+    created_at: '2026-07-31T00:00:00Z',
+  }
+}
+
+describe('chat stream protocol', () => {
+  it('parses fragmented SSE blocks and ignores the replayed cursor', async () => {
+    const encoder = new TextEncoder()
+    const payload = [
+      `id: 2\nevent: assistant_stream_delta\ndata: ${JSON.stringify(event(2, 'assistant_stream_delta', '你'))}\n\n`,
+      `id: 3\nevent: assistant_stream_delta\ndata: ${JSON.stringify(event(3, 'assistant_stream_delta', '你好'))}\n\n`,
+    ].join('')
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(payload.slice(0, 37)))
+        controller.enqueue(encoder.encode(payload.slice(37)))
+        controller.close()
+      },
+    })
+    const received: RunEvent[] = []
+
+    const cursor = await consumeSse(stream, 2, (item) => received.push(item))
+
+    expect(cursor).toBe(3)
+    expect(received.map((item) => item.detail)).toEqual(['你好'])
+  })
+
+  it('replaces assistant snapshots instead of appending them', () => {
+    const first = projectAssistantText('', event(1, 'assistant_stream_delta', '你'))
+    const second = projectAssistantText(first, event(2, 'assistant_stream_delta', '你好'))
+    const continued = projectAssistantText(second, event(3, 'assistant_stream_finished', '你好', 'continued'))
+    expect(first).toBe('你')
+    expect(second).toBe('你好')
+    expect(continued).toBe('')
+  })
+
+  it('parses workspace and knowledge references explicitly', () => {
+    expect(parseReference('src/app.ts')).toEqual({kind: 'workspace_path', path: 'src/app.ts'})
+    expect(parseReference('kb:docs')).toEqual({kind: 'knowledge_base', knowledge_base_id: 'docs'})
+    expect(parseReference('folder:docs:api')).toEqual({
+      kind: 'knowledge_folder', knowledge_base_id: 'docs', folder_id: 'api',
+    })
+  })
+})

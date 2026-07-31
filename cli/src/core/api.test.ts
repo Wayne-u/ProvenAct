@@ -73,4 +73,21 @@ describe('ApiClient', () => {
       new MemorySessions(),
     ).health()).rejects.toThrow(ApiContractError)
   })
+
+  it('preserves the event-stream accept header on authenticated fetches', async () => {
+    const sessions = new MemorySessions()
+    sessions.value = {rag_session: 'session', rag_csrf: 'csrf'}
+    let headers = new Headers()
+    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      headers = new Headers(init?.headers)
+      return new Response(null, {status: 204})
+    }))
+
+    await new ApiClient('http://127.0.0.1:8000/api', sessions).fetch('/runs/1/stream', {
+      headers: {Accept: 'text/event-stream'},
+    })
+
+    expect(headers.get('Accept')).toBe('text/event-stream')
+    expect(headers.get('Cookie')).toContain('rag_session=session')
+  })
 })

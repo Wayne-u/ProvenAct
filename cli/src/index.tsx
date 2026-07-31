@@ -3,9 +3,11 @@
 import {Command} from 'commander'
 
 import {registerSystemCommands} from './commands/system.js'
+import {registerChatCommands} from './commands/chat.js'
 import {ApiContractError, ApiError, ApiNetworkError} from './core/api.js'
 import {createRuntime} from './core/runtime.js'
 import {ProtocolError} from './core/server.js'
+import {RunFailedError} from './domain/runSession.js'
 import {launchInteractive} from './ui/launch.js'
 
 const program = new Command()
@@ -15,6 +17,7 @@ const program = new Command()
   .showHelpAfterError()
 
 registerSystemCommands(program, createRuntime)
+registerChatCommands(program, createRuntime)
 program.action(async () => launchInteractive(await createRuntime()))
 
 program.parseAsync().catch((error: unknown) => {
@@ -32,6 +35,11 @@ program.parseAsync().catch((error: unknown) => {
   if (error instanceof ApiNetworkError) {
     console.error(`错误：${error.message}`)
     process.exitCode = 4
+    return
+  }
+  if (error instanceof RunFailedError) {
+    console.error(`错误：${error.message}`)
+    process.exitCode = 5
     return
   }
   console.error(`错误：${(error as Error).message}`)

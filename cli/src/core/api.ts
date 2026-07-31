@@ -71,15 +71,10 @@ export class ApiClient {
     this.baseUrl = baseUrl.replace(/\/$/, '')
   }
 
-  async request<T>(
-    path: string,
-    schema: z.ZodType<T>,
-    init: RequestInit = {},
-    authenticated = true,
-  ): Promise<T> {
+  async fetch(path: string, init: RequestInit = {}, authenticated = true): Promise<Response> {
     const session = authenticated ? await this.sessions.read() : undefined
     const headers = new Headers(init.headers)
-    headers.set('Accept', 'application/json')
+    if (!headers.has('Accept')) headers.set('Accept', 'application/json')
     if (this.originToken) headers.set('X-Origin-Token', this.originToken)
     if (session) {
       headers.set('Cookie', `rag_session=${session.rag_session}; rag_csrf=${session.rag_csrf}`)
@@ -97,6 +92,16 @@ export class ApiClient {
       throw new ApiNetworkError(`无法连接 Local RAG：${(error as Error).message}`, {cause: error})
     }
     if (!response.ok) throw await responseError(response)
+    return response
+  }
+
+  async request<T>(
+    path: string,
+    schema: z.ZodType<T>,
+    init: RequestInit = {},
+    authenticated = true,
+  ): Promise<T> {
+    const response = await this.fetch(path, init, authenticated)
     try {
       if (response.status === 204) return schema.parse(undefined)
       return schema.parse(await response.json())
