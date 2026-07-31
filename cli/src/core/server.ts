@@ -1,5 +1,5 @@
-import {spawn} from 'node:child_process'
-import {closeSync, existsSync, mkdirSync, openSync} from 'node:fs'
+import {spawnSync} from 'node:child_process'
+import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {readFile, rm, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {z} from 'zod'
@@ -90,35 +90,37 @@ export class BackendManager {
       throw new Error(`Python 环境不存在：${this.paths.python}，请先运行 scripts/setup.ps1`)
     }
     mkdirSync(this.paths.logDirectory, {recursive: true})
-    const stdout = openSync(join(this.paths.logDirectory, 'cli-backend.log'), 'a')
-    const stderr = openSync(join(this.paths.logDirectory, 'cli-backend.error.log'), 'a')
-    let child
-    try {
-      child = spawn(
-        this.paths.python,
-        ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8000'],
-        {
-          cwd: this.paths.backend,
-          detached: true,
-          windowsHide: true,
-          stdio: ['ignore', stdout, stderr],
-        },
-      )
-    } finally {
-      closeSync(stdout)
-      closeSync(stderr)
+    const launchPidFile = join(this.paths.logDirectory, `cli-backend-launch-${process.pid}.txt`)
+    const launched = spawnSync('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy', 'Bypass',
+      '-File', this.paths.backendLauncher,
+      '-Python', this.paths.python,
+      '-Backend', this.paths.backend,
+      '-Stdout', join(this.paths.logDirectory, 'cli-backend.log'),
+      '-Stderr', join(this.paths.logDirectory, 'cli-backend.error.log'),
+      '-PidFile', launchPidFile,
+    ], {stdio: 'ignore', windowsHide: true})
+    if (launched.status !== 0) {
+      throw new Error(`后端进程启动失败：${launched.error?.message ?? `退出码 ${launched.status ?? -1}`}`)
     }
-    if (!child.pid) throw new Error('后端进程未返回 PID')
-    child.unref()
+    let pid: number
+    try {
+      pid = Number.parseInt(readFileSync(launchPidFile, 'utf8').trim(), 10)
+    } finally {
+      rmSync(launchPidFile, {force: true})
+    }
+    if (!Number.isInteger(pid) || pid <= 0) throw new Error('后端进程未返回有效 PID')
     await writeFile(
       this.paths.serverRecord,
-      `${JSON.stringify({pid: child.pid, startedAt: new Date().toISOString(), serverUrl: this.api.baseUrl}, null, 2)}\n`,
+      `${JSON.stringify({pid, startedAt: new Date().toISOString(), serverUrl: this.api.baseUrl}, null, 2)}\n`,
       'utf8',
     )
     const deadline = Date.now() + 30_000
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 250))
-      if (!processExists(child.pid)) break
+      if (!processExists(pid)) break
       try {
         return compatible(await this.api.health())
       } catch (error) {

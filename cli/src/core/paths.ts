@@ -7,6 +7,7 @@ export interface RuntimePaths {
   python: string
   backend: string
   bridge: string
+  backendLauncher: string
   logDirectory: string
   serverRecord: string
   configDirectory: string
@@ -43,6 +44,7 @@ export function resolveRuntimePaths(
     python: join(repository, '.venv', 'Scripts', 'python.exe'),
     backend: join(repository, 'backend'),
     bridge: join(repository, 'cli', 'bridge', 'keyring_bridge.py'),
+    backendLauncher: join(repository, 'cli', 'bridge', 'start_backend.ps1'),
     logDirectory: join(repository, 'logs'),
     serverRecord: join(repository, 'logs', 'cli-backend.json'),
     configDirectory: join(configRoot, 'my-rag'),
