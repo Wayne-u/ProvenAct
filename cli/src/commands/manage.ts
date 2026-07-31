@@ -88,6 +88,18 @@ function registerConversations(program: Command, factory: RuntimeFactory): void 
       method: 'PATCH', body: JSON.stringify({title}),
     }))
   })
+  conversation.command('use <conversation-id>').description('设为 CLI 默认对话').action(async (id: string) => {
+    const runtime = await ready(factory)
+    const conversations = await runtime.api.request('/conversations', z.array(conversationSchema))
+    const selected = conversations.find((item) => item.id === id)
+    if (!selected) throw new Error(`对话不存在：${id}`)
+    await runtime.configs.write({
+      ...runtime.config,
+      projectId: selected.project_id,
+      conversationId: selected.id,
+    })
+    output({project_id: selected.project_id, conversation_id: selected.id})
+  })
   for (const action of ['archive', 'restore'] as const) {
     conversation.command(`${action} <conversation-id>`).action(async (id: string) => {
       const runtime = await ready(factory)
