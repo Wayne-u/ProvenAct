@@ -6,6 +6,7 @@ import {registerSystemCommands} from './commands/system.js'
 import {ApiContractError, ApiError, ApiNetworkError} from './core/api.js'
 import {createRuntime} from './core/runtime.js'
 import {ProtocolError} from './core/server.js'
+import {launchInteractive} from './ui/launch.js'
 
 const program = new Command()
   .name('my-rag')
@@ -14,8 +15,7 @@ const program = new Command()
   .showHelpAfterError()
 
 registerSystemCommands(program, createRuntime)
-
-if (process.argv.length === 2) program.help()
+program.action(async () => launchInteractive(await createRuntime()))
 
 program.parseAsync().catch((error: unknown) => {
   if (error instanceof ApiError) {

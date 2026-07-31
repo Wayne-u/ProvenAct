@@ -144,6 +144,13 @@ export class ApiClient {
     return this.request('/auth/me', authUserSchema)
   }
 
+  changePassword(currentPassword: string, newPassword: string): Promise<AuthUser> {
+    return this.request('/auth/change-password', authUserSchema, {
+      method: 'POST',
+      body: JSON.stringify({current_password: currentPassword, new_password: newPassword}),
+    })
+  }
+
   async logout(): Promise<void> {
     try {
       await this.request('/auth/logout', z.undefined(), {method: 'POST'})

@@ -1,6 +1,6 @@
 import type {Command} from 'commander'
 
-import {promptSecret, promptText} from '../core/prompt.js'
+import {interactiveLogin, interactivePasswordChange} from '../core/auth.js'
 import type {CliRuntime} from '../core/runtime.js'
 
 export function registerSystemCommands(program: Command, runtime: () => Promise<CliRuntime>): void {
@@ -23,9 +23,7 @@ export function registerSystemCommands(program: Command, runtime: () => Promise<
   auth.command('login').description('登录 Local RAG').action(async () => {
     const context = await runtime()
     await context.backend.ensure()
-    const username = await promptText('用户名：')
-    const password = await promptSecret('密码：')
-    const user = await context.api.login(username, password)
+    const user = await interactiveLogin(context.api)
     console.log(`已登录：${user.username}${user.must_change_password ? '（需要修改初始密码）' : ''}`)
   })
   auth.command('status').description('显示当前登录状态').action(async () => {
@@ -38,6 +36,12 @@ export function registerSystemCommands(program: Command, runtime: () => Promise<
     const context = await runtime()
     await context.api.logout()
     console.log('已退出登录')
+  })
+  auth.command('password').description('修改当前登录密码').action(async () => {
+    const context = await runtime()
+    await context.backend.ensure()
+    const user = await interactivePasswordChange(context.api)
+    console.log(`密码已更新：${user.username}`)
   })
 
   const server = program.command('server').description('共享后端服务管理')

@@ -21,6 +21,52 @@ export const sessionCookiesSchema = z.object({
   rag_csrf: z.string().min(1),
 })
 
+export const projectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  root_path: z.string(),
+  archived_at: z.string().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  knowledge_bases: z.array(z.object({id: z.string(), name: z.string()})),
+})
+
+export const conversationSchema = z.object({
+  id: z.string(),
+  project_id: z.string(),
+  title: z.string(),
+  chat_profile_id: z.string().nullable(),
+  thinking_enabled: z.boolean(),
+  thinking_effort: z.string(),
+  permission_mode: z.enum(['ask', 'auto', 'full_access']),
+  agent_mode: z.enum(['default', 'plan']),
+  active_run_status: z.string().nullable(),
+  archived_at: z.string().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+})
+
+export const modelProfileSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: z.string(),
+  provider: z.string(),
+  base_url: z.string(),
+  model: z.string(),
+  dimensions: z.number().int().nullable(),
+  context_window: z.number().int().nullable(),
+  max_output_tokens: z.number().int().nullable(),
+  is_enabled: z.boolean(),
+  is_default: z.boolean(),
+  supports_vision: z.boolean(),
+  has_api_key: z.boolean(),
+  is_local: z.boolean(),
+  created_at: z.string(),
+})
+
 export type Health = z.infer<typeof healthSchema>
 export type AuthUser = z.infer<typeof authUserSchema>
 export type SessionCookies = z.infer<typeof sessionCookiesSchema>
+export type Project = z.infer<typeof projectSchema>
+export type Conversation = z.infer<typeof conversationSchema>
+export type ModelProfile = z.infer<typeof modelProfileSchema>

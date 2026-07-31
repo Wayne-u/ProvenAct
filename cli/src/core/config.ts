@@ -6,6 +6,10 @@ const configSchema = z.object({
   serverUrl: z.url().default('http://127.0.0.1:8000/api'),
   projectId: z.string().optional(),
   conversationId: z.string().optional(),
+  modelProfileId: z.string().optional(),
+  thinkingEffort: z.enum(['off', 'low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
+  permissionMode: z.enum(['ask', 'auto', 'full_access']).default('ask'),
+  agentMode: z.enum(['default', 'plan']).default('default'),
   theme: z.enum(['auto', 'light', 'dark']).default('auto'),
   toolDetails: z.boolean().default(false),
 })
