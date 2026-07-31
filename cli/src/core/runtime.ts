@@ -16,7 +16,7 @@ export async function createRuntime() {
   return {
     paths,
     configs,
-    config: {...config, serverUrl},
+    config,
     sessions,
     api,
     backend: new BackendManager(api, paths),
