@@ -8,7 +8,7 @@ import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {inkColor, type Theme} from './theme.js'
 
 export type TranscriptItem =
-  | {kind: 'message'; id: string; message: Message; mode?: AgentMode}
+  | {kind: 'message'; id: string; message: Message; mode?: AgentMode | 'shell'}
   | {kind: 'event'; id: string; event: RunEvent}
 
 function referenceLabel(reference: Record<string, unknown>): string {
@@ -19,8 +19,9 @@ function referenceLabel(reference: Record<string, unknown>): string {
   return `@${knowledge}/${String(reference.folder_path ?? reference.folder_id ?? '目录')}`
 }
 
-function MessageView({message, mode = 'default', theme}: {message: Message; mode?: AgentMode; theme: Theme}) {
+function MessageView({message, mode = 'default', theme}: {message: Message; mode?: AgentMode | 'shell'; theme: Theme}) {
   const user = message.role === 'user'
+  if (!user && message.run_kind === 'manual_shell') return null
   if (!user) {
     return <Box flexDirection="column" marginTop={1}>
       <TerminalMarkdown text={message.content || (message.status === 'running' ? '…' : '')} theme={theme} />
@@ -31,7 +32,7 @@ function MessageView({message, mode = 'default', theme}: {message: Message; mode
       flexDirection="column" marginTop={1} paddingX={1} paddingY={1}
       backgroundColor={theme.inputBackground} borderStyle="single"
       borderLeft borderRight={false} borderTop={false} borderBottom={false}
-      borderLeftColor={mode === 'plan' ? theme.warning : theme.info}
+      borderLeftColor={mode === 'plan' || mode === 'shell' ? theme.warning : theme.info}
     >
       <TerminalMarkdown text={message.content || (message.status === 'running' ? '…' : '')} theme={theme} />
       {message.attachments.length > 0 && <Text dimColor>附件 · {message.attachments.map((item) => item.display_name).join('、')}</Text>}
@@ -53,6 +54,18 @@ function FieldRows({label, values}: {label: string; values: {label: string; valu
 }
 
 function EventView({event, theme, details}: {event: RunEvent; theme: Theme; details: boolean}) {
+  if (event.event_type.startsWith('manual_shell_')) {
+    const command = event.tool?.parameters.find((item) => item.label === '命令')?.value
+    const finished = event.event_type === 'manual_shell_finished'
+    const failed = event.status === 'failed'
+    return <Box flexDirection="column" marginTop={1}>
+      <Text {...inkColor(failed ? theme.danger : finished ? theme.success : theme.warning)}>
+        {failed ? '×' : finished ? '✓' : '●'} <Text bold>! {Array.isArray(command) ? command.join(' ') : command || 'PowerShell'}</Text>
+        {finished && event.tool && <Text dimColor> · {duration(event.tool.elapsed_ms)}</Text>}
+      </Text>
+      {event.detail && <Box marginLeft={2}><Text>{event.detail}</Text></Box>}
+    </Box>
+  }
   if (event.event_type === 'assistant_note') {
     return <Box marginTop={1}><TerminalMarkdown text={event.detail} theme={theme} /></Box>
   }

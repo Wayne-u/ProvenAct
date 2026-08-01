@@ -70,6 +70,7 @@ export interface AppProps {
     onApproval: ApprovalRequest,
     requestedSkill?: string,
   ) => Promise<PromptResult>
+  onShell?: (command: string, onUpdate: StreamUpdate) => Promise<PromptResult>
   onResume?: (runId: string, onUpdate: StreamUpdate, onApproval: ApprovalRequest) => Promise<ResumeResult>
   onCancel?: (runId: string) => Promise<void>
 }

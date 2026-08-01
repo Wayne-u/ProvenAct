@@ -59,6 +59,21 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     await persist(next, {projectId: created.id, conversationId: undefined})
     return created
   }
+  const ensureConversation = async () => {
+    if (snapshot.conversation) return snapshot.conversation
+    const project = await ensureProject()
+    const profile = snapshot.profile
+    if (!profile) throw new Error('尚无已启用的对话模型')
+    const conversation = await chat.createConversation(project.id, '新对话', profile.id, config)
+    const nextConversations = await client.conversations(project.id)
+    const next = selectSnapshot(projects, nextConversations, profiles, {
+      ...config,
+      projectId: project.id,
+      conversationId: conversation.id,
+    }, conversation.id)
+    await persist(next, {projectId: project.id, conversationId: conversation.id})
+    return conversation
+  }
   const loadManager = async (kind: ManagerKind): Promise<ManagerData> => {
     const project = snapshot.project
     const [skills, knowledgeBases] = await Promise.all([
@@ -266,19 +281,9 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     onApproval: (approval: ToolApproval) => Promise<ApprovalDecision>,
     requestedSkill?: string,
   ): Promise<PromptResult> => {
-    const project = await ensureProject()
     const profile = snapshot.profile
     if (!profile) throw new Error('尚无已启用的对话模型')
-    let conversation = snapshot.conversation
-    if (!conversation) {
-      conversation = await chat.createConversation(project.id, '新对话', profile.id, config)
-      const nextConversations = await client.conversations(project.id)
-      const next = selectSnapshot(projects, nextConversations, profiles, {
-        ...config,
-        conversationId: conversation.id,
-      }, conversation.id)
-      await persist(next, {conversationId: conversation.id})
-    }
+    const conversation = await ensureConversation()
     const accepted = await chat.createRun(conversation.id, {
       content: value,
       profileId: profile.id,
@@ -303,6 +308,26 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     const userMessage = nextMessages.find((item) => item.id === accepted.user_message_id)
     const assistantMessage = nextMessages.find((item) => item.id === accepted.assistant_message_id)
     if (!userMessage || !assistantMessage) throw new Error('运行结束后未找到对应消息')
+    return {context: await context(snapshot), userMessage, assistantMessage}
+  }
+  const onShell = async (
+    command: string,
+    onUpdate: (state: StreamState) => void,
+  ): Promise<PromptResult> => {
+    const conversation = await ensureConversation()
+    const accepted = await chat.createShell(conversation.id, command)
+    onUpdate({
+      runId: accepted.run.id,
+      cursor: 0,
+      text: '',
+      status: accepted.run.status,
+      activity: accepted.run.current_activity,
+    })
+    await followRun(chat, accepted.run.id, onUpdate)
+    const messages = await chat.messages(conversation.id)
+    const userMessage = messages.find((item) => item.id === accepted.user_message_id)
+    const assistantMessage = messages.find((item) => item.id === accepted.assistant_message_id)
+    if (!userMessage || !assistantMessage) throw new Error('Shell 运行结束后未找到对应消息')
     return {context: await context(snapshot), userMessage, assistantMessage}
   }
   const onResume = async (
@@ -382,6 +407,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       }}
       onCollectionAction={onCollectionAction}
       onPrompt={onPrompt}
+      onShell={onShell}
       onResume={onResume}
       onCancel={async (runId) => { await chat.cancel(runId) }}
     />,

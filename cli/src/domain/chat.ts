@@ -29,6 +29,7 @@ const messageSchema = z.object({
   attachments: z.array(attachmentSchema),
   run_id: z.string().nullable(),
   run_status: z.string().nullable(),
+  run_kind: z.enum(['agent', 'manual_shell']).nullable(),
   created_at: z.string(),
 })
 
@@ -74,6 +75,7 @@ const toolExecutionSchema = z.object({
 
 const runSchema = z.object({
   id: z.string(),
+  run_kind: z.enum(['agent', 'manual_shell']),
   conversation_id: z.string(),
   user_message_id: z.string(),
   assistant_message_id: z.string(),
@@ -276,6 +278,13 @@ export class ChatClient {
     return this.api.request(`/conversations/${conversationId}/runs`, acceptedSchema, {
       method: 'POST',
       body,
+    })
+  }
+
+  createShell(conversationId: string, command: string) {
+    return this.api.request(`/conversations/${conversationId}/shell`, acceptedSchema, {
+      method: 'POST',
+      body: JSON.stringify({command}),
     })
   }
 

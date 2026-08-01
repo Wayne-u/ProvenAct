@@ -97,6 +97,30 @@ def _bounded_lines(stdout: str, stderr: str) -> tuple[str, str, bool]:
 
 
 class PowerShellExecutor:
+    async def run_user_command(
+        self,
+        workspace: Workspace,
+        command: str,
+        *,
+        output_sink: ShellOutputSink | None = None,
+        max_output_bytes: int = 2 * 1024 * 1024,
+    ) -> ShellExecutionResult:
+        command = command.strip()
+        if not command:
+            raise ValueError("Shell 命令不能为空")
+        if len(command) > 100_000:
+            raise ValueError("Shell 命令超过 100000 字符")
+        return await self._execute(
+            powershell_path(workspace),
+            workspace.root,
+            command,
+            command,
+            timeout_seconds=None,
+            output_sink=output_sink,
+            max_output_bytes=max_output_bytes,
+            inherit_environment=True,
+        )
+
     async def run(
         self,
         workspace: Workspace,
@@ -135,16 +159,42 @@ class PowerShellExecutor:
                 raise ValueError(str(exc)) from exc
         if not cwd.is_dir():
             raise ValueError("Shell cwd 不是目录")
+        return await self._execute(
+            expected_shell,
+            cwd,
+            plan.command,
+            plan.display_command or plan.command,
+            timeout_seconds=timeout_seconds,
+            output_sink=output_sink,
+            max_output_bytes=max_output_bytes,
+            detached=detached,
+            spawn_observer=spawn_observer,
+        )
+
+    async def _execute(
+        self,
+        shell: Path,
+        cwd: Path,
+        command: str,
+        display_command: str,
+        *,
+        timeout_seconds: float | None,
+        output_sink: ShellOutputSink | None,
+        max_output_bytes: int,
+        detached: bool = False,
+        spawn_observer: Callable[[int], None] | None = None,
+        inherit_environment: bool = False,
+    ) -> ShellExecutionResult:
         async with shell_process_slot(detached=detached):
             result = await CommandExecutor().run(
                 CommandRequest(
                     (
-                        str(expected_shell),
+                        str(shell),
                         "-NoLogo",
                         "-NoProfile",
                         "-NonInteractive",
                         "-Command",
-                        plan.command,
+                        command,
                     ),
                     cwd,
                     timeout_seconds=timeout_seconds,
@@ -152,11 +202,12 @@ class PowerShellExecutor:
                     output_sink=output_sink,
                     spawn_observer=spawn_observer,
                     native_output_encoding=(locale.getencoding() if os.name == "nt" else "utf-8"),
+                    inherit_environment=inherit_environment,
                 )
             )
         stdout, stderr, line_truncated = _bounded_lines(result.stdout, result.stderr)
         return ShellExecutionResult(
-            plan.display_command or plan.command,
+            display_command,
             result.exit_code,
             stdout,
             stderr,

@@ -258,6 +258,7 @@ def fork_from_checkpoint(
         if item.assistant_message_id not in message_ids:
             continue
         copied = ConversationRun(
+            run_kind=item.run_kind,
             conversation_id=conversation.id,
             branch_id=conversation.current_branch_id,
             generation_id=generation.id,

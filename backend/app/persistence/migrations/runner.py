@@ -241,6 +241,7 @@ def migrate_database() -> None:
             "agent_mode": "VARCHAR(16) NOT NULL DEFAULT 'default'",
         },
         "conversation_runs": {
+            "run_kind": "VARCHAR(24) NOT NULL DEFAULT 'agent'",
             "generation_id": "VARCHAR(36)",
             "initial_generation_id": "VARCHAR(36)",
             "context_epoch": "INTEGER NOT NULL DEFAULT 0",

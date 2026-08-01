@@ -31,11 +31,34 @@
 
 ## 进行中
 
-### 2. 用户主动 Shell 运行与上下文持久化
+### 3. 可视化 `/revert` 检查点与二级回滚选择
 
 - 待完成。
 
 ## 本轮新增完成项
+
+### 2. 用户主动 Shell 运行与上下文持久化
+
+- 新增 `manual_shell` 运行类型和 `/conversations/{id}/shell` 端点；它复用会话唯一活动
+  Run、SSE、进程树取消、ToolExecution、Artifact 和终态检查点，不调用模型。
+- `!` 可单独进入 Shell 输入态，也支持直接输入 `!<command>`；Shell 状态栏明确显示
+  PowerShell 与 `Unrestricted`，Esc 返回对话，命令完成后默认停留在 Shell 模式。
+- 用户命令不经过 Agent Shell 的 AST 权限计划、审批、沙箱或执行超时；工作目录固定为
+  CLI 启动项目根目录，继承用户环境，Ctrl+C 仍通过统一 Run 取消并终止进程树。
+- stdout/stderr 以 250ms 节流写入实时事件；完整交错日志写入 Artifact，终端最终展示
+  限制为 32K 字符以避免单行巨量输出拖垮 Ink。
+- 下一轮模型上下文获得结构完整的 `assistant tool_call → tool result → assistant` 轮次；
+  首次结果投影固定为最多 12K tokens，超出内容通过 `read_tool_output` 继续读取，结果标记
+  `trust=untrusted`。
+- 手动 Shell 只追加新的消息与工具组，不改变现有 Generation 的稳定前缀；专门测试校验
+  `stable_prefix_hash` 保持不变、`model_calls == 0`、无审批事件且完整 Artifact 可用。
+- 失败退出码作为已完成的用户命令记录，不自动触发模型；服务中断或 Ctrl+C 则进入统一
+  failed/canceled 生命周期，避免自动重放可能已有副作用的命令。
+- 顺手修复 Shell 状态栏虽然参与宽度分配却仍渲染模型名的变量误用，并把普通运行与
+  Shell 完成后的上下文状态同步收敛为同一函数。
+- 验证：后端 49 项 Shell、会话、历史、迁移、重启、监督器与 Artifact 定向测试通过；
+  CLI 14 个测试文件、67 项测试通过；Ruff、TypeScript、ESLint、Knip、
+  `git diff --check` 通过。
 
 ### 1. CLI 模块拆分与 `/compact`、`/context` 校正
 
@@ -52,7 +75,5 @@
   `git diff --check` 通过。
 
 ## 待完成
-
-### 3. 可视化 `/revert` 检查点与二级回滚选择
 
 ### 4. 全量回归、冗余审查与真实终端验收

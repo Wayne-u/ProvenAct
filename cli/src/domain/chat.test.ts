@@ -115,4 +115,15 @@ describe('chat stream protocol', () => {
     expect(request).toHaveBeenNthCalledWith(2, '/conversations/conversation-1/messages', expect.anything(), {method: 'DELETE'})
     expect(request).toHaveBeenNthCalledWith(3, '/conversations/conversation-1/compact', expect.anything(), {method: 'POST'})
   })
+
+  it('starts manual shell runs without an agent payload', async () => {
+    const request = vi.fn(async () => ({}))
+    const client = new ChatClient({request} as unknown as ApiClient)
+
+    await client.createShell('conversation-1', 'git status')
+
+    expect(request).toHaveBeenCalledWith('/conversations/conversation-1/shell', expect.anything(), {
+      method: 'POST', body: JSON.stringify({command: 'git status'}),
+    })
+  })
 })

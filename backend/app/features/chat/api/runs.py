@@ -278,6 +278,8 @@ async def cancel_run(run_id: str, session: Session = Depends(get_session)):
 @router.post("/runs/{run_id}/restart", response_model=ConversationRunRead)
 async def restart_run(run_id: str, session: Session = Depends(get_session)):
     run = active_project_run(session, run_id)
+    if run.run_kind == "manual_shell":
+        raise HTTPException(409, "手动 Shell 不能重启，请重新输入命令")
     conversation = session.get(Conversation, run.conversation_id)
     if not conversation:
         raise HTTPException(409, "运行所属项目或消息不存在")

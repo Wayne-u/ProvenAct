@@ -44,13 +44,13 @@ export function preferenceContext(next: NavigationSnapshot = navigation): Prefer
 export const completedAssistant: Message = {
   id: 'assistant-1', role: 'assistant', content: '第一轮任务已经完成', citations: [],
   model_label: 'OpenCode Go', status: 'completed', error: null, references: [], attachments: [],
-  run_id: 'run-completed-1', run_status: 'succeeded', created_at: timestamp,
+  run_id: 'run-completed-1', run_status: 'succeeded', run_kind: 'agent', created_at: timestamp,
 }
 
 export const userMessage: Message = {
   id: 'user-1', role: 'user', content: '检查登录流程', citations: [], model_label: '',
   status: 'completed', error: null, references: [], attachments: [], run_id: 'run-completed-1',
-  run_status: 'succeeded', created_at: timestamp,
+  run_status: 'succeeded', run_kind: 'agent', created_at: timestamp,
 }
 
 export const toolEvent: RunEvent = {

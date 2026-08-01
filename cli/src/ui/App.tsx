@@ -30,7 +30,7 @@ export function App({
   initial, themeMode, toolDetails, onProject, onConversation, onProfile, onNewConversation,
   onHome, onPreference, onRename, onClear, onCompact, onFork, onRollback,
   onOpenManager, onManageAction, onOpenCollection, onCollectionAction,
-  onPrompt, onResume, onCancel,
+  onPrompt, onShell, onResume, onCancel,
 }: AppProps) {
   const {exit} = useApp()
   const {columns} = useWindowSize()
@@ -45,6 +45,7 @@ export function App({
   const [collectionData, setCollectionData] = useState<CollectionData>()
   const [pickerKind, setPickerKind] = useState<PickerItem['kind']>()
   const [draft, setDraft] = useState('')
+  const [inputMode, setInputMode] = useState<'chat' | 'shell'>('chat')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [active, setActive] = useState<StreamState>()
@@ -86,6 +87,7 @@ export function App({
     permission: navigation.conversation?.permission_mode ?? permissionMode,
     ...(contextPercent !== undefined ? {contextPercent} : {}),
     agentMode,
+    inputMode,
   }
 
   const requestApproval: ApprovalRequest = (next) => new Promise((resolve) => {
@@ -125,6 +127,17 @@ export function App({
     setPermissionMode(context.permissionMode)
     setAgentMode(context.agentMode)
   }
+  const applyRunContext = (context: AppContext) => {
+    setNavigation(context.navigation)
+    setResources(context.resources ?? [])
+    setSkills(context.skills ?? [])
+    setGitBranch(context.gitBranch)
+    setContextPercent(context.contextPercent)
+    setContextBudget(context.contextBudget)
+    setThinkingEffort(context.thinkingEffort ?? 'medium')
+    setPermissionMode(context.permissionMode ?? 'ask')
+    setAgentMode(context.agentMode ?? 'default')
+  }
 
   useEffect(() => {
     if (!resumeRunId || !onResume || busy || resuming.current) return
@@ -151,7 +164,11 @@ export function App({
       return
     }
     if (approval || runAction) return
-    if (key.shift && key.tab && !busy && !preferenceSaving.current && onPreference) {
+    if (inputMode === 'shell' && key.escape && !busy) {
+      setInputMode('chat'); setDraft(''); setNotice('')
+      return
+    }
+    if (inputMode === 'chat' && key.shift && key.tab && !busy && !preferenceSaving.current && onPreference) {
       const nextMode = agentMode === 'plan' ? 'default' : 'plan'
       const previousMode = agentMode
       setAgentMode(nextMode); setNotice(''); preferenceSaving.current = true
@@ -295,15 +312,7 @@ export function App({
       updateStream(state)
     }
     void onPrompt(value, submittedFiles, submittedReferences, handleUpdate, requestApproval, requestedSkill).then((result) => {
-      setNavigation(result.context.navigation)
-      setResources(result.context.resources ?? resources)
-      setSkills(result.context.skills ?? skills)
-      setGitBranch(result.context.gitBranch)
-      setContextPercent(result.context.contextPercent)
-      setContextBudget(result.context.contextBudget)
-      setThinkingEffort(result.context.thinkingEffort ?? thinkingEffort)
-      setPermissionMode(result.context.permissionMode ?? permissionMode)
-      setAgentMode(result.context.agentMode ?? agentMode)
+      applyRunContext(result.context)
       setItems((current) => [
         ...current.map((item) => item.kind === 'message' && item.message.id === optimisticId
           ? {
@@ -325,8 +334,59 @@ export function App({
     })
   }
 
+  const startShell = (command: string) => {
+    if (!onShell) return
+    const optimisticId = `pending-shell-${Date.now()}`
+    const optimistic = {
+      ...optimisticUserMessage(optimisticId, `!${command}`, [], [], resources),
+      run_kind: 'manual_shell' as const,
+    }
+    setItems((current) => [...current, {
+      kind: 'message', id: `message-${optimisticId}`, message: optimistic, mode: 'shell',
+    }])
+    setBusy(true); setDraft(''); setNotice('')
+    let runStarted = false
+    const handleUpdate: StreamUpdate = (state) => {
+      runStarted = true
+      updateStream(state)
+    }
+    void onShell(command, handleUpdate).then((result) => {
+      applyRunContext(result.context)
+      setItems((current) => [
+        ...current.map((item) => item.kind === 'message' && item.message.id === optimisticId
+          ? {kind: 'message' as const, id: `message-${result.userMessage.id}`, message: result.userMessage, mode: 'shell' as const}
+          : item),
+        {kind: 'message', id: `message-${result.assistantMessage.id}`, message: result.assistantMessage},
+      ])
+      setNotice('')
+    }).catch((error: unknown) => {
+      if (!runStarted) {
+        setItems((current) => current.filter((item) => item.id !== `message-${optimisticId}`))
+        setDraft(command)
+      }
+      setNotice((error as Error).message)
+    }).finally(() => {
+      setActive(undefined); setBusy(false)
+    })
+  }
+
   const submit = (raw: string) => {
     const value = raw.trim()
+    if (inputMode === 'shell') {
+      if (value) startShell(value)
+      return
+    }
+    if (value === '!') {
+      setInputMode('shell'); setDraft(''); setNotice('')
+      return
+    }
+    if (value.startsWith('!')) {
+      const command = value.slice(1).trim()
+      if (command) startShell(command)
+      else setInputMode('shell')
+      setDraft('')
+      return
+    }
     const [rawCommand = ''] = value.split(/\s+/u, 1)
     const argument = value.slice(rawCommand.length).trim()
     const normalizedCommand = rawCommand.toLocaleLowerCase()
@@ -477,7 +537,8 @@ export function App({
         </Box>
       )}
       {mode === 'chat' && !approval && !runAction && <Composer
-        theme={theme} active={Boolean(onPrompt) && !busy} value={draft}
+        theme={theme} active={Boolean(inputMode === 'shell' ? onShell : onPrompt) && !busy} value={draft}
+        inputMode={inputMode}
         allowEmpty={files.length > 0} commands={commandOptions} resources={resources} status={composerStatus}
         contextItems={contextItems} onChange={setDraft} onSubmit={submit}
         onResource={addResource} onPasteFiles={addPastedFiles} onRemoveContext={removeContextItem}

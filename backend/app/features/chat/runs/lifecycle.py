@@ -79,6 +79,48 @@ def _profile(session: Session, conversation: Conversation, profile_id: str | Non
     return profile
 
 
+def append_run_messages(
+    session: Session,
+    conversation: Conversation,
+    run: ConversationRun,
+    user_message: Message,
+    assistant_message: Message,
+    *,
+    context_revision: int,
+    next_seq: int,
+) -> None:
+    generation = session.get(ContextGeneration, run.generation_id)
+    if not generation or generation.branch_id != run.branch_id:
+        raise RuntimeError("当前上下文 generation 无效")
+    raw_tail_ids = json.loads(generation.raw_tail_message_ids_json)
+    generation.raw_tail_message_ids_json = json.dumps(
+        [*raw_tail_ids, user_message.id, assistant_message.id]
+    )
+    session.flush()
+    revision_update = session.execute(
+        update(Conversation)
+        .where(
+            Conversation.id == conversation.id,
+            Conversation.current_branch_id == run.branch_id,
+            Conversation.current_generation_id == run.generation_id,
+            Conversation.context_revision == context_revision,
+            Conversation.next_message_seq == next_seq,
+        )
+        .values(
+            context_revision=context_revision + 1,
+            next_message_seq=next_seq + 2,
+            active_head_run_id=run.id,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if revision_update.rowcount != 1:
+        raise ScopeError(
+            409,
+            "conversation_context_changed",
+            "对话上下文在创建运行期间已更新，请重新发送",
+        )
+
+
 def create_conversation_run(
     session: Session,
     conversation: Conversation,
@@ -299,36 +341,15 @@ def create_conversation_run(
             attachments[0].display_name[:32] if attachments else "附件消息"
         )
     conversation.updated_at = utcnow()
-    generation = session.get(ContextGeneration, generation_id)
-    if not generation or generation.branch_id != branch_id:
-        raise RuntimeError("当前上下文 generation 无效")
-    raw_tail_ids = json.loads(generation.raw_tail_message_ids_json)
-    generation.raw_tail_message_ids_json = json.dumps(
-        [*raw_tail_ids, user_message.id, assistant.id]
+    append_run_messages(
+        session,
+        conversation,
+        run,
+        user_message,
+        assistant,
+        context_revision=context_revision,
+        next_seq=next_seq,
     )
-    session.flush()
-    revision_update = session.execute(
-        update(Conversation)
-        .where(
-            Conversation.id == conversation.id,
-            Conversation.current_branch_id == branch_id,
-            Conversation.current_generation_id == generation_id,
-            Conversation.context_revision == context_revision,
-            Conversation.next_message_seq == next_seq,
-        )
-        .values(
-            context_revision=context_revision + 1,
-            next_message_seq=next_seq + 2,
-            active_head_run_id=run.id,
-        )
-        .execution_options(synchronize_session=False)
-    )
-    if revision_update.rowcount != 1:
-        raise ScopeError(
-            409,
-            "conversation_context_changed",
-            "对话上下文在创建运行期间已更新，请重新发送",
-        )
     return run
 
 

@@ -55,12 +55,13 @@ function runEditor(command: string, file: string): Promise<void> {
 
 export function Composer({
   theme, active, value, allowEmpty = false, commands: allCommands, resources, status,
-  contextItems, onChange, onSubmit, onResource, onPasteFiles, onRemoveContext,
+  contextItems, onChange, onSubmit, onResource, onPasteFiles, onRemoveContext, inputMode = 'chat',
 }: {
   theme: Theme
   active: boolean
   value: string
   allowEmpty?: boolean
+  inputMode?: 'chat' | 'shell'
   commands: Parameters<typeof filterCommands>[1]
   resources: ResourceItem[]
   status: ComposerStatus
@@ -77,19 +78,19 @@ export function Composer({
   const [selectedResource, setSelectedResource] = useState(0)
   const [selectedContext, setSelectedContext] = useState(0)
   const [dismissedValue, setDismissedValue] = useState<string>()
-  const commands = useMemo(() => filterCommands(value, allCommands), [allCommands, value])
-  const resourceQuery = useMemo(() => activeResourceQuery(value), [value])
+  const commands = useMemo(() => inputMode === 'chat' ? filterCommands(value, allCommands) : [], [allCommands, inputMode, value])
+  const resourceQuery = useMemo(() => inputMode === 'chat' ? activeResourceQuery(value) : undefined, [inputMode, value])
   const matchingResources = useMemo(() => (
     resourceQuery ? filterResources(resources, resourceQuery.query) : []
   ), [resourceQuery, resources])
   const menuVisible = active && commands.length > 0 && dismissedValue !== value
   const resourceMenuVisible = active && !menuVisible && matchingResources.length > 0 && dismissedValue !== value
-  const modeColor = status.agentMode === 'plan' ? theme.warning : theme.info
+  const modeColor = inputMode === 'shell' || status.agentMode === 'plan' ? theme.warning : theme.info
   useEffect(() => { setSelectedCommand(0); setSelectedResource(0) }, [value])
   useEffect(() => setSelectedContext(Math.max(0, contextItems.length - 1)), [contextItems.length])
   usePaste((text) => {
     void onPasteFiles(text).then((handled) => { if (!handled) onChange(value + text) })
-  }, {isActive: active && !editing})
+  }, {isActive: active && !editing && inputMode === 'chat'})
   useInput((input, key) => {
     if (!active || editing) return
     if (resourceMenuVisible && key.upArrow) {
@@ -149,7 +150,7 @@ export function Composer({
         await rm(file, {force: true})
       }
     }).finally(() => setEditing(false))
-  }, {isActive: active})
+  }, {isActive: active && inputMode === 'chat'})
   const submit = () => {
     if (resourceMenuVisible) return
     if (menuVisible) {
@@ -169,14 +170,14 @@ export function Composer({
         flexDirection="column" backgroundColor={theme.inputBackground} paddingX={1} paddingY={1} borderStyle="single"
         borderLeft borderRight={false} borderTop={false} borderBottom={false} borderLeftColor={modeColor}
       >
-        {contextItems.length > 0 && <Box flexWrap="wrap" marginBottom={1}>
+        {inputMode === 'chat' && contextItems.length > 0 && <Box flexWrap="wrap" marginBottom={1}>
           {contextItems.map((item, index) => <Text bold={index === selectedContext} key={item.id} {...inkColor(item.kind === 'skill' ? theme.mode : item.kind === 'file' ? theme.info : theme.secondary)}>
             [{item.kind === 'skill' ? '✦' : '@'} {item.label} ×]{' '}
           </Text>)}
           <Text dimColor>←→ 选择 · Backspace 删除</Text>
         </Box>}
         <Box>{active
-          ? <TextInput value={value} onChange={onChange} onSubmit={submit} placeholder="输入消息，@ 添加上下文，/ 使用命令" />
+          ? <><Text bold {...inkColor(inputMode === 'shell' ? theme.warning : theme.info)}>{inputMode === 'shell' ? '! ' : ''}</Text><TextInput value={value} onChange={onChange} onSubmit={submit} placeholder={inputMode === 'shell' ? '输入 PowerShell 命令，Esc 返回对话' : '输入消息，@ 添加上下文，/ 使用命令'} /></>
           : <Text dimColor>Ctrl+P 选择项目、对话和模型</Text>}</Box>
       </Box>
       <StatusBar status={status} theme={theme} />

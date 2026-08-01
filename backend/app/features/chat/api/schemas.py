@@ -69,6 +69,7 @@ class MessageRead(ORMModel):
     attachments: list[MessageAttachmentRead] = Field(default_factory=list)
     run_id: str | None = None
     run_status: str | None = None
+    run_kind: str | None = None
     created_at: datetime
 
 
@@ -195,6 +196,12 @@ class RunCreate(BaseModel):
     attachment_ordinals: list[int] = Field(default_factory=list, max_length=10)
 
 
+class ManualShellCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    command: str = Field(min_length=1, max_length=100_000)
+
+
 class DisplayFieldRead(BaseModel):
     label: str
     value: str | list[str]
@@ -255,6 +262,7 @@ class ConversationRunRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    run_kind: str
     conversation_id: str
     user_message_id: str
     assistant_message_id: str

@@ -19,6 +19,49 @@ import {StatusBar} from './StatusBar.js'
 import {completedAssistant, navigation, preferenceContext, resources, skill, toolEvent, userMessage} from './testFixtures.js'
 
 describe('terminal UI', () => {
+  it('enters unrestricted shell mode and streams user command output', async () => {
+    const context = {navigation, messages: []}
+    const shellEvent: RunEvent = {
+      ...toolEvent,
+      event_type: 'manual_shell_progress',
+      status: 'running',
+      detail: 'shell-output',
+      tool: {
+        ...toolEvent.tool!,
+        display_name: 'User Shell',
+        parameters: [{label: '命令', value: 'Write-Output ok'}],
+      },
+    }
+    const onShell = vi.fn(async (_command: string, onUpdate: (state: unknown) => void) => {
+      onUpdate({
+        runId: 'shell-run', cursor: 2, text: '', status: 'running',
+        activity: 'User Shell', event: shellEvent,
+      })
+      return new Promise<never>(() => undefined)
+    })
+    const instance = render(
+      <App
+        initial={context} themeMode="dark" toolDetails={false}
+        onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+        onPrompt={async () => { throw new Error('not called') }} onShell={onShell}
+      />,
+    )
+
+    instance.stdin.write('!')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('Shell · PowerShell'))
+    expect(instance.lastFrame()).toContain('Unrestricted')
+    expect(onShell).not.toHaveBeenCalled()
+
+    instance.stdin.write('Write-Output ok')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(onShell).toHaveBeenCalledWith('Write-Output ok', expect.any(Function)))
+    expect(instance.lastFrame()).toContain('! Write-Output ok')
+    expect(instance.lastFrame()).toContain('shell-output')
+  })
+
   it('groups active and archived conversations and archives with Ctrl+D', async () => {
     const data = {
       kind: 'conversation' as const,

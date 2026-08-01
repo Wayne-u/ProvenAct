@@ -31,6 +31,7 @@ class CommandRequest:
     output_sink: OutputSink | None = None
     spawn_observer: Callable[[int], None] | None = None
     native_output_encoding: str = "utf-8"
+    inherit_environment: bool = False
 
     def __post_init__(self) -> None:
         if not self.argv or not self.argv[0].strip():
@@ -319,7 +320,7 @@ class CommandExecutor:
         argv = resolved_argv(request.argv, cwd)
         options = {
             "cwd": cwd,
-            "env": _clean_environment(),
+            "env": dict(os.environ) if request.inherit_environment else _clean_environment(),
             "stdin": (
                 asyncio.subprocess.PIPE
                 if request.stdin_bytes is not None

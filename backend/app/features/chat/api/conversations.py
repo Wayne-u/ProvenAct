@@ -512,19 +512,16 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
             .order_by(Message.seq)
         )
     )
-    assistant_ids = [item.id for item in messages if item.role == "assistant"]
-    runs_by_message = (
-        {
-            run.assistant_message_id: run
-            for run in session.scalars(
-                select(ConversationRun).where(
-                    ConversationRun.assistant_message_id.in_(assistant_ids)
-                )
-            )
-        }
-        if assistant_ids
-        else {}
-    )
+    message_ids = [item.id for item in messages]
+    runs_by_message = {}
+    for run in session.scalars(
+        select(ConversationRun).where(
+            (ConversationRun.assistant_message_id.in_(message_ids))
+            | (ConversationRun.user_message_id.in_(message_ids))
+        )
+    ):
+        runs_by_message[run.user_message_id] = run
+        runs_by_message[run.assistant_message_id] = run
     raw_references = {item.id: json.loads(item.references_json or "[]") for item in messages}
     marked_references = iter(
         mark_deleted_references(
@@ -549,6 +546,7 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
                 attachments=item.attachments,
                 run_id=run.id if run else None,
                 run_status=run.status if run else None,
+                run_kind=run.run_kind if run else None,
                 created_at=item.created_at,
             )
         )

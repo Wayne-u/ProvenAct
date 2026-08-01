@@ -156,6 +156,7 @@ def run_read(session: Session, run: ConversationRun) -> ConversationRunRead:
     source_change_count = revertable_change_count(workspace_patches)
     return ConversationRunRead(
         id=run.id,
+        run_kind=run.run_kind,
         conversation_id=run.conversation_id,
         user_message_id=run.user_message_id,
         assistant_message_id=run.assistant_message_id,

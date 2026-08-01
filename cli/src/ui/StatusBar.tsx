@@ -11,6 +11,7 @@ export interface ComposerStatus {
   permission: 'ask' | 'auto' | 'full_access'
   contextPercent?: number
   agentMode: 'default' | 'plan'
+  inputMode?: 'chat' | 'shell'
 }
 
 const permissionLabels = {ask: 'Ask', auto: 'Auto', full_access: 'Full Access'} as const
@@ -62,16 +63,17 @@ export function StatusBar({status, theme}: {
 }) {
   const {columns} = useWindowSize()
   const plan = status.agentMode === 'plan'
-  const mode = plan ? 'Plan' : 'Build'
-  const permission = permissionLabel(status.permission)
-  const context = status.contextPercent === undefined ? undefined : `Context ${status.contextPercent}% used`
-  const flexible = [status.model, status.thinking, status.projectPath ?? '', status.gitBranch ?? ''] as const
+  const shell = status.inputMode === 'shell'
+  const mode = shell ? 'Shell' : plan ? 'Plan' : 'Build'
+  const permission = shell ? 'Unrestricted' : permissionLabel(status.permission)
+  const context = shell || status.contextPercent === undefined ? undefined : `Context ${status.contextPercent}% used`
+  const flexible = [shell ? 'PowerShell' : status.model, shell ? '' : status.thinking, status.projectPath ?? '', status.gitBranch ?? ''] as const
   const reserved = cellWidth(mode) + cellWidth(permission) + 3 + (context ? cellWidth(context) + 3 : 0)
   const widths = allocateWidths(flexible, Math.max(0, columns - 4 - reserved))
   return <Box paddingX={1}>
-    <Box flexShrink={0}><Text bold {...inkColor(plan ? theme.warning : theme.info)}>{mode}</Text></Box>
-    {widths[0] > 0 && <Segment maxWidth={widths[0]}>{status.model}</Segment>}
-    {widths[1] > 0 && <Segment maxWidth={widths[1]}><Text dimColor>{status.thinking}</Text></Segment>}
+    <Box flexShrink={0}><Text bold {...inkColor(shell || plan ? theme.warning : theme.info)}>{mode}</Text></Box>
+    {widths[0] > 0 && <Segment maxWidth={widths[0]}>{flexible[0]}</Segment>}
+    {widths[1] > 0 && <Segment maxWidth={widths[1]}><Text dimColor>{flexible[1]}</Text></Segment>}
     {status.projectPath && widths[2] > 0 && <Segment maxWidth={widths[2]}><Text {...inkColor(theme.success)}>{status.projectPath}</Text></Segment>}
     {status.gitBranch && widths[3] > 0 && <Segment maxWidth={widths[3]}><Text {...inkColor(theme.info)}>{status.gitBranch}</Text></Segment>}
     <Segment maxWidth={cellWidth(permission) + 3}><Text {...inkColor(theme.mode)}>{permission}</Text></Segment>

@@ -23,6 +23,7 @@ class ConversationRun(Base, TimestampMixin):
     __tablename__ = "conversation_runs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    run_kind: Mapped[str] = mapped_column(String(24), default="agent")
     conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
     branch_id: Mapped[str] = mapped_column(String(36), index=True)
     generation_id: Mapped[str | None] = mapped_column(String(36), index=True)

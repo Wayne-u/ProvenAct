@@ -8,6 +8,7 @@ import type {TranscriptItem} from './Transcript.js'
 
 function keepEvent(event: RunEvent): boolean {
   return event.event_type === 'tool_finished'
+    || event.event_type === 'manual_shell_finished'
     || event.event_type === 'assistant_note'
     || event.event_type === 'skill_activated'
     || event.event_type === 'approval_resolved'
@@ -25,7 +26,7 @@ export function messageItems(
   const items = messages.flatMap<TranscriptItem>((message) => {
     const item: TranscriptItem = {
       kind: 'message', id: `message-${message.id}`, message,
-      ...(message.role === 'user' ? {mode} : {}),
+      ...(message.role === 'user' ? {mode: message.run_kind === 'manual_shell' ? 'shell' : mode} : {}),
     }
     if (message.role !== 'assistant' || !message.run_id) return [item]
     usedRuns.add(message.run_id)
@@ -65,5 +66,6 @@ export function optimisticUserMessage(
       is_image: /\.(?:avif|bmp|gif|jpe?g|png|webp)$/iu.test(path),
     })),
     run_id: null, run_status: null, created_at: new Date().toISOString(),
+    run_kind: null,
   }
 }
