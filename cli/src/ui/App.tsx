@@ -1,14 +1,13 @@
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {Box, Text, useApp, useInput, useWindowSize} from 'ink'
 
-import {parseReference, type ApprovalDecision, type ContextBudget, type Message, type RunReference, type ToolApproval} from '../domain/chat.js'
+import {parseReference, type ApprovalDecision, type ContextBudget, type Message, type RunEvent, type RunReference, type ToolApproval} from '../domain/chat.js'
 import {droppedFilePaths, type ResourceItem} from '../domain/resources.js'
 import type {NavigationSnapshot} from '../domain/navigation.js'
 import type {AgentMode, PermissionMode, ThinkingEffort} from '../core/config.js'
 import type {SkillSummary} from '../core/schemas.js'
 import type {StreamState} from '../domain/runSession.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
-import {BrandHeader} from './BrandHeader.js'
 import {Composer} from './Composer.js'
 import {commandsForSkills} from './CommandMenu.js'
 import {ContextPanel} from './ContextPanel.js'
@@ -23,6 +22,7 @@ import {WelcomePanel} from './WelcomePanel.js'
 export interface AppContext {
   navigation: NavigationSnapshot
   messages: Message[]
+  events?: Record<string, RunEvent[]>
   activeRunId?: string
   notice?: string
   resources?: ResourceItem[]
@@ -67,7 +67,7 @@ const preferenceItems: Record<PreferenceKind | 'clear', PickerItem[]> = {
     {id: 'max', kind: 'thinking', label: '最大', description: '使用最高思考强度'},
   ],
   agent: [
-    {id: 'default', kind: 'agent', label: 'Agent mode', description: '可执行工具与修改'},
+    {id: 'default', kind: 'agent', label: 'Build mode', description: '可执行工具与修改'},
     {id: 'plan', kind: 'agent', label: 'Plan mode', description: '只调查与规划'},
   ],
   clear: [
@@ -76,19 +76,39 @@ const preferenceItems: Record<PreferenceKind | 'clear', PickerItem[]> = {
   ],
 }
 
-function messageItems(messages: Message[]): TranscriptItem[] {
-  return messages.map((message) => ({kind: 'message', id: `message-${message.id}`, message}))
+function keepEvent(event: RunEvent): boolean {
+  return event.event_type === 'tool_finished'
+    || event.event_type === 'assistant_note'
+    || event.event_type === 'skill_activated'
+    || event.event_type === 'approval_resolved'
+    || event.event_type.startsWith('context_compaction')
+}
+
+function eventItems(runId: string, events: RunEvent[]): TranscriptItem[] {
+  return events.filter(keepEvent).map((event) => ({kind: 'event', id: `${runId}-event-${event.id}`, event}))
+}
+
+function messageItems(messages: Message[], events: Record<string, RunEvent[]> = {}, mode: AgentMode = 'default'): TranscriptItem[] {
+  const usedRuns = new Set<string>()
+  const items = messages.flatMap<TranscriptItem>((message) => {
+    const item: TranscriptItem = {
+      kind: 'message', id: `message-${message.id}`, message,
+      ...(message.role === 'user' ? {mode} : {}),
+    }
+    if (message.role !== 'assistant' || !message.run_id) return [item]
+    usedRuns.add(message.run_id)
+    return [...eventItems(message.run_id, events[message.run_id] ?? []), item]
+  })
+  for (const [runId, runEvents] of Object.entries(events)) {
+    if (!usedRuns.has(runId)) items.push(...eventItems(runId, runEvents))
+  }
+  return items
 }
 
 function retainedEvent(state: StreamState): TranscriptItem | undefined {
   const event = state.event
   if (!event) return undefined
-  const retain = event.event_type === 'tool_finished'
-    || event.event_type === 'assistant_note'
-    || event.event_type === 'skill_activated'
-    || event.event_type === 'approval_resolved'
-    || event.event_type.startsWith('context_compaction')
-  return retain ? {kind: 'event', id: `${state.runId}-event-${event.id}`, event} : undefined
+  return keepEvent(event) ? {kind: 'event', id: `${state.runId}-event-${event.id}`, event} : undefined
 }
 
 function runChoices(items: TranscriptItem[]): RunChoice[] {
@@ -133,8 +153,9 @@ export function App({
   const {columns} = useWindowSize()
   const theme = useMemo(() => createTheme(themeMode), [themeMode])
   const [navigation, setNavigation] = useState(initial.navigation)
-  const [items, setItems] = useState(() => messageItems(initial.messages))
-  const [transcriptVersion, setTranscriptVersion] = useState(0)
+  const [items, setItems] = useState(() => messageItems(
+    initial.messages, initial.events, initial.navigation.conversation?.agent_mode ?? initial.agentMode,
+  ))
   const [resumeRunId, setResumeRunId] = useState(initial.activeRunId)
   const [mode, setMode] = useState<'chat' | 'picker' | 'help' | 'context'>('chat')
   const [pickerKind, setPickerKind] = useState<PickerItem['kind']>()
@@ -199,6 +220,8 @@ export function App({
   const help = useMemo(() => `# 快捷操作
 
 - **Ctrl+P**：切换项目、对话或模型
+- **Shift+Tab**：切换 Build / Plan 模式
+- **Ctrl+O**：展开或折叠全部工具详情
 - **Ctrl+E**：使用系统编辑器编写多行提示
 - **Ctrl+C**：取消运行、清空草稿或退出
 
@@ -230,8 +253,9 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
   }
   const applyContext = (context: AppContext) => {
     setNavigation(context.navigation)
-    setItems(messageItems(context.messages))
-    setTranscriptVersion((current) => current + 1)
+    setItems(messageItems(
+      context.messages, context.events, context.navigation.conversation?.agent_mode ?? context.agentMode,
+    ))
     setResumeRunId(context.activeRunId)
     setResources(context.resources ?? [])
     setSkills(context.skills ?? [])
@@ -264,7 +288,20 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
   }, [busy, resumeRunId, onResume])
 
   useInput((input, key) => {
+    if (key.ctrl && input.toLowerCase() === 'o') {
+      setDetails((current) => !current)
+      return
+    }
     if (approval || runAction) return
+    if (key.shift && key.tab && !busy && onPreference) {
+      const nextMode = (navigation.conversation?.agent_mode ?? agentMode) === 'plan' ? 'default' : 'plan'
+      setBusy(true)
+      void onPreference('agent', nextMode).then((next) => {
+        applyContext(next)
+        setNotice(`已切换到 ${nextMode === 'plan' ? 'Plan' : 'Build'} mode`)
+      }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
+      return
+    }
     if (key.ctrl && input === 'p' && !busy) { setPickerKind(undefined); setMode('picker') }
     if (key.ctrl && input === 'c') {
       if (active?.runId && onCancel) {
@@ -381,7 +418,10 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
       error: null, references: [], attachments: [], run_id: null, run_status: null,
       created_at: new Date().toISOString(),
     }
-    setItems((current) => [...current, {kind: 'message', id: `message-${optimisticId}`, message: optimistic}])
+    const promptMode = navigation.conversation?.agent_mode ?? agentMode
+    setItems((current) => [...current, {
+      kind: 'message', id: `message-${optimisticId}`, message: optimistic, mode: promptMode,
+    }])
     setBusy(true); setDraft(''); setNotice('')
     let runStarted = false
     const handleUpdate: StreamUpdate = (state) => {
@@ -400,7 +440,10 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
       setAgentMode(result.context.agentMode ?? agentMode)
       setItems((current) => [
         ...current.map((item) => item.kind === 'message' && item.message.id === optimisticId
-          ? {kind: 'message' as const, id: `message-${result.userMessage.id}`, message: result.userMessage}
+          ? {
+              kind: 'message' as const, id: `message-${result.userMessage.id}`, message: result.userMessage,
+              ...(item.mode ? {mode: item.mode} : {}),
+            }
           : item),
         {kind: 'message', id: `message-${result.assistantMessage.id}`, message: result.assistantMessage},
       ])
@@ -488,7 +531,7 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
     }
     if (value === '/details') {
       setDetails(!details)
-      setNotice(`后续工具详情已${details ? '折叠' : '展开'}`)
+      setNotice(`全部工具详情已${details ? '折叠' : '展开'}`)
       setDraft('')
       return
     }
@@ -525,11 +568,10 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
 
   return (
     <Box flexDirection="column" paddingX={1}>
-      {mode === 'chat' && items.length === 0 && !active && !approval && !runAction
-        ? <Box justifyContent="center"><WelcomePanel navigation={navigation} theme={theme} narrow={narrow} /></Box>
-        : <BrandHeader navigation={navigation} theme={theme} narrow={columns < 100} />}
-      {mode === 'chat' && <Transcript items={items} theme={theme} details={details} renderKey={`${navigation.conversation?.id ?? 'new'}-${transcriptVersion}`} {...(active ? {active} : {})} />}
-      {approval && <ApprovalPrompt approval={approval} theme={theme} onDecision={decideApproval} />}
+      {mode === 'chat' && !navigation.conversation && items.length === 0 && !active && !approval && !runAction
+        && <Box justifyContent="center"><WelcomePanel navigation={navigation} theme={theme} narrow={narrow} /></Box>}
+      {mode === 'chat' && <Transcript items={items} theme={theme} details={details} {...(active ? {active} : {})} />}
+      {approval && <ApprovalPrompt key={approval.id} approval={approval} theme={theme} onDecision={decideApproval} />}
       {runAction?.stage === 'target' && <RunPicker runs={historyRuns} theme={theme} onSelect={chooseRollback} onCancel={() => setRunAction(undefined)} />}
       {runAction?.stage === 'rollback' && <RollbackPrompt runId={runAction.runId} theme={theme} onSelect={(rollbackMode) => rollbackConversation(runAction.runId, rollbackMode)} onCancel={() => setRunAction(undefined)} />}
       {mode === 'picker' ? (
@@ -548,7 +590,7 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
         </Box>
       )}
       {mode === 'chat' && !approval && !runAction && <Composer
-        theme={theme} active={Boolean(onPrompt) && !busy} narrow={narrow} value={draft}
+        theme={theme} active={Boolean(onPrompt) && !busy} value={draft}
         allowEmpty={files.length > 0} commands={commandOptions} resources={resources} status={composerStatus}
         {...(selectedSkill ? {selectedSkill} : {})} onChange={setDraft} onSubmit={submit}
         onResource={addResource} onPasteFiles={addPastedFiles} onClearSkill={() => setSelectedSkill(undefined)}

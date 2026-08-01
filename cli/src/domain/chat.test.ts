@@ -70,6 +70,15 @@ describe('chat stream protocol', () => {
     expect(request).toHaveBeenNthCalledWith(2, '/runs/run-1/fork', expect.anything(), {method: 'POST'})
   })
 
+  it('loads persisted run events for conversation history', async () => {
+    const request = vi.fn(async () => [])
+    const client = new ChatClient({request} as unknown as ApiClient)
+
+    await client.events('run-1')
+
+    expect(request).toHaveBeenCalledWith('/runs/run-1/events', expect.anything())
+  })
+
   it('sends manually selected skills in the run payload', async () => {
     const request = vi.fn(async () => ({}))
     const client = new ChatClient({request} as unknown as ApiClient)

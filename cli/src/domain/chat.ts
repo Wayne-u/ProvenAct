@@ -204,6 +204,10 @@ export class ChatClient {
     return this.api.request(`/runs/${runId}`, runSchema)
   }
 
+  events(runId: string): Promise<RunEvent[]> {
+    return this.api.request(`/runs/${runId}/events`, z.array(runEventSchema))
+  }
+
   cancel(runId: string): Promise<ConversationRun> {
     return this.api.request(`/runs/${runId}/cancel`, runSchema, {method: 'POST'})
   }

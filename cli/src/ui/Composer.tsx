@@ -21,12 +21,11 @@ function runEditor(command: string, file: string): Promise<void> {
 }
 
 export function Composer({
-  theme, active, narrow, value, allowEmpty = false, commands: allCommands, resources, status,
+  theme, active, value, allowEmpty = false, commands: allCommands, resources, status,
   selectedSkill, onChange, onSubmit, onResource, onPasteFiles, onClearSkill,
 }: {
   theme: Theme
   active: boolean
-  narrow: boolean
   value: string
   allowEmpty?: boolean
   commands: Parameters<typeof filterCommands>[1]
@@ -51,6 +50,7 @@ export function Composer({
   ), [resourceQuery, resources])
   const menuVisible = active && commands.length > 0 && dismissedValue !== value
   const resourceMenuVisible = active && !menuVisible && matchingResources.length > 0 && dismissedValue !== value
+  const modeColor = status.agentMode === 'plan' ? theme.warning : theme.info
   useEffect(() => { setSelectedCommand(0); setSelectedResource(0) }, [value])
   usePaste((text) => {
     void onPasteFiles(text).then((handled) => { if (!handled) onChange(value + text) })
@@ -65,7 +65,7 @@ export function Composer({
       setSelectedResource((current) => (current + 1) % matchingResources.length)
       return
     }
-    if (resourceMenuVisible && (key.tab || key.return)) {
+    if (resourceMenuVisible && (key.return || (key.tab && !key.shift))) {
       const resource = matchingResources[selectedResource]
       if (resource && resourceQuery) {
         onResource(resource)
@@ -81,7 +81,7 @@ export function Composer({
       setSelectedCommand((current) => (current + 1) % commands.length)
       return
     }
-    if (menuVisible && key.tab) {
+    if (menuVisible && key.tab && !key.shift) {
       const command = commands[selectedCommand]
       if (command) onChange(`${command.name} `)
       return
@@ -123,13 +123,16 @@ export function Composer({
       {menuVisible && <CommandMenu commands={commands} selected={selectedCommand} theme={theme} />}
       {resourceMenuVisible && <ResourceMenu resources={matchingResources} selected={selectedResource} theme={theme} />}
       {selectedSkill && <Text {...inkColor(theme.mode)}>✦ Skill · <Text bold>{selectedSkill}</Text><Text dimColor>（空输入时按 Backspace 清除）</Text></Text>}
-      <Box backgroundColor={theme.inputBackground} paddingX={1} paddingY={1}>
-        <Text bold {...inkColor(theme.accent)}>❯ </Text>
+      <Box
+        backgroundColor={theme.inputBackground} paddingX={1} paddingY={1} borderStyle="single"
+        borderLeft borderRight={false} borderTop={false} borderBottom={false} borderLeftColor={modeColor}
+      >
+        <Text bold {...inkColor(modeColor)}>❯ </Text>
         {active
           ? <TextInput value={value} onChange={onChange} onSubmit={submit} placeholder="输入消息，@ 添加上下文，/ 使用命令" />
           : <Text dimColor>Ctrl+P 选择项目、对话和模型</Text>}
       </Box>
-      <StatusBar status={status} theme={theme} narrow={narrow} />
+      <StatusBar status={status} theme={theme} />
     </Box>
   )
 }

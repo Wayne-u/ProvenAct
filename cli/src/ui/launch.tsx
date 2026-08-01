@@ -85,12 +85,18 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
         ? chat.contextBudget(project.id, profile.id, next.conversation?.id)
         : Promise.resolve(undefined),
     ])
+    const events = Object.fromEntries(await Promise.all(
+      messages.flatMap((message) => message.run_id ? [message.run_id] : [])
+        .filter((runId, index, values) => values.indexOf(runId) === index)
+        .map(async (runId) => [runId, await chat.events(runId)] as const),
+    ))
     const activeMessage = messages.findLast((item) => (
       item.role === 'assistant' && item.run_id && item.run_status && activeStatuses.has(item.run_status)
     ))
     return {
       navigation: next,
       messages: activeMessage ? messages.filter((item) => item.id !== activeMessage.id) : messages,
+      events,
       ...(activeMessage?.run_id ? {activeRunId: activeMessage.run_id} : {}),
       resources,
       skills,
@@ -317,7 +323,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       onResume={onResume}
       onCancel={async (runId) => { await chat.cancel(runId) }}
     />,
-    {incrementalRendering: true, maxFps: 20, exitOnCtrlC: false},
+    {maxFps: 20, exitOnCtrlC: false},
   )
   await instance.waitUntilExit()
 }
