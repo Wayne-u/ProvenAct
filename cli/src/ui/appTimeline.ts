@@ -12,6 +12,7 @@ function keepEvent(event: RunEvent): boolean {
     || event.event_type === 'assistant_note'
     || event.event_type === 'skill_activated'
     || event.event_type === 'approval_resolved'
+    || (event.event_type === 'done' && event.status === 'canceled')
     || event.event_type.startsWith('context_compaction')
 }
 

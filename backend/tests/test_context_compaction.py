@@ -367,6 +367,44 @@ async def test_compaction_without_savings_rolls_back_pending_generation(
 
 
 @pytest.mark.asyncio
+async def test_manual_compaction_without_savings_reports_not_needed(
+    monkeypatch, tmp_path: Path
+):
+    conversation_id, message_ids = _conversation_with_turns(tmp_path)
+    pressures = iter((_pressure(0.50), _pressure(0.50)))
+    monkeypatch.setattr(
+        "app.features.chat.context.compaction._request_context",
+        lambda *_args, **_kwargs: next(pressures),
+    )
+
+    async def compact(_self, _messages, _tools, **_kwargs):
+        return _valid_compaction_decision(message_ids[0]), {}
+
+    monkeypatch.setattr(
+        "app.features.chat.context.compaction.ModelClient.tool_decision_with_usage",
+        compact,
+    )
+    result = await maintain_context(
+        conversation_id,
+        current_content="",
+        references=[],
+        force=True,
+    )
+
+    assert result.status == "not_needed"
+    assert result.before_ratio == result.after_ratio == 0.50
+    assert result.generation == 1
+    with SessionLocal() as session:
+        conversation = session.get(Conversation, conversation_id)
+        assert conversation.current_generation_id is not None
+        assert session.scalar(
+            select(func.count(ContextGeneration.id)).where(
+                ContextGeneration.conversation_id == conversation_id
+            )
+        ) == 1
+
+
+@pytest.mark.asyncio
 async def test_compaction_rejects_a_result_above_the_hard_target(
     monkeypatch, tmp_path: Path
 ):

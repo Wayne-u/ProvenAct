@@ -24,7 +24,7 @@ import {messageItems, optimisticUserMessage, retainedEvent} from './appTimeline.
 import type {AppContext, AppProps, ApprovalRequest, RollbackMode, StreamUpdate} from './AppContracts.js'
 import {useComposerScope} from './useComposerScope.js'
 
-type RunAction = {stage: 'target'} | {stage: 'rollback'; checkpoint: RevertCheckpoint}
+type RunAction = {stage: 'target'; selectedRunId?: string} | {stage: 'rollback'; checkpoint: RevertCheckpoint}
 
 export function App({
   initial, themeMode, toolDetails, onProject, onConversation, onProfile, onNewConversation,
@@ -523,11 +523,14 @@ export function App({
         /></Box>}
       {mode === 'chat' && <Transcript items={items} theme={theme} details={details} {...(active ? {active} : {})} />}
       {approval && <ApprovalPrompt key={approval.id} approval={approval} theme={theme} onDecision={decideApproval} />}
-      {runAction?.stage === 'target' && <RunPicker runs={checkpoints} theme={theme} onSelect={chooseRollback} onCancel={() => setRunAction(undefined)} />}
+      {runAction?.stage === 'target' && <RunPicker
+        runs={checkpoints} theme={theme} {...(runAction.selectedRunId ? {initialRunId: runAction.selectedRunId} : {})}
+        onSelect={chooseRollback} onCancel={() => setRunAction(undefined)}
+      />}
       {runAction?.stage === 'rollback' && <RollbackPrompt
         checkpoint={runAction.checkpoint} theme={theme}
         onSelect={(rollbackMode) => rollbackConversation(runAction.checkpoint.run_id, rollbackMode)}
-        onBack={() => setRunAction({stage: 'target'})}
+        onBack={() => setRunAction({stage: 'target', selectedRunId: runAction.checkpoint.run_id})}
       />}
       {mode === 'picker' ? (
         <Picker title={pickerTitle(pickerKind)} items={shownPickerItems} {...(currentPickerId ? {currentId: currentPickerId} : {})} theme={theme} active={!busy} onSelect={select} onCancel={() => { setPickerKind(undefined); setMode('chat') }} />

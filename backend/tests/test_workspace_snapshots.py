@@ -64,6 +64,38 @@ def test_snapshot_store_must_be_outside_workspace(tmp_path: Path):
         raise AssertionError("项目内快照对象库应被拒绝")
 
 
+def test_git_snapshot_includes_tracked_and_unignored_files_only(tmp_path: Path):
+    workspace_root = tmp_path / "project"
+    workspace_root.mkdir()
+    subprocess.run(["git", "init", "--quiet", str(workspace_root)], check=True)
+    (workspace_root / ".gitignore").write_text("cache/\n*.log\n", encoding="utf-8")
+    (workspace_root / "tracked.txt").write_text("tracked", encoding="utf-8")
+    (workspace_root / "untracked.txt").write_text("untracked", encoding="utf-8")
+    (workspace_root / "tracked.log").write_text("kept despite ignore", encoding="utf-8")
+    (workspace_root / "cache").mkdir()
+    (workspace_root / "cache" / "model.bin").write_bytes(b"large runtime data")
+    subprocess.run(
+        ["git", "-C", str(workspace_root), "add", ".gitignore", "tracked.txt"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(workspace_root), "add", "--force", "tracked.log"],
+        check=True,
+    )
+
+    snapshot = WorkspaceSnapshotStore(
+        Workspace.open(str(workspace_root)),
+        tmp_path / "stores",
+    ).capture()
+
+    assert set(snapshot.entries) == {
+        ".gitignore",
+        "tracked.log",
+        "tracked.txt",
+        "untracked.txt",
+    }
+
+
 def test_snapshot_does_not_follow_directory_links(tmp_path: Path):
     workspace_root = tmp_path / "project"
     outside = tmp_path / "outside"

@@ -32,13 +32,17 @@ function checkpointMeta(checkpoint: RevertCheckpoint): string {
   return `${state} · ${changes} · ${source} · Context Gen ${checkpoint.generation}`
 }
 
-export function RunPicker({runs, theme, onSelect, onCancel}: {
+export function RunPicker({runs, theme, initialRunId, onSelect, onCancel}: {
   runs: RevertCheckpoint[]
   theme: Theme
+  initialRunId?: string
   onSelect: (checkpoint: RevertCheckpoint) => void
   onCancel: () => void
 }) {
-  const [selected, setSelected] = useState(0)
+  const [selected, setSelected] = useState(() => Math.max(
+    0,
+    runs.findIndex((checkpoint) => checkpoint.run_id === initialRunId),
+  ))
   useInput((_input, key) => {
     if (key.escape) return onCancel()
     if (key.upArrow) return setSelected((value) => (value - 1 + runs.length) % runs.length)

@@ -86,7 +86,8 @@ function EventView({event, theme, details}: {event: RunEvent; theme: Theme; deta
       </Box>
     )
   }
-  return <Text {...inkColor(event.status === 'failed' ? theme.danger : theme.secondary)}>· {event.title}{event.detail ? ` · ${event.detail}` : ''}</Text>
+  const color = event.status === 'failed' ? theme.danger : event.status === 'canceled' ? theme.warning : theme.secondary
+  return <Text {...inkColor(color)}>· {event.title}{event.detail ? ` · ${event.detail}` : ''}</Text>
 }
 
 function ItemView({item, theme, details}: {item: TranscriptItem; theme: Theme; details: boolean}) {

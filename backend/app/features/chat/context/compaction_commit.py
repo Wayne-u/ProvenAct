@@ -216,6 +216,16 @@ def apply_compaction(
         after_pressure = measure_after(session, pending_context, profile)
         after_ratio = after_pressure.ratio
         if after_pressure.input_tokens >= pressure.input_tokens:
+            if reason == "manual":
+                session.rollback()
+                return CompactionResult(
+                    "not_needed",
+                    pressure.ratio,
+                    pressure.ratio,
+                    parent.generation,
+                    trigger_tokens,
+                    target_input_tokens,
+                )
             raise ContextCompactionError("上下文压缩没有减少实际请求 token")
         if after_pressure.input_tokens > target_input_tokens:
             raise ContextCompactionError(

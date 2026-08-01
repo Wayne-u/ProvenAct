@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {describe, expect, it, vi} from 'vitest'
 
-import type {RunEvent} from '../domain/chat.js'
+import type {Message, RunEvent} from '../domain/chat.js'
 import {App} from './App.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
 import {CommandMenu, commandsForSkills} from './CommandMenu.js'
@@ -16,6 +16,7 @@ import {WelcomePanel} from './WelcomePanel.js'
 import {ManagementPanel} from './ManagementPanel.js'
 import {CollectionPicker} from './CollectionPicker.js'
 import {StatusBar} from './StatusBar.js'
+import {messageItems} from './appTimeline.js'
 import {completedAssistant, navigation, preferenceContext, resources, skill, toolEvent, userMessage} from './testFixtures.js'
 
 describe('terminal UI', () => {
@@ -39,11 +40,12 @@ describe('terminal UI', () => {
       })
       return new Promise<never>(() => undefined)
     })
+    const onCancel = vi.fn(async () => undefined)
     const instance = render(
       <App
         initial={context} themeMode="dark" toolDetails={false}
         onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
-        onPrompt={async () => { throw new Error('not called') }} onShell={onShell}
+        onPrompt={async () => { throw new Error('not called') }} onShell={onShell} onCancel={onCancel}
       />,
     )
 
@@ -60,6 +62,8 @@ describe('terminal UI', () => {
     await vi.waitFor(() => expect(onShell).toHaveBeenCalledWith('Write-Output ok', expect.any(Function)))
     expect(instance.lastFrame()).toContain('! Write-Output ok')
     expect(instance.lastFrame()).toContain('shell-output')
+    instance.stdin.write('\x03')
+    await vi.waitFor(() => expect(onCancel).toHaveBeenCalledWith('shell-run'))
   })
 
   it('groups active and archived conversations and archives with Ctrl+D', async () => {
@@ -703,18 +707,21 @@ describe('terminal UI', () => {
     revertInstance.stdin.write('\u001b[B')
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(revertInstance.lastFrame()).toMatch(/❯ ○ .*较早的任务/u)
-    revertInstance.stdin.write('\u001b[A')
-    await new Promise((resolve) => setTimeout(resolve, 10))
     revertInstance.stdin.write('\r')
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(revertInstance.lastFrame()).toContain('Rewind · 确认恢复')
     expect(revertInstance.lastFrame()).toContain('恢复代码与会话')
     expect(revertInstance.lastFrame()).toContain('仅恢复会话')
+    revertInstance.stdin.write('\u001b')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(revertInstance.lastFrame()).toMatch(/❯ ○ .*较早的任务/u)
+    revertInstance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 10))
     revertInstance.stdin.write('\u001b[B')
     await new Promise((resolve) => setTimeout(resolve, 10))
     revertInstance.stdin.write('\r')
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(onRollback).toHaveBeenCalledWith('run-completed-1', 'context')
+    expect(onRollback).toHaveBeenCalledWith('run-older', 'context')
   })
 
   it('restores questions, tool history, and answers in one clean timeline', () => {
@@ -738,6 +745,27 @@ describe('terminal UI', () => {
     expect(frame.match(/检查登录流程/gu)).toHaveLength(1)
     expect(frame.indexOf('检查登录流程')).toBeLessThan(frame.indexOf('✓ 读取文本文件'))
     expect(frame.indexOf('✓ 读取文本文件')).toBeLessThan(frame.indexOf('第一轮任务已经完成'))
+  })
+
+  it('keeps a visible canceled status for manual shell runs', () => {
+    const runId = 'manual-shell-canceled'
+    const messages: Message[] = [{
+      ...userMessage, id: 'shell-user', content: '!Start-Sleep -Seconds 60',
+      run_id: runId, run_status: 'canceled', run_kind: 'manual_shell',
+    }, {
+      ...completedAssistant, id: 'shell-assistant', content: '',
+      run_id: runId, run_status: 'canceled', run_kind: 'manual_shell',
+    }]
+    const canceled: RunEvent = {
+      ...toolEvent, id: 10, event_type: 'done', status: 'canceled',
+      title: '运行已取消', detail: '', tool: null,
+    }
+    const instance = render(<Transcript
+      items={messageItems(messages, {[runId]: [canceled]})}
+      theme={createTheme('dark')} details={false}
+    />)
+
+    expect(instance.lastFrame()).toContain('运行已取消')
   })
 
   it('does not duplicate messages after returning home and reopening a session', async () => {
