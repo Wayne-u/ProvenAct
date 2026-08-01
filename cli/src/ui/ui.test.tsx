@@ -123,6 +123,25 @@ describe('terminal UI', () => {
     }, 'skills'))
   })
 
+  it('keeps knowledge selection read-only before a project exists', async () => {
+    const data = {
+      kind: 'knowledge' as const, project: undefined, skills: [],
+      knowledgeBases: [{
+        id: 'kb-1', name: '规范库', description: '团队规范', embedding_profile_id: null,
+        evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null,
+        rag_state: 'ready', created_at: '2026-08-01T00:00:00Z', updated_at: '2026-08-01T00:00:00Z',
+      }],
+    }
+    const onAction = vi.fn(async () => ({data, context: {navigation, messages: []}}))
+    const instance = render(<ManagementPanel initial={data} theme={createTheme('dark')} onAction={onAction} onContext={() => undefined} onClose={() => undefined} />)
+
+    instance.stdin.write(' ')
+    instance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(instance.lastFrame()).toContain('发送第一条消息创建项目')
+    expect(onAction).not.toHaveBeenCalled()
+  })
+
   it('shows an unregistered launch directory as a pending project', () => {
     const instance = render(<WelcomePanel
       navigation={{...navigation, project: undefined, conversation: undefined, workingDirectory: 'D:\\work\\empty'}}

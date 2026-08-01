@@ -71,7 +71,8 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
   await ensureAuthenticated(runtime.api)
   const client = new NavigationClient(runtime.api)
   const workingDirectory = resolve(process.cwd())
-  let [projects, profiles] = await Promise.all([client.projects(), client.profiles()])
+  const [initialProjects, profiles] = await Promise.all([client.projects(), client.profiles()])
+  let projects = initialProjects
   const project = projectForWorkingDirectory(projects, workingDirectory)
   const conversations = project ? await client.conversations(project.id) : []
   let config = withSelection(runtime.config, {projectId: project?.id, conversationId: undefined})
@@ -132,7 +133,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     return created
   }
   const loadManager = async (kind: ManagerKind): Promise<ManagerData> => {
-    const project = await ensureProject()
+    const project = snapshot.project
     const [skills, knowledgeBases] = await Promise.all([
       kind === 'skills' && project ? chat.skills(project.id) : Promise.resolve([]),
       kind === 'knowledge' ? management.knowledgeBases() : Promise.resolve([]),
@@ -144,9 +145,9 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     if (action.kind === 'save-skills' || action.kind === 'delete-skill') {
       if (!project) throw new Error('当前没有项目')
       if (action.kind === 'save-skills') {
-        await Promise.all(action.states.map((state) => management.setSkill(
-          project.id, state.name, state.enabled, state.sha256,
-        )))
+        for (const state of action.states) {
+          await management.setSkill(project.id, state.name, state.enabled, state.sha256)
+        }
       } else await management.deleteSkill(project.id, action.name, action.sha256)
     } else {
       if (!project) throw new Error('当前没有项目')

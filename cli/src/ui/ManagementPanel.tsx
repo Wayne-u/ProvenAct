@@ -35,7 +35,7 @@ function entries(data: ManagerData): Entry[] {
     label: knowledge.name,
     detail: knowledge.description || knowledge.rag_state,
     enabled: mounted.has(knowledge.id),
-    toggleable: true,
+    toggleable: Boolean(data.project),
     removable: false,
   }))
 }
@@ -119,6 +119,7 @@ export function ManagementPanel({initial, theme, onAction, onContext, onClose}: 
   return <Box flexDirection="column" marginTop={1}>
     <Text bold {...inkColor(theme.accentStrong)}>{titles[data.kind]}</Text>
     <Text dimColor wrap="truncate-end">{data.project ? `${data.project.name} · ${data.project.root_path}` : '当前启动目录尚无项目'}</Text>
+    {!data.project && <Text {...inkColor(theme.warning)}>发送第一条消息创建项目后即可保存设置。</Text>}
     <Box flexDirection="column" marginTop={1}>
       {items.slice(start, start + 10).map((item, offset) => {
         const active = start + offset === index
