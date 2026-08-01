@@ -28,7 +28,7 @@ export function ResourceMenu({resources, selected, theme}: {
       {resources.slice(start, start + 7).map((item, index) => {
         const active = start + index === selected
         return (
-          <Text key={item.id} {...inkColor(active ? theme.accentStrong : undefined)}>
+          <Text wrap="truncate-end" key={item.id} {...inkColor(active ? theme.accentStrong : undefined)}>
             {active ? '❯' : ' '} <Text bold={active}>@{item.label}</Text><Text dimColor>  {item.detail}</Text>
           </Text>
         )

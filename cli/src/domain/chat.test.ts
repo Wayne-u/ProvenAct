@@ -85,4 +85,25 @@ describe('chat stream protocol', () => {
       requested_skill: 'review-code', skill_arguments: '检查入口',
     })
   })
+
+  it('uses the existing conversation settings and maintenance endpoints', async () => {
+    const request = vi.fn(async () => ({}))
+    const client = new ChatClient({request} as unknown as ApiClient)
+
+    await client.createConversation('project-1', 'CLI 会话', 'profile-1', {
+      thinkingEffort: 'high', permissionMode: 'auto', agentMode: 'plan',
+    })
+    await client.clearConversation('conversation-1')
+    await client.compactConversation('conversation-1')
+
+    expect(request).toHaveBeenNthCalledWith(1, '/projects/project-1/conversations', expect.anything(), {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'CLI 会话', chat_profile_id: 'profile-1', thinking_enabled: true,
+        thinking_effort: 'high', permission_mode: 'auto', agent_mode: 'plan',
+      }),
+    })
+    expect(request).toHaveBeenNthCalledWith(2, '/conversations/conversation-1/messages', expect.anything(), {method: 'DELETE'})
+    expect(request).toHaveBeenNthCalledWith(3, '/conversations/conversation-1/compact', expect.anything(), {method: 'POST'})
+  })
 })

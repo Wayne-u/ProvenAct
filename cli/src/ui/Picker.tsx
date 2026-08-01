@@ -7,26 +7,27 @@ export interface PickerItem {
   id: string
   label: string
   description: string
-  kind: 'project' | 'conversation' | 'profile'
+  kind: 'project' | 'conversation' | 'profile' | 'permission' | 'thinking' | 'agent' | 'clear'
 }
 
-export function Picker({title, items, theme, active = true, onSelect, onCancel}: {
+export function Picker({title, items, currentId, theme, active = true, onSelect, onCancel}: {
   title: string
   items: PickerItem[]
+  currentId?: string
   theme: Theme
   active?: boolean
   onSelect: (item: PickerItem) => void
   onCancel: () => void
 }) {
   const [query, setQuery] = useState('')
-  const [selected, setSelected] = useState(0)
+  const [selected, setSelected] = useState(() => Math.max(0, items.findIndex((item) => item.id === currentId)))
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase()
     return needle
       ? items.filter((item) => `${item.label} ${item.description}`.toLocaleLowerCase().includes(needle))
       : items
   }, [items, query])
-  useEffect(() => setSelected(0), [query])
+  useEffect(() => setSelected(Math.max(0, filtered.findIndex((item) => item.id === currentId))), [currentId, query])
   usePaste((text) => setQuery((value) => value + text.replace(/[\r\n]+/g, ' ')), {isActive: active})
   useInput((input, key) => {
     if (key.escape) return onCancel()
@@ -47,7 +48,9 @@ export function Picker({title, items, theme, active = true, onSelect, onCancel}:
       <Box flexDirection="column" marginTop={1}>
         {filtered.slice(Math.max(0, selected - 5), Math.max(0, selected - 5) + 9).map((item) => {
           const active = item.id === filtered[selected]?.id
-          return <Text key={`${item.kind}-${item.id}`} {...inkColor(active ? theme.accent : undefined)}>{active ? '❯' : ' '} {item.label}<Text dimColor>  {item.description}</Text></Text>
+          return <Text wrap="truncate-end" key={`${item.kind}-${item.id}`} {...inkColor(active ? theme.accent : undefined)}>
+            {active ? '❯' : ' '} {item.id === currentId ? '● ' : '  '}<Text bold={active}>{item.label}</Text><Text dimColor>  {item.description}</Text>
+          </Text>
         })}
         {!filtered.length && <Text dimColor>没有匹配项</Text>}
       </Box>

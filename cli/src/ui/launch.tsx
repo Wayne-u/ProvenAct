@@ -96,6 +96,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       skills,
       ...(branch ? {gitBranch: branch} : {}),
       ...(budget ? {contextPercent: Math.round(budget.model_visible_tokens / budget.input_limit * 100)} : {}),
+      ...(budget ? {contextBudget: budget} : {}),
       thinkingEffort: next.conversation?.thinking_effort ?? config.thinkingEffort,
       permissionMode: next.conversation?.permission_mode ?? config.permissionMode,
       agentMode: next.conversation?.agent_mode ?? config.agentMode,
@@ -126,20 +127,69 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
   const onProfile = async (id: string) => {
     const selected = profiles.find((item) => item.id === id)
     if (!selected) throw new Error('模型不存在')
-    const next = {...snapshot, profile: selected}
+    const conversation = snapshot.conversation
+      ? await client.updateConversation(snapshot.conversation.id, {chat_profile_id: id})
+      : undefined
+    const next = {...(conversation ? updateSelectedConversation(conversation) : snapshot), profile: selected}
     return context(await persist(next, {modelProfileId: id}))
   }
-  const onNewConversation = async () => {
+  const onNewConversation = async (title = '新对话') => {
     const project = snapshot.project
     const profile = snapshot.profile
     if (!project) throw new Error('尚无项目，请先创建项目')
     if (!profile) throw new Error('尚无已启用的对话模型')
-    const conversation = await chat.createConversation(project.id, '新对话', profile.id)
+    const conversation = await chat.createConversation(project.id, title, profile.id, config)
     const nextConversations = await client.conversations(project.id)
     const next = selectSnapshot(projects, nextConversations, profiles, {
       ...config, projectId: project.id, conversationId: conversation.id,
     }, conversation.id)
     return context(await persist(next, {projectId: project.id, conversationId: conversation.id}))
+  }
+  const updateSelectedConversation = (conversation: NonNullable<NavigationSnapshot['conversation']>) => ({
+    ...snapshot,
+    conversation,
+    conversations: snapshot.conversations.map((item) => item.id === conversation.id ? conversation : item),
+  })
+  const onPreference = async (kind: 'permission' | 'thinking' | 'agent', value: string) => {
+    const changes = kind === 'permission'
+      ? {permission_mode: value as CliConfig['permissionMode']}
+      : kind === 'thinking'
+        ? {
+            thinking_enabled: value !== 'off',
+            ...(value === 'off' ? {} : {thinking_effort: value as Exclude<CliConfig['thinkingEffort'], 'off'>}),
+          }
+        : {agent_mode: value as CliConfig['agentMode']}
+    const values = kind === 'permission'
+      ? {permissionMode: value as CliConfig['permissionMode']}
+      : kind === 'thinking'
+        ? {thinkingEffort: value as CliConfig['thinkingEffort']}
+        : {agentMode: value as CliConfig['agentMode']}
+    const conversation = snapshot.conversation
+      ? await client.updateConversation(snapshot.conversation.id, changes)
+      : undefined
+    const next = conversation ? updateSelectedConversation(conversation) : snapshot
+    return context(await persist(next, values))
+  }
+  const onRename = async (title: string) => {
+    if (!snapshot.conversation) throw new Error('当前没有可重命名的会话')
+    const conversation = await client.updateConversation(snapshot.conversation.id, {title})
+    snapshot = updateSelectedConversation(conversation)
+    return {...await context(snapshot), notice: '会话已重命名'}
+  }
+  const onClear = async () => {
+    if (!snapshot.conversation) throw new Error('当前没有可清空的会话')
+    await chat.clearConversation(snapshot.conversation.id)
+    return {...await context(snapshot), notice: '会话已清空'}
+  }
+  const onCompact = async () => {
+    if (!snapshot.conversation) throw new Error('当前没有可压缩的会话')
+    const result = await chat.compactConversation(snapshot.conversation.id)
+    const before = Math.round(result.before_ratio * 100)
+    const after = Math.round(result.after_ratio * 100)
+    const notice = result.status === 'compacted'
+      ? `上下文已压缩至第 ${result.generation} 代（${before}% → ${after}%）`
+      : '当前没有可压缩的已完成上下文'
+    return {...await context(snapshot), notice}
   }
   const handleApprovals = (onApproval: (approval: ToolApproval) => Promise<ApprovalDecision>) => (
     async (run: Awaited<ReturnType<ChatClient['run']>>) => {
@@ -163,7 +213,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     if (!profile) throw new Error('尚无已启用的对话模型')
     let conversation = snapshot.conversation
     if (!conversation) {
-      conversation = await chat.createConversation(project.id, '新对话', profile.id)
+      conversation = await chat.createConversation(project.id, '新对话', profile.id, config)
       const nextConversations = await client.conversations(project.id)
       const next = selectSnapshot(projects, nextConversations, profiles, {
         ...config,
@@ -224,6 +274,10 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       onConversation={onConversation}
       onProfile={onProfile}
       onNewConversation={onNewConversation}
+      onPreference={onPreference}
+      onRename={onRename}
+      onClear={onClear}
+      onCompact={onCompact}
       onHome={async () => {
         const next = {...snapshot, conversation: undefined}
         return context(await persist(next, {conversationId: undefined}))

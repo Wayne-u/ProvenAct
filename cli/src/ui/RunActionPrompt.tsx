@@ -28,7 +28,7 @@ export function RunPicker({runs, theme, onSelect, onCancel}: {
       <Box flexDirection="column" marginTop={1}>
         {runs.slice(Math.max(0, selected - 5), Math.max(0, selected - 5) + 9).map((run) => {
           const active = run.id === runs[selected]?.id
-          return <Text key={run.id} {...inkColor(active ? theme.accentStrong : undefined)}>{active ? '❯' : ' '} {run.label}<Text dimColor>  {run.id.slice(0, 8)}</Text></Text>
+          return <Text wrap="truncate-end" key={run.id} {...inkColor(active ? theme.accentStrong : undefined)}>{active ? '❯' : ' '} {run.label}<Text dimColor>  {run.id.slice(0, 8)}</Text></Text>
         })}
       </Box>
       <Text dimColor>↑↓ 选择 · Enter 下一步 · Esc 取消</Text>
@@ -60,7 +60,7 @@ export function RollbackPrompt({runId, theme, onSelect, onCancel}: {
     <Box flexDirection="column" borderStyle="round" borderColor={theme.warning} paddingX={1} marginTop={1}>
       <Text bold {...inkColor(theme.warning)}>回退检查点 · {runId.slice(0, 8)}</Text>
       {rollbackModes.map((mode, index) => (
-        <Text key={mode.id} {...inkColor(index === selected ? theme.accentStrong : undefined)}>
+        <Text wrap="truncate-end" key={mode.id} {...inkColor(index === selected ? theme.accentStrong : undefined)}>
           {index === selected ? '❯' : ' '} <Text bold={index === selected}>{mode.label}</Text><Text dimColor>  {mode.detail}</Text>
         </Text>
       ))}

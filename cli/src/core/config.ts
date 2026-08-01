@@ -15,6 +15,9 @@ const configSchema = z.object({
 })
 
 export type CliConfig = z.infer<typeof configSchema>
+export type ThinkingEffort = CliConfig['thinkingEffort']
+export type PermissionMode = CliConfig['permissionMode']
+export type AgentMode = CliConfig['agentMode']
 
 export class ConfigStore {
   readonly path: string

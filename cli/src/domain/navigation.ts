@@ -36,4 +36,14 @@ export class NavigationClient {
   profiles(): Promise<ModelProfile[]> {
     return this.api.request('/model-profiles', z.array(modelProfileSchema))
   }
+
+  updateConversation(conversationId: string, changes: Partial<Pick<
+    Conversation,
+    'title' | 'chat_profile_id' | 'thinking_enabled' | 'thinking_effort' | 'permission_mode' | 'agent_mode'
+  >>): Promise<Conversation> {
+    return this.api.request(`/conversations/${conversationId}`, conversationSchema, {
+      method: 'PATCH',
+      body: JSON.stringify(changes),
+    })
+  }
 }

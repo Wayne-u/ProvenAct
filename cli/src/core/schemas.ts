@@ -37,7 +37,7 @@ export const conversationSchema = z.object({
   title: z.string(),
   chat_profile_id: z.string().nullable(),
   thinking_enabled: z.boolean(),
-  thinking_effort: z.string(),
+  thinking_effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']),
   permission_mode: z.enum(['ask', 'auto', 'full_access']),
   agent_mode: z.enum(['default', 'plan']),
   active_run_status: z.string().nullable(),

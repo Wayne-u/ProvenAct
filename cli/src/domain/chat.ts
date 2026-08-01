@@ -123,8 +123,33 @@ const forkSchema = z.object({
 })
 
 const contextBudgetSchema = z.object({
+  context_window: z.number().int().positive(),
   input_limit: z.number().int().positive(),
+  used_tokens: z.number().int().nonnegative(),
   model_visible_tokens: z.number().int().nonnegative(),
+  remaining_tokens: z.number().int(),
+  active_run_id: z.string().nullable(),
+  generation_id: z.string().nullable(),
+  context_epoch: z.number().int().nonnegative(),
+  compaction_trigger_tokens: z.number().int().nonnegative(),
+  compaction_target_tokens: z.number().int().nonnegative(),
+  compaction_trigger_ratio: z.number().nonnegative(),
+  compaction_target_ratio: z.number().nonnegative(),
+  system_tokens: z.number().int().nonnegative(),
+  semantic_tokens: z.number().int().nonnegative(),
+  dialogue_tokens: z.number().int().nonnegative(),
+  historical_tool_context_tokens: z.number().int().nonnegative(),
+  tool_schema_tokens: z.number().int().nonnegative(),
+  skill_catalog_tokens: z.number().int().nonnegative(),
+  active_skill_tokens: z.number().int().nonnegative(),
+  active_tool_context_tokens: z.number().int().nonnegative(),
+})
+
+const compactSchema = z.object({
+  status: z.enum(['compacted', 'not_needed']),
+  before_ratio: z.number().nonnegative(),
+  after_ratio: z.number().nonnegative(),
+  generation: z.number().int().nonnegative(),
 })
 
 export type RunReference =
@@ -136,6 +161,7 @@ export type ConversationRun = z.infer<typeof runSchema>
 export type RunEvent = z.infer<typeof runEventSchema>
 export type ToolApproval = z.infer<typeof approvalSchema>
 export type ApprovalDecision = 'once' | 'conversation' | 'reject'
+export type ContextBudget = z.infer<typeof contextBudgetSchema>
 
 export interface RunInput {
   content: string
@@ -157,10 +183,20 @@ export class ChatClient {
     return this.api.request(`/conversations/${conversationId}/messages`, z.array(messageSchema))
   }
 
-  createConversation(projectId: string, title: string, profileId: string): Promise<Conversation> {
+  createConversation(projectId: string, title: string, profileId: string, settings: Pick<
+    RunInput,
+    'thinkingEffort' | 'permissionMode' | 'agentMode'
+  >): Promise<Conversation> {
     return this.api.request(`/projects/${projectId}/conversations`, conversationSchema, {
       method: 'POST',
-      body: JSON.stringify({title, chat_profile_id: profileId}),
+      body: JSON.stringify({
+        title,
+        chat_profile_id: profileId,
+        thinking_enabled: settings.thinkingEffort !== 'off',
+        thinking_effort: settings.thinkingEffort === 'off' ? 'medium' : settings.thinkingEffort,
+        permission_mode: settings.permissionMode,
+        agent_mode: settings.agentMode,
+      }),
     })
   }
 
@@ -196,6 +232,14 @@ export class ChatClient {
       method: 'POST',
       body: JSON.stringify({profile_id: profileId, conversation_id: conversationId ?? null, references: []}),
     })
+  }
+
+  clearConversation(conversationId: string): Promise<void> {
+    return this.api.request(`/conversations/${conversationId}/messages`, z.void(), {method: 'DELETE'})
+  }
+
+  compactConversation(conversationId: string) {
+    return this.api.request(`/conversations/${conversationId}/compact`, compactSchema, {method: 'POST'})
   }
 
   decideApproval(runId: string, approvalId: string, decision: ApprovalDecision): Promise<ConversationRun> {

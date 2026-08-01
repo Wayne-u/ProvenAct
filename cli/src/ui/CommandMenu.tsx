@@ -14,11 +14,18 @@ export interface SlashCommand {
 
 const slashCommands: SlashCommand[] = [
   {name: '/help', description: '查看快捷键与全部命令'},
-  {name: '/new', description: '在当前项目中新建对话'},
+  {name: '/new', argument: '[名称]', description: '在当前项目中新建对话'},
+  {name: '/clear', description: '清空当前会话'},
+  {name: '/rename', argument: '<名称>', argumentRequired: true, description: '重命名当前会话'},
   {name: '/session', description: '浏览并切换对话'},
   {name: '/home', description: '返回当前项目主页'},
   {name: '/project', description: '切换当前项目'},
   {name: '/model', description: '切换对话模型'},
+  {name: '/thinking', description: '设置 Thinking 强度'},
+  {name: '/permission', description: '设置权限模式'},
+  {name: '/mode', description: '切换 Agent 或 Plan 模式'},
+  {name: '/context', description: '查看上下文预算'},
+  {name: '/compact', description: '压缩当前会话上下文'},
   {name: '/fork', argument: '[run-id]', aliases: ['/folk'], description: '从当前或指定运行分叉对话'},
   {name: '/revert', argument: '[run-id]', description: '回退到历史运行检查点'},
   {name: '/ref', argument: '<作用域>', argumentRequired: true, description: '引用工作区目录或知识库'},
@@ -44,7 +51,7 @@ export function filterCommands(value: string, commands = slashCommands): SlashCo
   const query = value.slice(1).toLocaleLowerCase()
   return commands.filter((item) => (
     `${item.name.slice(1)} ${item.aliases?.join(' ') ?? ''} ${item.description}`.toLocaleLowerCase().includes(query)
-  ))
+  )).sort((left, right) => Number(right.name === value) - Number(left.name === value))
 }
 
 export function CommandMenu({commands, selected, theme}: {
@@ -58,7 +65,7 @@ export function CommandMenu({commands, selected, theme}: {
       {commands.slice(start, start + 7).map((item, index) => {
         const active = start + index === selected
         return (
-          <Text key={item.name} {...inkColor(active ? theme.accentStrong : undefined)}>
+          <Text wrap="truncate-end" key={item.name} {...inkColor(active ? theme.accentStrong : undefined)}>
             {active ? '❯' : ' '} <Text bold={active}>{item.name}</Text>
             {item.argument && <Text {...inkColor(theme.secondary)}> {item.argument}</Text>}
             <Text dimColor>  {item.description}</Text>

@@ -53,7 +53,7 @@ async function prepare(runtime: CliRuntime, options: AskOptions) {
       ?? chatProfiles.find((item) => item.is_default)
       ?? chatProfiles[0]
   if (!profile) throw new Error('尚无已启用的对话模型')
-  if (!conversation) conversation = await chat.createConversation(project.id, 'CLI 对话', profile.id)
+  if (!conversation) conversation = await chat.createConversation(project.id, 'CLI 对话', profile.id, runtime.config)
   const config: CliConfig = {
     ...runtime.config,
     projectId: project.id,

@@ -42,7 +42,13 @@ CLI 会优先识别当前工作目录所属的项目，并停留在项目主页�
 - `@`：统一搜索并添加项目文件、项目目录和已挂载知识库
 - 将一个或多个文件拖入 Windows Terminal：自动作为下一条消息的附件加载
 - `/<skill-name>`：选择可手动调用的 Skill；继续输入任务后发送，空输入时按 Backspace 取消
-- `/new`、`/session`、`/home`：新建对话、切换对话或返回项目主页
+- `/new [名称]`、`/session`、`/home`：新建对话、切换对话或返回项目主页
+- `/clear`、`/rename <名称>`：经确认清空当前会话，或直接重命名
+- `/model`：打开模型二级菜单，并标记支持视觉输入的模型
+- `/thinking [off|low|medium|high|xhigh|max]`：打开 Thinking 二级菜单，或直接设置强度
+- `/permission [ask|auto|full_access]`：打开权限二级菜单，或直接设置权限
+- `/mode [default|plan]`：打开 Agent/Plan 二级菜单，或直接设置运行模式
+- `/context`、`/compact`：查看可视化上下文预算，或执行上下文压缩
 - `/fork [run-id]`：从当前最新或指定终态运行创建分叉对话；兼容 `/folk`
 - `/revert [run-id]`：选择历史检查点，再选择仅会话、仅代码或同时回退
 - `/ref <目录|kb:id|folder:kb:folder>`：高级引用语法，保留用于脚本化输入

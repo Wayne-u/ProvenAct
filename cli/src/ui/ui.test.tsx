@@ -11,6 +11,7 @@ import type {SkillSummary} from '../core/schemas.js'
 import type {NavigationSnapshot} from '../domain/navigation.js'
 import {App} from './App.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
+import {CommandMenu, commandsForSkills} from './CommandMenu.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {Transcript} from './Transcript.js'
 import {createTheme} from './theme.js'
@@ -132,11 +133,146 @@ describe('terminal UI', () => {
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(instance.lastFrame()).toContain('/session')
     expect(instance.lastFrame()).toContain('↑↓ 选择 · Enter 执行')
-    instance.stdin.write('\u001b[B\u001b[B\r')
+    instance.stdin.write('session')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    instance.stdin.write('\r')
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(instance.lastFrame()).toContain('切换对话')
     expect(instance.lastFrame()).toContain('修复测试')
     expect(instance.lastFrame()).not.toContain('OpenCode Go  模型')
+  })
+
+  it('keeps every slash command row to one terminal line', () => {
+    const longSkill = {...skill, description: `开头${'很长的说明'.repeat(80)}结尾标记`}
+    const commands = commandsForSkills([longSkill]).filter((item) => item.skill)
+    const instance = render(
+      <CommandMenu commands={commands} selected={0} theme={createTheme('dark')} />,
+      {columns: 64},
+    )
+
+    expect(instance.lastFrame()).toContain('/review-code')
+    expect(instance.lastFrame()).not.toContain('结尾标记')
+    expect(instance.lastFrame()?.split('\n').length).toBeLessThanOrEqual(3)
+  })
+
+  it('keeps parity with every web conversation command', () => {
+    expect(commandsForSkills([]).map((item) => item.name)).toEqual(expect.arrayContaining([
+      '/new', '/clear', '/rename', '/model', '/thinking', '/context', '/compact', '/help',
+      '/permission', '/mode',
+    ]))
+  })
+
+  it('opens visual model, thinking, and permission menus', async () => {
+    const visualNavigation = {
+      ...navigation,
+      profiles: navigation.profiles.map((item) => ({...item, supports_vision: true})),
+      profile: {...navigation.profiles[0]!, supports_vision: true},
+    }
+    const context = {navigation: visualNavigation, messages: []}
+    const onPreference = vi.fn(async () => context)
+    const props = {
+      initial: context, themeMode: 'dark' as const, toolDetails: false,
+      onProject: async () => context, onConversation: async () => context, onProfile: async () => context,
+      onPreference, onPrompt: async () => { throw new Error('not called') },
+    }
+
+    const model = render(<App {...props} />)
+    model.stdin.write('/model')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    model.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(model.lastFrame()).toContain('模型与视觉能力')
+    expect(model.lastFrame()).toContain('视觉')
+
+    const thinking = render(<App {...props} />)
+    thinking.stdin.write('/thinking')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    thinking.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(thinking.lastFrame()).toContain('Thinking 强度')
+    expect(thinking.lastFrame()).toContain('● 中')
+    thinking.stdin.write('\u001b[B')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    thinking.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onPreference).toHaveBeenCalledWith('thinking', 'high')
+
+    const permission = render(<App {...props} />)
+    permission.stdin.write('/permission')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    permission.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(permission.lastFrame()).toContain('权限模式')
+    expect(permission.lastFrame()).toContain('请求批准')
+    expect(permission.lastFrame()).toContain('完全访问权限')
+    permission.stdin.write('\u001b[B')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    permission.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onPreference).toHaveBeenCalledWith('permission', 'auto')
+
+    const agent = render(<App {...props} />)
+    agent.stdin.write('/mode')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    agent.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(agent.lastFrame()).toContain('Agent mode')
+    expect(agent.lastFrame()).toContain('Plan mode')
+  })
+
+  it('matches the web conversation commands for context and session actions', async () => {
+    const contextBudget = {
+      context_window: 200_000, input_limit: 180_000, used_tokens: 12_000,
+      model_visible_tokens: 15_000, remaining_tokens: 165_000, active_run_id: null,
+      generation_id: 'generation-1', context_epoch: 0, compaction_trigger_tokens: 145_000,
+      compaction_target_tokens: 54_000, compaction_trigger_ratio: 0.81, compaction_target_ratio: 0.3,
+      system_tokens: 2_000, semantic_tokens: 3_000, dialogue_tokens: 7_000,
+      historical_tool_context_tokens: 0, tool_schema_tokens: 2_000, skill_catalog_tokens: 800,
+      active_skill_tokens: 200, active_tool_context_tokens: 0,
+    }
+    const context = {navigation, messages: [], contextBudget}
+    const onRename = vi.fn(async () => context)
+    const onCompact = vi.fn(async () => context)
+    const onClear = vi.fn(async () => context)
+    const props = {
+      initial: context, themeMode: 'dark' as const, toolDetails: false,
+      onProject: async () => context, onConversation: async () => context, onProfile: async () => context,
+      onRename, onCompact, onClear, onPrompt: async () => { throw new Error('not called') },
+    }
+
+    const budget = render(<App {...props} />)
+    budget.stdin.write('/context')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    budget.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(budget.lastFrame()).toContain('上下文预算')
+    expect(budget.lastFrame()).toContain('当前模型输入')
+
+    const rename = render(<App {...props} />)
+    rename.stdin.write('/rename 新会话名称')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    rename.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onRename).toHaveBeenCalledWith('新会话名称')
+
+    const compact = render(<App {...props} />)
+    compact.stdin.write('/compact')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    compact.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onCompact).toHaveBeenCalledOnce()
+
+    const clear = render(<App {...props} />)
+    clear.stdin.write('/clear')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    clear.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(clear.lastFrame()).toContain('确认清空')
+    clear.stdin.write('\u001b[B')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    clear.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onClear).toHaveBeenCalledOnce()
   })
 
   it('selects files and knowledge bases through the at-resource menu', async () => {
