@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Local RAG · 本地知识库",
+  title: "ProvenAct · 本地知识库",
   description: "Local-first private knowledge base with grounded answers and traceable sources.",
 };
 

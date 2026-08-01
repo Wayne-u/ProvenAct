@@ -32,11 +32,11 @@ export function resolveRuntimePaths(
   environment: NodeJS.ProcessEnv = process.env,
   moduleUrl = import.meta.url,
 ): RuntimePaths {
-  const explicit = environment.MY_RAG_REPO_ROOT
+  const explicit = environment.PROVENACT_REPO_ROOT
   const repository = explicit
     ? (isRepository(explicit) ? resolve(explicit) : undefined)
     : findRepository(dirname(fileURLToPath(moduleUrl))) ?? findRepository(process.cwd())
-  if (!repository) throw new Error('无法定位 Local RAG 仓库，请设置 MY_RAG_REPO_ROOT')
+  if (!repository) throw new Error('无法定位 ProvenAct 仓库，请设置 PROVENACT_REPO_ROOT')
   const configRoot = environment.APPDATA
   if (!configRoot) throw new Error('APPDATA 未设置，无法保存 CLI 配置')
   return {
@@ -47,7 +47,7 @@ export function resolveRuntimePaths(
     backendLauncher: join(repository, 'cli', 'bridge', 'start_backend.ps1'),
     logDirectory: join(repository, 'logs'),
     serverRecord: join(repository, 'logs', 'cli-backend.json'),
-    configDirectory: join(configRoot, 'my-rag'),
+    configDirectory: join(configRoot, 'provenact'),
   }
 }
 

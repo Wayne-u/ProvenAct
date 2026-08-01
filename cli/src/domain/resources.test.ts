@@ -15,7 +15,7 @@ afterEach(async () => {
 
 describe('CLI resources', () => {
   it('indexes project files, directories, and mounted knowledge bases', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'my-rag-resources-'))
+    const root = await mkdtemp(join(tmpdir(), 'provenact-resources-'))
     temporaryDirectories.push(root)
     await mkdir(join(root, 'src'))
     await writeFile(join(root, 'src', 'app.ts'), 'export {}')
@@ -41,7 +41,7 @@ describe('CLI resources', () => {
   })
 
   it('recognizes quoted absolute file paths from terminal drop paste', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'my-rag-drop-'))
+    const root = await mkdtemp(join(tmpdir(), 'provenact-drop-'))
     temporaryDirectories.push(root)
     const first = join(root, 'first file.txt')
     const second = join(root, 'second.txt')

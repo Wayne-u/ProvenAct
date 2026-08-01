@@ -582,7 +582,7 @@ async def test_powershell_analyzer_identifies_external_sensitive_and_policy_path
 
     plan = await PowerShellAnalyzer().analyze(
         workspace,
-        "Get-Content ..\\outside\\.env; Set-Content .my-rag\\permissions.json '{}'",
+        "Get-Content ..\\outside\\.env; Set-Content .provenact\\permissions.json '{}'",
     )
 
     external = next(path for path in plan.paths if path.raw.endswith(".env"))

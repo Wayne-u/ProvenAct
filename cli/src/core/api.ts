@@ -89,7 +89,7 @@ export class ApiClient {
     try {
       response = await fetch(`${this.baseUrl}${path}`, {...init, headers})
     } catch (error) {
-      throw new ApiNetworkError(`无法连接 Local RAG：${(error as Error).message}`, {cause: error})
+      throw new ApiNetworkError(`无法连接 ProvenAct：${(error as Error).message}`, {cause: error})
     }
     if (!response.ok) throw await responseError(response)
     return response
@@ -127,7 +127,7 @@ export class ApiClient {
       },
       body: JSON.stringify({username, password}),
     }).catch((error: unknown) => {
-      throw new ApiNetworkError(`无法连接 Local RAG：${(error as Error).message}`, {cause: error})
+      throw new ApiNetworkError(`无法连接 ProvenAct：${(error as Error).message}`, {cause: error})
     })
     if (!response.ok) throw await responseError(response)
     let cookies: SessionCookies

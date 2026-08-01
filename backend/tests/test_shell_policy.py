@@ -83,7 +83,7 @@ def test_project_shell_policy_default_save_conflict_invalid_and_delete(tmp_path:
         assert saved_body["status"] == "valid"
         assert len(saved_body["file_sha256"]) == 64
         assert len(saved_body["policy_hash"]) == 64
-        policy_path = project_root / ".my-rag" / "permissions.json"
+        policy_path = project_root / ".provenact" / "permissions.json"
         assert json.loads(policy_path.read_text(encoding="utf-8")) == custom_policy
 
         conflict = client.put(
@@ -151,7 +151,7 @@ def test_project_shell_policy_rejects_invalid_schema_and_control_path(tmp_path: 
         )
         assert invalid_schema.status_code == 422
 
-        (project_root / ".my-rag").write_text("not a directory", encoding="utf-8")
+        (project_root / ".provenact").write_text("not a directory", encoding="utf-8")
         blocked = client.put(
             f"/api/projects/{project_id}/shell-policy",
             json={
@@ -175,7 +175,7 @@ def test_project_shell_policy_rejects_invalid_schema_and_control_path(tmp_path: 
 def test_invalid_project_policy_creates_chat_run_without_shell(tmp_path: Path):
     init_database()
     workspace = Workspace.open(str(tmp_path))
-    (tmp_path / ".my-rag").write_text("not a directory", encoding="utf-8")
+    (tmp_path / ".provenact").write_text("not a directory", encoding="utf-8")
 
     with SessionLocal() as session:
         profile = session.scalar(

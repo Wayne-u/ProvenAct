@@ -75,7 +75,7 @@ async def edit_file(workspace: Workspace, context: ToolContext, value: BaseModel
         path = paths[0]
         if path.casefold() == POLICY_RELATIVE_PATH.casefold():
             raise ToolFailure(
-                ".my-rag/permissions.json 只能通过项目设置修改",
+                ".provenact/permissions.json 只能通过项目设置修改",
                 code="POLICY_DENIED",
                 retryable=False,
             )

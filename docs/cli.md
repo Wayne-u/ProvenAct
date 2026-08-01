@@ -1,4 +1,4 @@
-# Local RAG CLI
+# ProvenAct CLI
 
 CLI 与网页端共享同一个 FastAPI 后端、项目、对话、模型配置和运行记录。CLI 只在 `cli/` 内实现终端交互；后端通过 `/api/health` 的协议版本字段明确校验兼容性。
 
@@ -17,19 +17,19 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\install-cli.ps1
 ```
 
-安装脚本构建 `cli/` 并通过 npm link 注册 `my-rag`。它保留到当前仓库的链接，因此 CLI 能使用仓库内的 Python 环境、后端与凭据桥接脚本。
+安装脚本构建 `cli/` 并通过 npm link 注册 `provenact`。它保留到当前仓库的链接，因此 CLI 能使用仓库内的 Python 环境、后端与凭据桥接脚本。
 
 ## 首次使用
 
 ```powershell
-my-rag doctor
-my-rag auth login
-my-rag
+provenact doctor
+provenact auth login
+provenact
 ```
 
-若 8000 端口已有兼容的 Local RAG 后端，CLI 会直接共享；否则会静默启动仓库内的 FastAPI。`my-rag server stop` 只停止由 CLI 自己启动且通过健康检查确认的进程。
+若 8000 端口已有兼容的 ProvenAct 后端，CLI 会直接共享；否则会静默启动仓库内的 FastAPI。`provenact server stop` 只停止由 CLI 自己启动且通过健康检查确认的进程。
 
-会话 Cookie 存入 Windows Credential Manager，CLI 配置存入 `%APPDATA%\my-rag\config.json`，后端日志位于仓库 `logs/`。API Key 仍由后端的系统凭据库管理，不写入 CLI 配置。
+会话 Cookie 存入 Windows Credential Manager，CLI 配置存入 `%APPDATA%\provenact\config.json`，后端日志位于仓库 `logs/`。API Key 仍由后端的系统凭据库管理，不写入 CLI 配置。
 
 ## 交互模式
 
@@ -69,24 +69,24 @@ CLI 会优先识别当前工作目录所属的项目，并停留在项目主页�
 直接提问：
 
 ```powershell
-my-rag ask "概括这个项目的架构"
-Get-Content .\prompt.md | my-rag ask --quiet
-my-rag ask "检查附件" --file .\report.pdf --ref src
+provenact ask "概括这个项目的架构"
+Get-Content .\prompt.md | provenact ask --quiet
+provenact ask "检查附件" --file .\report.pdf --ref src
 ```
 
 机器读取使用 NDJSON；每行是 `event` 或最终 `result`：
 
 ```powershell
-my-rag ask "运行测试并说明失败" --json > run.ndjson
-my-rag attach <run-id> --json
+provenact ask "运行测试并说明失败" --json > run.ndjson
+provenact attach <run-id> --json
 ```
 
 无头模式不会自动批准工具。运行进入审批状态时退出码为 6，运行保持等待；可用以下命令显式处理后再接入：
 
 ```powershell
-my-rag run status <run-id>
-my-rag run approve <run-id> <approval-id> --decision once
-my-rag attach <run-id>
+provenact run status <run-id>
+provenact run approve <run-id> <approval-id> --decision once
+provenact attach <run-id>
 ```
 
 `--decision` 只接受 `once`、`conversation` 或 `reject`。运行控制还包括 `run cancel` 和 `run retry`。
@@ -94,13 +94,13 @@ my-rag attach <run-id>
 ## 管理命令
 
 ```text
-my-rag project       项目列表、创建、重命名、归档、恢复和删除
-my-rag conversation  对话列表、创建、重命名、归档、清空和删除
-my-rag model         模型列表、CLI 默认模型、服务端默认模型和连接测试
-my-rag knowledge     知识库列表、创建和删除（别名 kb）
-my-rag config        CLI 本地主题、Thinking、权限、模式和服务地址
-my-rag auth          登录、状态、改密和退出
-my-rag server        后端状态、启动、停止和日志路径
+provenact project       项目列表、创建、重命名、归档、恢复和删除
+provenact conversation  对话列表、创建、重命名、归档、清空和删除
+provenact model         模型列表、CLI 默认模型、服务端默认模型和连接测试
+provenact knowledge     知识库列表、创建和删除（别名 kb）
+provenact config        CLI 本地主题、Thinking、权限、模式和服务地址
+provenact auth          登录、状态、改密和退出
+provenact server        后端状态、启动、停止和日志路径
 ```
 
 永久删除和清空必须显式传入 `--yes`。`model test` 会执行真实模型回答和工具调用测试，会产生 API 用量。

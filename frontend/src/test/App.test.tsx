@@ -76,7 +76,7 @@ describe('App', () => {
   it('does not report a deep-linked project missing while application data is loading', async () => {
     let resolveProjects!: (items: object[]) => void
     projectsRequest = new Promise((resolve) => { resolveProjects = resolve })
-    const project = { id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }
+    const project = { id: 'project-1', name: 'provenact', root_path: 'D:\\provenact', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }
     render(<MemoryRouter initialEntries={['/projects/project-1/chat']}><App /></MemoryRouter>)
 
     expect(await screen.findByRole('heading', { name: '正在读取项目' })).toBeInTheDocument()
@@ -89,7 +89,7 @@ describe('App', () => {
   it('does not classify a project as unavailable when only model profiles fail', async () => {
     let rejectProfiles!: (reason: Error) => void
     modelProfilesRequest = new Promise((_, reject) => { rejectProfiles = reject })
-    projects = [{ id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    projects = [{ id: 'project-1', name: 'provenact', root_path: 'D:\\provenact', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     render(<MemoryRouter initialEntries={['/projects/project-1/chat']}><App /></MemoryRouter>)
 
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/model-profiles'))).toBe(true))
@@ -129,7 +129,7 @@ describe('App', () => {
 
   it('keeps knowledge global and nests conversations under projects', async () => {
     knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', embedding_profile_id: 'embedding-1', evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null, rag_state: 'ready', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
-    projects = [{ id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null, knowledge_bases: [{ id: 'kb-1', name: '项目资料' }], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    projects = [{ id: 'project-1', name: 'provenact', root_path: 'D:\\provenact', archived_at: null, knowledge_bases: [{ id: 'kb-1', name: '项目资料' }], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     conversations = [{ id: 'chat-1', project_id: 'project-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', permission_mode: 'auto', agent_mode: 'default', archived_at: null, created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     const { container } = render(<MemoryRouter><App /></MemoryRouter>)
 
@@ -137,16 +137,16 @@ describe('App', () => {
     expect(container.querySelector('.kb-card-link')).toHaveAttribute('href', '/knowledge-bases/kb-1/documents')
     expect(container.querySelector('.kb-start-chat')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: '展开 my-rag' }))
+    fireEvent.click(screen.getByRole('button', { name: '展开 provenact' }))
     expect(screen.getByRole('link', { name: '部署步骤' })).toHaveAttribute('href', '/projects/project-1/chat/chat-1')
   })
 
   it('animates the icon for a conversation with an active run', async () => {
-    projects = [{ id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    projects = [{ id: 'project-1', name: 'provenact', root_path: 'D:\\provenact', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     conversations = [{ id: 'chat-1', project_id: 'project-1', title: '正在执行', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', permission_mode: 'auto', agent_mode: 'default', active_run_status: 'running', archived_at: null, created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     render(<MemoryRouter><App /></MemoryRouter>)
 
-    fireEvent.click(await screen.findByRole('button', { name: '展开 my-rag' }))
+    fireEvent.click(await screen.findByRole('button', { name: '展开 provenact' }))
     const running = screen.getByLabelText('正在运行')
     expect(running).toHaveClass('spin', 'conversation-run-icon')
     expect(running.closest('a')).toHaveTextContent('正在执行')
@@ -176,7 +176,7 @@ describe('App', () => {
 
   it('keeps chat selection exclusive and closes search after navigation', async () => {
     knowledgeBases = [{ id: 'kb-1', name: '项目资料', description: '测试知识库', embedding_profile_id: 'embedding-1', evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null, rag_state: 'ready', created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
-    projects = [{ id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
+    projects = [{ id: 'project-1', name: 'provenact', root_path: 'D:\\provenact', archived_at: null, knowledge_bases: [], created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     conversations = [{ id: 'chat-1', project_id: 'project-1', title: '部署步骤', chat_profile_id: null, thinking_enabled: false, thinking_effort: 'medium', permission_mode: 'auto', agent_mode: 'default', archived_at: null, created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z' }]
     render(<MemoryRouter initialEntries={['/projects/project-1/chat/chat-1']}><App /></MemoryRouter>)
 

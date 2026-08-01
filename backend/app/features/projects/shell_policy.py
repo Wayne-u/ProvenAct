@@ -15,7 +15,7 @@ from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from .models import Project
 
 
-POLICY_RELATIVE_PATH = ".my-rag/permissions.json"
+POLICY_RELATIVE_PATH = ".provenact/permissions.json"
 MAX_POLICY_BYTES = 128 * 1024
 PermissionAction = Literal["allow", "ask", "deny"]
 
@@ -128,7 +128,7 @@ def _workspace(project: Project) -> Workspace:
 
 
 def _control_directory(workspace: Workspace, *, create: bool) -> Path:
-    directory = workspace.root / ".my-rag"
+    directory = workspace.root / ".provenact"
     if directory.exists():
         try:
             invalid = directory.is_symlink() or directory.is_junction() or not directory.is_dir()

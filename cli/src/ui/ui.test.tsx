@@ -31,7 +31,7 @@ describe('terminal UI', () => {
       />,
     )
 
-    expect(instance.lastFrame()).toContain('MY RAG')
+    expect(instance.lastFrame()).toContain('ProvenAct')
     expect(instance.lastFrame()).toContain('从这里开始')
     expect(instance.lastFrame()).toContain('示例项目')
     expect(instance.lastFrame()).toContain('mimo-v2.5')
@@ -286,7 +286,7 @@ describe('terminal UI', () => {
   })
 
   it('loads a dropped file path from terminal bracketed paste', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'my-rag-ui-drop-'))
+    const directory = await mkdtemp(join(tmpdir(), 'provenact-ui-drop-'))
     const file = join(directory, 'dragged file.txt')
     await writeFile(file, 'dragged')
     const context = {navigation, messages: []}
@@ -401,8 +401,8 @@ describe('terminal UI', () => {
     expect(frame).toContain('检查登录流程')
     expect(frame).toContain('✓ 读取文本文件')
     expect(frame).toContain('第一轮任务已经完成')
-    expect(frame).not.toContain('LOCAL RAG')
-    expect(frame).not.toContain('MY RAG')
+    expect(frame).not.toContain('ProvenAct')
+    expect(frame).not.toContain('ProvenAct')
     expect(frame.match(/检查登录流程/gu)).toHaveLength(1)
     expect(frame.indexOf('检查登录流程')).toBeLessThan(frame.indexOf('✓ 读取文本文件'))
     expect(frame.indexOf('✓ 读取文本文件')).toBeLessThan(frame.indexOf('第一轮任务已经完成'))

@@ -414,7 +414,7 @@ async def test_edit_file_cannot_modify_shell_policy_file(tmp_path: Path):
     prepared = runtime.prepare(
         "edit_file",
         {
-            "path": ".my-rag/permissions.json",
+            "path": ".provenact/permissions.json",
             "old_text": "",
             "new_text": "{}",
         },

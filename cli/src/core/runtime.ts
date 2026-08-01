@@ -8,9 +8,9 @@ export async function createRuntime() {
   const paths = resolveRuntimePaths()
   const configs = new ConfigStore(paths.configDirectory)
   const config = await configs.read()
-  const serverUrl = process.env.MY_RAG_SERVER_URL ?? config.serverUrl
+  const serverUrl = process.env.PROVENACT_SERVER_URL ?? config.serverUrl
   const sessions = new KeyringSessionStore(paths.python, paths.bridge, serverUrl)
-  const originToken = process.env.MY_RAG_ORIGIN_TOKEN
+  const originToken = process.env.PROVENACT_ORIGIN_TOKEN
     ?? repositoryOriginToken(paths.repository)
   const api = new ApiClient(serverUrl, sessions, originToken)
   return {

@@ -4,7 +4,7 @@ import {access} from 'node:fs/promises'
 
 import {sessionCookiesSchema, type SessionCookies} from './schemas.js'
 
-const SERVICE = 'local-rag-cli'
+const SERVICE = 'provenact-cli'
 
 interface CommandResult {
   code: number
@@ -64,7 +64,7 @@ export class KeyringSessionStore implements SessionStore {
     try {
       return sessionCookiesSchema.parse(JSON.parse(result.stdout))
     } catch (error) {
-      throw new Error('Credential Manager 中的 CLI 会话已损坏，请执行 my-rag auth logout', {cause: error})
+      throw new Error('Credential Manager 中的 CLI 会话已损坏，请执行 provenact auth logout', {cause: error})
     }
   }
 

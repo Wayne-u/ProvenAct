@@ -26,5 +26,5 @@ finally {
     Pop-Location
 }
 
-Write-Host "CLI 已安装：my-rag" -ForegroundColor Green
-Write-Host "首次使用请运行 my-rag auth login。" -ForegroundColor DarkGray
+Write-Host "CLI 已安装：provenact" -ForegroundColor Green
+Write-Host "首次使用请运行 provenact auth login。" -ForegroundColor DarkGray

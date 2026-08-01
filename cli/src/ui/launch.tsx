@@ -58,10 +58,10 @@ function withSelection(config: CliConfig, values: Partial<CliConfig>): CliConfig
 
 export async function launchInteractive(runtime: CliRuntime): Promise<void> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new Error('交互模式需要 TTY；脚本调用请使用 my-rag ask --json')
+    throw new Error('交互模式需要 TTY；脚本调用请使用 provenact ask --json')
   }
   await runtime.backend.ensure()
-  process.title = 'my-rag'
+  process.title = 'provenact'
   await ensureAuthenticated(runtime.api)
   const client = new NavigationClient(runtime.api)
   const [projects, profiles] = await Promise.all([client.projects(), client.profiles()])

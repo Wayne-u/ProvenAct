@@ -15,7 +15,7 @@ afterEach(async () => {
 
 describe('BackendManager ownership', () => {
   it('does not claim a PID recorded for a different server URL', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'my-rag-server-'))
+    const directory = await mkdtemp(join(tmpdir(), 'provenact-server-'))
     directories.push(directory)
     const serverRecord = join(directory, 'server.json')
     await writeFile(serverRecord, JSON.stringify({

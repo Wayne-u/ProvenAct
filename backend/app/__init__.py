@@ -1,1 +1,1 @@
-"""Local RAG backend."""
+"""ProvenAct backend."""

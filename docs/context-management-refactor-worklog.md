@@ -372,7 +372,7 @@
 - 外部运行目录严格限定在
   `%LOCALAPPDATA%\LocalRAG\benchmarks\actual-budget\<run-id>`；一个 bare clone
   派生 frontend-design、brand-guidelines 和 theme-factory 三个 detached worktree，
-  并禁用 origin push URL。Actual clone、依赖和原始证据不会进入 my-rag。
+  并禁用 origin push URL。Actual clone、依赖和原始证据不会进入 provenact。
 - 每个 worktree 从上游规则追加精简的角色与架构约束，写入前验证 UTF-8 总大小不超过
   32 KiB，再建立本地 fixture commit。主 Suite 明确要求被 UI 消费的 loot-core
   预算后端垂直切片，辅助 Suite 分别限定到既有 onboarding 和 Budget Analysis。

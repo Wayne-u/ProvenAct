@@ -1,4 +1,4 @@
-# Local RAG
+# ProvenAct
 
 单用户、本地优先的项目 Agent 与 RAG 知识库。项目以本地文件夹为工作区，知识库作为可选的全局模块挂载；文档、索引、聊天记录和评测结果保存在本机。支持本地 Ollama 与 DeepSeek 等 OpenAI 兼容模型，不依赖 Docker。
 
@@ -64,16 +64,16 @@ Set-ExecutionPolicy -Scope Process Bypass
 首次安装后可直接进入共享同一后端、项目和对话的终端 Agent：
 
 ```powershell
-my-rag auth login
-my-rag
+provenact auth login
+provenact
 ```
 
 无头调用支持流式文本、NDJSON、stdin、附件和结构化引用：
 
 ```powershell
-my-rag ask "概括当前项目"
-Get-Content .\prompt.md | my-rag ask --quiet
-my-rag ask "检查报告" --file .\report.pdf --ref src --json
+provenact ask "概括当前项目"
+Get-Content .\prompt.md | provenact ask --quiet
+provenact ask "检查报告" --file .\report.pdf --ref src --json
 ```
 
 CLI 默认使用暖色品牌主题、终端原生滚屏和折叠工具摘要；危险命令会在终端内明确审批。完整安装、快捷键、管理命令和退出码见 [CLI 使用文档](docs/cli.md)。

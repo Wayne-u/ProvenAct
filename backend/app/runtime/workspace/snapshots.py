@@ -23,7 +23,7 @@ _IGNORED_DIRECTORIES = {
     "venv",
 }
 _BUILD_DIRECTORIES = {"build", "dist", "target"}
-_POLICY_PATH = ".my-rag/permissions.json"
+_POLICY_PATH = ".provenact/permissions.json"
 _MAX_METADATA_HASH_BYTES = 32 * 1024 * 1024
 
 

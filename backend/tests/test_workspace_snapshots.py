@@ -22,8 +22,8 @@ def test_snapshot_stores_safe_text_and_only_metadata_for_build_and_binary(tmp_pa
         "-----BEGIN PRIVATE KEY-----\nsecret",
         encoding="utf-8",
     )
-    (workspace_root / ".my-rag").mkdir()
-    (workspace_root / ".my-rag" / "permissions.json").write_text("{}", encoding="utf-8")
+    (workspace_root / ".provenact").mkdir()
+    (workspace_root / ".provenact" / "permissions.json").write_text("{}", encoding="utf-8")
     (workspace_root / "node_modules").mkdir()
     (workspace_root / "node_modules" / "package.js").write_text("ignored", encoding="utf-8")
 
@@ -38,7 +38,7 @@ def test_snapshot_stores_safe_text_and_only_metadata_for_build_and_binary(tmp_pa
     assert snapshot.entries["build/output.txt"].kind == "metadata"
     assert ".env" not in snapshot.entries
     assert "misnamed.txt" not in snapshot.entries
-    assert ".my-rag/permissions.json" not in snapshot.entries
+    assert ".provenact/permissions.json" not in snapshot.entries
     assert "node_modules/package.js" not in snapshot.entries
     assert len(snapshot.tree_id) == 40
     verified = subprocess.run(

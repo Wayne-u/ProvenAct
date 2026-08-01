@@ -330,8 +330,8 @@ def path_access(
     relative = workspace.relative(resolved) if not external else resolved.as_posix()
     sensitive = Workspace.is_sensitive(relative)
     policy_file = (
-        relative.replace("\\", "/").casefold().endswith("/.my-rag/permissions.json")
-        or relative.casefold() == ".my-rag/permissions.json"
+        relative.replace("\\", "/").casefold().endswith("/.provenact/permissions.json")
+        or relative.casefold() == ".provenact/permissions.json"
     )
     return ShellPathAccess(
         raw=raw,

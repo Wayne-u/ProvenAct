@@ -41,4 +41,4 @@ if ($InstallModels) {
     ollama create qwen3.5:4b-rag -f (Join-Path $PSScriptRoot "qwen3.5-rag.Modelfile")
 }
 
-Write-Host "安装完成。运行 my-rag 或 scripts\dev.ps1。" -ForegroundColor Green
+Write-Host "安装完成。运行 provenact 或 scripts\dev.ps1。" -ForegroundColor Green

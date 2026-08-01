@@ -39,7 +39,7 @@ def main() -> int:
             "DATA_DIR": str(state_root / "data"),
             "PRIVATE_STATE_DIR": str(state_root / "private-state"),
             "WORKSPACE_SNAPSHOT_DIR": str(state_root / "workspace-snapshots"),
-            "KEYRING_SERVICE_NAME": f"local-rag-{state_root.name}",
+            "KEYRING_SERVICE_NAME": f"provenact-{state_root.name}",
         }
     )
     from acceptance.api import AcceptanceApi

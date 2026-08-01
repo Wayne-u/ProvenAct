@@ -110,7 +110,7 @@ async function attach(chat: ChatClient, runId: string, reporter: Reporter): Prom
     if (run.status === 'failed') throw new RunFailedError(run.error ?? '运行失败')
   } catch (error) {
     if (error instanceof ApprovalRequiredError) {
-      console.error(`运行 ${runId} 正在等待批准；请在交互模式中处理，或稍后使用 my-rag attach ${runId}`)
+      console.error(`运行 ${runId} 正在等待批准；请在交互模式中处理，或稍后使用 provenact attach ${runId}`)
       process.exitCode = 6
       return
     }

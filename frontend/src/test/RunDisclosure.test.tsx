@@ -17,7 +17,7 @@ const run: ConversationRun = {
   permission_mode: 'auto',
   agent_mode: 'default',
   scope: { version: 1, workspace_paths: [], knowledge_bases: [], knowledge_explicit: false, warnings: [] },
-  workspace_root: 'D:\\my-rag', max_tool_calls: 64, tool_calls_used: 1, tool_execution_count: 2, current_activity: '完成',
+  workspace_root: 'D:\\provenact', max_tool_calls: 64, tool_calls_used: 1, tool_execution_count: 2, current_activity: '完成',
   input_tokens: 100, output_tokens: 20, reasoning_tokens: 5, cached_input_tokens: 60, model_calls: 2, peak_input_tokens: 80,
   active_skill: null, tool_schema_tokens: 0, tool_schema_hash: 'a'.repeat(64),
   tool_protocol_version: 4,

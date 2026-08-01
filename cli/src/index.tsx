@@ -12,8 +12,8 @@ import {RunFailedError} from './domain/runSession.js'
 import {launchInteractive} from './ui/launch.js'
 
 const program = new Command()
-  .name('my-rag')
-  .description('Local RAG 的终端 Agent 与管理客户端')
+  .name('provenact')
+  .description('ProvenAct 的终端 Agent 与管理客户端')
   .version('0.2.0')
   .showHelpAfterError()
 

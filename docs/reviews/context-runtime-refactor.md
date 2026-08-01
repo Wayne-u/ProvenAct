@@ -437,9 +437,9 @@ Fork、Context Revert 和 Workspace Revert 必须复制或重建 Generation 投�
 
 ### 真实验收环境与总结果
 
-- 验收目录：`D:\my-rag\data\acceptance\context-refactor-20260721T045844Z`。
-- 隔离数据库：`D:\my-rag\data\acceptance\context-refactor-20260721T045844Z\runtime\data\metadata.db`。
-- 最终证据：`D:\my-rag\data\acceptance\context-refactor-20260721T045844Z\result.json`，状态 `passed`。
+- 验收目录：`D:\provenact\data\acceptance\context-refactor-20260721T045844Z`。
+- 隔离数据库：`D:\provenact\data\acceptance\context-refactor-20260721T045844Z\runtime\data\metadata.db`。
+- 最终证据：`D:\provenact\data\acceptance\context-refactor-20260721T045844Z\result.json`，状态 `passed`。
 - 真实模型：`opencode_go:deepseek-v4-flash`；主 Profile 为 256K，压缩 Profile 声明窗口 96K、实际输入上限 77,120。
 - 主 Conversation：`00b592bf-ab47-4d32-a056-7ef2b39706c7`；Project：`bb7ba1ea-7665-4f9a-93f7-9601f92b2830`。
 - Fork Conversation：`09506bde-cc93-49aa-97e6-4fcd63c94f00`。

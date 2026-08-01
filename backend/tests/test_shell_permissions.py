@@ -405,15 +405,15 @@ async def test_permission_modes_cannot_override_rules_or_hard_denials(
 
 @pytest.mark.asyncio
 async def test_policy_file_is_readable_but_direct_write_is_denied(tmp_path: Path):
-    control = tmp_path / ".my-rag"
+    control = tmp_path / ".provenact"
     control.mkdir()
     (control / "permissions.json").write_text("{}", encoding="utf-8")
     runtime = _runtime(Workspace.open(str(tmp_path)), default_shell_policy())
 
-    reading = await _decision(runtime, "Get-Content .my-rag\\permissions.json")
+    reading = await _decision(runtime, "Get-Content .provenact\\permissions.json")
     writing = await _decision(
         runtime,
-        "Set-Content .my-rag\\permissions.json '{}'",
+        "Set-Content .provenact\\permissions.json '{}'",
     )
 
     assert reading.action == "allow"

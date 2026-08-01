@@ -48,7 +48,7 @@ try {
     }
 
     if ($health.rag_state -eq "ready") {
-        Write-Host "Local RAG 已启动：http://127.0.0.1:8000" -ForegroundColor Green
+        Write-Host "ProvenAct 已启动：http://127.0.0.1:8000" -ForegroundColor Green
     } elseif ($health.rag_state -eq "disabled") {
         Write-Host "Local Agent 已启动（RAG 默认关闭）：http://127.0.0.1:8000" -ForegroundColor Green
     } else {

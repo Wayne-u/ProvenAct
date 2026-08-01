@@ -40,7 +40,7 @@ class FullChainAcceptance(ApprovalScenario):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         self.output_dir = ROOT / "data" / "acceptance" / stamp
         self.output_dir.mkdir(parents=True, exist_ok=False)
-        self.workspace_root = Path(tempfile.mkdtemp(prefix="local-rag-acceptance-"))
+        self.workspace_root = Path(tempfile.mkdtemp(prefix="provenact-acceptance-"))
         self.api = AcceptanceApi()
         self.profile: dict | None = None
         self.projects: list[dict] = []

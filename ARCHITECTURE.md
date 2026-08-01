@@ -1,4 +1,4 @@
-# Local RAG architecture
+# ProvenAct architecture
 
 Retrieval is scoped in SQLite first, then executed against the LanceDB child table:
 
@@ -78,7 +78,7 @@ Workspace paths are canonicalized by the backend and model tool inputs remain re
 receive knowledge retrieval, code reading, transactional patch, and Shell tools. Approval
 checkpoints and decisions are persisted, so waiting does not occupy the worker
 and execution resumes from the original analyzed tool batch after a restart or user decision.
-Project rules live in `.my-rag/permissions.json`; invalid rules disable only Shell.
+Project rules live in `.provenact/permissions.json`; invalid rules disable only Shell.
 
 ## Agent runs and modes
 

@@ -14,7 +14,7 @@ afterEach(async () => {
 
 describe('ConfigStore', () => {
   it('returns defaults and persists non-secret state atomically', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'my-rag-cli-'))
+    const directory = await mkdtemp(join(tmpdir(), 'provenact-cli-'))
     directories.push(directory)
     const store = new ConfigStore(directory)
     const defaults = await store.read()

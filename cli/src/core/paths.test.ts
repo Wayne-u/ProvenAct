@@ -15,7 +15,7 @@ afterEach(async () => {
 
 describe('resolveRuntimePaths', () => {
   it('finds the repository from a linked CLI module', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'my-rag-repo-'))
+    const repository = await mkdtemp(join(tmpdir(), 'provenact-repo-'))
     directories.push(repository)
     await Promise.all([
       mkdir(join(repository, 'backend'), {recursive: true}),
@@ -33,6 +33,6 @@ describe('resolveRuntimePaths', () => {
     )
 
     expect(paths.repository).toBe(repository)
-    expect(paths.configDirectory).toBe(join(repository, 'appdata', 'my-rag'))
+    expect(paths.configDirectory).toBe(join(repository, 'appdata', 'provenact'))
   })
 })

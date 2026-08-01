@@ -36,7 +36,7 @@ from .runtime.worker import worker
 from .version import APP_VERSION
 
 settings = get_settings()
-logger = logging.getLogger("local_rag.api")
+logger = logging.getLogger("provenact.api")
 
 
 def _error(message: str, status: int, code: str, request_id: str | None = None) -> JSONResponse:

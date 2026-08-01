@@ -82,7 +82,7 @@ class Settings(BaseSettings):
         env_file=PROJECT_ROOT / ".env", extra="ignore"
     )
 
-    app_name: str = "Local RAG"
+    app_name: str = "ProvenAct"
     api_prefix: str = "/api"
     data_dir: Path = PROJECT_ROOT / "data"
     workspace_snapshot_dir: Path = Field(default_factory=_snapshot_root)

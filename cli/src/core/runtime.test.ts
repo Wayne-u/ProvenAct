@@ -14,11 +14,11 @@ afterEach(async () => {
 
 describe('CLI runtime configuration', () => {
   it('uses a temporary server URL without writing it into stored configuration', async () => {
-    const appData = await mkdtemp(join(tmpdir(), 'my-rag-runtime-'))
+    const appData = await mkdtemp(join(tmpdir(), 'provenact-runtime-'))
     directories.push(appData)
     vi.stubEnv('APPDATA', appData)
-    vi.stubEnv('MY_RAG_REPO_ROOT', process.cwd().replace(/[\\/]cli$/, ''))
-    vi.stubEnv('MY_RAG_SERVER_URL', 'http://127.0.0.1:8010/api')
+    vi.stubEnv('PROVENACT_REPO_ROOT', process.cwd().replace(/[\\/]cli$/, ''))
+    vi.stubEnv('PROVENACT_SERVER_URL', 'http://127.0.0.1:8010/api')
 
     const runtime = await createRuntime()
 

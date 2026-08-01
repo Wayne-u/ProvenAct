@@ -38,7 +38,7 @@ export function registerSystemCommands(program: Command, runtime: () => Promise<
   })
 
   const auth = program.command('auth').description('登录与会话管理')
-  auth.command('login').description('登录 Local RAG').action(async () => {
+  auth.command('login').description('登录 ProvenAct').action(async () => {
     const context = await runtime()
     await context.backend.ensure()
     const user = await interactiveLogin(context.api)

@@ -18,5 +18,5 @@ Invoke-CleanupSteps -Steps @(
 )
 
 if (-not $Quiet) {
-    Write-Host "Local RAG 前后端已停止。" -ForegroundColor Green
+    Write-Host "ProvenAct 前后端已停止。" -ForegroundColor Green
 }

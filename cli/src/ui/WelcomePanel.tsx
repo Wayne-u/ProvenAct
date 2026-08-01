@@ -41,7 +41,7 @@ export function WelcomePanel({navigation, theme, narrow}: {
     >
       <Box flexDirection={narrow ? 'column' : 'row'} justifyContent="space-between">
         <Text>
-          <Text bold {...inkColor(theme.accentStrong)}>◆ MY RAG</Text>
+          <Text bold {...inkColor(theme.accentStrong)}>◆ ProvenAct</Text>
           <Text dimColor>  local knowledge agent</Text>
         </Text>
         {!narrow && <Text dimColor>本地优先 · 流式响应</Text>}
@@ -49,7 +49,7 @@ export function WelcomePanel({navigation, theme, narrow}: {
 
       <Box flexDirection="column" marginTop={1}>
         <Text bold>从这里开始</Text>
-        <Text dimColor>描述你想完成的事，MY RAG 会结合项目与本地知识推进任务。</Text>
+        <Text dimColor>描述你想完成的事，ProvenAct 会结合项目与本地知识推进任务。</Text>
       </Box>
 
       <Box flexDirection="column" marginTop={1}>

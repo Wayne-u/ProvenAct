@@ -26,7 +26,7 @@ _CREDENTIAL_ARGUMENT = re.compile(
     r"(?i)(?:--?(?:api[-_]?key|access[-_]?token|auth[-_]?token|password|passwd|secret|credential)"
     r"(?:\s+|=)|\$env:[A-Z0-9_]*(?:KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)[A-Z0-9_]*\s*=)"
 )
-_POLICY_PATH = re.compile(r"(?i)(?:^|[\\/])\.my-rag[\\/]permissions\.json(?:$|[\s'\"])")
+_POLICY_PATH = re.compile(r"(?i)(?:^|[\\/])\.provenact[\\/]permissions\.json(?:$|[\s'\"])")
 _POLICY_READ_COMMANDS = {"cat", "gc", "get-content", "get-item", "gi", "test-path"}
 _PATH_TOOLS = {"read_file", "search_code", "edit_file"}
 _NETWORK_COMMANDS = {
@@ -205,7 +205,7 @@ class ShellPermissionPolicy:
         if prepared.spec.name == "shell" and not self.shell_available:
             return PolicyEvaluation(
                 "deny",
-                "Shell 权限文件无效；修复 .my-rag/permissions.json 后重新创建 Run",
+                "Shell 权限文件无效；修复 .provenact/permissions.json 后重新创建 Run",
                 failure_code="CAPABILITY_UNAVAILABLE",
             )
         arguments = prepared.arguments
@@ -387,7 +387,7 @@ class ShellPermissionPolicy:
             for command in plan.commands
             if _POLICY_PATH.search(command.text)
         ):
-            return "Shell 不能直接修改 .my-rag/permissions.json"
+            return "Shell 不能直接修改 .provenact/permissions.json"
         return ""
 
     @staticmethod
@@ -395,7 +395,7 @@ class ShellPermissionPolicy:
         if any(path.sensitive for path in paths):
             return f"{source}不能访问敏感路径"
         if any(path.policy_file and path.write for path in paths):
-            return f"{source}不能直接修改 .my-rag/permissions.json"
+            return f"{source}不能直接修改 .provenact/permissions.json"
         return ""
 
 

@@ -138,7 +138,7 @@ export function Composer({
       return
     }
     if (!(key.ctrl && input === 'e')) return
-    const file = join(tmpdir(), `my-rag-prompt-${process.pid}.md`)
+    const file = join(tmpdir(), `provenact-prompt-${process.pid}.md`)
     setEditing(true)
     void suspendTerminal(async () => {
       await writeFile(file, value, 'utf8')

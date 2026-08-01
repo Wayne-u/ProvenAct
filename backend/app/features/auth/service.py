@@ -20,7 +20,7 @@ from .schemas import AuthUserRead, ChangePasswordRequest, LoginRequest
 settings = get_settings()
 router = APIRouter(prefix="/auth", tags=["auth"])
 password_hash = PasswordHash.recommended()
-logger = logging.getLogger("local_rag.auth")
+logger = logging.getLogger("provenact.auth")
 SESSION_COOKIE = "rag_session"
 CSRF_COOKIE = "rag_csrf"
 

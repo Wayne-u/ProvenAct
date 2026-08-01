@@ -5,7 +5,7 @@ import tempfile
 import pytest
 
 
-TEST_DATA_DIR = tempfile.mkdtemp(prefix="local-rag-tests-")
+TEST_DATA_DIR = tempfile.mkdtemp(prefix="provenact-tests-")
 os.environ["DATA_DIR"] = TEST_DATA_DIR
 os.environ["WORKSPACE_SNAPSHOT_DIR"] = os.path.join(
     TEST_DATA_DIR,

@@ -43,7 +43,7 @@ const conversation: Conversation = {
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z',
 }
 const project = {
-  id: 'project-1', name: 'my-rag', root_path: 'D:\\my-rag', archived_at: null,
+  id: 'project-1', name: 'provenact', root_path: 'D:\\provenact', archived_at: null,
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z', knowledge_bases: [],
 }
 const profile: ModelProfile = {

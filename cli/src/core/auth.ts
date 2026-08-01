@@ -4,7 +4,7 @@ import type {AuthUser} from './schemas.js'
 
 export async function interactiveLogin(api: ApiClient): Promise<AuthUser> {
   if (!process.stdin.isTTY) {
-    throw new ApiError('未登录，请先执行 my-rag auth login', 401, 'not_authenticated')
+    throw new ApiError('未登录，请先执行 provenact auth login', 401, 'not_authenticated')
   }
   const username = await promptText('用户名：')
   const password = await promptSecret('密码：')
