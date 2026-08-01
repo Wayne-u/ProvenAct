@@ -170,16 +170,25 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       : kind === 'thinking'
         ? {thinkingEffort: value as CliConfig['thinkingEffort']}
         : {agentMode: value as CliConfig['agentMode']}
-    const conversation = snapshot.conversation
-      ? await client.updateConversation(snapshot.conversation.id, changes)
-      : undefined
-    const next = conversation ? updateSelectedConversation(conversation) : snapshot
-    await persist(next, values)
-    return {
-      navigation: next,
-      thinkingEffort: config.thinkingEffort,
-      permissionMode: config.permissionMode,
-      agentMode: config.agentMode,
+    const previousConfig = config
+    const optimisticConfig = withSelection(config, values)
+    config = optimisticConfig
+    try {
+      const conversation = snapshot.conversation
+        ? await client.updateConversation(snapshot.conversation.id, changes)
+        : undefined
+      const next = conversation ? updateSelectedConversation(conversation) : snapshot
+      await runtime.configs.write(config)
+      snapshot = next
+      return {
+        navigation: next,
+        thinkingEffort: config.thinkingEffort,
+        permissionMode: config.permissionMode,
+        agentMode: config.agentMode,
+      }
+    } catch (error) {
+      if (config === optimisticConfig) config = previousConfig
+      throw error
     }
   }
   const onRename = async (title: string) => {

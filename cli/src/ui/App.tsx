@@ -12,7 +12,7 @@ import {Composer, composerContextItems, type ComposerContextItem} from './Compos
 import {commandsForSkills} from './CommandMenu.js'
 import {ContextPanel} from './ContextPanel.js'
 import {Picker, type PickerItem} from './Picker.js'
-import {preferenceItems, withAgentMode, type PreferenceContext, type PreferenceKind} from './preferences.js'
+import {preferenceItems, type PreferenceContext, type PreferenceKind} from './preferences.js'
 import {RollbackPrompt, runChoices, RunPicker} from './RunActionPrompt.js'
 import type {ComposerStatus} from './StatusBar.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
@@ -151,6 +151,7 @@ export function App({
     || (busy && !active)
   const approvalResolver = useRef<(decision: ApprovalDecision) => void>(undefined)
   const resuming = useRef(false)
+  const preferenceSaving = useRef(false)
   const pickerItems = useMemo<PickerItem[]>(() => [
     ...navigation.projects.map((item) => ({
       id: item.id, kind: 'project' as const, label: item.name, description: `项目 · ${item.root_path}`,
@@ -178,7 +179,7 @@ export function App({
         : pickerKind === 'permission' ? navigation.conversation?.permission_mode ?? permissionMode
           : pickerKind === 'thinking'
             ? navigation.conversation && !navigation.conversation.thinking_enabled ? 'off' : navigation.conversation?.thinking_effort ?? thinkingEffort
-            : pickerKind === 'agent' ? navigation.conversation?.agent_mode ?? agentMode
+            : pickerKind === 'agent' ? agentMode
               : pickerKind === 'clear' ? 'cancel' : undefined
   const historyRuns = useMemo(() => runChoices(items), [items])
   const commandOptions = useMemo(() => commandsForSkills(skills), [skills])
@@ -199,7 +200,7 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
     ...(gitBranch ? {gitBranch} : {}),
     permission: navigation.conversation?.permission_mode ?? permissionMode,
     ...(contextPercent !== undefined ? {contextPercent} : {}),
-    agentMode: navigation.conversation?.agent_mode ?? agentMode,
+    agentMode,
   }
 
   const requestApproval: ApprovalRequest = (next) => new Promise((resolve) => {
@@ -265,18 +266,15 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
       return
     }
     if (approval || runAction) return
-    if (key.shift && key.tab && !busy && onPreference) {
-      const nextMode = (navigation.conversation?.agent_mode ?? agentMode) === 'plan' ? 'default' : 'plan'
-      const previousNavigation = navigation
+    if (key.shift && key.tab && !busy && !preferenceSaving.current && onPreference) {
+      const nextMode = agentMode === 'plan' ? 'default' : 'plan'
       const previousMode = agentMode
-      setNavigation(withAgentMode(navigation, nextMode)); setAgentMode(nextMode); setNotice('')
-      setBusy(true)
+      setAgentMode(nextMode); setNotice(''); preferenceSaving.current = true
       void onPreference('agent', nextMode).then((next) => {
-        applyPreference(next)
-        setNotice('')
+        setAgentMode(next.agentMode)
       }).catch((error: unknown) => {
-        setNavigation(previousNavigation); setAgentMode(previousMode); setNotice((error as Error).message)
-      }).finally(() => setBusy(false))
+        setAgentMode(previousMode); setNotice((error as Error).message)
+      }).finally(() => { preferenceSaving.current = false })
       return
     }
     if (key.ctrl && input === 'p' && !busy) { setPickerKind(undefined); setMode('picker') }
@@ -296,19 +294,23 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
     if (item.kind === 'clear' && item.id === 'cancel') {
       setPickerKind(undefined); setMode('chat'); return
     }
-    if (onPreference && ['permission', 'thinking', 'agent'].includes(item.kind)) {
-      const previousNavigation = navigation
+    if (onPreference && item.kind === 'agent') {
+      if (preferenceSaving.current) return
       const previousMode = agentMode
-      if (item.kind === 'agent') {
-        setNavigation(withAgentMode(navigation, item.id as AgentMode)); setAgentMode(item.id as AgentMode)
-        setPickerKind(undefined); setMode('chat')
-      }
+      setAgentMode(item.id as AgentMode); setPickerKind(undefined); setMode('chat'); setNotice('')
+      preferenceSaving.current = true
+      void onPreference('agent', item.id).then((next) => {
+        setAgentMode(next.agentMode)
+      }).catch((error: unknown) => {
+        setAgentMode(previousMode); setNotice((error as Error).message)
+      }).finally(() => { preferenceSaving.current = false })
+      return
+    }
+    if (onPreference && ['permission', 'thinking'].includes(item.kind)) {
       setBusy(true)
       void onPreference(item.kind as PreferenceKind, item.id).then((next) => {
-        applyPreference(next)
-        setPickerKind(undefined); setMode('chat'); setNotice('')
+        applyPreference(next); setPickerKind(undefined); setMode('chat'); setNotice('')
       }).catch((error: unknown) => {
-        if (item.kind === 'agent') { setNavigation(previousNavigation); setAgentMode(previousMode) }
         setNotice((error as Error).message); setPickerKind(undefined); setMode('chat')
       }).finally(() => setBusy(false))
       return
@@ -417,7 +419,7 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
       error: null, references: [], attachments: [], run_id: null, run_status: null,
       created_at: new Date().toISOString(),
     }
-    const promptMode = navigation.conversation?.agent_mode ?? agentMode
+    const promptMode = agentMode
     setItems((current) => [...current, {
       kind: 'message', id: `message-${optimisticId}`, message: optimistic, mode: promptMode,
     }])

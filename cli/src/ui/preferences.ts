@@ -11,16 +11,6 @@ export interface PreferenceContext {
   agentMode: AgentMode
 }
 
-export function withAgentMode(navigation: NavigationSnapshot, agentMode: AgentMode): NavigationSnapshot {
-  if (!navigation.conversation) return navigation
-  const conversation = {...navigation.conversation, agent_mode: agentMode}
-  return {
-    ...navigation,
-    conversation,
-    conversations: navigation.conversations.map((item) => item.id === conversation.id ? conversation : item),
-  }
-}
-
 export const preferenceItems: Record<PreferenceKind | 'clear', PickerItem[]> = {
   permission: [
     {id: 'ask', kind: 'permission', label: '请求批准', description: '外部文件和联网操作始终询问'},

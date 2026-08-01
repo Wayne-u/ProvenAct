@@ -43,10 +43,17 @@ it('shows a mode switch before persistence finishes', async () => {
       onPreference={() => pending} onPrompt={async () => { throw new Error('not called') }}
     />,
   )
+  const lineCount = (instance.lastFrame() ?? '').split('\n').length
 
   instance.stdin.write('\u001b[Z')
   await new Promise((resolve) => setTimeout(resolve, 10))
   expect(instance.lastFrame()).toContain('Plan ·')
+  expect(instance.lastFrame()).not.toContain('正在处理')
+  expect(instance.lastFrame()).not.toContain('Ctrl+P 选择项目')
+  expect((instance.lastFrame() ?? '').split('\n')).toHaveLength(lineCount)
+  instance.stdin.write('继续输入')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(instance.lastFrame()).toContain('继续输入')
 
   const planConversation = {...navigation.conversation!, agent_mode: 'plan' as const}
   finishPreference(preferenceContext({...navigation, conversation: planConversation}))
