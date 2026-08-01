@@ -558,7 +558,11 @@ export function App({
   return (
     <Box flexDirection="column" paddingX={1}>
       {mode === 'chat' && !navigation.conversation && items.length === 0 && !active && !approval && !runAction
-        && <Box justifyContent="center"><WelcomePanel navigation={navigation} theme={theme} narrow={narrow} /></Box>}
+        && <Box justifyContent="center"><WelcomePanel
+          navigation={navigation} theme={theme} narrow={narrow} skills={skills}
+          {...(gitBranch ? {gitBranch} : {})}
+          thinkingEffort={thinkingEffort} permissionMode={permissionMode} agentMode={agentMode}
+        /></Box>}
       {mode === 'chat' && <Transcript items={items} theme={theme} details={details} {...(active ? {active} : {})} />}
       {approval && <ApprovalPrompt key={approval.id} approval={approval} theme={theme} onDecision={decideApproval} />}
       {runAction?.stage === 'target' && <RunPicker runs={historyRuns} theme={theme} onSelect={chooseRollback} onCancel={() => setRunAction(undefined)} />}

@@ -82,7 +82,7 @@ describe('terminal UI', () => {
     )
 
     expect(instance.lastFrame()).toContain('ProvenAct')
-    expect(instance.lastFrame()).toContain('从这里开始')
+    expect(instance.lastFrame()).toContain('准备就绪')
     expect(instance.lastFrame()).toContain('示例项目')
     expect(instance.lastFrame()).toContain('mimo-v2.5')
     expect(instance.lastFrame()).toContain('输入消息，@ 添加上下文，/ 使用命令')
@@ -534,7 +534,7 @@ describe('terminal UI', () => {
   it('keeps the welcome panel concise on narrow terminals', () => {
     const instance = render(<WelcomePanel navigation={navigation} theme={createTheme('dark')} narrow />)
 
-    expect(instance.lastFrame()).toContain('从这里开始')
+    expect(instance.lastFrame()).toContain('准备就绪')
     expect(instance.lastFrame()).toContain('梳理当前项目')
     expect(instance.lastFrame()).not.toContain('分析一个文件')
     expect(instance.lastFrame()).not.toContain('本地优先 · 流式响应')
