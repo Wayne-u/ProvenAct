@@ -1,4 +1,5 @@
 import {Box, Text} from 'ink'
+import {basename} from 'node:path'
 
 import type {NavigationSnapshot} from '../domain/navigation.js'
 import {permissionLabel} from './StatusBar.js'
@@ -27,6 +28,7 @@ export function WelcomePanel({navigation, theme, narrow}: {
   const project = navigation.project
   const conversation = navigation.conversation
   const profile = navigation.profile
+  const workingDirectory = project?.root_path ?? navigation.workingDirectory
   const mode = conversation?.agent_mode === 'plan' ? 'Plan' : 'Agent'
   const permission = conversation ? permissionLabel(conversation.permission_mode) : undefined
 
@@ -60,8 +62,8 @@ export function WelcomePanel({navigation, theme, narrow}: {
 
       <Box flexDirection={narrow ? 'column' : 'row'} gap={narrow ? 0 : 4} marginTop={1}>
         <Box flexDirection="column" minWidth={narrow ? undefined : 32}>
-          <ContextRow label="项目" value={project?.name ?? '未选择'} theme={theme} />
-          <ContextRow label="目录" value={project?.root_path ?? '—'} theme={theme} />
+          <ContextRow label="项目" value={project?.name ?? (workingDirectory ? `${basename(workingDirectory)}（待创建）` : '未选择')} theme={theme} />
+          <ContextRow label="目录" value={workingDirectory ?? '—'} theme={theme} />
         </Box>
         <Box flexDirection="column">
           <ContextRow label="模型" value={profile?.name ?? '未选择'} theme={theme} />

@@ -16,6 +16,16 @@ import {WelcomePanel} from './WelcomePanel.js'
 import {completedAssistant, navigation, preferenceContext, resources, skill, toolEvent, userMessage} from './testFixtures.js'
 
 describe('terminal UI', () => {
+  it('shows an unregistered launch directory as a pending project', () => {
+    const instance = render(<WelcomePanel
+      navigation={{...navigation, project: undefined, conversation: undefined, workingDirectory: 'D:\\work\\empty'}}
+      theme={createTheme('dark')}
+      narrow={false}
+    />)
+    expect(instance.lastFrame()).toContain('empty（待创建）')
+    expect(instance.lastFrame()).toContain('D:\\work\\empty')
+  })
+
   it('renders the branded context and opens the context picker', async () => {
     const context = {navigation: {...navigation, conversation: undefined}, messages: []}
     const onProject = vi.fn(async () => context)

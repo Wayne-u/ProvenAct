@@ -583,7 +583,7 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
         <ContextPanel {...(contextBudget ? {budget: contextBudget} : {})} theme={theme} />
       ) : !approval && !runAction && hasStatus && (
         <Box flexDirection="column" marginTop={1}>
-          {!navigation.project && <Text {...inkColor(theme.warning)}>尚无项目，请先使用 provenact project create 创建项目。</Text>}
+          {!navigation.project && <Text {...inkColor(theme.warning)}>当前目录尚未创建项目，发送第一条消息时会自动创建。</Text>}
           {navigation.project && !navigation.conversation && <Text dimColor>当前项目没有对话。</Text>}
           {notice && <Text {...inkColor(theme.danger)}>! {notice}</Text>}
           {busy && !active && <Text {...inkColor(theme.accent)}>● 正在处理…</Text>}

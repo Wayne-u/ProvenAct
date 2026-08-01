@@ -1,6 +1,6 @@
 import {render} from 'ink'
 import {execFile} from 'node:child_process'
-import {isAbsolute, relative, resolve} from 'node:path'
+import {basename, resolve} from 'node:path'
 import {promisify} from 'node:util'
 
 import {ensureAuthenticated} from '../core/auth.js'
@@ -30,15 +30,20 @@ function selectSnapshot(
   profiles: NavigationSnapshot['profiles'],
   config: CliConfig,
   conversationId?: string,
+  workingDirectory?: string,
 ): NavigationSnapshot {
-  const project = projects.find((item) => item.id === config.projectId) ?? projects[0]
+  const project = projects.find((item) => item.id === config.projectId)
   const conversation = conversationId
     ? conversations.find((item) => item.id === conversationId)
     : undefined
   const profile = profiles.find((item) => item.id === config.modelProfileId)
     ?? profiles.find((item) => item.id === conversation?.chat_profile_id)
     ?? profiles.find((item) => item.kind === 'chat' && item.is_enabled && item.is_default)
-  return {projects, conversations, profiles, project, conversation, profile}
+  const selectedRoot = project?.root_path ?? workingDirectory
+  return {
+    projects, conversations, profiles, project, conversation, profile,
+    ...(selectedRoot ? {workingDirectory: selectedRoot} : {}),
+  }
 }
 
 export function projectForWorkingDirectory(
@@ -46,10 +51,7 @@ export function projectForWorkingDirectory(
   workingDirectory = process.cwd(),
 ) {
   const current = resolve(workingDirectory)
-  return projects.filter((project) => {
-    const path = relative(resolve(project.root_path), current)
-    return path === '' || (!path.startsWith('..') && !isAbsolute(path))
-  }).sort((left, right) => right.root_path.length - left.root_path.length)[0]
+  return projects.find((project) => resolve(project.root_path).toLocaleLowerCase() === current.toLocaleLowerCase())
 }
 
 function withSelection(config: CliConfig, values: Partial<CliConfig>): CliConfig {
@@ -64,13 +66,12 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
   process.title = 'provenact'
   await ensureAuthenticated(runtime.api)
   const client = new NavigationClient(runtime.api)
-  const [projects, profiles] = await Promise.all([client.projects(), client.profiles()])
-  const project = projectForWorkingDirectory(projects)
-    ?? projects.find((item) => item.id === runtime.config.projectId)
-    ?? projects[0]
+  const workingDirectory = resolve(process.cwd())
+  let [projects, profiles] = await Promise.all([client.projects(), client.profiles()])
+  const project = projectForWorkingDirectory(projects, workingDirectory)
   const conversations = project ? await client.conversations(project.id) : []
   let config = withSelection(runtime.config, {projectId: project?.id, conversationId: undefined})
-  let snapshot = selectSnapshot(projects, conversations, profiles, config)
+  let snapshot = selectSnapshot(projects, conversations, profiles, config, undefined, workingDirectory)
   const chat = new ChatClient(runtime.api)
 
   const context = async (next: NavigationSnapshot): Promise<AppContext> => {
@@ -78,9 +79,9 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     const profile = next.profile
     const [messages, resources, skills, branch, budget] = await Promise.all([
       next.conversation ? chat.messages(next.conversation.id) : Promise.resolve([]),
-      project ? projectResources(project) : Promise.resolve([]),
+      projectResources(project ?? {root_path: next.workingDirectory ?? workingDirectory, knowledge_bases: []}),
       project ? chat.skills(project.id) : Promise.resolve([]),
-      project ? currentGitBranch(project.root_path) : Promise.resolve(undefined),
+      currentGitBranch(project?.root_path ?? next.workingDirectory ?? workingDirectory),
       project && profile
         ? chat.contextBudget(project.id, profile.id, next.conversation?.id)
         : Promise.resolve(undefined),
@@ -115,6 +116,16 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     snapshot = next
     return next
   }
+  const ensureProject = async () => {
+    if (snapshot.project) return snapshot.project
+    const created = await client.createProject(workingDirectory, basename(workingDirectory) || workingDirectory)
+    projects = [...projects, created]
+    const next = selectSnapshot(
+      projects, [], profiles, withSelection(config, {projectId: created.id}), undefined, workingDirectory,
+    )
+    await persist(next, {projectId: created.id, conversationId: undefined})
+    return created
+  }
   const onProject = async (id: string) => {
     const selected = projects.find((item) => item.id === id)
     if (!selected) throw new Error('项目不存在')
@@ -140,9 +151,8 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     return context(await persist(next, {modelProfileId: id}))
   }
   const onNewConversation = async (title = '新对话') => {
-    const project = snapshot.project
+    const project = await ensureProject()
     const profile = snapshot.profile
-    if (!project) throw new Error('尚无项目，请先创建项目')
     if (!profile) throw new Error('尚无已启用的对话模型')
     const conversation = await chat.createConversation(project.id, title, profile.id, config)
     const nextConversations = await client.conversations(project.id)
@@ -228,9 +238,8 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     onApproval: (approval: ToolApproval) => Promise<ApprovalDecision>,
     requestedSkill?: string,
   ): Promise<PromptResult> => {
-    const project = snapshot.project
+    const project = await ensureProject()
     const profile = snapshot.profile
-    if (!project) throw new Error('尚无项目，请先创建项目')
     if (!profile) throw new Error('尚无已启用的对话模型')
     let conversation = snapshot.conversation
     if (!conversation) {

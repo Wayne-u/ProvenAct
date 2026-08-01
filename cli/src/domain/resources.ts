@@ -29,7 +29,10 @@ function isSensitive(name: string): boolean {
     || ['.pem', '.key', '.p12', '.pfx', '.keystore'].some((suffix) => normalized.endsWith(suffix))
 }
 
-export async function projectResources(project: Project, limit = 2_000): Promise<ResourceItem[]> {
+export async function projectResources(
+  project: Pick<Project, 'root_path' | 'knowledge_bases'>,
+  limit = 2_000,
+): Promise<ResourceItem[]> {
   const resources: ResourceItem[] = project.knowledge_bases.map((item) => ({
     id: `kb:${item.id}`,
     kind: 'reference',

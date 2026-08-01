@@ -4,6 +4,17 @@ import type {ApiClient} from '../core/api.js'
 import {NavigationClient} from './navigation.js'
 
 describe('navigation mutations', () => {
+  it('creates a project for the current working directory', async () => {
+    const request = vi.fn(async () => ({}))
+    const client = new NavigationClient({request} as unknown as ApiClient)
+
+    await client.createProject('D:\\work\\empty', 'empty')
+
+    expect(request).toHaveBeenCalledWith('/projects', expect.anything(), {
+      method: 'POST', body: JSON.stringify({root_path: 'D:\\work\\empty', name: 'empty'}),
+    })
+  })
+
   it('patches conversation-level model and runtime settings', async () => {
     const request = vi.fn(async () => ({}))
     const client = new NavigationClient({request} as unknown as ApiClient)

@@ -10,8 +10,9 @@ const projects: NavigationSnapshot['projects'] = [
 ]
 
 describe('interactive launch selection', () => {
-  it('opens the nearest project home for the working directory', () => {
-    expect(projectForWorkingDirectory(projects, 'D:\\work\\app\\src')?.id).toBe('inner')
+  it('opens only the project rooted at the exact working directory', () => {
+    expect(projectForWorkingDirectory(projects, 'D:\\work\\app')?.id).toBe('inner')
+    expect(projectForWorkingDirectory(projects, 'D:\\work\\app\\src')).toBeUndefined()
     expect(projectForWorkingDirectory(projects, 'D:\\other')).toBeUndefined()
   })
 })

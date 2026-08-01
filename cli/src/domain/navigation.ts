@@ -17,6 +17,7 @@ export interface NavigationSnapshot {
   project: Project | undefined
   conversation: Conversation | undefined
   profile: ModelProfile | undefined
+  workingDirectory?: string
 }
 
 export class NavigationClient {
@@ -35,6 +36,13 @@ export class NavigationClient {
 
   profiles(): Promise<ModelProfile[]> {
     return this.api.request('/model-profiles', z.array(modelProfileSchema))
+  }
+
+  createProject(rootPath: string, name: string): Promise<Project> {
+    return this.api.request('/projects', projectSchema, {
+      method: 'POST',
+      body: JSON.stringify({root_path: rootPath, name}),
+    })
   }
 
   updateConversation(conversationId: string, changes: Partial<Pick<
