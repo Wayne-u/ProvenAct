@@ -9,6 +9,7 @@ import {
   knowledgeBaseSchema,
   modelProfileSchema,
   projectSchema,
+  skillSummarySchema,
 } from '../core/schemas.js'
 
 type RuntimeFactory = () => Promise<CliRuntime>
@@ -181,6 +182,50 @@ function registerKnowledge(program: Command, factory: RuntimeFactory): void {
       await runtime.api.request(`/knowledge-bases/${id}`, z.undefined(), {method: 'DELETE'})
       output({deleted: id})
     })
+  for (const action of ['mount', 'unmount'] as const) {
+    knowledge.command(`${action} <knowledge-base-id>`).requiredOption('-p, --project <project-id>')
+      .action(async (id: string, options: {project: string}) => {
+        const runtime = await ready(factory)
+        const projects = await runtime.api.request('/projects', z.array(projectSchema))
+        const project = projects.find((item) => item.id === options.project)
+        if (!project) throw new Error(`项目不存在：${options.project}`)
+        const mounted = new Set(project.knowledge_bases.map((item) => item.id))
+        if (action === 'mount') mounted.add(id)
+        else mounted.delete(id)
+        output(await runtime.api.request(`/projects/${project.id}/knowledge-bases`, projectSchema, {
+          method: 'PUT', body: JSON.stringify({knowledge_base_ids: [...mounted]}),
+        }))
+      })
+  }
+}
+
+function registerSkills(program: Command, factory: RuntimeFactory): void {
+  const skill = program.command('skill').description('项目 Skill 管理')
+  skill.command('list').requiredOption('-p, --project <project-id>').action(async (options: {project: string}) => {
+    const runtime = await ready(factory)
+    output(await runtime.api.request(`/projects/${options.project}/skills`, z.array(skillSummarySchema)))
+  })
+  for (const action of ['enable', 'disable'] as const) {
+    skill.command(`${action} <name>`).requiredOption('-p, --project <project-id>')
+      .requiredOption('--sha256 <hash>', '当前 Skill 内容哈希')
+      .action(async (name: string, options: {project: string; sha256: string}) => {
+        const runtime = await ready(factory)
+        output(await runtime.api.request(`/projects/${options.project}/skills/${encodeURIComponent(name)}`, skillSummarySchema, {
+          method: 'PUT', body: JSON.stringify({enabled: action === 'enable', expected_sha256: options.sha256}),
+        }))
+      })
+  }
+  skill.command('delete <name>').requiredOption('-p, --project <project-id>')
+    .requiredOption('--sha256 <hash>', '当前 Skill 内容哈希').option('--yes', '确认卸载 Skill')
+    .action(async (name: string, options: {project: string; sha256: string; yes?: boolean}) => {
+      requireYes(options.yes)
+      const runtime = await ready(factory)
+      await runtime.api.request(
+        `/projects/${options.project}/skills/${encodeURIComponent(name)}?expected_sha256=${encodeURIComponent(options.sha256)}`,
+        z.undefined(), {method: 'DELETE'},
+      )
+      output({deleted: name})
+    })
 }
 
 function configured(config: CliConfig, key: string, value: string): CliConfig {
@@ -223,5 +268,6 @@ export function registerManagementCommands(program: Command, factory: RuntimeFac
   registerConversations(program, factory)
   registerModels(program, factory)
   registerKnowledge(program, factory)
+  registerSkills(program, factory)
   registerConfig(program, factory)
 }

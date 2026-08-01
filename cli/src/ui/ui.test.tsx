@@ -13,9 +13,49 @@ import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {Transcript} from './Transcript.js'
 import {createTheme} from './theme.js'
 import {WelcomePanel} from './WelcomePanel.js'
+import {ManagementPanel} from './ManagementPanel.js'
 import {completedAssistant, navigation, preferenceContext, resources, skill, toolEvent, userMessage} from './testFixtures.js'
 
 describe('terminal UI', () => {
+  it('toggles mounted knowledge bases from the keyboard manager', async () => {
+    const data = {
+      kind: 'knowledge' as const, project: navigation.project, conversation: undefined,
+      skills: [], archivedProjects: [], archivedConversations: [],
+      knowledgeBases: [{
+        id: 'kb-1', name: '规范库', description: '团队规范', embedding_profile_id: null,
+        evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null,
+        rag_state: 'ready', created_at: '2026-08-01T00:00:00Z', updated_at: '2026-08-01T00:00:00Z',
+      }],
+    }
+    const onAction = vi.fn(async () => ({data, context: {navigation, messages: []}}))
+    const instance = render(<ManagementPanel initial={data} theme={createTheme('dark')} onAction={onAction} onContext={() => undefined} onClose={() => undefined} />)
+
+    expect(instance.lastFrame()).toContain('知识库挂载')
+    instance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onAction).toHaveBeenCalledWith({kind: 'toggle-knowledge', id: 'kb-1'}, 'knowledge')
+  })
+
+  it('requires a second Enter before permanent deletion', async () => {
+    const invalidSkill = {...skill, name: 'broken', valid: false, removable: true, errors: ['invalid']}
+    const data = {
+      kind: 'skills' as const, project: navigation.project, conversation: undefined,
+      skills: [invalidSkill], knowledgeBases: [], archivedConversations: [], archivedProjects: [],
+    }
+    const onAction = vi.fn(async () => ({data, context: {navigation, messages: []}}))
+    const instance = render(<ManagementPanel initial={data} theme={createTheme('dark')} onAction={onAction} onContext={() => undefined} onClose={() => undefined} />)
+
+    instance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onAction).not.toHaveBeenCalled()
+    expect(instance.lastFrame()).toContain('再次按 Enter')
+    instance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onAction).toHaveBeenCalledWith({
+      kind: 'delete-skill', name: 'broken', sha256: invalidSkill.sha256,
+    }, 'skills')
+  })
+
   it('shows an unregistered launch directory as a pending project', () => {
     const instance = render(<WelcomePanel
       navigation={{...navigation, project: undefined, conversation: undefined, workingDirectory: 'D:\\work\\empty'}}
@@ -122,8 +162,30 @@ describe('terminal UI', () => {
   it('keeps parity with every web conversation command', () => {
     expect(commandsForSkills([]).map((item) => item.name)).toEqual(expect.arrayContaining([
       '/new', '/clear', '/rename', '/model', '/thinking', '/context', '/compact', '/help',
-      '/permission', '/mode',
+      '/permission', '/mode', '/manage', '/archive', '/delete', '/skills', '/knowledge',
     ]))
+  })
+
+  it('opens lifecycle, Skill, and knowledge management from slash commands', async () => {
+    const context = {navigation, messages: [], skills: [skill]}
+    const data = {
+      kind: 'skills' as const, project: navigation.project, conversation: navigation.conversation,
+      skills: [skill], knowledgeBases: [], archivedProjects: [], archivedConversations: [],
+    }
+    const onOpenManager = vi.fn(async () => ({data, context}))
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      onOpenManager={onOpenManager} onManageAction={async () => ({data, context})}
+      onPrompt={async () => { throw new Error('not called') }}
+    />)
+
+    instance.stdin.write('/skills')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    instance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onOpenManager).toHaveBeenCalledWith('skills')
+    expect(instance.lastFrame()).toContain('Skill 管理')
   })
 
   it('opens visual model, thinking, and permission menus', async () => {

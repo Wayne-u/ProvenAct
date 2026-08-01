@@ -7,6 +7,7 @@ import type {NavigationSnapshot} from '../domain/navigation.js'
 import type {AgentMode, PermissionMode, ThinkingEffort} from '../core/config.js'
 import type {SkillSummary} from '../core/schemas.js'
 import type {StreamState} from '../domain/runSession.js'
+import type {ManagerAction, ManagerData, ManagerKind} from '../domain/management.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
 import {Composer, composerContextItems, type ComposerContextItem} from './Composer.js'
 import {commandsForSkills} from './CommandMenu.js'
@@ -19,6 +20,8 @@ import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {Transcript, type TranscriptItem} from './Transcript.js'
 import {createTheme, inkColor, type ThemeMode} from './theme.js'
 import {WelcomePanel} from './WelcomePanel.js'
+import {buildPickerItems, helpText, pickerTitle, selectedPickerId, visiblePickerItems} from './appView.js'
+import {ManagementPanel} from './ManagementPanel.js'
 
 export interface AppContext {
   navigation: NavigationSnapshot
@@ -89,7 +92,8 @@ function retainedEvent(state: StreamState): TranscriptItem | undefined {
 
 export function App({
   initial, themeMode, toolDetails, onProject, onConversation, onProfile, onNewConversation,
-  onHome, onPreference, onRename, onClear, onCompact, onFork, onRollback, onPrompt, onResume, onCancel,
+  onHome, onPreference, onRename, onClear, onCompact, onFork, onRollback, onOpenManager, onManageAction,
+  onPrompt, onResume, onCancel,
 }: {
   initial: AppContext
   themeMode: ThemeMode
@@ -105,6 +109,8 @@ export function App({
   onCompact?: () => Promise<AppContext>
   onFork?: (runId: string) => Promise<AppContext>
   onRollback?: (runId: string, mode: RollbackMode) => Promise<AppContext>
+  onOpenManager?: (kind: ManagerKind) => Promise<{data: ManagerData; context: AppContext}>
+  onManageAction?: (action: ManagerAction, kind: ManagerKind) => Promise<{data: ManagerData; context: AppContext}>
   onPrompt?: (
     value: string,
     files: string[],
@@ -124,7 +130,8 @@ export function App({
     initial.messages, initial.events, initial.navigation.conversation?.agent_mode ?? initial.agentMode,
   ))
   const [resumeRunId, setResumeRunId] = useState(initial.activeRunId)
-  const [mode, setMode] = useState<'chat' | 'picker' | 'help' | 'context'>('chat')
+  const [mode, setMode] = useState<'chat' | 'picker' | 'help' | 'context' | 'manage'>('chat')
+  const [managerData, setManagerData] = useState<ManagerData>()
   const [pickerKind, setPickerKind] = useState<PickerItem['kind']>()
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState('')
@@ -152,47 +159,13 @@ export function App({
   const approvalResolver = useRef<(decision: ApprovalDecision) => void>(undefined)
   const resuming = useRef(false)
   const preferenceSaving = useRef(false)
-  const pickerItems = useMemo<PickerItem[]>(() => [
-    ...navigation.projects.map((item) => ({
-      id: item.id, kind: 'project' as const, label: item.name, description: `项目 · ${item.root_path}`,
-    })),
-    ...navigation.conversations.map((item) => ({
-      id: item.id, kind: 'conversation' as const, label: item.title,
-      description: `对话${item.active_run_status ? ` · ${item.active_run_status}` : ''}`,
-    })),
-    ...navigation.profiles.filter((item) => item.kind === 'chat' && item.is_enabled).map((item) => ({
-      id: item.id, kind: 'profile' as const, label: item.model,
-      description: `${item.name} · ${item.provider}${item.supports_vision ? ' · 视觉' : ''}`,
-    })),
-  ], [navigation])
-  const visiblePickerItems = pickerKind && pickerKind in preferenceItems
-    ? preferenceItems[pickerKind as keyof typeof preferenceItems]
-    : pickerKind ? pickerItems.filter((item) => item.kind === pickerKind) : pickerItems
-  const pickerTitles: Record<PickerItem['kind'], string> = {
-    project: '切换项目', conversation: '切换对话', profile: '模型与视觉能力',
-    permission: '权限模式', thinking: 'Thinking 强度', agent: '运行模式', clear: '清空当前会话',
-  }
-  const pickerTitle = pickerKind ? pickerTitles[pickerKind] : '切换上下文'
-  const currentPickerId = pickerKind === 'project' ? navigation.project?.id
-    : pickerKind === 'conversation' ? navigation.conversation?.id
-      : pickerKind === 'profile' ? navigation.profile?.id
-        : pickerKind === 'permission' ? navigation.conversation?.permission_mode ?? permissionMode
-          : pickerKind === 'thinking'
-            ? navigation.conversation && !navigation.conversation.thinking_enabled ? 'off' : navigation.conversation?.thinking_effort ?? thinkingEffort
-            : pickerKind === 'agent' ? agentMode
-              : pickerKind === 'clear' ? 'cancel' : undefined
+  const pickerItems = useMemo(() => buildPickerItems(navigation), [navigation])
+  const shownPickerItems = visiblePickerItems(pickerKind, pickerItems)
+  const currentPickerId = selectedPickerId(pickerKind, navigation, permissionMode, thinkingEffort, agentMode)
   const historyRuns = useMemo(() => runChoices(items), [items])
   const commandOptions = useMemo(() => commandsForSkills(skills), [skills])
   const contextItems = useMemo(() => composerContextItems(selectedSkill, files, references, resources), [selectedSkill, files, references, resources])
-  const help = useMemo(() => `# 快捷操作
-
-- **Ctrl+P**：切换项目、对话或模型
-- **Shift+Tab**：切换 Build / Plan 模式
-- **Ctrl+O**：展开或折叠全部工具详情
-- **Ctrl+E**：使用系统编辑器编写多行提示
-- **Ctrl+C**：取消运行、清空草稿或退出
-
-${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argument}` : ''}**：${item.description}`).join('\n')}`, [commandOptions])
+  const help = useMemo(() => helpText(commandOptions), [commandOptions])
   const composerStatus: ComposerStatus = {
     model: navigation.profile?.model ?? '未选择模型',
     thinking: navigation.conversation && !navigation.conversation.thinking_enabled ? 'off' : navigation.conversation?.thinking_effort ?? thinkingEffort,
@@ -358,6 +331,14 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
       .finally(() => setBusy(false))
   }
 
+  const openManager = (kind: ManagerKind) => {
+    if (!onOpenManager || busy) return
+    setBusy(true); setDraft(''); setNotice('')
+    void onOpenManager(kind).then((result) => {
+      applyContext(result.context); setManagerData(result.data); setMode('manage')
+    }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
+  }
+
   const forkConversation = (runId: string) => {
     if (!onFork || busy) return
     setBusy(true); setDraft(''); setNotice('正在创建分叉对话…')
@@ -462,7 +443,7 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
     const [rawCommand = ''] = value.split(/\s+/u, 1)
     const argument = value.slice(rawCommand.length).trim()
     const normalizedCommand = rawCommand.toLocaleLowerCase()
-    const command = normalizedCommand === '/folk' ? '/fork' : normalizedCommand
+    const command = normalizedCommand === '/folk' ? '/fork' : normalizedCommand === '/kb' ? '/knowledge' : normalizedCommand
     const skillCommand = commandOptions.find((item) => item.name === command && item.skill)
     if (skillCommand?.skill) {
       const skillArguments = value.slice(rawCommand.length).trim()
@@ -477,6 +458,13 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
     if (command === '/exit') return exit()
     if (command === '/help') { setDraft(''); setMode('help'); return }
     if (command === '/context') { setDraft(''); setMode('context'); return }
+    const managerKind = ({
+      '/manage': 'lifecycle', '/archive': 'lifecycle', '/delete': 'lifecycle',
+      '/skills': 'skills', '/knowledge': 'knowledge',
+    } as const)[
+      command as '/manage' | '/archive' | '/delete' | '/skills' | '/knowledge'
+    ]
+    if (managerKind) { openManager(managerKind); return }
     if (command === '/clear') {
       if (!navigation.conversation) { setDraft(''); setNotice('当前没有可清空的会话'); return }
       setDraft(''); setPickerKind('clear'); setMode('picker'); return
@@ -576,11 +564,13 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
       {runAction?.stage === 'target' && <RunPicker runs={historyRuns} theme={theme} onSelect={chooseRollback} onCancel={() => setRunAction(undefined)} />}
       {runAction?.stage === 'rollback' && <RollbackPrompt runId={runAction.runId} theme={theme} onSelect={(rollbackMode) => rollbackConversation(runAction.runId, rollbackMode)} onCancel={() => setRunAction(undefined)} />}
       {mode === 'picker' ? (
-        <Picker title={pickerTitle} items={visiblePickerItems} {...(currentPickerId ? {currentId: currentPickerId} : {})} theme={theme} active={!busy} onSelect={select} onCancel={() => { setPickerKind(undefined); setMode('chat') }} />
+        <Picker title={pickerTitle(pickerKind)} items={shownPickerItems} {...(currentPickerId ? {currentId: currentPickerId} : {})} theme={theme} active={!busy} onSelect={select} onCancel={() => { setPickerKind(undefined); setMode('chat') }} />
       ) : mode === 'help' ? (
         <Box flexDirection="column" marginTop={1}><TerminalMarkdown text={help} theme={theme} /><Text dimColor>按 Esc 返回</Text></Box>
       ) : mode === 'context' ? (
         <ContextPanel {...(contextBudget ? {budget: contextBudget} : {})} theme={theme} />
+      ) : mode === 'manage' && managerData && onManageAction ? (
+        <ManagementPanel initial={managerData} theme={theme} onAction={onManageAction} onContext={applyContext} onClose={() => setMode('chat')} />
       ) : !approval && !runAction && hasStatus && (
         <Box flexDirection="column" marginTop={1}>
           {!navigation.project && <Text {...inkColor(theme.warning)}>当前目录尚未创建项目，发送第一条消息时会自动创建。</Text>}

@@ -103,4 +103,5 @@ export type SessionCookies = z.infer<typeof sessionCookiesSchema>
 export type Project = z.infer<typeof projectSchema>
 export type Conversation = z.infer<typeof conversationSchema>
 export type ModelProfile = z.infer<typeof modelProfileSchema>
+export type KnowledgeBase = z.infer<typeof knowledgeBaseSchema>
 export type SkillSummary = z.infer<typeof skillSummarySchema>

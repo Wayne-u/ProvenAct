@@ -9,6 +9,7 @@ import type {CliConfig} from '../core/config.js'
 import {NavigationClient, type NavigationSnapshot} from '../domain/navigation.js'
 import {ChatClient, type ApprovalDecision, type RunReference, type ToolApproval} from '../domain/chat.js'
 import {projectResources} from '../domain/resources.js'
+import {ManagementClient, type ManagerAction, type ManagerData, type ManagerKind} from '../domain/management.js'
 import {followRun, type StreamState} from '../domain/runSession.js'
 import {App, type AppContext, type PromptResult, type ResumeResult} from './App.js'
 
@@ -73,6 +74,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
   let config = withSelection(runtime.config, {projectId: project?.id, conversationId: undefined})
   let snapshot = selectSnapshot(projects, conversations, profiles, config, undefined, workingDirectory)
   const chat = new ChatClient(runtime.api)
+  const management = new ManagementClient(runtime.api)
 
   const context = async (next: NavigationSnapshot): Promise<AppContext> => {
     const project = next.project
@@ -125,6 +127,72 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     )
     await persist(next, {projectId: created.id, conversationId: undefined})
     return created
+  }
+  const loadManager = async (kind: ManagerKind): Promise<ManagerData> => {
+    const project = kind === 'lifecycle' ? snapshot.project : await ensureProject()
+    const [skills, knowledgeBases, archivedProjects, archivedConversations] = await Promise.all([
+      kind === 'skills' && project ? chat.skills(project.id) : Promise.resolve([]),
+      kind === 'knowledge' ? management.knowledgeBases() : Promise.resolve([]),
+      kind === 'lifecycle' ? management.projects(true) : Promise.resolve([]),
+      kind === 'lifecycle' && project ? management.conversations(project.id, true) : Promise.resolve([]),
+    ])
+    return {
+      kind, project, conversation: snapshot.conversation, skills, knowledgeBases,
+      archivedProjects, archivedConversations,
+    }
+  }
+  const onManageAction = async (action: ManagerAction, kind: ManagerKind) => {
+    const project = snapshot.project
+    if (action.kind === 'archive-conversation') {
+      if (!snapshot.conversation || !project) throw new Error('当前没有可归档的会话')
+      await management.archiveConversation(snapshot.conversation.id)
+      const nextConversations = await client.conversations(project.id)
+      const next = selectSnapshot(projects, nextConversations, profiles, config, undefined, project.root_path)
+      await persist(next, {conversationId: undefined})
+    } else if (action.kind === 'archive-project') {
+      if (!project) throw new Error('当前没有可归档的项目')
+      await management.archiveProject(project.id)
+      projects = projects.filter((item) => item.id !== project.id)
+      const next = selectSnapshot(
+        projects, [], profiles, withSelection(config, {projectId: undefined, conversationId: undefined}),
+        undefined, workingDirectory,
+      )
+      await persist(next, {projectId: undefined, conversationId: undefined})
+    } else if (action.kind === 'restore-conversation') {
+      await management.restoreConversation(action.id)
+      if (project) snapshot = {...snapshot, conversations: await client.conversations(project.id)}
+    } else if (action.kind === 'delete-conversation') {
+      await management.deleteConversation(action.id)
+    } else if (action.kind === 'restore-project') {
+      const restored = await management.restoreProject(action.id)
+      projects = [...projects.filter((item) => item.id !== restored.id), restored]
+      snapshot = {...snapshot, projects}
+      if (!snapshot.project && projectForWorkingDirectory([restored], workingDirectory)) {
+        const nextConversations = await client.conversations(restored.id)
+        const next = selectSnapshot(
+          projects, nextConversations, profiles, withSelection(config, {projectId: restored.id}),
+          undefined, workingDirectory,
+        )
+        await persist(next, {projectId: restored.id, conversationId: undefined})
+      }
+    } else if (action.kind === 'delete-project') {
+      await management.deleteProject(action.id)
+    } else if (action.kind === 'toggle-skill' || action.kind === 'delete-skill') {
+      if (!project) throw new Error('当前没有项目')
+      if (action.kind === 'toggle-skill') {
+        await management.setSkill(project.id, action.name, action.enabled, action.sha256)
+      } else await management.deleteSkill(project.id, action.name, action.sha256)
+    } else {
+      if (!project) throw new Error('当前没有项目')
+      const mounted = new Set(project.knowledge_bases.map((item) => item.id))
+      if (mounted.has(action.id)) mounted.delete(action.id)
+      else mounted.add(action.id)
+      const updated = await management.setKnowledgeBases(project.id, [...mounted])
+      projects = projects.map((item) => item.id === updated.id ? updated : item)
+      snapshot = {...snapshot, projects, project: updated}
+    }
+    const [data, nextContext] = await Promise.all([loadManager(kind), context(snapshot)])
+    return {data, context: nextContext}
   }
   const onProject = async (id: string) => {
     const selected = projects.find((item) => item.id === id)
@@ -343,6 +411,11 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
             : '回退完成 · 当前会话与工作区不一致',
         }
       }}
+      onOpenManager={async (kind) => {
+        const data = await loadManager(kind)
+        return {data, context: await context(snapshot)}
+      }}
+      onManageAction={onManageAction}
       onPrompt={onPrompt}
       onResume={onResume}
       onCancel={async (runId) => { await chat.cancel(runId) }}

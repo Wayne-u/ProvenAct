@@ -33,7 +33,7 @@ provenact
 
 ## 交互模式
 
-CLI 会优先识别当前工作目录所属的项目，并停留在项目主页，不会自动进入上次或第一条对话。直接发送消息会自动建立新对话，也可以先用 `/new` 或 `/session` 明确选择会话。
+CLI 只匹配启动时的精确工作目录，并停留在项目主页，不会自动进入父目录项目、上次项目或第一条对话。目录尚未注册时仍可浏览本地文件；第一次发送消息或使用 `/new` 会自动创建项目与对话。
 
 - `Ctrl+P`：切换项目、对话或模型
 - `Shift+Tab`：在蓝色 Build 模式与橙色 Plan 模式之间切换
@@ -58,6 +58,9 @@ CLI 会优先识别当前工作目录所属的项目，并停留在项目主页�
 - `/details`：展开或折叠全部工具调用的参数和结果
 - `/attach <run-id>`：续接当前对话中的已有运行
 - `/project`、`/model`：切换项目或模型
+- `/manage`、`/archive`、`/delete`：归档、恢复或永久删除项目与会话；永久删除需二次确认
+- `/skills`：启用、禁用或卸载当前项目可移除的 Skill
+- `/knowledge`（`/kb`）：挂载或卸载知识库，保存后立即出现在 `@` 资源菜单
 - `/cancel`、`/help`、`/exit`：运行控制、完整帮助与退出
 
 工具调用默认显示单行紧凑摘要；展开后每个参数和结果仍保持单行，避免长记录淹没对话。命令需要审批时，终端会展示原因、命令、工作目录、目标和风险，可用方向键选择并按 `Enter` 确认，也保留数字快捷键。关闭 CLI 不会取消运行；再次进入对应对话会恢复已持久化的消息与工具事件。
@@ -97,7 +100,8 @@ provenact attach <run-id>
 provenact project       项目列表、创建、重命名、归档、恢复和删除
 provenact conversation  对话列表、创建、重命名、归档、清空和删除
 provenact model         模型列表、CLI 默认模型、服务端默认模型和连接测试
-provenact knowledge     知识库列表、创建和删除（别名 kb）
+provenact knowledge     知识库列表、创建、挂载、卸载和删除（别名 kb）
+provenact skill         项目 Skill 列表、开关和卸载
 provenact config        CLI 本地主题、Thinking、权限、模式和服务地址
 provenact auth          登录、状态、改密和退出
 provenact server        后端状态、启动、停止和日志路径
