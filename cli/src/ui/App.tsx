@@ -25,7 +25,7 @@ import {WelcomePanel} from './WelcomePanel.js'
 import {buildPickerItems, helpText, pickerTitle, selectedPickerId, visiblePickerItems} from './appView.js'
 import {ManagementPanel} from './ManagementPanel.js'
 import {CollectionPicker} from './CollectionPicker.js'
-import {messageItems, retainedEvent} from './appTimeline.js'
+import {messageItems, optimisticUserMessage, retainedEvent} from './appTimeline.js'
 
 export interface AppContext {
   navigation: NavigationSnapshot
@@ -376,22 +376,20 @@ export function App({
   const startPrompt = (value: string, requestedSkill = selectedSkill) => {
     if (!onPrompt) return
     const optimisticId = `pending-${Date.now()}`
-    const optimistic: Message = {
-      id: optimisticId, role: 'user', content: value, citations: [], model_label: '', status: 'queued',
-      error: null, references: [], attachments: [], run_id: null, run_status: null,
-      created_at: new Date().toISOString(),
-    }
+    const submittedFiles = files
+    const submittedReferences = references
+    const optimistic = optimisticUserMessage(optimisticId, value, submittedFiles, submittedReferences, resources)
     const promptMode = agentMode
     setItems((current) => [...current, {
       kind: 'message', id: `message-${optimisticId}`, message: optimistic, mode: promptMode,
     }])
-    setBusy(true); setDraft(''); setNotice('')
+    setBusy(true); setDraft(''); setFiles([]); setReferences([]); setSelectedSkill(undefined); setNotice('')
     let runStarted = false
     const handleUpdate: StreamUpdate = (state) => {
       runStarted = true
       updateStream(state)
     }
-    void onPrompt(value, files, references, handleUpdate, requestApproval, requestedSkill).then((result) => {
+    void onPrompt(value, submittedFiles, submittedReferences, handleUpdate, requestApproval, requestedSkill).then((result) => {
       setNavigation(result.context.navigation)
       setResources(result.context.resources ?? resources)
       setSkills(result.context.skills ?? skills)
@@ -410,9 +408,12 @@ export function App({
           : item),
         {kind: 'message', id: `message-${result.assistantMessage.id}`, message: result.assistantMessage},
       ])
-      setFiles([]); setReferences([]); setSelectedSkill(undefined); setNotice('')
+      setNotice('')
     }).catch((error: unknown) => {
-      if (!runStarted) setItems((current) => current.filter((item) => item.id !== `message-${optimisticId}`))
+      if (!runStarted) {
+        setItems((current) => current.filter((item) => item.id !== `message-${optimisticId}`))
+        setDraft(value); setFiles(submittedFiles); setReferences(submittedReferences); setSelectedSkill(requestedSkill)
+      }
       setNotice((error as Error).message)
     }).finally(() => {
       setActive(undefined); setBusy(false)

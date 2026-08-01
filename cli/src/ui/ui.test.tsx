@@ -501,6 +501,58 @@ describe('terminal UI', () => {
     expect(fileInstance.lastFrame()).toContain('[@ 产品文档 ×]')
   })
 
+  it('moves submitted attachments from the composer into the optimistic user message', async () => {
+    const context = {navigation, messages: [], resources}
+    const onPrompt = vi.fn(async () => new Promise<never>(() => undefined))
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      onPrompt={onPrompt}
+    />)
+
+    instance.stdin.write('@src')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('@src/app.ts'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('[@ src/app.ts ×]'))
+    instance.stdin.write('@产品')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('@产品文档'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('[@ 产品文档 ×]'))
+    instance.stdin.write('检查附件')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(onPrompt).toHaveBeenCalled())
+
+    expect(onPrompt.mock.calls[0]?.[1]).toEqual(['D:\\work\\src\\app.ts'])
+    expect(onPrompt.mock.calls[0]?.[2]).toEqual([{kind: 'knowledge_base', knowledge_base_id: 'docs'}])
+    expect(instance.lastFrame()).toContain('附件 · src/app.ts')
+    expect(instance.lastFrame()).toContain('引用 · @产品文档')
+    expect(instance.lastFrame()).not.toContain('[@ src/app.ts ×]')
+    expect(instance.lastFrame()).not.toContain('[@ 产品文档 ×]')
+  })
+
+  it('restores submitted attachments when prompt creation fails', async () => {
+    const context = {navigation, messages: [], resources}
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      onPrompt={async () => { throw new Error('提交失败') }}
+    />)
+
+    instance.stdin.write('@src')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('@src/app.ts'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('[@ src/app.ts ×]'))
+    instance.stdin.write('检查附件')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    instance.stdin.write('\r')
+
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('提交失败'))
+    expect(instance.lastFrame()).toContain('检查附件')
+    expect(instance.lastFrame()).toContain('[@ src/app.ts ×]')
+    expect(instance.lastFrame()).not.toContain('附件 · src/app.ts')
+  })
+
   it('loads a dropped file path from terminal bracketed paste', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'provenact-ui-drop-'))
     const file = join(directory, 'dragged file.txt')

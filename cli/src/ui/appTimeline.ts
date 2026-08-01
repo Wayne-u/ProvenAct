@@ -1,6 +1,9 @@
+import {basename} from 'node:path'
+
 import type {AgentMode} from '../core/config.js'
-import type {Message, RunEvent} from '../domain/chat.js'
+import type {Message, RunEvent, RunReference} from '../domain/chat.js'
 import type {StreamState} from '../domain/runSession.js'
+import type {ResourceItem} from '../domain/resources.js'
 import type {TranscriptItem} from './Transcript.js'
 
 function keepEvent(event: RunEvent): boolean {
@@ -38,4 +41,29 @@ export function retainedEvent(state: StreamState): TranscriptItem | undefined {
   const event = state.event
   if (!event) return undefined
   return keepEvent(event) ? {kind: 'event', id: `${state.runId}-event-${event.id}`, event} : undefined
+}
+
+export function optimisticUserMessage(
+  id: string,
+  content: string,
+  files: string[],
+  references: RunReference[],
+  resources: ResourceItem[],
+): Message {
+  return {
+    id, role: 'user', content, citations: [], model_label: '', status: 'queued', error: null,
+    references: references.map((reference) => ({
+      ...reference,
+      display_name: resources.find((item) => (
+        item.kind === 'reference' && JSON.stringify(item.reference) === JSON.stringify(reference)
+      ))?.label,
+    })),
+    attachments: files.map((path, ordinal) => ({
+      id: `${id}-file-${ordinal}`, ordinal,
+      display_name: resources.find((item) => item.kind === 'file' && item.path === path)?.label ?? basename(path),
+      mime_type: 'application/octet-stream', size_bytes: 0,
+      is_image: /\.(?:avif|bmp|gif|jpe?g|png|webp)$/iu.test(path),
+    })),
+    run_id: null, run_status: null, created_at: new Date().toISOString(),
+  }
 }

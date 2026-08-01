@@ -11,6 +11,14 @@ export type TranscriptItem =
   | {kind: 'message'; id: string; message: Message; mode?: AgentMode}
   | {kind: 'event'; id: string; event: RunEvent}
 
+function referenceLabel(reference: Record<string, unknown>): string {
+  if (typeof reference.display_name === 'string') return `@${reference.display_name}`
+  if (reference.kind === 'workspace_path') return `@${String(reference.path ?? '项目路径')}`
+  const knowledge = String(reference.knowledge_base_name ?? reference.knowledge_base_id ?? '知识库')
+  if (reference.kind !== 'knowledge_folder') return `@${knowledge}`
+  return `@${knowledge}/${String(reference.folder_path ?? reference.folder_id ?? '目录')}`
+}
+
 function MessageView({message, mode = 'default', theme}: {message: Message; mode?: AgentMode; theme: Theme}) {
   const user = message.role === 'user'
   if (!user) {
@@ -27,6 +35,7 @@ function MessageView({message, mode = 'default', theme}: {message: Message; mode
     >
       <TerminalMarkdown text={message.content || (message.status === 'running' ? '…' : '')} theme={theme} />
       {message.attachments.length > 0 && <Text dimColor>附件 · {message.attachments.map((item) => item.display_name).join('、')}</Text>}
+      {message.references.length > 0 && <Text dimColor>引用 · {message.references.map(referenceLabel).join('、')}</Text>}
     </Box>
   )
 }
