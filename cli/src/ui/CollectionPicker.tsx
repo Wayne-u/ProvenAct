@@ -2,7 +2,7 @@ import {useMemo, useState} from 'react'
 import {Box, Text, useInput, usePaste} from 'ink'
 
 import type {CollectionAction, CollectionData, CollectionItem} from '../domain/management.js'
-import type {AppContext} from './App.js'
+import type {AppContext} from './AppContracts.js'
 import {inkColor, type Theme} from './theme.js'
 
 type ListedItem = CollectionItem & {archived: boolean}

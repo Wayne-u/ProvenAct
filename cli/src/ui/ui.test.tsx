@@ -421,7 +421,7 @@ describe('terminal UI', () => {
       context_window: 200_000, input_limit: 180_000, used_tokens: 12_000,
       model_visible_tokens: 15_000, remaining_tokens: 165_000, active_run_id: null,
       generation_id: 'generation-1', context_epoch: 0, compaction_trigger_tokens: 145_000,
-      compaction_target_tokens: 54_000, compaction_trigger_ratio: 0.81, compaction_target_ratio: 0.3,
+      compaction_target_tokens: 54_000, compaction_trigger_ratio: 81, compaction_target_ratio: 30,
       system_tokens: 2_000, semantic_tokens: 3_000, dialogue_tokens: 7_000,
       historical_tool_context_tokens: 0, tool_schema_tokens: 2_000, skill_catalog_tokens: 800,
       active_skill_tokens: 200, active_tool_context_tokens: 0,
@@ -443,6 +443,7 @@ describe('terminal UI', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(budget.lastFrame()).toContain('上下文预算')
     expect(budget.lastFrame()).toContain('当前模型输入')
+    expect(budget.lastFrame()).toContain('L3 触发 81% · 回落目标 30%')
 
     const rename = render(<App {...props} />)
     rename.stdin.write('/rename 新会话名称')

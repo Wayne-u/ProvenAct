@@ -1,62 +1,21 @@
 import {render} from 'ink'
-import {execFile} from 'node:child_process'
 import {basename, resolve} from 'node:path'
-import {promisify} from 'node:util'
 
 import {ensureAuthenticated} from '../core/auth.js'
 import type {CliRuntime} from '../core/runtime.js'
 import type {CliConfig} from '../core/config.js'
 import {NavigationClient, type NavigationSnapshot} from '../domain/navigation.js'
 import {ChatClient, type ApprovalDecision, type RunReference, type ToolApproval} from '../domain/chat.js'
-import {projectResources} from '../domain/resources.js'
 import {
   ManagementClient, type CollectionAction, type CollectionData, type CollectionKind,
   type ManagerAction, type ManagerData, type ManagerKind,
 } from '../domain/management.js'
 import {followRun, type StreamState} from '../domain/runSession.js'
-import {App, type AppContext, type PromptResult, type ResumeResult} from './App.js'
+import {App} from './App.js'
+import type {AppContext, PromptResult, ResumeResult} from './AppContracts.js'
+import {loadAppContext, projectForWorkingDirectory, selectSnapshot} from './launchContext.js'
 
-const activeStatuses = new Set(['queued', 'running', 'canceling', 'awaiting_approval', 'waiting_task'])
-const execFileAsync = promisify(execFile)
-
-async function currentGitBranch(root: string): Promise<string | undefined> {
-  try {
-    const {stdout} = await execFileAsync('git', ['branch', '--show-current'], {cwd: root, windowsHide: true})
-    return stdout.trim() || undefined
-  } catch {
-    return undefined
-  }
-}
-
-function selectSnapshot(
-  projects: NavigationSnapshot['projects'],
-  conversations: NavigationSnapshot['conversations'],
-  profiles: NavigationSnapshot['profiles'],
-  config: CliConfig,
-  conversationId?: string,
-  workingDirectory?: string,
-): NavigationSnapshot {
-  const project = projects.find((item) => item.id === config.projectId)
-  const conversation = conversationId
-    ? conversations.find((item) => item.id === conversationId)
-    : undefined
-  const profile = profiles.find((item) => item.id === config.modelProfileId)
-    ?? profiles.find((item) => item.id === conversation?.chat_profile_id)
-    ?? profiles.find((item) => item.kind === 'chat' && item.is_enabled && item.is_default)
-  const selectedRoot = project?.root_path ?? workingDirectory
-  return {
-    projects, conversations, profiles, project, conversation, profile,
-    ...(selectedRoot ? {workingDirectory: selectedRoot} : {}),
-  }
-}
-
-export function projectForWorkingDirectory(
-  projects: NavigationSnapshot['projects'],
-  workingDirectory = process.cwd(),
-) {
-  const current = resolve(workingDirectory)
-  return projects.find((project) => resolve(project.root_path).toLocaleLowerCase() === current.toLocaleLowerCase())
-}
+export {projectForWorkingDirectory} from './launchContext.js'
 
 function withSelection(config: CliConfig, values: Partial<CliConfig>): CliConfig {
   return {...config, ...values}
@@ -80,41 +39,9 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
   const chat = new ChatClient(runtime.api)
   const management = new ManagementClient(runtime.api)
 
-  const context = async (next: NavigationSnapshot): Promise<AppContext> => {
-    const project = next.project
-    const profile = next.profile
-    const [messages, resources, skills, branch, budget] = await Promise.all([
-      next.conversation ? chat.messages(next.conversation.id) : Promise.resolve([]),
-      projectResources(project ?? {root_path: next.workingDirectory ?? workingDirectory, knowledge_bases: []}),
-      project ? chat.skills(project.id) : Promise.resolve([]),
-      currentGitBranch(project?.root_path ?? next.workingDirectory ?? workingDirectory),
-      project && profile
-        ? chat.contextBudget(project.id, profile.id, next.conversation?.id)
-        : Promise.resolve(undefined),
-    ])
-    const events = Object.fromEntries(await Promise.all(
-      messages.flatMap((message) => message.run_id ? [message.run_id] : [])
-        .filter((runId, index, values) => values.indexOf(runId) === index)
-        .map(async (runId) => [runId, await chat.events(runId)] as const),
-    ))
-    const activeMessage = messages.findLast((item) => (
-      item.role === 'assistant' && item.run_id && item.run_status && activeStatuses.has(item.run_status)
-    ))
-    return {
-      navigation: next,
-      messages: activeMessage ? messages.filter((item) => item.id !== activeMessage.id) : messages,
-      events,
-      ...(activeMessage?.run_id ? {activeRunId: activeMessage.run_id} : {}),
-      resources,
-      skills,
-      ...(branch ? {gitBranch: branch} : {}),
-      ...(budget ? {contextPercent: Math.round(budget.model_visible_tokens / budget.input_limit * 100)} : {}),
-      ...(budget ? {contextBudget: budget} : {}),
-      thinkingEffort: next.conversation?.thinking_effort ?? config.thinkingEffort,
-      permissionMode: next.conversation?.permission_mode ?? config.permissionMode,
-      agentMode: next.conversation?.agent_mode ?? config.agentMode,
-    }
-  }
+  const context = (next: NavigationSnapshot): Promise<AppContext> => (
+    loadAppContext(next, chat, config, workingDirectory)
+  )
 
   const persist = async (next: NavigationSnapshot, values: Partial<CliConfig>) => {
     config = withSelection(config, values)

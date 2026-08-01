@@ -2,7 +2,7 @@ import {useMemo, useState} from 'react'
 import {Box, Text, useInput} from 'ink'
 
 import type {ManagerAction, ManagerData} from '../domain/management.js'
-import type {AppContext} from './App.js'
+import type {AppContext} from './AppContracts.js'
 import {inkColor, type Theme} from './theme.js'
 
 interface Entry {

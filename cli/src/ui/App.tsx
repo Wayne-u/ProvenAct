@@ -1,17 +1,12 @@
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {Box, Text, useApp, useInput, useWindowSize} from 'ink'
 
-import {parseReference, type ApprovalDecision, type ContextBudget, type Message, type RunEvent, type RunReference, type ToolApproval} from '../domain/chat.js'
-import {droppedFilePaths, type ResourceItem} from '../domain/resources.js'
-import type {NavigationSnapshot} from '../domain/navigation.js'
-import type {AgentMode, PermissionMode, ThinkingEffort} from '../core/config.js'
-import type {SkillSummary} from '../core/schemas.js'
+import {parseReference, type ApprovalDecision, type ToolApproval} from '../domain/chat.js'
+import type {AgentMode} from '../core/config.js'
 import type {StreamState} from '../domain/runSession.js'
-import type {
-  CollectionAction, CollectionData, CollectionKind, ManagerAction, ManagerData, ManagerKind,
-} from '../domain/management.js'
+import type {CollectionData, CollectionKind, ManagerData, ManagerKind} from '../domain/management.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
-import {Composer, composerContextItems, type ComposerContextItem} from './Composer.js'
+import {Composer} from './Composer.js'
 import {commandsForSkills} from './CommandMenu.js'
 import {ContextPanel} from './ContextPanel.js'
 import {Picker, type PickerItem} from './Picker.js'
@@ -20,43 +15,15 @@ import {RollbackPrompt, runChoices, RunPicker} from './RunActionPrompt.js'
 import type {ComposerStatus} from './StatusBar.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {Transcript} from './Transcript.js'
-import {createTheme, inkColor, type ThemeMode} from './theme.js'
+import {createTheme, inkColor} from './theme.js'
 import {WelcomePanel} from './WelcomePanel.js'
 import {buildPickerItems, helpText, pickerTitle, selectedPickerId, visiblePickerItems} from './appView.js'
 import {ManagementPanel} from './ManagementPanel.js'
 import {CollectionPicker} from './CollectionPicker.js'
 import {messageItems, optimisticUserMessage, retainedEvent} from './appTimeline.js'
+import type {AppContext, AppProps, ApprovalRequest, RollbackMode, StreamUpdate} from './AppContracts.js'
+import {useComposerScope} from './useComposerScope.js'
 
-export interface AppContext {
-  navigation: NavigationSnapshot
-  messages: Message[]
-  events?: Record<string, RunEvent[]>
-  activeRunId?: string
-  notice?: string
-  resources?: ResourceItem[]
-  skills?: SkillSummary[]
-  gitBranch?: string
-  contextPercent?: number
-  contextBudget?: ContextBudget
-  thinkingEffort?: ThinkingEffort
-  permissionMode?: PermissionMode
-  agentMode?: AgentMode
-}
-
-export interface PromptResult {
-  context: AppContext
-  userMessage: Message
-  assistantMessage: Message
-}
-
-export interface ResumeResult {
-  context: AppContext
-  assistantMessage: Message
-}
-
-type ApprovalRequest = (approval: ToolApproval) => Promise<ApprovalDecision>
-type StreamUpdate = (state: StreamState) => void
-type RollbackMode = 'code' | 'context' | 'both'
 type RunAction = {stage: 'target'} | {stage: 'rollback'; runId: string}
 
 export function App({
@@ -64,36 +31,7 @@ export function App({
   onHome, onPreference, onRename, onClear, onCompact, onFork, onRollback,
   onOpenManager, onManageAction, onOpenCollection, onCollectionAction,
   onPrompt, onResume, onCancel,
-}: {
-  initial: AppContext
-  themeMode: ThemeMode
-  toolDetails: boolean
-  onProject: (id: string) => Promise<AppContext>
-  onConversation: (id: string) => Promise<AppContext>
-  onProfile: (id: string) => Promise<AppContext>
-  onNewConversation?: (title?: string) => Promise<AppContext>
-  onHome?: () => Promise<AppContext>
-  onPreference?: (kind: PreferenceKind, value: string) => Promise<PreferenceContext>
-  onRename?: (title: string) => Promise<AppContext>
-  onClear?: () => Promise<AppContext>
-  onCompact?: () => Promise<AppContext>
-  onFork?: (runId: string) => Promise<AppContext>
-  onRollback?: (runId: string, mode: RollbackMode) => Promise<AppContext>
-  onOpenManager?: (kind: ManagerKind) => Promise<{data: ManagerData; context: AppContext}>
-  onManageAction?: (action: ManagerAction, kind: ManagerKind) => Promise<{data: ManagerData; context: AppContext}>
-  onOpenCollection?: (kind: CollectionKind) => Promise<{data: CollectionData; context: AppContext}>
-  onCollectionAction?: (action: CollectionAction) => Promise<{data: CollectionData; context: AppContext}>
-  onPrompt?: (
-    value: string,
-    files: string[],
-    references: RunReference[],
-    onUpdate: StreamUpdate,
-    onApproval: ApprovalRequest,
-    requestedSkill?: string,
-  ) => Promise<PromptResult>
-  onResume?: (runId: string, onUpdate: StreamUpdate, onApproval: ApprovalRequest) => Promise<ResumeResult>
-  onCancel?: (runId: string) => Promise<void>
-}) {
+}: AppProps) {
   const {exit} = useApp()
   const {columns} = useWindowSize()
   const theme = useMemo(() => createTheme(themeMode), [themeMode])
@@ -112,18 +50,20 @@ export function App({
   const [active, setActive] = useState<StreamState>()
   const [approval, setApproval] = useState<ToolApproval>()
   const [runAction, setRunAction] = useState<RunAction>()
-  const [files, setFiles] = useState<string[]>([])
-  const [references, setReferences] = useState<RunReference[]>([])
   const [details, setDetails] = useState(toolDetails)
   const [resources, setResources] = useState(initial.resources ?? [])
   const [skills, setSkills] = useState(initial.skills ?? [])
-  const [selectedSkill, setSelectedSkill] = useState<string>()
   const [gitBranch, setGitBranch] = useState(initial.gitBranch)
   const [contextPercent, setContextPercent] = useState(initial.contextPercent)
   const [contextBudget, setContextBudget] = useState(initial.contextBudget)
   const [thinkingEffort, setThinkingEffort] = useState(initial.thinkingEffort ?? 'medium')
   const [permissionMode, setPermissionMode] = useState(initial.permissionMode ?? 'ask')
   const [agentMode, setAgentMode] = useState(initial.agentMode ?? 'default')
+  const {
+    files, references, selectedSkill, contextItems,
+    setFiles, setReferences, setSelectedSkill,
+    addResource, addPastedFiles, removeContextItem, clear: clearContext,
+  } = useComposerScope(resources, setNotice)
   const narrow = columns < 80
   const hasStatus = !navigation.project
     || !navigation.conversation
@@ -137,7 +77,6 @@ export function App({
   const currentPickerId = selectedPickerId(pickerKind, navigation, permissionMode, thinkingEffort, agentMode)
   const historyRuns = useMemo(() => runChoices(items), [items])
   const commandOptions = useMemo(() => commandsForSkills(skills), [skills])
-  const contextItems = useMemo(() => composerContextItems(selectedSkill, files, references, resources), [selectedSkill, files, references, resources])
   const help = useMemo(() => helpText(commandOptions), [commandOptions])
   const composerStatus: ComposerStatus = {
     model: navigation.profile?.model ?? '未选择模型',
@@ -339,40 +278,6 @@ export function App({
     }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
   }
 
-  const addResource = (resource: ResourceItem) => {
-    if (resource.kind === 'file') {
-      if (files.includes(resource.path)) return setNotice('该文件已添加')
-      if (files.length >= 10) return setNotice('每条消息最多添加 10 个文件')
-      setFiles((current) => [...current, resource.path])
-      setNotice('')
-      return
-    }
-    const key = JSON.stringify(resource.reference)
-    if (references.some((item) => JSON.stringify(item) === key)) return setNotice('该引用已添加')
-    setReferences((current) => [...current, resource.reference])
-    setNotice('')
-  }
-
-  const addPastedFiles = async (text: string) => {
-    const paths = await droppedFilePaths(text)
-    if (!paths.length) return false
-    const next = paths.filter((path) => !files.includes(path))
-    if (files.length + next.length > 10) {
-      setNotice('每条消息最多添加 10 个文件')
-      return true
-    }
-    setFiles((current) => [...current, ...next])
-    setNotice('')
-    return true
-  }
-
-  const removeContextItem = (item: ComposerContextItem) => {
-    if (item.kind === 'skill') setSelectedSkill(undefined)
-    else if (item.kind === 'file') setFiles((current) => current.filter((path) => `file:${path}` !== item.id))
-    else setReferences((current) => current.filter((reference) => `reference:${JSON.stringify(reference)}` !== item.id))
-    setNotice('')
-  }
-
   const startPrompt = (value: string, requestedSkill = selectedSkill) => {
     if (!onPrompt) return
     const optimisticId = `pending-${Date.now()}`
@@ -527,7 +432,7 @@ export function App({
     }
     if (value === '/ref') { setNotice('用法：/ref <目录|kb:id|folder:kb:folder>'); return }
     if (value === '/clear-scope') {
-      setFiles([]); setReferences([]); setSelectedSkill(undefined); setDraft(''); setNotice('')
+      clearContext(); setDraft(''); setNotice('')
       return
     }
     if (value.startsWith('/')) {
