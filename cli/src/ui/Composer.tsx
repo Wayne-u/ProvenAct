@@ -2,10 +2,11 @@ import {spawn} from 'node:child_process'
 import {readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {useState} from 'react'
+import {useEffect, useMemo, useState} from 'react'
 import {Box, Text, useApp, useInput, usePaste} from 'ink'
 import TextInput from 'ink-text-input'
 
+import {CommandMenu, filterCommands} from './CommandMenu.js'
 import {inkColor, type Theme} from './theme.js'
 
 function runEditor(command: string, file: string): Promise<void> {
@@ -27,9 +28,32 @@ export function Composer({theme, active, narrow, value, allowEmpty = false, onCh
 }) {
   const {suspendTerminal} = useApp()
   const [editing, setEditing] = useState(false)
+  const [selectedCommand, setSelectedCommand] = useState(0)
+  const [dismissedValue, setDismissedValue] = useState<string>()
+  const commands = useMemo(() => filterCommands(value), [value])
+  const menuVisible = active && commands.length > 0 && dismissedValue !== value
+  useEffect(() => setSelectedCommand(0), [value])
   usePaste((text) => onChange(value + text), {isActive: active && !editing})
   useInput((input, key) => {
-    if (!active || editing || !(key.ctrl && input === 'e')) return
+    if (!active || editing) return
+    if (menuVisible && key.upArrow) {
+      setSelectedCommand((current) => (current - 1 + commands.length) % commands.length)
+      return
+    }
+    if (menuVisible && key.downArrow) {
+      setSelectedCommand((current) => (current + 1) % commands.length)
+      return
+    }
+    if (menuVisible && key.tab) {
+      const command = commands[selectedCommand]
+      if (command) onChange(`${command.name} `)
+      return
+    }
+    if (menuVisible && key.escape) {
+      setDismissedValue(value)
+      return
+    }
+    if (!(key.ctrl && input === 'e')) return
     const file = join(tmpdir(), `my-rag-prompt-${process.pid}.md`)
     setEditing(true)
     void suspendTerminal(async () => {
@@ -42,12 +66,23 @@ export function Composer({theme, active, narrow, value, allowEmpty = false, onCh
       }
     }).finally(() => setEditing(false))
   }, {isActive: active})
+  const submit = () => {
+    if (menuVisible) {
+      const command = commands[selectedCommand]
+      if (!command) return
+      if (command.argumentRequired) onChange(`${command.name} `)
+      else onSubmit(command.name)
+      return
+    }
+    if (value.trim() || allowEmpty) onSubmit(value)
+  }
   return (
     <Box flexDirection="column" marginTop={1}>
+      {menuVisible && <CommandMenu commands={commands} selected={selectedCommand} theme={theme} />}
       <Box borderStyle="round" borderColor={active ? theme.accent : theme.secondary} paddingX={1}>
         <Text bold {...inkColor(theme.accent)}>❯ </Text>
         {active
-          ? <TextInput value={value} onChange={onChange} onSubmit={() => (value.trim() || allowEmpty) && onSubmit(value)} placeholder="描述你的任务，或输入 /help 查看命令" />
+          ? <TextInput value={value} onChange={onChange} onSubmit={submit} placeholder="描述你的任务，或输入 / 查看命令" />
           : <Text dimColor>Ctrl+P 选择项目、对话和模型</Text>}
       </Box>
       <Box flexDirection={narrow ? 'column' : 'row'} justifyContent="space-between" paddingX={1}>

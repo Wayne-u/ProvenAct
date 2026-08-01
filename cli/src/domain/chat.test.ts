@@ -1,6 +1,7 @@
-import {describe, expect, it} from 'vitest'
+import {describe, expect, it, vi} from 'vitest'
 
-import {consumeSse, parseReference, type RunEvent} from './chat.js'
+import type {ApiClient} from '../core/api.js'
+import {ChatClient, consumeSse, parseReference, type RunEvent} from './chat.js'
 import {projectAssistantText} from './runSession.js'
 
 function event(id: number, eventType: string, detail = '', status = 'running'): RunEvent {
@@ -54,5 +55,18 @@ describe('chat stream protocol', () => {
     expect(parseReference('folder:docs:api')).toEqual({
       kind: 'knowledge_folder', knowledge_base_id: 'docs', folder_id: 'api',
     })
+  })
+
+  it('uses the existing checkpoint endpoints for rollback and fork', async () => {
+    const request = vi.fn(async () => ({}))
+    const client = new ChatClient({request} as unknown as ApiClient)
+
+    await client.rollback('run-1', 'both')
+    await client.fork('run-1')
+
+    expect(request).toHaveBeenNthCalledWith(1, '/runs/run-1/rollback', expect.anything(), {
+      method: 'POST', body: JSON.stringify({mode: 'both'}),
+    })
+    expect(request).toHaveBeenNthCalledWith(2, '/runs/run-1/fork', expect.anything(), {method: 'POST'})
   })
 })

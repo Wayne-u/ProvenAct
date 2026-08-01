@@ -1,4 +1,5 @@
 import {render} from 'ink'
+import {isAbsolute, relative, resolve} from 'node:path'
 
 import {ensureAuthenticated} from '../core/auth.js'
 import type {CliRuntime} from '../core/runtime.js'
@@ -15,14 +16,27 @@ function selectSnapshot(
   conversations: NavigationSnapshot['conversations'],
   profiles: NavigationSnapshot['profiles'],
   config: CliConfig,
+  conversationId?: string,
 ): NavigationSnapshot {
   const project = projects.find((item) => item.id === config.projectId) ?? projects[0]
-  const conversation = conversations.find((item) => item.id === config.conversationId)
-    ?? conversations[0]
+  const conversation = conversationId
+    ? conversations.find((item) => item.id === conversationId)
+    : undefined
   const profile = profiles.find((item) => item.id === config.modelProfileId)
     ?? profiles.find((item) => item.id === conversation?.chat_profile_id)
     ?? profiles.find((item) => item.kind === 'chat' && item.is_enabled && item.is_default)
   return {projects, conversations, profiles, project, conversation, profile}
+}
+
+export function projectForWorkingDirectory(
+  projects: NavigationSnapshot['projects'],
+  workingDirectory = process.cwd(),
+) {
+  const current = resolve(workingDirectory)
+  return projects.filter((project) => {
+    const path = relative(resolve(project.root_path), current)
+    return path === '' || (!path.startsWith('..') && !isAbsolute(path))
+  }).sort((left, right) => right.root_path.length - left.root_path.length)[0]
 }
 
 function withSelection(config: CliConfig, values: Partial<CliConfig>): CliConfig {
@@ -38,9 +52,11 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
   await ensureAuthenticated(runtime.api)
   const client = new NavigationClient(runtime.api)
   const [projects, profiles] = await Promise.all([client.projects(), client.profiles()])
-  const project = projects.find((item) => item.id === runtime.config.projectId) ?? projects[0]
+  const project = projectForWorkingDirectory(projects)
+    ?? projects.find((item) => item.id === runtime.config.projectId)
+    ?? projects[0]
   const conversations = project ? await client.conversations(project.id) : []
-  let config = runtime.config
+  let config = withSelection(runtime.config, {projectId: project?.id, conversationId: undefined})
   let snapshot = selectSnapshot(projects, conversations, profiles, config)
   const chat = new ChatClient(runtime.api)
 
@@ -68,9 +84,8 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     const nextConversations = await client.conversations(id)
     const next = selectSnapshot(projects, nextConversations, profiles, withSelection(config, {
       projectId: id,
-      conversationId: nextConversations[0]?.id,
     }))
-    return context(await persist(next, {projectId: id, conversationId: next.conversation?.id}))
+    return context(await persist(next, {projectId: id, conversationId: undefined}))
   }
   const onConversation = async (id: string) => {
     const selected = snapshot.conversations.find((item) => item.id === id)
@@ -83,6 +98,18 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     if (!selected) throw new Error('模型不存在')
     const next = {...snapshot, profile: selected}
     return {navigation: await persist(next, {modelProfileId: id}), messages: []}
+  }
+  const onNewConversation = async () => {
+    const project = snapshot.project
+    const profile = snapshot.profile
+    if (!project) throw new Error('尚无项目，请先创建项目')
+    if (!profile) throw new Error('尚无已启用的对话模型')
+    const conversation = await chat.createConversation(project.id, '新对话', profile.id)
+    const nextConversations = await client.conversations(project.id)
+    const next = selectSnapshot(projects, nextConversations, profiles, {
+      ...config, projectId: project.id, conversationId: conversation.id,
+    }, conversation.id)
+    return context(await persist(next, {projectId: project.id, conversationId: conversation.id}))
   }
   const handleApprovals = (onApproval: (approval: ToolApproval) => Promise<ApprovalDecision>) => (
     async (run: Awaited<ReturnType<ChatClient['run']>>) => {
@@ -105,12 +132,12 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     if (!profile) throw new Error('尚无已启用的对话模型')
     let conversation = snapshot.conversation
     if (!conversation) {
-      conversation = await chat.createConversation(project.id, 'CLI 对话', profile.id)
+      conversation = await chat.createConversation(project.id, '新对话', profile.id)
       const nextConversations = await client.conversations(project.id)
       const next = selectSnapshot(projects, nextConversations, profiles, {
         ...config,
         conversationId: conversation.id,
-      })
+      }, conversation.id)
       await persist(next, {conversationId: conversation.id})
     }
     const accepted = await chat.createRun(conversation.id, {
@@ -164,6 +191,42 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       onProject={onProject}
       onConversation={onConversation}
       onProfile={onProfile}
+      onNewConversation={onNewConversation}
+      onHome={async () => {
+        const next = {...snapshot, conversation: undefined}
+        return context(await persist(next, {conversationId: undefined}))
+      }}
+      onFork={async (runId) => {
+        const result = await chat.fork(runId)
+        const project = snapshot.project
+        if (!project || result.conversation.project_id !== project.id) throw new Error('分叉对话不属于当前项目')
+        const nextConversations = await client.conversations(project.id)
+        const next = selectSnapshot(projects, nextConversations, profiles, {
+          ...config, conversationId: result.conversation.id,
+        }, result.conversation.id)
+        const nextContext = await context(await persist(next, {conversationId: result.conversation.id}))
+        return {
+          ...nextContext,
+          notice: result.workspace_consistent
+            ? '已进入分叉对话'
+            : '已进入分叉对话 · 当前工作区与所选检查点不一致',
+        }
+      }}
+      onRollback={async (runId, mode) => {
+        const result = await chat.rollback(runId, mode)
+        const conversation = snapshot.conversation
+        const project = snapshot.project
+        if (!conversation || !project) throw new Error('当前未选择对话')
+        const nextConversations = await client.conversations(project.id)
+        const next = selectSnapshot(projects, nextConversations, profiles, config, conversation.id)
+        const nextContext = await context(await persist(next, {conversationId: conversation.id}))
+        return {
+          ...nextContext,
+          notice: result.context_workspace_consistent
+            ? '回退完成'
+            : '回退完成 · 当前会话与工作区不一致',
+        }
+      }}
       onPrompt={onPrompt}
       onResume={onResume}
       onCancel={async (runId) => { await chat.cancel(runId) }}

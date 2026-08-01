@@ -2,6 +2,7 @@ import {Text} from 'ink'
 import {render} from 'ink-testing-library'
 import {describe, expect, it, vi} from 'vitest'
 
+import type {Message} from '../domain/chat.js'
 import type {NavigationSnapshot} from '../domain/navigation.js'
 import {App} from './App.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
@@ -36,6 +37,12 @@ const navigation: NavigationSnapshot = {
 navigation.project = navigation.projects[0]
 navigation.conversation = navigation.conversations[0]
 navigation.profile = navigation.profiles[0]
+
+const completedAssistant: Message = {
+  id: 'assistant-1', role: 'assistant', content: '第一轮任务已经完成', citations: [],
+  model_label: 'OpenCode Go', status: 'completed', error: null, references: [], attachments: [],
+  run_id: 'run-completed-1', run_status: 'succeeded', created_at: timestamp,
+}
 
 describe('terminal UI', () => {
   it('renders the branded context and opens the context picker', async () => {
@@ -88,6 +95,84 @@ describe('terminal UI', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(onPrompt).toHaveBeenCalledOnce()
     expect(instance.lastFrame()).toContain('正在检查代码')
+  })
+
+  it('previews slash commands and supports keyboard selection', async () => {
+    const context = {navigation, messages: []}
+    const instance = render(
+      <App
+        initial={context}
+        themeMode="dark"
+        toolDetails={false}
+        onProject={async () => context}
+        onConversation={async () => context}
+        onProfile={async () => context}
+        onPrompt={async () => { throw new Error('not called') }}
+      />,
+    )
+
+    instance.stdin.write('/')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(instance.lastFrame()).toContain('/session')
+    expect(instance.lastFrame()).toContain('↑↓ 选择 · Enter 执行')
+    instance.stdin.write('\u001b[B\u001b[B\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(instance.lastFrame()).toContain('切换对话')
+    expect(instance.lastFrame()).toContain('修复测试')
+    expect(instance.lastFrame()).not.toContain('OpenCode Go  模型')
+  })
+
+  it('creates, forks, and reverts sessions from slash commands', async () => {
+    const home = {navigation, messages: []}
+    const session = {navigation, messages: [completedAssistant]}
+    const onNewConversation = vi.fn(async () => session)
+    const newInstance = render(
+      <App
+        initial={home} themeMode="dark" toolDetails={false}
+        onProject={async () => home} onConversation={async () => session} onProfile={async () => home}
+        onNewConversation={onNewConversation} onPrompt={async () => { throw new Error('not called') }}
+      />,
+    )
+    newInstance.stdin.write('/new')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    newInstance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onNewConversation).toHaveBeenCalledOnce()
+
+    const onFork = vi.fn(async () => session)
+    const forkInstance = render(
+      <App
+        initial={session} themeMode="dark" toolDetails={false}
+        onProject={async () => home} onConversation={async () => session} onProfile={async () => session}
+        onFork={onFork} onPrompt={async () => { throw new Error('not called') }}
+      />,
+    )
+    forkInstance.stdin.write('/folk')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    forkInstance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onFork).toHaveBeenCalledWith('run-completed-1')
+
+    const onRollback = vi.fn(async () => session)
+    const revertInstance = render(
+      <App
+        initial={session} themeMode="dark" toolDetails={false}
+        onProject={async () => home} onConversation={async () => session} onProfile={async () => session}
+        onRollback={onRollback} onPrompt={async () => { throw new Error('not called') }}
+      />,
+    )
+    revertInstance.stdin.write('/revert')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    revertInstance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(revertInstance.lastFrame()).toContain('选择要保留的历史检查点')
+    revertInstance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(revertInstance.lastFrame()).toContain('回退检查点')
+    expect(revertInstance.lastFrame()).toContain('仅会话')
+    revertInstance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onRollback).toHaveBeenCalledWith('run-completed-1', 'context')
   })
 
   it('keeps the welcome panel concise on narrow terminals', () => {

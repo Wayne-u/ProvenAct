@@ -107,6 +107,21 @@ const acceptedSchema = z.object({
   warnings: z.array(z.string()),
 })
 
+const rollbackSchema = z.object({
+  mode: z.enum(['code', 'context', 'both']),
+  checkpoint_id: z.string(),
+  branch_id: z.string(),
+  generation: z.number().int(),
+  workspace_reverted: z.boolean(),
+  code_validation_invalidated: z.number().int(),
+  context_workspace_consistent: z.boolean(),
+})
+
+const forkSchema = z.object({
+  conversation: conversationSchema,
+  workspace_consistent: z.boolean(),
+})
+
 export type RunReference =
   | {kind: 'workspace_path'; path: string}
   | {kind: 'knowledge_base'; knowledge_base_id: string}
@@ -153,6 +168,17 @@ export class ChatClient {
 
   restart(runId: string): Promise<ConversationRun> {
     return this.api.request(`/runs/${runId}/restart`, runSchema, {method: 'POST'})
+  }
+
+  rollback(runId: string, mode: 'code' | 'context' | 'both') {
+    return this.api.request(`/runs/${runId}/rollback`, rollbackSchema, {
+      method: 'POST',
+      body: JSON.stringify({mode}),
+    })
+  }
+
+  fork(runId: string) {
+    return this.api.request(`/runs/${runId}/fork`, forkSchema, {method: 'POST'})
   }
 
   decideApproval(runId: string, approvalId: string, decision: ApprovalDecision): Promise<ConversationRun> {

@@ -7,30 +7,31 @@ import type {StreamState} from '../domain/runSession.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
 import {BrandHeader} from './BrandHeader.js'
 import {Composer} from './Composer.js'
+import {slashCommands} from './CommandMenu.js'
 import {Picker, type PickerItem} from './Picker.js'
+import {RollbackPrompt, RunPicker, type RunChoice} from './RunActionPrompt.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {Transcript, type TranscriptItem} from './Transcript.js'
 import {createTheme, inkColor, type ThemeMode} from './theme.js'
 import {WelcomePanel} from './WelcomePanel.js'
+
+const commandHelp = slashCommands.map((item) => (
+  `- **${item.name}${item.argument ? ` ${item.argument}` : ''}**：${item.description}`
+)).join('\n')
 
 const help = `# 快捷操作
 
 - **Ctrl+P**：切换项目、对话或模型
 - **Ctrl+E**：使用系统编辑器编写多行提示
 - **Ctrl+C**：取消运行、清空草稿或退出
-- **/file <路径>**：为下一条消息添加附件
-- **/ref <作用域>**：引用工作区目录或知识库
-- **/clear-scope**：清空待发送附件与引用
-- **/details**：切换后续工具的参数与结果显示
-- **/attach <run-id>**：续接已有运行
-- **/cancel**：取消当前运行
-- **/help**：显示此帮助
-- **/exit**：退出 CLI`
+
+${commandHelp}`
 
 export interface AppContext {
   navigation: NavigationSnapshot
   messages: Message[]
   activeRunId?: string
+  notice?: string
 }
 
 export interface PromptResult {
@@ -46,6 +47,8 @@ export interface ResumeResult {
 
 type ApprovalRequest = (approval: ToolApproval) => Promise<ApprovalDecision>
 type StreamUpdate = (state: StreamState) => void
+type RollbackMode = 'code' | 'context' | 'both'
+type RunAction = {stage: 'target'} | {stage: 'rollback'; runId: string}
 
 function messageItems(messages: Message[]): TranscriptItem[] {
   return messages.map((message) => ({kind: 'message', id: `message-${message.id}`, message}))
@@ -62,8 +65,18 @@ function retainedEvent(state: StreamState): TranscriptItem | undefined {
   return retain ? {kind: 'event', id: `${state.runId}-event-${event.id}`, event} : undefined
 }
 
+function runChoices(items: TranscriptItem[]): RunChoice[] {
+  return items.flatMap((item) => {
+    if (item.kind !== 'message' || item.message.role !== 'assistant' || !item.message.run_id
+      || !item.message.run_status || !['succeeded', 'failed', 'canceled'].includes(item.message.run_status)) return []
+    const summary = item.message.content.replace(/\s+/gu, ' ').trim() || '无回答内容'
+    return [{id: item.message.run_id, label: summary.slice(0, 52)}]
+  }).reverse()
+}
+
 export function App({
-  initial, themeMode, toolDetails, onProject, onConversation, onProfile, onPrompt, onResume, onCancel,
+  initial, themeMode, toolDetails, onProject, onConversation, onProfile, onNewConversation,
+  onHome, onFork, onRollback, onPrompt, onResume, onCancel,
 }: {
   initial: AppContext
   themeMode: ThemeMode
@@ -71,6 +84,10 @@ export function App({
   onProject: (id: string) => Promise<AppContext>
   onConversation: (id: string) => Promise<AppContext>
   onProfile: (id: string) => Promise<AppContext>
+  onNewConversation?: () => Promise<AppContext>
+  onHome?: () => Promise<AppContext>
+  onFork?: (runId: string) => Promise<AppContext>
+  onRollback?: (runId: string, mode: RollbackMode) => Promise<AppContext>
   onPrompt?: (
     value: string,
     files: string[],
@@ -89,11 +106,13 @@ export function App({
   const [transcriptVersion, setTranscriptVersion] = useState(0)
   const [resumeRunId, setResumeRunId] = useState(initial.activeRunId)
   const [mode, setMode] = useState<'chat' | 'picker' | 'help'>('chat')
+  const [pickerKind, setPickerKind] = useState<PickerItem['kind']>()
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [active, setActive] = useState<StreamState>()
   const [approval, setApproval] = useState<ToolApproval>()
+  const [runAction, setRunAction] = useState<RunAction>()
   const [files, setFiles] = useState<string[]>([])
   const [references, setReferences] = useState<RunReference[]>([])
   const [details, setDetails] = useState(toolDetails)
@@ -118,6 +137,17 @@ export function App({
       id: item.id, kind: 'profile' as const, label: item.name, description: `模型 · ${item.model}`,
     })),
   ], [navigation])
+  const visiblePickerItems = pickerKind
+    ? pickerItems.filter((item) => item.kind === pickerKind)
+    : pickerItems
+  const pickerTitle = pickerKind === 'project'
+    ? '切换项目'
+    : pickerKind === 'conversation'
+      ? '切换对话'
+      : pickerKind === 'profile'
+        ? '切换模型'
+        : '切换上下文'
+  const historyRuns = useMemo(() => runChoices(items), [items])
 
   const requestApproval: ApprovalRequest = (next) => new Promise((resolve) => {
     approvalResolver.current = resolve
@@ -161,8 +191,8 @@ export function App({
   }, [busy, resumeRunId, onResume])
 
   useInput((input, key) => {
-    if (approval) return
-    if (key.ctrl && input === 'p' && !busy) setMode('picker')
+    if (approval || runAction) return
+    if (key.ctrl && input === 'p' && !busy) { setPickerKind(undefined); setMode('picker') }
     if (key.ctrl && input === 'c') {
       if (active?.runId && onCancel) {
         setNotice('正在取消运行…')
@@ -185,19 +215,86 @@ export function App({
     void action.then((next) => {
       if (item.kind === 'profile') setNavigation(next.navigation)
       else applyContext(next)
+      setPickerKind(undefined)
       setMode('chat')
       setNotice('')
     }).catch((error: unknown) => {
       setNotice((error as Error).message)
+      setPickerKind(undefined)
       setMode('chat')
     }).finally(() => setBusy(false))
   }
 
+  const createConversation = () => {
+    if (!onNewConversation || busy) return
+    setBusy(true); setDraft(''); setNotice('正在新建对话…')
+    void onNewConversation().then((next) => {
+      applyContext(next)
+      setNotice('')
+    }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
+  }
+
+  const returnHome = () => {
+    if (!onHome || busy) return
+    setBusy(true); setDraft(''); setNotice('')
+    void onHome().then(applyContext)
+      .catch((error: unknown) => setNotice((error as Error).message))
+      .finally(() => setBusy(false))
+  }
+
+  const forkConversation = (runId: string) => {
+    if (!onFork || busy) return
+    setBusy(true); setDraft(''); setNotice('正在创建分叉对话…')
+    void onFork(runId).then((next) => {
+      applyContext(next)
+      setNotice(next.notice ?? '已进入分叉对话')
+    }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
+  }
+
+  const chooseRollback = (runId: string) => setRunAction({stage: 'rollback', runId})
+  const rollbackConversation = (runId: string, rollbackMode: RollbackMode) => {
+    if (!onRollback || busy) return
+    setRunAction(undefined); setBusy(true); setDraft(''); setNotice('正在回退检查点…')
+    void onRollback(runId, rollbackMode).then((next) => {
+      applyContext(next)
+      setNotice(next.notice ?? '回退完成')
+    }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
+  }
+
   const submit = (raw: string) => {
     const value = raw.trim()
-    if (value === '/exit') return exit()
-    if (value === '/help') { setDraft(''); setMode('help'); return }
-    if (['/project', '/conversation', '/model'].includes(value)) { setDraft(''); setMode('picker'); return }
+    const [rawCommand = '', argument] = value.split(/\s+/u, 2)
+    const command = rawCommand === '/folk' ? '/fork' : rawCommand
+    if (command === '/exit') return exit()
+    if (command === '/help') { setDraft(''); setMode('help'); return }
+    const pickerCommands: Record<string, PickerItem['kind']> = {
+      '/project': 'project', '/session': 'conversation', '/conversation': 'conversation', '/model': 'profile',
+    }
+    const nextPickerKind = pickerCommands[command]
+    if (nextPickerKind) {
+      setDraft(''); setPickerKind(nextPickerKind); setMode('picker')
+      return
+    }
+    if (command === '/new') { createConversation(); return }
+    if (command === '/home') { returnHome(); return }
+    if (command === '/fork') {
+      const run = argument
+        ? historyRuns.find((item) => item.id === argument)
+        : historyRuns[0]
+      if (run) forkConversation(run.id)
+      else setNotice(argument ? '当前会话中找不到该运行' : '当前会话没有可分叉的终态运行')
+      setDraft('')
+      return
+    }
+    if (command === '/revert') {
+      const run = argument ? historyRuns.find((item) => item.id === argument) : undefined
+      if (run) chooseRollback(run.id)
+      else if (argument) setNotice('当前会话中找不到该运行')
+      else if (historyRuns.length) setRunAction({stage: 'target'})
+      else setNotice('当前会话没有可回退的历史检查点')
+      setDraft('')
+      return
+    }
     if (value === '/details') {
       setDetails(!details)
       setNotice(`后续工具详情已${details ? '折叠' : '展开'}`)
@@ -227,6 +324,11 @@ export function App({
     if (value === '/ref') { setNotice('用法：/ref <目录|kb:id|folder:kb:folder>'); return }
     if (value === '/clear-scope') {
       setFiles([]); setReferences([]); setDraft(''); setNotice('')
+      return
+    }
+    if (value.startsWith('/')) {
+      setNotice(`未知命令：${value.split(/\s/u, 1)[0]}（输入 / 查看可用命令）`)
+      setDraft('')
       return
     }
     if (!onPrompt) return
@@ -262,16 +364,18 @@ export function App({
 
   return (
     <Box flexDirection="column" paddingX={1}>
-      {mode === 'chat' && items.length === 0 && !active && !approval
+      {mode === 'chat' && items.length === 0 && !active && !approval && !runAction
         ? <Box justifyContent="center"><WelcomePanel navigation={navigation} theme={theme} narrow={narrow} /></Box>
         : <BrandHeader navigation={navigation} theme={theme} narrow={columns < 100} />}
       {mode === 'chat' && <Transcript items={items} theme={theme} details={details} renderKey={`${navigation.conversation?.id ?? 'new'}-${transcriptVersion}`} {...(active ? {active} : {})} />}
       {approval && <ApprovalPrompt approval={approval} theme={theme} onDecision={decideApproval} />}
+      {runAction?.stage === 'target' && <RunPicker runs={historyRuns} theme={theme} onSelect={chooseRollback} onCancel={() => setRunAction(undefined)} />}
+      {runAction?.stage === 'rollback' && <RollbackPrompt runId={runAction.runId} theme={theme} onSelect={(rollbackMode) => rollbackConversation(runAction.runId, rollbackMode)} onCancel={() => setRunAction(undefined)} />}
       {mode === 'picker' ? (
-        <Picker title="切换上下文" items={pickerItems} theme={theme} active={!busy} onSelect={select} onCancel={() => setMode('chat')} />
+        <Picker title={pickerTitle} items={visiblePickerItems} theme={theme} active={!busy} onSelect={select} onCancel={() => { setPickerKind(undefined); setMode('chat') }} />
       ) : mode === 'help' ? (
         <Box flexDirection="column" marginTop={1}><TerminalMarkdown text={help} theme={theme} /><Text dimColor>按 Esc 返回</Text></Box>
-      ) : !approval && hasStatus && (
+      ) : !approval && !runAction && hasStatus && (
         <Box flexDirection="column" marginTop={1}>
           {!navigation.project && <Text {...inkColor(theme.warning)}>尚无项目，请先使用 my-rag project create 创建项目。</Text>}
           {navigation.project && !navigation.conversation && <Text dimColor>当前项目没有对话。</Text>}
@@ -280,7 +384,7 @@ export function App({
           {busy && !active && <Text {...inkColor(theme.accent)}>● 正在处理…</Text>}
         </Box>
       )}
-      {mode === 'chat' && !approval && <Composer theme={theme} active={Boolean(onPrompt) && !busy} narrow={narrow} value={draft} allowEmpty={files.length > 0} onChange={setDraft} onSubmit={submit} />}
+      {mode === 'chat' && !approval && !runAction && <Composer theme={theme} active={Boolean(onPrompt) && !busy} narrow={narrow} value={draft} allowEmpty={files.length > 0} onChange={setDraft} onSubmit={submit} />}
     </Box>
   )
 }
