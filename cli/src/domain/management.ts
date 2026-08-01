@@ -32,17 +32,14 @@ export type CollectionAction = {
 export interface ManagerData {
   kind: ManagerKind
   project: Project | undefined
-  conversation: Conversation | undefined
   skills: SkillSummary[]
   knowledgeBases: KnowledgeBase[]
-  archivedProjects: Project[]
-  archivedConversations: Conversation[]
 }
 
 export type ManagerAction =
-  | {kind: 'toggle-skill'; name: string; enabled: boolean; sha256: string}
+  | {kind: 'save-skills'; states: Array<{name: string; enabled: boolean; sha256: string}>}
   | {kind: 'delete-skill'; name: string; sha256: string}
-  | {kind: 'toggle-knowledge'; id: string}
+  | {kind: 'save-knowledge'; ids: string[]}
 
 export class ManagementClient {
   constructor(private readonly api: ApiClient) {}

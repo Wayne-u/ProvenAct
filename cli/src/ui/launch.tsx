@@ -137,24 +137,20 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       kind === 'skills' && project ? chat.skills(project.id) : Promise.resolve([]),
       kind === 'knowledge' ? management.knowledgeBases() : Promise.resolve([]),
     ])
-    return {
-      kind, project, conversation: snapshot.conversation, skills, knowledgeBases,
-      archivedProjects: [], archivedConversations: [],
-    }
+    return {kind, project, skills, knowledgeBases}
   }
   const onManageAction = async (action: ManagerAction, kind: ManagerKind) => {
     const project = snapshot.project
-    if (action.kind === 'toggle-skill' || action.kind === 'delete-skill') {
+    if (action.kind === 'save-skills' || action.kind === 'delete-skill') {
       if (!project) throw new Error('当前没有项目')
-      if (action.kind === 'toggle-skill') {
-        await management.setSkill(project.id, action.name, action.enabled, action.sha256)
+      if (action.kind === 'save-skills') {
+        await Promise.all(action.states.map((state) => management.setSkill(
+          project.id, state.name, state.enabled, state.sha256,
+        )))
       } else await management.deleteSkill(project.id, action.name, action.sha256)
     } else {
       if (!project) throw new Error('当前没有项目')
-      const mounted = new Set(project.knowledge_bases.map((item) => item.id))
-      if (mounted.has(action.id)) mounted.delete(action.id)
-      else mounted.add(action.id)
-      const updated = await management.setKnowledgeBases(project.id, [...mounted])
+      const updated = await management.setKnowledgeBases(project.id, action.ids)
       projects = projects.map((item) => item.id === updated.id ? updated : item)
       snapshot = {...snapshot, projects, project: updated}
     }

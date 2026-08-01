@@ -57,10 +57,9 @@ describe('terminal UI', () => {
     expect(onAction).toHaveBeenCalledWith({kind: 'delete', entity: 'project', id: 'archived'})
   })
 
-  it('toggles mounted knowledge bases from the keyboard manager', async () => {
+  it('saves checked knowledge bases as one batch', async () => {
     const data = {
-      kind: 'knowledge' as const, project: navigation.project, conversation: undefined,
-      skills: [], archivedProjects: [], archivedConversations: [],
+      kind: 'knowledge' as const, project: navigation.project, skills: [],
       knowledgeBases: [{
         id: 'kb-1', name: '规范库', description: '团队规范', embedding_profile_id: null,
         evidence_threshold: 0.5, retrieval_available: true, retrieval_unavailable_reason: null,
@@ -71,29 +70,56 @@ describe('terminal UI', () => {
     const instance = render(<ManagementPanel initial={data} theme={createTheme('dark')} onAction={onAction} onContext={() => undefined} onClose={() => undefined} />)
 
     expect(instance.lastFrame()).toContain('知识库挂载')
+    expect(instance.lastFrame()).toContain('[ ] 规范库')
+    instance.stdin.write(' ')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('[x] 规范库'))
     instance.stdin.write('\r')
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(onAction).toHaveBeenCalledWith({kind: 'toggle-knowledge', id: 'kb-1'}, 'knowledge')
+    await vi.waitFor(() => expect(onAction).toHaveBeenCalledWith({kind: 'save-knowledge', ids: ['kb-1']}, 'knowledge'))
   })
 
-  it('requires a second Enter before permanent deletion', async () => {
+  it('requires a second Ctrl+D before uninstalling a skill', async () => {
     const invalidSkill = {...skill, name: 'broken', valid: false, removable: true, errors: ['invalid']}
     const data = {
-      kind: 'skills' as const, project: navigation.project, conversation: undefined,
-      skills: [invalidSkill], knowledgeBases: [], archivedConversations: [], archivedProjects: [],
+      kind: 'skills' as const, project: navigation.project,
+      skills: [invalidSkill], knowledgeBases: [],
     }
     const onAction = vi.fn(async () => ({data, context: {navigation, messages: []}}))
     const instance = render(<ManagementPanel initial={data} theme={createTheme('dark')} onAction={onAction} onContext={() => undefined} onClose={() => undefined} />)
 
-    instance.stdin.write('\r')
+    instance.stdin.write('\x04')
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(onAction).not.toHaveBeenCalled()
-    expect(instance.lastFrame()).toContain('再次按 Enter')
-    instance.stdin.write('\r')
+    expect(instance.lastFrame()).toContain('再次按 Ctrl+D')
+    instance.stdin.write('\x04')
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(onAction).toHaveBeenCalledWith({
       kind: 'delete-skill', name: 'broken', sha256: invalidSkill.sha256,
     }, 'skills')
+  })
+
+  it('saves all pending skill switches with Enter', async () => {
+    const second = {...skill, name: 'write-docs', sha256: 'b'.repeat(64), enabled: false}
+    const data = {
+      kind: 'skills' as const, project: navigation.project,
+      skills: [skill, second], knowledgeBases: [],
+    }
+    const onAction = vi.fn(async () => ({data, context: {navigation, messages: []}}))
+    const instance = render(<ManagementPanel initial={data} theme={createTheme('dark')} onAction={onAction} onContext={() => undefined} onClose={() => undefined} />)
+
+    instance.stdin.write(' ')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('[ ] /review-code'))
+    instance.stdin.write('\u001b[B')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    instance.stdin.write(' ')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('[x] /write-docs'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(onAction).toHaveBeenCalledWith({
+      kind: 'save-skills',
+      states: [
+        {name: 'review-code', enabled: false, sha256: skill.sha256},
+        {name: 'write-docs', enabled: true, sha256: second.sha256},
+      ],
+    }, 'skills'))
   })
 
   it('shows an unregistered launch directory as a pending project', () => {
@@ -214,11 +240,10 @@ describe('terminal UI', () => {
     ]))
   })
 
-  it('opens lifecycle, Skill, and knowledge management from slash commands', async () => {
+  it('opens Skill management from slash commands', async () => {
     const context = {navigation, messages: [], skills: [skill]}
     const data = {
-      kind: 'skills' as const, project: navigation.project, conversation: navigation.conversation,
-      skills: [skill], knowledgeBases: [], archivedProjects: [], archivedConversations: [],
+      kind: 'skills' as const, project: navigation.project, skills: [skill], knowledgeBases: [],
     }
     const onOpenManager = vi.fn(async () => ({data, context}))
     const instance = render(<App
