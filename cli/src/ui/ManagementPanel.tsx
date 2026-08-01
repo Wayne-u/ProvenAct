@@ -13,7 +13,7 @@ interface Entry {
   destructive?: boolean
 }
 
-const titles = {lifecycle: '项目与会话', skills: 'Skill 管理', knowledge: '知识库挂载'} as const
+const titles = {skills: 'Skill 管理', knowledge: '知识库挂载'} as const
 
 function entries(data: ManagerData): Entry[] {
   if (data.kind === 'skills') return data.skills.flatMap((skill) => {
@@ -39,35 +39,7 @@ function entries(data: ManagerData): Entry[] {
       action: {kind: 'toggle-knowledge', id: knowledge.id},
     }))
   }
-  const result: Entry[] = []
-  if (data.conversation) result.push({
-    id: 'archive-conversation', label: `归档会话  ${data.conversation.title}`,
-    detail: '可从本页恢复', action: {kind: 'archive-conversation'},
-  })
-  if (data.project) result.push({
-    id: 'archive-project', label: `归档项目  ${data.project.name}`,
-    detail: '项目内会话会一并归档', action: {kind: 'archive-project'},
-  })
-  for (const conversation of data.archivedConversations) {
-    result.push({
-      id: `restore-conversation:${conversation.id}`, label: `恢复会话  ${conversation.title}`,
-      detail: '已归档', action: {kind: 'restore-conversation', id: conversation.id},
-    }, {
-      id: `delete-conversation:${conversation.id}`, label: `永久删除会话  ${conversation.title}`,
-      detail: '不可恢复', destructive: true, action: {kind: 'delete-conversation', id: conversation.id},
-    })
-  }
-  for (const project of data.archivedProjects) {
-    result.push({
-      id: `restore-project:${project.id}`, label: `恢复项目  ${project.name}`,
-      detail: project.root_path, action: {kind: 'restore-project', id: project.id},
-    }, {
-      id: `delete-project:${project.id}`, label: `永久删除项目  ${project.name}`,
-      detail: '删除项目记录及全部会话，不删除工作区文件', destructive: true,
-      action: {kind: 'delete-project', id: project.id},
-    })
-  }
-  return result
+  return []
 }
 
 export function ManagementPanel({initial, theme, onAction, onContext, onClose}: {

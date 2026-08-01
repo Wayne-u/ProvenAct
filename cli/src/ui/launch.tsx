@@ -9,7 +9,10 @@ import type {CliConfig} from '../core/config.js'
 import {NavigationClient, type NavigationSnapshot} from '../domain/navigation.js'
 import {ChatClient, type ApprovalDecision, type RunReference, type ToolApproval} from '../domain/chat.js'
 import {projectResources} from '../domain/resources.js'
-import {ManagementClient, type ManagerAction, type ManagerData, type ManagerKind} from '../domain/management.js'
+import {
+  ManagementClient, type CollectionAction, type CollectionData, type CollectionKind,
+  type ManagerAction, type ManagerData, type ManagerKind,
+} from '../domain/management.js'
 import {followRun, type StreamState} from '../domain/runSession.js'
 import {App, type AppContext, type PromptResult, type ResumeResult} from './App.js'
 
@@ -129,55 +132,19 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     return created
   }
   const loadManager = async (kind: ManagerKind): Promise<ManagerData> => {
-    const project = kind === 'lifecycle' ? snapshot.project : await ensureProject()
-    const [skills, knowledgeBases, archivedProjects, archivedConversations] = await Promise.all([
+    const project = await ensureProject()
+    const [skills, knowledgeBases] = await Promise.all([
       kind === 'skills' && project ? chat.skills(project.id) : Promise.resolve([]),
       kind === 'knowledge' ? management.knowledgeBases() : Promise.resolve([]),
-      kind === 'lifecycle' ? management.projects(true) : Promise.resolve([]),
-      kind === 'lifecycle' && project ? management.conversations(project.id, true) : Promise.resolve([]),
     ])
     return {
       kind, project, conversation: snapshot.conversation, skills, knowledgeBases,
-      archivedProjects, archivedConversations,
+      archivedProjects: [], archivedConversations: [],
     }
   }
   const onManageAction = async (action: ManagerAction, kind: ManagerKind) => {
     const project = snapshot.project
-    if (action.kind === 'archive-conversation') {
-      if (!snapshot.conversation || !project) throw new Error('当前没有可归档的会话')
-      await management.archiveConversation(snapshot.conversation.id)
-      const nextConversations = await client.conversations(project.id)
-      const next = selectSnapshot(projects, nextConversations, profiles, config, undefined, project.root_path)
-      await persist(next, {conversationId: undefined})
-    } else if (action.kind === 'archive-project') {
-      if (!project) throw new Error('当前没有可归档的项目')
-      await management.archiveProject(project.id)
-      projects = projects.filter((item) => item.id !== project.id)
-      const next = selectSnapshot(
-        projects, [], profiles, withSelection(config, {projectId: undefined, conversationId: undefined}),
-        undefined, workingDirectory,
-      )
-      await persist(next, {projectId: undefined, conversationId: undefined})
-    } else if (action.kind === 'restore-conversation') {
-      await management.restoreConversation(action.id)
-      if (project) snapshot = {...snapshot, conversations: await client.conversations(project.id)}
-    } else if (action.kind === 'delete-conversation') {
-      await management.deleteConversation(action.id)
-    } else if (action.kind === 'restore-project') {
-      const restored = await management.restoreProject(action.id)
-      projects = [...projects.filter((item) => item.id !== restored.id), restored]
-      snapshot = {...snapshot, projects}
-      if (!snapshot.project && projectForWorkingDirectory([restored], workingDirectory)) {
-        const nextConversations = await client.conversations(restored.id)
-        const next = selectSnapshot(
-          projects, nextConversations, profiles, withSelection(config, {projectId: restored.id}),
-          undefined, workingDirectory,
-        )
-        await persist(next, {projectId: restored.id, conversationId: undefined})
-      }
-    } else if (action.kind === 'delete-project') {
-      await management.deleteProject(action.id)
-    } else if (action.kind === 'toggle-skill' || action.kind === 'delete-skill') {
+    if (action.kind === 'toggle-skill' || action.kind === 'delete-skill') {
       if (!project) throw new Error('当前没有项目')
       if (action.kind === 'toggle-skill') {
         await management.setSkill(project.id, action.name, action.enabled, action.sha256)
@@ -192,6 +159,75 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       snapshot = {...snapshot, projects, project: updated}
     }
     const [data, nextContext] = await Promise.all([loadManager(kind), context(snapshot)])
+    return {data, context: nextContext}
+  }
+  const loadCollection = async (kind: CollectionKind): Promise<CollectionData> => {
+    if (kind === 'project') {
+      const archived = await management.projects(true)
+      return {
+        kind,
+        active: projects.map((item) => ({
+          id: item.id, label: item.name, description: item.root_path, current: item.id === snapshot.project?.id,
+        })),
+        archived: archived.map((item) => ({
+          id: item.id, label: item.name, description: item.root_path, current: false,
+        })),
+      }
+    }
+    const project = snapshot.project
+    if (!project) throw new Error('当前目录尚无项目')
+    const archived = await management.conversations(project.id, true)
+    return {
+      kind,
+      active: snapshot.conversations.map((item) => ({
+        id: item.id, label: item.title,
+        description: item.active_run_status ? `运行中 · ${item.active_run_status}` : '未归档',
+        current: item.id === snapshot.conversation?.id,
+      })),
+      archived: archived.map((item) => ({
+        id: item.id, label: item.title, description: '已归档', current: false,
+      })),
+    }
+  }
+  const onCollectionAction = async (action: CollectionAction) => {
+    if (action.entity === 'project') {
+      if (action.kind === 'archive') {
+        await management.archiveProject(action.id)
+        projects = projects.filter((item) => item.id !== action.id)
+        if (snapshot.project?.id === action.id) {
+          const next = selectSnapshot(
+            projects, [], profiles, withSelection(config, {projectId: undefined, conversationId: undefined}),
+            undefined, workingDirectory,
+          )
+          await persist(next, {projectId: undefined, conversationId: undefined})
+        } else snapshot = {...snapshot, projects}
+      } else if (action.kind === 'restore') {
+        const restored = await management.restoreProject(action.id)
+        projects = [...projects.filter((item) => item.id !== restored.id), restored]
+        const conversations = await client.conversations(restored.id)
+        const next = selectSnapshot(
+          projects, conversations, profiles, withSelection(config, {projectId: restored.id}),
+          undefined, restored.root_path,
+        )
+        await persist(next, {projectId: restored.id, conversationId: undefined})
+      } else await management.deleteProject(action.id)
+    } else {
+      const project = snapshot.project
+      if (!project) throw new Error('当前目录尚无项目')
+      if (action.kind === 'archive') {
+        const wasCurrent = snapshot.conversation?.id === action.id
+        await management.archiveConversation(action.id)
+        const conversations = await client.conversations(project.id)
+        snapshot = {...snapshot, conversations, ...(wasCurrent ? {conversation: undefined} : {})}
+        if (wasCurrent) await persist(snapshot, {conversationId: undefined})
+      } else if (action.kind === 'restore') {
+        const restored = await management.restoreConversation(action.id)
+        const conversations = await client.conversations(project.id)
+        snapshot = {...snapshot, conversations, conversation: restored}
+        await persist(snapshot, {conversationId: restored.id})
+      } else await management.deleteConversation(action.id)
+    }
+    const [data, nextContext] = await Promise.all([loadCollection(action.entity), context(snapshot)])
     return {data, context: nextContext}
   }
   const onProject = async (id: string) => {
@@ -416,6 +452,11 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
         return {data, context: await context(snapshot)}
       }}
       onManageAction={onManageAction}
+      onOpenCollection={async (kind) => {
+        const [data, nextContext] = await Promise.all([loadCollection(kind), context(snapshot)])
+        return {data, context: nextContext}
+      }}
+      onCollectionAction={onCollectionAction}
       onPrompt={onPrompt}
       onResume={onResume}
       onCancel={async (runId) => { await chat.cancel(runId) }}

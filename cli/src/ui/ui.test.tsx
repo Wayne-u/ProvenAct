@@ -14,9 +14,49 @@ import {Transcript} from './Transcript.js'
 import {createTheme} from './theme.js'
 import {WelcomePanel} from './WelcomePanel.js'
 import {ManagementPanel} from './ManagementPanel.js'
+import {CollectionPicker} from './CollectionPicker.js'
 import {completedAssistant, navigation, preferenceContext, resources, skill, toolEvent, userMessage} from './testFixtures.js'
 
 describe('terminal UI', () => {
+  it('groups active and archived conversations and archives with Ctrl+D', async () => {
+    const data = {
+      kind: 'conversation' as const,
+      active: [{id: 'active', label: '当前会话', description: '未归档', current: true}],
+      archived: [{id: 'archived', label: '旧会话', description: '已归档', current: false}],
+    }
+    const onAction = vi.fn(async () => ({data, context: {navigation, messages: []}}))
+    const instance = render(<CollectionPicker
+      initial={data} theme={createTheme('dark')} onSelect={async () => ({navigation, messages: []})}
+      onAction={onAction} onContext={() => undefined} onClose={() => undefined}
+    />)
+
+    expect(instance.lastFrame()).toContain('未归档')
+    expect(instance.lastFrame()).toContain('已归档')
+    instance.stdin.write('\x04')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onAction).toHaveBeenCalledWith({kind: 'archive', entity: 'conversation', id: 'active'})
+  })
+
+  it('requires a second Ctrl+D before permanently deleting an archived project', async () => {
+    const data = {
+      kind: 'project' as const, active: [],
+      archived: [{id: 'archived', label: '旧项目', description: 'D:\\old', current: false}],
+    }
+    const onAction = vi.fn(async () => ({data, context: {navigation, messages: []}}))
+    const instance = render(<CollectionPicker
+      initial={data} theme={createTheme('dark')} onSelect={async () => ({navigation, messages: []})}
+      onAction={onAction} onContext={() => undefined} onClose={() => undefined}
+    />)
+
+    instance.stdin.write('\x04')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onAction).not.toHaveBeenCalled()
+    expect(instance.lastFrame()).toContain('再次按 Ctrl+D')
+    instance.stdin.write('\x04')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onAction).toHaveBeenCalledWith({kind: 'delete', entity: 'project', id: 'archived'})
+  })
+
   it('toggles mounted knowledge bases from the keyboard manager', async () => {
     const data = {
       kind: 'knowledge' as const, project: navigation.project, conversation: undefined,
@@ -122,6 +162,11 @@ describe('terminal UI', () => {
 
   it('previews slash commands and supports keyboard selection', async () => {
     const context = {navigation, messages: []}
+    const collection = {
+      kind: 'conversation' as const,
+      active: [{id: navigation.conversation!.id, label: navigation.conversation!.title, description: '未归档', current: true}],
+      archived: [],
+    }
     const instance = render(
       <App
         initial={context}
@@ -130,6 +175,8 @@ describe('terminal UI', () => {
         onProject={async () => context}
         onConversation={async () => context}
         onProfile={async () => context}
+        onOpenCollection={async () => ({data: collection, context})}
+        onCollectionAction={async () => ({data: collection, context})}
         onPrompt={async () => { throw new Error('not called') }}
       />,
     )
@@ -142,7 +189,7 @@ describe('terminal UI', () => {
     await new Promise((resolve) => setTimeout(resolve, 10))
     instance.stdin.write('\r')
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(instance.lastFrame()).toContain('切换对话')
+    expect(instance.lastFrame()).toContain('会话管理')
     expect(instance.lastFrame()).toContain('修复测试')
     expect(instance.lastFrame()).not.toContain('OpenCode Go  模型')
   })
@@ -483,11 +530,18 @@ describe('terminal UI', () => {
   it('does not duplicate messages after returning home and reopening a session', async () => {
     const session = {navigation, messages: [userMessage, completedAssistant]}
     const home = {navigation: {...navigation, conversation: undefined}, messages: []}
+    const collection = {
+      kind: 'conversation' as const,
+      active: [{id: navigation.conversation!.id, label: navigation.conversation!.title, description: '未归档', current: false}],
+      archived: [],
+    }
     const instance = render(
       <App
         initial={session} themeMode="dark" toolDetails={false}
         onProject={async () => home} onConversation={async () => session} onProfile={async () => session}
         onHome={async () => home} onPrompt={async () => { throw new Error('not called') }}
+        onOpenCollection={async () => ({data: collection, context: home})}
+        onCollectionAction={async () => ({data: collection, context: home})}
       />,
     )
 
@@ -498,7 +552,7 @@ describe('terminal UI', () => {
     instance.stdin.write('/session')
     await vi.waitFor(() => expect(instance.lastFrame()).toContain('/session'))
     instance.stdin.write('\r')
-    await vi.waitFor(() => expect(instance.lastFrame()).toContain('切换对话'))
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('会话管理'))
     instance.stdin.write('\r')
     await vi.waitFor(() => expect((instance.lastFrame() ?? '').match(/检查登录流程/gu)).toHaveLength(1))
   })

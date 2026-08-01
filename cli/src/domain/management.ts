@@ -6,7 +6,28 @@ import {
   type Conversation, type KnowledgeBase, type Project, type SkillSummary,
 } from '../core/schemas.js'
 
-export type ManagerKind = 'lifecycle' | 'skills' | 'knowledge'
+export type ManagerKind = 'skills' | 'knowledge'
+
+export type CollectionKind = 'project' | 'conversation'
+
+export interface CollectionItem {
+  id: string
+  label: string
+  description: string
+  current: boolean
+}
+
+export interface CollectionData {
+  kind: CollectionKind
+  active: CollectionItem[]
+  archived: CollectionItem[]
+}
+
+export type CollectionAction = {
+  kind: 'archive' | 'restore' | 'delete'
+  entity: CollectionKind
+  id: string
+}
 
 export interface ManagerData {
   kind: ManagerKind
@@ -19,9 +40,6 @@ export interface ManagerData {
 }
 
 export type ManagerAction =
-  | {kind: 'archive-conversation'}
-  | {kind: 'archive-project'}
-  | {kind: 'restore-conversation' | 'delete-conversation' | 'restore-project' | 'delete-project'; id: string}
   | {kind: 'toggle-skill'; name: string; enabled: boolean; sha256: string}
   | {kind: 'delete-skill'; name: string; sha256: string}
   | {kind: 'toggle-knowledge'; id: string}

@@ -7,7 +7,9 @@ import type {NavigationSnapshot} from '../domain/navigation.js'
 import type {AgentMode, PermissionMode, ThinkingEffort} from '../core/config.js'
 import type {SkillSummary} from '../core/schemas.js'
 import type {StreamState} from '../domain/runSession.js'
-import type {ManagerAction, ManagerData, ManagerKind} from '../domain/management.js'
+import type {
+  CollectionAction, CollectionData, CollectionKind, ManagerAction, ManagerData, ManagerKind,
+} from '../domain/management.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
 import {Composer, composerContextItems, type ComposerContextItem} from './Composer.js'
 import {commandsForSkills} from './CommandMenu.js'
@@ -17,11 +19,13 @@ import {preferenceItems, type PreferenceContext, type PreferenceKind} from './pr
 import {RollbackPrompt, runChoices, RunPicker} from './RunActionPrompt.js'
 import type {ComposerStatus} from './StatusBar.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
-import {Transcript, type TranscriptItem} from './Transcript.js'
+import {Transcript} from './Transcript.js'
 import {createTheme, inkColor, type ThemeMode} from './theme.js'
 import {WelcomePanel} from './WelcomePanel.js'
 import {buildPickerItems, helpText, pickerTitle, selectedPickerId, visiblePickerItems} from './appView.js'
 import {ManagementPanel} from './ManagementPanel.js'
+import {CollectionPicker} from './CollectionPicker.js'
+import {messageItems, retainedEvent} from './appTimeline.js'
 
 export interface AppContext {
   navigation: NavigationSnapshot
@@ -55,44 +59,10 @@ type StreamUpdate = (state: StreamState) => void
 type RollbackMode = 'code' | 'context' | 'both'
 type RunAction = {stage: 'target'} | {stage: 'rollback'; runId: string}
 
-function keepEvent(event: RunEvent): boolean {
-  return event.event_type === 'tool_finished'
-    || event.event_type === 'assistant_note'
-    || event.event_type === 'skill_activated'
-    || event.event_type === 'approval_resolved'
-    || event.event_type.startsWith('context_compaction')
-}
-
-function eventItems(runId: string, events: RunEvent[]): TranscriptItem[] {
-  return events.filter(keepEvent).map((event) => ({kind: 'event', id: `${runId}-event-${event.id}`, event}))
-}
-
-function messageItems(messages: Message[], events: Record<string, RunEvent[]> = {}, mode: AgentMode = 'default'): TranscriptItem[] {
-  const usedRuns = new Set<string>()
-  const items = messages.flatMap<TranscriptItem>((message) => {
-    const item: TranscriptItem = {
-      kind: 'message', id: `message-${message.id}`, message,
-      ...(message.role === 'user' ? {mode} : {}),
-    }
-    if (message.role !== 'assistant' || !message.run_id) return [item]
-    usedRuns.add(message.run_id)
-    return [...eventItems(message.run_id, events[message.run_id] ?? []), item]
-  })
-  for (const [runId, runEvents] of Object.entries(events)) {
-    if (!usedRuns.has(runId)) items.push(...eventItems(runId, runEvents))
-  }
-  return items
-}
-
-function retainedEvent(state: StreamState): TranscriptItem | undefined {
-  const event = state.event
-  if (!event) return undefined
-  return keepEvent(event) ? {kind: 'event', id: `${state.runId}-event-${event.id}`, event} : undefined
-}
-
 export function App({
   initial, themeMode, toolDetails, onProject, onConversation, onProfile, onNewConversation,
-  onHome, onPreference, onRename, onClear, onCompact, onFork, onRollback, onOpenManager, onManageAction,
+  onHome, onPreference, onRename, onClear, onCompact, onFork, onRollback,
+  onOpenManager, onManageAction, onOpenCollection, onCollectionAction,
   onPrompt, onResume, onCancel,
 }: {
   initial: AppContext
@@ -111,6 +81,8 @@ export function App({
   onRollback?: (runId: string, mode: RollbackMode) => Promise<AppContext>
   onOpenManager?: (kind: ManagerKind) => Promise<{data: ManagerData; context: AppContext}>
   onManageAction?: (action: ManagerAction, kind: ManagerKind) => Promise<{data: ManagerData; context: AppContext}>
+  onOpenCollection?: (kind: CollectionKind) => Promise<{data: CollectionData; context: AppContext}>
+  onCollectionAction?: (action: CollectionAction) => Promise<{data: CollectionData; context: AppContext}>
   onPrompt?: (
     value: string,
     files: string[],
@@ -130,8 +102,9 @@ export function App({
     initial.messages, initial.events, initial.navigation.conversation?.agent_mode ?? initial.agentMode,
   ))
   const [resumeRunId, setResumeRunId] = useState(initial.activeRunId)
-  const [mode, setMode] = useState<'chat' | 'picker' | 'help' | 'context' | 'manage'>('chat')
+  const [mode, setMode] = useState<'chat' | 'picker' | 'help' | 'context' | 'manage' | 'collection'>('chat')
   const [managerData, setManagerData] = useState<ManagerData>()
+  const [collectionData, setCollectionData] = useState<CollectionData>()
   const [pickerKind, setPickerKind] = useState<PickerItem['kind']>()
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState('')
@@ -339,6 +312,14 @@ export function App({
     }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
   }
 
+  const openCollection = (kind: CollectionKind) => {
+    if (!onOpenCollection || busy) return
+    setBusy(true); setDraft(''); setNotice('')
+    void onOpenCollection(kind).then((result) => {
+      applyContext(result.context); setCollectionData(result.data); setMode('collection')
+    }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
+  }
+
   const forkConversation = (runId: string) => {
     if (!onFork || busy) return
     setBusy(true); setDraft(''); setNotice('正在创建分叉对话…')
@@ -458,13 +439,15 @@ export function App({
     if (command === '/exit') return exit()
     if (command === '/help') { setDraft(''); setMode('help'); return }
     if (command === '/context') { setDraft(''); setMode('context'); return }
-    const managerKind = ({
-      '/manage': 'lifecycle', '/archive': 'lifecycle', '/delete': 'lifecycle',
-      '/skills': 'skills', '/knowledge': 'knowledge',
-    } as const)[
-      command as '/manage' | '/archive' | '/delete' | '/skills' | '/knowledge'
+    const managerKind = ({'/skills': 'skills', '/knowledge': 'knowledge'} as const)[
+      command as '/skills' | '/knowledge'
     ]
     if (managerKind) { openManager(managerKind); return }
+    const collectionKind = ({
+      '/project': 'project', '/manage': 'project',
+      '/session': 'conversation', '/conversation': 'conversation', '/archive': 'conversation', '/delete': 'conversation',
+    } as const)[command as '/project' | '/manage' | '/session' | '/conversation' | '/archive' | '/delete']
+    if (collectionKind) { openCollection(collectionKind); return }
     if (command === '/clear') {
       if (!navigation.conversation) { setDraft(''); setNotice('当前没有可清空的会话'); return }
       setDraft(''); setPickerKind('clear'); setMode('picker'); return
@@ -490,8 +473,7 @@ export function App({
       return
     }
     const pickerCommands: Record<string, PickerItem['kind']> = {
-      '/project': 'project', '/session': 'conversation', '/conversation': 'conversation', '/model': 'profile',
-      '/permission': 'permission', '/thinking': 'thinking', '/mode': 'agent',
+      '/model': 'profile', '/permission': 'permission', '/thinking': 'thinking', '/mode': 'agent',
     }
     const nextPickerKind = pickerCommands[command]
     if (nextPickerKind) {
@@ -575,6 +557,11 @@ export function App({
         <ContextPanel {...(contextBudget ? {budget: contextBudget} : {})} theme={theme} />
       ) : mode === 'manage' && managerData && onManageAction ? (
         <ManagementPanel initial={managerData} theme={theme} onAction={onManageAction} onContext={applyContext} onClose={() => setMode('chat')} />
+      ) : mode === 'collection' && collectionData && onCollectionAction ? (
+        <CollectionPicker
+          initial={collectionData} theme={theme} onAction={onCollectionAction} onContext={applyContext}
+          onSelect={collectionData.kind === 'project' ? onProject : onConversation} onClose={() => setMode('chat')}
+        />
       ) : !approval && !runAction && hasStatus && (
         <Box flexDirection="column" marginTop={1}>
           {!active && !navigation.project && <Text {...inkColor(theme.warning)}>当前目录尚未创建项目，发送第一条消息时会自动创建。</Text>}
