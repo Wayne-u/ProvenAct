@@ -94,7 +94,7 @@ describe('terminal UI', () => {
   })
 
   it('renders the latest streaming assistant snapshot', async () => {
-    const context = {navigation, messages: []}
+    const context = {navigation: {...navigation, conversation: undefined}, messages: []}
     const onPrompt = vi.fn(async (_value, _files, _references, onUpdate) => {
       onUpdate({runId: 'run-1', cursor: 2, text: '正在检查代码', status: 'running', activity: '生成回答'})
       return new Promise<never>(() => undefined)
@@ -117,6 +117,7 @@ describe('terminal UI', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(onPrompt).toHaveBeenCalledOnce()
     expect(instance.lastFrame()).toContain('正在检查代码')
+    expect(instance.lastFrame()).not.toContain('当前项目没有对话')
   })
 
   it('previews slash commands and supports keyboard selection', async () => {
