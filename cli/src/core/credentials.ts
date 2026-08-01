@@ -4,7 +4,7 @@ import {access} from 'node:fs/promises'
 
 import {sessionCookiesSchema, type SessionCookies} from './schemas.js'
 
-const SERVICE = 'provenact-cli'
+const SERVICE = 'local-rag-cli'
 
 interface CommandResult {
   code: number
