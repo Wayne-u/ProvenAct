@@ -12,7 +12,8 @@ import {Composer} from './Composer.js'
 import {commandsForSkills} from './CommandMenu.js'
 import {ContextPanel} from './ContextPanel.js'
 import {Picker, type PickerItem} from './Picker.js'
-import {RollbackPrompt, RunPicker, type RunChoice} from './RunActionPrompt.js'
+import {preferenceItems, withAgentMode, type PreferenceContext, type PreferenceKind} from './preferences.js'
+import {RollbackPrompt, runChoices, RunPicker} from './RunActionPrompt.js'
 import type {ComposerStatus} from './StatusBar.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {Transcript, type TranscriptItem} from './Transcript.js'
@@ -49,32 +50,7 @@ export interface ResumeResult {
 type ApprovalRequest = (approval: ToolApproval) => Promise<ApprovalDecision>
 type StreamUpdate = (state: StreamState) => void
 type RollbackMode = 'code' | 'context' | 'both'
-type PreferenceKind = 'permission' | 'thinking' | 'agent'
 type RunAction = {stage: 'target'} | {stage: 'rollback'; runId: string}
-
-const preferenceItems: Record<PreferenceKind | 'clear', PickerItem[]> = {
-  permission: [
-    {id: 'ask', kind: 'permission', label: '请求批准', description: '外部文件和联网操作始终询问'},
-    {id: 'auto', kind: 'permission', label: '替我审批', description: '仅风险操作请求批准'},
-    {id: 'full_access', kind: 'permission', label: '完全访问权限', description: '不限制联网和文件访问'},
-  ],
-  thinking: [
-    {id: 'off', kind: 'thinking', label: '关闭', description: '不使用额外思考'},
-    {id: 'low', kind: 'thinking', label: '低', description: '更快、更省 Token'},
-    {id: 'medium', kind: 'thinking', label: '中', description: '速度与推理平衡'},
-    {id: 'high', kind: 'thinking', label: '高', description: '加强复杂任务推理'},
-    {id: 'xhigh', kind: 'thinking', label: '极高', description: '用于高难度任务'},
-    {id: 'max', kind: 'thinking', label: '最大', description: '使用最高思考强度'},
-  ],
-  agent: [
-    {id: 'default', kind: 'agent', label: 'Build mode', description: '可执行工具与修改'},
-    {id: 'plan', kind: 'agent', label: 'Plan mode', description: '只调查与规划'},
-  ],
-  clear: [
-    {id: 'cancel', kind: 'clear', label: '取消', description: '保留当前会话'},
-    {id: 'confirm', kind: 'clear', label: '确认清空', description: '删除全部消息和运行轨迹'},
-  ],
-}
 
 function keepEvent(event: RunEvent): boolean {
   return event.event_type === 'tool_finished'
@@ -111,15 +87,6 @@ function retainedEvent(state: StreamState): TranscriptItem | undefined {
   return keepEvent(event) ? {kind: 'event', id: `${state.runId}-event-${event.id}`, event} : undefined
 }
 
-function runChoices(items: TranscriptItem[]): RunChoice[] {
-  return items.flatMap((item) => {
-    if (item.kind !== 'message' || item.message.role !== 'assistant' || !item.message.run_id
-      || !item.message.run_status || !['succeeded', 'failed', 'canceled'].includes(item.message.run_status)) return []
-    const summary = item.message.content.replace(/\s+/gu, ' ').trim() || '无回答内容'
-    return [{id: item.message.run_id, label: summary.slice(0, 52)}]
-  }).reverse()
-}
-
 export function App({
   initial, themeMode, toolDetails, onProject, onConversation, onProfile, onNewConversation,
   onHome, onPreference, onRename, onClear, onCompact, onFork, onRollback, onPrompt, onResume, onCancel,
@@ -132,7 +99,7 @@ export function App({
   onProfile: (id: string) => Promise<AppContext>
   onNewConversation?: (title?: string) => Promise<AppContext>
   onHome?: () => Promise<AppContext>
-  onPreference?: (kind: PreferenceKind, value: string) => Promise<AppContext>
+  onPreference?: (kind: PreferenceKind, value: string) => Promise<PreferenceContext>
   onRename?: (title: string) => Promise<AppContext>
   onClear?: () => Promise<AppContext>
   onCompact?: () => Promise<AppContext>
@@ -267,6 +234,12 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
     setAgentMode(context.agentMode ?? 'default')
     setSelectedSkill(undefined)
   }
+  const applyPreference = (context: PreferenceContext) => {
+    setNavigation(context.navigation)
+    setThinkingEffort(context.thinkingEffort)
+    setPermissionMode(context.permissionMode)
+    setAgentMode(context.agentMode)
+  }
 
   useEffect(() => {
     if (!resumeRunId || !onResume || busy || resuming.current) return
@@ -295,11 +268,16 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
     if (approval || runAction) return
     if (key.shift && key.tab && !busy && onPreference) {
       const nextMode = (navigation.conversation?.agent_mode ?? agentMode) === 'plan' ? 'default' : 'plan'
+      const previousNavigation = navigation
+      const previousMode = agentMode
+      setNavigation(withAgentMode(navigation, nextMode)); setAgentMode(nextMode); setNotice('')
       setBusy(true)
       void onPreference('agent', nextMode).then((next) => {
-        applyContext(next)
+        applyPreference(next)
         setNotice(`已切换到 ${nextMode === 'plan' ? 'Plan' : 'Build'} mode`)
-      }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
+      }).catch((error: unknown) => {
+        setNavigation(previousNavigation); setAgentMode(previousMode); setNotice((error as Error).message)
+      }).finally(() => setBusy(false))
       return
     }
     if (key.ctrl && input === 'p' && !busy) { setPickerKind(undefined); setMode('picker') }
@@ -319,12 +297,27 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
     if (item.kind === 'clear' && item.id === 'cancel') {
       setPickerKind(undefined); setMode('chat'); return
     }
+    if (onPreference && ['permission', 'thinking', 'agent'].includes(item.kind)) {
+      const previousNavigation = navigation
+      const previousMode = agentMode
+      if (item.kind === 'agent') {
+        setNavigation(withAgentMode(navigation, item.id as AgentMode)); setAgentMode(item.id as AgentMode)
+        setPickerKind(undefined); setMode('chat')
+      }
+      setBusy(true)
+      void onPreference(item.kind as PreferenceKind, item.id).then((next) => {
+        applyPreference(next)
+        setPickerKind(undefined); setMode('chat'); setNotice('')
+      }).catch((error: unknown) => {
+        if (item.kind === 'agent') { setNavigation(previousNavigation); setAgentMode(previousMode) }
+        setNotice((error as Error).message); setPickerKind(undefined); setMode('chat')
+      }).finally(() => setBusy(false))
+      return
+    }
     const action = item.kind === 'project' ? () => onProject(item.id)
       : item.kind === 'conversation' ? () => onConversation(item.id)
         : item.kind === 'profile' ? () => onProfile(item.id)
-          : item.kind === 'clear' ? onClear
-            : onPreference && ['permission', 'thinking', 'agent'].includes(item.kind)
-              ? () => onPreference(item.kind as PreferenceKind, item.id) : undefined
+          : item.kind === 'clear' ? onClear : undefined
     if (!action) return
     setBusy(true)
     void action().then((next) => {

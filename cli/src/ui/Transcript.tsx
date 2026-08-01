@@ -1,3 +1,4 @@
+import {memo} from 'react'
 import {Box, Text} from 'ink'
 
 import type {AgentMode} from '../core/config.js'
@@ -72,7 +73,7 @@ function ItemView({item, theme, details}: {item: TranscriptItem; theme: Theme; d
     : <EventView event={item.event} theme={theme} details={details} />
 }
 
-export function Transcript({items, active, theme, details}: {
+export const Transcript = memo(function Transcript({items, active, theme, details}: {
   items: TranscriptItem[]
   active?: StreamState
   theme: Theme
@@ -91,4 +92,4 @@ export function Transcript({items, active, theme, details}: {
       )}
     </Box>
   )
-}
+})

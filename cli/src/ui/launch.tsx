@@ -174,7 +174,13 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       ? await client.updateConversation(snapshot.conversation.id, changes)
       : undefined
     const next = conversation ? updateSelectedConversation(conversation) : snapshot
-    return context(await persist(next, values))
+    await persist(next, values)
+    return {
+      navigation: next,
+      thinkingEffort: config.thinkingEffort,
+      permissionMode: config.permissionMode,
+      agentMode: config.agentMode,
+    }
   }
   const onRename = async (title: string) => {
     if (!snapshot.conversation) throw new Error('当前没有可重命名的会话')
@@ -323,7 +329,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       onResume={onResume}
       onCancel={async (runId) => { await chat.cancel(runId) }}
     />,
-    {maxFps: 20, exitOnCtrlC: false},
+    {maxFps: 60, exitOnCtrlC: false},
   )
   await instance.waitUntilExit()
 }

@@ -13,7 +13,7 @@ import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {Transcript} from './Transcript.js'
 import {createTheme} from './theme.js'
 import {WelcomePanel} from './WelcomePanel.js'
-import {completedAssistant, navigation, resources, skill, toolEvent, userMessage} from './testFixtures.js'
+import {completedAssistant, navigation, preferenceContext, resources, skill, toolEvent, userMessage} from './testFixtures.js'
 
 describe('terminal UI', () => {
   it('renders the branded context and opens the context picker', async () => {
@@ -122,7 +122,7 @@ describe('terminal UI', () => {
       profile: {...navigation.profiles[0]!, supports_vision: true},
     }
     const context = {navigation: visualNavigation, messages: []}
-    const onPreference = vi.fn(async () => context)
+    const onPreference = vi.fn(async () => preferenceContext(visualNavigation))
     const props = {
       initial: context, themeMode: 'dark' as const, toolDetails: false,
       onProject: async () => context, onConversation: async () => context, onProfile: async () => context,
@@ -174,12 +174,10 @@ describe('terminal UI', () => {
   })
 
   it('switches Build and Plan modes with Shift+Tab', async () => {
-    const context = {navigation, messages: []}
+    const context = {navigation, messages: [userMessage]}
     const planConversation = {...navigation.conversation!, agent_mode: 'plan' as const}
-    const planContext = {
-      navigation: {...navigation, conversation: planConversation, conversations: [planConversation]},
-      messages: [], agentMode: 'plan' as const,
-    }
+    const planNavigation = {...navigation, conversation: planConversation, conversations: [planConversation]}
+    const planContext = preferenceContext(planNavigation)
     const onPreference = vi.fn(async () => planContext)
     const instance = render(
       <App
@@ -197,6 +195,7 @@ describe('terminal UI', () => {
     expect(onPreference).toHaveBeenCalledWith('agent', 'plan')
     expect(instance.lastFrame()).toContain('Plan ·')
     expect(instance.lastFrame()).toContain('/session')
+    expect((instance.lastFrame() ?? '').match(/检查登录流程/gu)).toHaveLength(1)
   })
 
   it('matches the web conversation commands for context and session actions', async () => {
@@ -427,9 +426,9 @@ describe('terminal UI', () => {
     instance.stdin.write('/session')
     await new Promise((resolve) => setTimeout(resolve, 10))
     instance.stdin.write('\r')
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    instance.stdin.write('\r')
     await new Promise((resolve) => setTimeout(resolve, 30))
+    instance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 60))
     expect((instance.lastFrame() ?? '').match(/检查登录流程/gu)).toHaveLength(1)
   })
 

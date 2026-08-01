@@ -2,6 +2,7 @@ import type {SkillSummary} from '../core/schemas.js'
 import type {Message, RunEvent} from '../domain/chat.js'
 import type {NavigationSnapshot} from '../domain/navigation.js'
 import type {ResourceItem} from '../domain/resources.js'
+import type {PreferenceContext} from './preferences.js'
 
 const timestamp = '2026-07-31T00:00:00Z'
 
@@ -30,6 +31,15 @@ export const navigation: NavigationSnapshot = {
 navigation.project = navigation.projects[0]
 navigation.conversation = navigation.conversations[0]
 navigation.profile = navigation.profiles[0]
+
+export function preferenceContext(next: NavigationSnapshot = navigation): PreferenceContext {
+  return {
+    navigation: next,
+    thinkingEffort: next.conversation?.thinking_effort ?? 'medium',
+    permissionMode: next.conversation?.permission_mode ?? 'ask',
+    agentMode: next.conversation?.agent_mode ?? 'default',
+  }
+}
 
 export const completedAssistant: Message = {
   id: 'assistant-1', role: 'assistant', content: '第一轮任务已经完成', citations: [],

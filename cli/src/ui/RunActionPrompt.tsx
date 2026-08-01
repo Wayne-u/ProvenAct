@@ -1,11 +1,21 @@
 import {useState} from 'react'
 import {Box, Text, useInput} from 'ink'
 
+import type {TranscriptItem} from './Transcript.js'
 import {inkColor, type Theme} from './theme.js'
 
 export interface RunChoice {
   id: string
   label: string
+}
+
+export function runChoices(items: TranscriptItem[]): RunChoice[] {
+  return items.flatMap((item) => {
+    if (item.kind !== 'message' || item.message.role !== 'assistant' || !item.message.run_id
+      || !item.message.run_status || !['succeeded', 'failed', 'canceled'].includes(item.message.run_status)) return []
+    const summary = item.message.content.replace(/\s+/gu, ' ').trim() || '无回答内容'
+    return [{id: item.message.run_id, label: summary.slice(0, 52)}]
+  }).reverse()
 }
 
 export function RunPicker({runs, theme, onSelect, onCancel}: {
