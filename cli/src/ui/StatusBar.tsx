@@ -28,25 +28,53 @@ function Segment({maxWidth, children}: {
   </Box>
 }
 
+function cellWidth(value: string): number {
+  return [...value].reduce((width, character) => (
+    width + (/\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}/u.test(character) ? 2 : 1)
+  ), 0)
+}
+
+type StatusWidths = [number, number, number, number]
+
+function allocateWidths(values: readonly [string, string, string, string], budget: number): StatusWidths {
+  const specs = values.map((value, index) => ({
+    index, value, desired: cellWidth(value) + 3, minimum: Math.min(cellWidth(value) + 3, index === 1 ? 7 : 8),
+  })).filter((spec) => spec.value)
+  while (specs.length > 1 && specs.reduce((sum, item) => sum + item.minimum, 0) > budget) specs.pop()
+  const widths: StatusWidths = [0, 0, 0, 0]
+  for (const spec of specs) widths[spec.index] = Math.min(spec.minimum, budget)
+  let remaining = Math.max(0, budget - widths.reduce((sum, width) => sum + width, 0))
+  while (remaining > 0) {
+    const expandable = specs.filter((spec) => (widths[spec.index] ?? 0) < spec.desired)
+    if (!expandable.length) break
+    for (const spec of expandable) {
+      widths[spec.index] = (widths[spec.index] ?? 0) + 1
+      remaining -= 1
+      if (!remaining) break
+    }
+  }
+  return widths
+}
+
 export function StatusBar({status, theme}: {
   status: ComposerStatus
   theme: Theme
 }) {
   const {columns} = useWindowSize()
   const plan = status.agentMode === 'plan'
-  const modelWidth = columns < 64 ? 8 : columns < 70 ? 14 : columns < 80 ? 18 : 22
-  const showThinking = columns >= 64
-  const showProject = Boolean(status.projectPath) && columns >= 96
-  const showGit = Boolean(status.gitBranch) && columns >= 113
+  const mode = plan ? 'Plan' : 'Build'
+  const permission = permissionLabel(status.permission)
+  const context = status.contextPercent === undefined ? undefined : `Context ${status.contextPercent}% used`
+  const flexible = [status.model, status.thinking, status.projectPath ?? '', status.gitBranch ?? ''] as const
+  const reserved = cellWidth(mode) + cellWidth(permission) + 3 + (context ? cellWidth(context) + 3 : 0)
+  const widths = allocateWidths(flexible, Math.max(0, columns - 4 - reserved))
   return <Box paddingX={1}>
-    <Box flexShrink={0}><Text bold {...inkColor(plan ? theme.warning : theme.info)}>{plan ? 'Plan' : 'Build'}</Text></Box>
-    <Segment maxWidth={modelWidth}>{status.model}</Segment>
-    {showThinking && <Segment maxWidth={columns < 80 ? 8 : 11}><Text dimColor>{status.thinking}</Text></Segment>}
-    {showProject && <Segment maxWidth={22}><Text {...inkColor(theme.success)}>{status.projectPath}</Text></Segment>}
-    {showGit && <Segment maxWidth={17}><Text {...inkColor(theme.info)}>{status.gitBranch}</Text></Segment>}
-    <Segment maxWidth={14}><Text {...inkColor(theme.mode)}>{permissionLabel(status.permission)}</Text></Segment>
-    {status.contextPercent !== undefined && <Segment maxWidth={20}>
-      <Text {...inkColor(theme.accentStrong)}>Context {status.contextPercent}% used</Text>
-    </Segment>}
+    <Box flexShrink={0}><Text bold {...inkColor(plan ? theme.warning : theme.info)}>{mode}</Text></Box>
+    {widths[0] > 0 && <Segment maxWidth={widths[0]}>{status.model}</Segment>}
+    {widths[1] > 0 && <Segment maxWidth={widths[1]}><Text dimColor>{status.thinking}</Text></Segment>}
+    {status.projectPath && widths[2] > 0 && <Segment maxWidth={widths[2]}><Text {...inkColor(theme.success)}>{status.projectPath}</Text></Segment>}
+    {status.gitBranch && widths[3] > 0 && <Segment maxWidth={widths[3]}><Text {...inkColor(theme.info)}>{status.gitBranch}</Text></Segment>}
+    <Segment maxWidth={cellWidth(permission) + 3}><Text {...inkColor(theme.mode)}>{permission}</Text></Segment>
+    {context && <Segment maxWidth={cellWidth(context) + 3}><Text {...inkColor(theme.accentStrong)}>{context}</Text></Segment>}
   </Box>
 }

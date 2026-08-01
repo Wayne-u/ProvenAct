@@ -192,6 +192,17 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()?.split('\n')).toHaveLength(1)
   })
 
+  it('uses spare status width before truncating realistic values', () => {
+    const instance = render(<StatusBar status={{
+      agentMode: 'default', model: 'mimo-v2.5', thinking: 'medium', projectPath: 'D:\\my-rag',
+      gitBranch: 'codex/light-context-management', permission: 'ask', contextPercent: 2,
+    }} theme={createTheme('dark')} />, {columns: 150})
+
+    expect(instance.lastFrame()).toContain('codex/light-context-management')
+    expect(instance.lastFrame()).toContain('Ask · Context 2% used')
+    expect(instance.lastFrame()?.split('\n')).toHaveLength(1)
+  })
+
   it('renders the branded context and opens the context picker', async () => {
     const context = {navigation: {...navigation, conversation: undefined}, messages: []}
     const onProject = vi.fn(async () => context)
