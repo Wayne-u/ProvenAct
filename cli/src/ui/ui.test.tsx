@@ -36,6 +36,7 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()).toContain('示例项目')
     expect(instance.lastFrame()).toContain('mimo-v2.5')
     expect(instance.lastFrame()).toContain('输入消息，@ 添加上下文，/ 使用命令')
+    expect(instance.lastFrame()).not.toContain('❯ 输入消息')
     instance.stdin.write('\x10')
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(instance.lastFrame()).toContain('切换上下文')
@@ -196,6 +197,7 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()).toContain('Plan ·')
     expect(instance.lastFrame()).toContain('/session')
     expect((instance.lastFrame() ?? '').match(/检查登录流程/gu)).toHaveLength(1)
+    expect(instance.lastFrame()).not.toContain('已切换到')
   })
 
   it('matches the web conversation commands for context and session actions', async () => {
@@ -267,21 +269,20 @@ describe('terminal UI', () => {
     expect(fileInstance.lastFrame()).toContain('@src/app.ts')
     fileInstance.stdin.write('\r')
     await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(fileInstance.lastFrame()).toContain('待发送 · 1 个附件 · 0 个引用')
-
-    const knowledgeInstance = render(
-      <App
-        initial={context} themeMode="dark" toolDetails={false}
-        onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
-        onPrompt={async () => { throw new Error('not called') }}
-      />,
-    )
-    knowledgeInstance.stdin.write('@产品')
+    expect(fileInstance.lastFrame()).toContain('[@ src/app.ts ×]')
+    expect(fileInstance.lastFrame()).toContain('←→ 选择 · Backspace 删除')
+    expect(fileInstance.lastFrame()).not.toContain('待发送 ·')
+    fileInstance.stdin.write('@产品')
     await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(knowledgeInstance.lastFrame()).toContain('@产品文档')
-    knowledgeInstance.stdin.write('\r')
+    fileInstance.stdin.write('\r')
     await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(knowledgeInstance.lastFrame()).toContain('待发送 · 0 个附件 · 1 个引用')
+    expect(fileInstance.lastFrame()).toContain('[@ 产品文档 ×]')
+    fileInstance.stdin.write('\u001b[D')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    fileInstance.stdin.write('\x7f')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(fileInstance.lastFrame()).not.toContain('[@ src/app.ts ×]')
+    expect(fileInstance.lastFrame()).toContain('[@ 产品文档 ×]')
   })
 
   it('loads a dropped file path from terminal bracketed paste', async () => {
@@ -299,8 +300,8 @@ describe('terminal UI', () => {
       )
       instance.stdin.write(`\u001b[200~"${file}"\u001b[201~`)
       await new Promise((resolve) => setTimeout(resolve, 30))
-      expect(instance.lastFrame()).toContain('待发送 · 1 个附件 · 0 个引用')
-      expect(instance.lastFrame()).toContain('已加载 1 个拖入文件')
+      expect(instance.lastFrame()).toContain('[@ dragged file.txt ×]')
+      expect(instance.lastFrame()).not.toContain('已加载 1 个拖入文件')
     } finally {
       await rm(directory, {recursive: true, force: true})
     }
@@ -321,7 +322,7 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()).toContain('审查当前代码')
     instance.stdin.write('\r')
     await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(instance.lastFrame()).toContain('Skill · review-code')
+    expect(instance.lastFrame()).toContain('[✦ review-code ×]')
     instance.stdin.write('检查入口')
     await new Promise((resolve) => setTimeout(resolve, 10))
     instance.stdin.write('\r')
@@ -426,10 +427,9 @@ describe('terminal UI', () => {
     instance.stdin.write('/session')
     await new Promise((resolve) => setTimeout(resolve, 10))
     instance.stdin.write('\r')
-    await new Promise((resolve) => setTimeout(resolve, 30))
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('切换对话'))
     instance.stdin.write('\r')
-    await new Promise((resolve) => setTimeout(resolve, 60))
-    expect((instance.lastFrame() ?? '').match(/检查登录流程/gu)).toHaveLength(1)
+    await vi.waitFor(() => expect((instance.lastFrame() ?? '').match(/检查登录流程/gu)).toHaveLength(1))
   })
 
   it('toggles every tool detail with Ctrl+O while a run is active', async () => {

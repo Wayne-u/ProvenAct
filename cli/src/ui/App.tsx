@@ -8,7 +8,7 @@ import type {AgentMode, PermissionMode, ThinkingEffort} from '../core/config.js'
 import type {SkillSummary} from '../core/schemas.js'
 import type {StreamState} from '../domain/runSession.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
-import {Composer} from './Composer.js'
+import {Composer, composerContextItems, type ComposerContextItem} from './Composer.js'
 import {commandsForSkills} from './CommandMenu.js'
 import {ContextPanel} from './ContextPanel.js'
 import {Picker, type PickerItem} from './Picker.js'
@@ -148,8 +148,6 @@ export function App({
   const hasStatus = !navigation.project
     || !navigation.conversation
     || Boolean(notice)
-    || files.length > 0
-    || references.length > 0
     || (busy && !active)
   const approvalResolver = useRef<(decision: ApprovalDecision) => void>(undefined)
   const resuming = useRef(false)
@@ -184,6 +182,7 @@ export function App({
               : pickerKind === 'clear' ? 'cancel' : undefined
   const historyRuns = useMemo(() => runChoices(items), [items])
   const commandOptions = useMemo(() => commandsForSkills(skills), [skills])
+  const contextItems = useMemo(() => composerContextItems(selectedSkill, files, references, resources), [selectedSkill, files, references, resources])
   const help = useMemo(() => `# 快捷操作
 
 - **Ctrl+P**：切换项目、对话或模型
@@ -274,7 +273,7 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
       setBusy(true)
       void onPreference('agent', nextMode).then((next) => {
         applyPreference(next)
-        setNotice(`已切换到 ${nextMode === 'plan' ? 'Plan' : 'Build'} mode`)
+        setNotice('')
       }).catch((error: unknown) => {
         setNavigation(previousNavigation); setAgentMode(previousMode); setNotice((error as Error).message)
       }).finally(() => setBusy(false))
@@ -381,13 +380,13 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
       if (files.includes(resource.path)) return setNotice('该文件已添加')
       if (files.length >= 10) return setNotice('每条消息最多添加 10 个文件')
       setFiles((current) => [...current, resource.path])
-      setNotice(`已添加文件 · ${resource.label}`)
+      setNotice('')
       return
     }
     const key = JSON.stringify(resource.reference)
     if (references.some((item) => JSON.stringify(item) === key)) return setNotice('该引用已添加')
     setReferences((current) => [...current, resource.reference])
-    setNotice(`已添加引用 · ${resource.label}`)
+    setNotice('')
   }
 
   const addPastedFiles = async (text: string) => {
@@ -399,8 +398,15 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
       return true
     }
     setFiles((current) => [...current, ...next])
-    setNotice(`已加载 ${next.length} 个拖入文件`)
+    setNotice('')
     return true
+  }
+
+  const removeContextItem = (item: ComposerContextItem) => {
+    if (item.kind === 'skill') setSelectedSkill(undefined)
+    else if (item.kind === 'file') setFiles((current) => current.filter((path) => `file:${path}` !== item.id))
+    else setReferences((current) => current.filter((reference) => `reference:${JSON.stringify(reference)}` !== item.id))
+    setNotice('')
   }
 
   const startPrompt = (value: string, requestedSkill = selectedSkill) => {
@@ -462,7 +468,7 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
       else {
         setSelectedSkill(skillCommand.skill)
         setDraft('')
-        setNotice(`已选择 Skill · ${skillCommand.skill}`)
+        setNotice('')
       }
       return
     }
@@ -548,7 +554,7 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
     }
     if (value === '/ref') { setNotice('用法：/ref <目录|kb:id|folder:kb:folder>'); return }
     if (value === '/clear-scope') {
-      setFiles([]); setReferences([]); setDraft(''); setNotice('')
+      setFiles([]); setReferences([]); setSelectedSkill(undefined); setDraft(''); setNotice('')
       return
     }
     if (value.startsWith('/')) {
@@ -578,15 +584,14 @@ ${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argum
           {!navigation.project && <Text {...inkColor(theme.warning)}>尚无项目，请先使用 my-rag project create 创建项目。</Text>}
           {navigation.project && !navigation.conversation && <Text dimColor>当前项目没有对话。</Text>}
           {notice && <Text {...inkColor(theme.danger)}>! {notice}</Text>}
-          {(files.length > 0 || references.length > 0) && <Text {...inkColor(theme.secondary)}>待发送 · {files.length} 个附件 · {references.length} 个引用（/clear-scope 清除）</Text>}
           {busy && !active && <Text {...inkColor(theme.accent)}>● 正在处理…</Text>}
         </Box>
       )}
       {mode === 'chat' && !approval && !runAction && <Composer
         theme={theme} active={Boolean(onPrompt) && !busy} value={draft}
         allowEmpty={files.length > 0} commands={commandOptions} resources={resources} status={composerStatus}
-        {...(selectedSkill ? {selectedSkill} : {})} onChange={setDraft} onSubmit={submit}
-        onResource={addResource} onPasteFiles={addPastedFiles} onClearSkill={() => setSelectedSkill(undefined)}
+        contextItems={contextItems} onChange={setDraft} onSubmit={submit}
+        onResource={addResource} onPasteFiles={addPastedFiles} onRemoveContext={removeContextItem}
       />}
     </Box>
   )

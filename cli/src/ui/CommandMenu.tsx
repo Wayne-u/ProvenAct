@@ -29,7 +29,7 @@ const slashCommands: SlashCommand[] = [
   {name: '/fork', argument: '[run-id]', aliases: ['/folk'], description: '从当前或指定运行分叉对话'},
   {name: '/revert', argument: '[run-id]', description: '回退到历史运行检查点'},
   {name: '/ref', argument: '<作用域>', argumentRequired: true, description: '引用工作区目录或知识库'},
-  {name: '/clear-scope', description: '清空待发送附件与引用'},
+  {name: '/clear-scope', description: '清空待发送 Skill、附件与引用'},
   {name: '/details', description: '展开或折叠全部工具详情（Ctrl+O）'},
   {name: '/attach', argument: '<run-id>', argumentRequired: true, description: '续接已有运行'},
   {name: '/cancel', description: '取消当前运行'},
