@@ -675,22 +675,43 @@ describe('terminal UI', () => {
     expect(onFork).toHaveBeenCalledWith('run-completed-1')
 
     const onRollback = vi.fn(async () => session)
+    const checkpoints = [{
+      run_id: 'run-completed-1', run_kind: 'agent' as const, status: 'succeeded' as const,
+      prompt: '检查登录流程', generation: 2, workspace_change_count: 2,
+      changed_paths: ['src/login.ts', 'src/login.test.ts'], is_current: true,
+      created_at: '2026-07-31T08:30:00Z',
+    }, {
+      run_id: 'run-older', run_kind: 'agent' as const, status: 'succeeded' as const,
+      prompt: '较早的任务', generation: 1, workspace_change_count: 0,
+      changed_paths: [], is_current: false, created_at: '2026-07-31T07:30:00Z',
+    }]
     const revertInstance = render(
       <App
         initial={session} themeMode="dark" toolDetails={false}
         onProject={async () => home} onConversation={async () => session} onProfile={async () => session}
-        onRollback={onRollback} onPrompt={async () => { throw new Error('not called') }}
+        onOpenRevert={async () => checkpoints} onRollback={onRollback}
+        onPrompt={async () => { throw new Error('not called') }}
       />,
     )
     revertInstance.stdin.write('/revert')
     await new Promise((resolve) => setTimeout(resolve, 10))
     revertInstance.stdin.write('\r')
+    await vi.waitFor(() => expect(revertInstance.lastFrame()).toContain('Rewind · 选择会话检查点'))
+    expect(revertInstance.lastFrame()).toContain('检查登录流程')
+    expect(revertInstance.lastFrame()).toContain('2 个文件变更')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    revertInstance.stdin.write('\u001b[B')
     await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(revertInstance.lastFrame()).toContain('选择要保留的历史检查点')
+    expect(revertInstance.lastFrame()).toMatch(/❯ ○ .*较早的任务/u)
+    revertInstance.stdin.write('\u001b[A')
+    await new Promise((resolve) => setTimeout(resolve, 10))
     revertInstance.stdin.write('\r')
     await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(revertInstance.lastFrame()).toContain('回退检查点')
-    expect(revertInstance.lastFrame()).toContain('仅会话')
+    expect(revertInstance.lastFrame()).toContain('Rewind · 确认恢复')
+    expect(revertInstance.lastFrame()).toContain('恢复代码与会话')
+    expect(revertInstance.lastFrame()).toContain('仅恢复会话')
+    revertInstance.stdin.write('\u001b[B')
+    await new Promise((resolve) => setTimeout(resolve, 10))
     revertInstance.stdin.write('\r')
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(onRollback).toHaveBeenCalledWith('run-completed-1', 'context')

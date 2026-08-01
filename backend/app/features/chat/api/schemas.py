@@ -103,6 +103,18 @@ class RunRollbackRead(BaseModel):
     context_workspace_consistent: bool
 
 
+class RunCheckpointRead(BaseModel):
+    run_id: str
+    run_kind: str
+    status: str
+    prompt: str
+    generation: int
+    workspace_change_count: int
+    changed_paths: list[str] = Field(default_factory=list)
+    is_current: bool
+    created_at: datetime
+
+
 class RunForkRead(BaseModel):
     conversation: ConversationRead
     workspace_consistent: bool

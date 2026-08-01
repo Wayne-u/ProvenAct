@@ -54,6 +54,21 @@ def test_manual_shell_streams_audits_and_appends_stable_context(
         assert completed["model_calls"] == 0
         assert completed["permission_mode"] == "full_access"
         assert client.post(f"/api/runs/{run_id}/restart").status_code == 409
+        checkpoints = client.get(
+            f"/api/conversations/{conversation['id']}/checkpoints"
+        )
+        assert checkpoints.status_code == 200
+        assert checkpoints.json()[0] == {
+            "run_id": run_id,
+            "run_kind": "manual_shell",
+            "status": "succeeded",
+            "prompt": "!Write-Output $env:PROVENACT_MANUAL_SHELL_TEST",
+            "generation": 2,
+            "workspace_change_count": 0,
+            "changed_paths": [],
+            "is_current": True,
+            "created_at": checkpoints.json()[0]["created_at"],
+        }
 
         events = client.get(f"/api/runs/{run_id}/events").json()
         finished = next(item for item in events if item["event_type"] == "manual_shell_finished")

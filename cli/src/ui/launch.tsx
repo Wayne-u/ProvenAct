@@ -396,6 +396,10 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
             : '回退完成 · 当前会话与工作区不一致',
         }
       }}
+      onOpenRevert={async () => {
+        if (!snapshot.conversation) throw new Error('当前没有可回退的会话')
+        return chat.checkpoints(snapshot.conversation.id)
+      }}
       onOpenManager={async (kind) => {
         const data = await loadManager(kind)
         return {data, context: await context(snapshot)}

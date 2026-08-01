@@ -126,4 +126,13 @@ describe('chat stream protocol', () => {
       method: 'POST', body: JSON.stringify({command: 'git status'}),
     })
   })
+
+  it('loads authoritative rewind checkpoints for a conversation', async () => {
+    const request = vi.fn(async () => [])
+    const client = new ChatClient({request} as unknown as ApiClient)
+
+    await client.checkpoints('conversation-1')
+
+    expect(request).toHaveBeenCalledWith('/conversations/conversation-1/checkpoints', expect.anything())
+  })
 })

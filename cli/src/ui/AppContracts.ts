@@ -1,7 +1,7 @@
 import type {AgentMode, PermissionMode, ThinkingEffort} from '../core/config.js'
 import type {SkillSummary} from '../core/schemas.js'
 import type {
-  ApprovalDecision, ContextBudget, Message, RunEvent, RunReference, ToolApproval,
+  ApprovalDecision, ContextBudget, Message, RevertCheckpoint, RunEvent, RunReference, ToolApproval,
 } from '../domain/chat.js'
 import type {
   CollectionAction, CollectionData, CollectionKind, ManagerAction, ManagerData, ManagerKind,
@@ -58,6 +58,7 @@ export interface AppProps {
   onCompact?: () => Promise<AppContext>
   onFork?: (runId: string) => Promise<AppContext>
   onRollback?: (runId: string, mode: RollbackMode) => Promise<AppContext>
+  onOpenRevert?: () => Promise<RevertCheckpoint[]>
   onOpenManager?: (kind: ManagerKind) => Promise<{data: ManagerData; context: AppContext}>
   onManageAction?: (action: ManagerAction, kind: ManagerKind) => Promise<{data: ManagerData; context: AppContext}>
   onOpenCollection?: (kind: CollectionKind) => Promise<{data: CollectionData; context: AppContext}>

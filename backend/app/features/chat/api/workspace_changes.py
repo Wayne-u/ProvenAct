@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -44,6 +45,7 @@ from app.features.chat.api.schemas import (
     RunRollbackCreate,
     RunRollbackRead,
     RunForkRead,
+    RunCheckpointRead,
 )
 from app.features.chat.workspace.revert import (
     WorkspaceRevertConflict,
@@ -71,6 +73,70 @@ async def _run_checkpoint(session: Session, run: ConversationRun) -> RunCheckpoi
     await create_terminal_checkpoint(run.id)
     session.expire_all()
     return session.scalar(select(RunCheckpoint).where(RunCheckpoint.run_id == run.id))
+
+
+@router.get(
+    "/conversations/{conversation_id}/checkpoints",
+    response_model=list[RunCheckpointRead],
+)
+async def list_run_checkpoints(
+    conversation_id: str,
+    session: Session = Depends(get_session),
+):
+    conversation = session.scalar(
+        select(Conversation)
+        .join(Project, Project.id == Conversation.project_id)
+        .where(
+            Conversation.id == conversation_id,
+            Conversation.archived_at.is_(None),
+            Project.archived_at.is_(None),
+        )
+    )
+    if not conversation:
+        raise HTTPException(404, "对话不存在或项目已归档")
+    head = (
+        session.get(ConversationRun, conversation.active_head_run_id)
+        if conversation.active_head_run_id
+        else None
+    )
+    if head and head.status in TERMINAL_STATUSES:
+        await _run_checkpoint(session, head)
+        session.expire_all()
+        conversation = session.get(Conversation, conversation_id)
+    rows = list(
+        session.execute(
+            select(RunCheckpoint, ConversationRun, Message)
+            .join(ConversationRun, ConversationRun.id == RunCheckpoint.run_id)
+            .join(Message, Message.id == ConversationRun.user_message_id)
+            .where(
+                RunCheckpoint.conversation_id == conversation_id,
+                RunCheckpoint.branch_id == conversation.current_branch_id,
+                ConversationRun.status.in_(TERMINAL_STATUSES),
+            )
+            .order_by(Message.seq.desc())
+        )
+    )
+    run_ids = [run.id for _checkpoint, run, _message in rows]
+    patches = list(
+        session.scalars(select(WorkspacePatch).where(WorkspacePatch.run_id.in_(run_ids)))
+    ) if run_ids else []
+    patches_by_run = {run_id: [] for run_id in run_ids}
+    for patch in patches:
+        patches_by_run[patch.run_id].append(patch)
+    return [
+        RunCheckpointRead(
+            run_id=run.id,
+            run_kind=run.run_kind,
+            status=run.status,
+            prompt=message.content or "附件消息",
+            generation=session.get(ContextGeneration, checkpoint.generation_id).generation,
+            workspace_change_count=len(aggregate_workspace_patches(patches_by_run[run.id])),
+            changed_paths=json.loads(checkpoint.changed_paths_json),
+            is_current=run.id == conversation.active_head_run_id,
+            created_at=message.created_at,
+        )
+        for checkpoint, run, message in rows
+    ]
 
 
 def _run_workspace(session: Session, run: ConversationRun) -> Workspace:

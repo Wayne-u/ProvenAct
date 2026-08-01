@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {Box, Text, useApp, useInput, useWindowSize} from 'ink'
 
-import {parseReference, type ApprovalDecision, type ToolApproval} from '../domain/chat.js'
+import {parseReference, type ApprovalDecision, type RevertCheckpoint, type ToolApproval} from '../domain/chat.js'
 import type {AgentMode} from '../core/config.js'
 import type {StreamState} from '../domain/runSession.js'
 import type {CollectionData, CollectionKind, ManagerData, ManagerKind} from '../domain/management.js'
@@ -24,11 +24,11 @@ import {messageItems, optimisticUserMessage, retainedEvent} from './appTimeline.
 import type {AppContext, AppProps, ApprovalRequest, RollbackMode, StreamUpdate} from './AppContracts.js'
 import {useComposerScope} from './useComposerScope.js'
 
-type RunAction = {stage: 'target'} | {stage: 'rollback'; runId: string}
+type RunAction = {stage: 'target'} | {stage: 'rollback'; checkpoint: RevertCheckpoint}
 
 export function App({
   initial, themeMode, toolDetails, onProject, onConversation, onProfile, onNewConversation,
-  onHome, onPreference, onRename, onClear, onCompact, onFork, onRollback,
+  onHome, onPreference, onRename, onClear, onCompact, onFork, onRollback, onOpenRevert,
   onOpenManager, onManageAction, onOpenCollection, onCollectionAction,
   onPrompt, onShell, onResume, onCancel,
 }: AppProps) {
@@ -51,6 +51,7 @@ export function App({
   const [active, setActive] = useState<StreamState>()
   const [approval, setApproval] = useState<ToolApproval>()
   const [runAction, setRunAction] = useState<RunAction>()
+  const [checkpoints, setCheckpoints] = useState<RevertCheckpoint[]>([])
   const [details, setDetails] = useState(toolDetails)
   const [resources, setResources] = useState(initial.resources ?? [])
   const [skills, setSkills] = useState(initial.skills ?? [])
@@ -285,13 +286,27 @@ export function App({
     }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
   }
 
-  const chooseRollback = (runId: string) => setRunAction({stage: 'rollback', runId})
+  const chooseRollback = (checkpoint: RevertCheckpoint) => setRunAction({stage: 'rollback', checkpoint})
   const rollbackConversation = (runId: string, rollbackMode: RollbackMode) => {
     if (!onRollback || busy) return
     setRunAction(undefined); setBusy(true); setDraft(''); setNotice('正在回退检查点…')
     void onRollback(runId, rollbackMode).then((next) => {
       applyContext(next)
       setNotice(next.notice ?? '回退完成')
+    }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
+  }
+
+  const openRevert = (runId?: string) => {
+    if (!navigation.conversation) { setNotice('当前没有可回退的会话'); setDraft(''); return }
+    if (!onOpenRevert || busy) return
+    setBusy(true); setDraft(''); setNotice('正在读取检查点…')
+    void onOpenRevert().then((runs) => {
+      setCheckpoints(runs)
+      const selected = runId ? runs.find((item) => item.run_id === runId) : undefined
+      if (selected) chooseRollback(selected)
+      else if (runId) setNotice('当前会话中找不到该检查点')
+      else if (runs.length) { setRunAction({stage: 'target'}); setNotice('') }
+      else setNotice('当前会话没有可回退的历史检查点')
     }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
   }
 
@@ -458,12 +473,7 @@ export function App({
       return
     }
     if (command === '/revert') {
-      const run = argument ? historyRuns.find((item) => item.id === argument) : undefined
-      if (run) chooseRollback(run.id)
-      else if (argument) setNotice('当前会话中找不到该运行')
-      else if (historyRuns.length) setRunAction({stage: 'target'})
-      else setNotice('当前会话没有可回退的历史检查点')
-      setDraft('')
+      openRevert(argument || undefined)
       return
     }
     if (value === '/details') {
@@ -513,8 +523,12 @@ export function App({
         /></Box>}
       {mode === 'chat' && <Transcript items={items} theme={theme} details={details} {...(active ? {active} : {})} />}
       {approval && <ApprovalPrompt key={approval.id} approval={approval} theme={theme} onDecision={decideApproval} />}
-      {runAction?.stage === 'target' && <RunPicker runs={historyRuns} theme={theme} onSelect={chooseRollback} onCancel={() => setRunAction(undefined)} />}
-      {runAction?.stage === 'rollback' && <RollbackPrompt runId={runAction.runId} theme={theme} onSelect={(rollbackMode) => rollbackConversation(runAction.runId, rollbackMode)} onCancel={() => setRunAction(undefined)} />}
+      {runAction?.stage === 'target' && <RunPicker runs={checkpoints} theme={theme} onSelect={chooseRollback} onCancel={() => setRunAction(undefined)} />}
+      {runAction?.stage === 'rollback' && <RollbackPrompt
+        checkpoint={runAction.checkpoint} theme={theme}
+        onSelect={(rollbackMode) => rollbackConversation(runAction.checkpoint.run_id, rollbackMode)}
+        onBack={() => setRunAction({stage: 'target'})}
+      />}
       {mode === 'picker' ? (
         <Picker title={pickerTitle(pickerKind)} items={shownPickerItems} {...(currentPickerId ? {currentId: currentPickerId} : {})} theme={theme} active={!busy} onSelect={select} onCancel={() => { setPickerKind(undefined); setMode('chat') }} />
       ) : mode === 'help' ? (

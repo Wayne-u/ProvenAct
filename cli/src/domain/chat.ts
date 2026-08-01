@@ -124,6 +124,18 @@ const forkSchema = z.object({
   workspace_consistent: z.boolean(),
 })
 
+const checkpointSchema = z.object({
+  run_id: z.string(),
+  run_kind: z.enum(['agent', 'manual_shell']),
+  status: z.enum(['succeeded', 'failed', 'canceled']),
+  prompt: z.string(),
+  generation: z.number().int().positive(),
+  workspace_change_count: z.number().int().nonnegative(),
+  changed_paths: z.array(z.string()),
+  is_current: z.boolean(),
+  created_at: z.string(),
+})
+
 const contextBudgetSchema = z.object({
   context_window: z.number().int().positive(),
   input_limit: z.number().int().positive(),
@@ -164,6 +176,7 @@ export type RunEvent = z.infer<typeof runEventSchema>
 export type ToolApproval = z.infer<typeof approvalSchema>
 export type ApprovalDecision = 'once' | 'conversation' | 'reject'
 export type ContextBudget = z.infer<typeof contextBudgetSchema>
+export type RevertCheckpoint = z.infer<typeof checkpointSchema>
 
 export interface RunInput {
   content: string
@@ -227,6 +240,10 @@ export class ChatClient {
 
   fork(runId: string) {
     return this.api.request(`/runs/${runId}/fork`, forkSchema, {method: 'POST'})
+  }
+
+  checkpoints(conversationId: string): Promise<RevertCheckpoint[]> {
+    return this.api.request(`/conversations/${conversationId}/checkpoints`, z.array(checkpointSchema))
   }
 
   skills(projectId: string): Promise<SkillSummary[]> {
