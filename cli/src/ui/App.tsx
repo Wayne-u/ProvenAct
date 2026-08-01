@@ -2,36 +2,34 @@ import {useEffect, useMemo, useRef, useState} from 'react'
 import {Box, Text, useApp, useInput, useWindowSize} from 'ink'
 
 import {parseReference, type ApprovalDecision, type Message, type RunReference, type ToolApproval} from '../domain/chat.js'
+import {droppedFilePaths, type ResourceItem} from '../domain/resources.js'
 import type {NavigationSnapshot} from '../domain/navigation.js'
+import type {SkillSummary} from '../core/schemas.js'
 import type {StreamState} from '../domain/runSession.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
 import {BrandHeader} from './BrandHeader.js'
 import {Composer} from './Composer.js'
-import {slashCommands} from './CommandMenu.js'
+import {commandsForSkills} from './CommandMenu.js'
 import {Picker, type PickerItem} from './Picker.js'
 import {RollbackPrompt, RunPicker, type RunChoice} from './RunActionPrompt.js'
+import type {ComposerStatus} from './StatusBar.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {Transcript, type TranscriptItem} from './Transcript.js'
 import {createTheme, inkColor, type ThemeMode} from './theme.js'
 import {WelcomePanel} from './WelcomePanel.js'
-
-const commandHelp = slashCommands.map((item) => (
-  `- **${item.name}${item.argument ? ` ${item.argument}` : ''}**：${item.description}`
-)).join('\n')
-
-const help = `# 快捷操作
-
-- **Ctrl+P**：切换项目、对话或模型
-- **Ctrl+E**：使用系统编辑器编写多行提示
-- **Ctrl+C**：取消运行、清空草稿或退出
-
-${commandHelp}`
 
 export interface AppContext {
   navigation: NavigationSnapshot
   messages: Message[]
   activeRunId?: string
   notice?: string
+  resources?: ResourceItem[]
+  skills?: SkillSummary[]
+  gitBranch?: string
+  contextPercent?: number
+  thinkingEffort?: string
+  permissionMode?: 'ask' | 'auto' | 'full_access'
+  agentMode?: 'default' | 'plan'
 }
 
 export interface PromptResult {
@@ -94,6 +92,7 @@ export function App({
     references: RunReference[],
     onUpdate: StreamUpdate,
     onApproval: ApprovalRequest,
+    requestedSkill?: string,
   ) => Promise<PromptResult>
   onResume?: (runId: string, onUpdate: StreamUpdate, onApproval: ApprovalRequest) => Promise<ResumeResult>
   onCancel?: (runId: string) => Promise<void>
@@ -116,6 +115,14 @@ export function App({
   const [files, setFiles] = useState<string[]>([])
   const [references, setReferences] = useState<RunReference[]>([])
   const [details, setDetails] = useState(toolDetails)
+  const [resources, setResources] = useState(initial.resources ?? [])
+  const [skills, setSkills] = useState(initial.skills ?? [])
+  const [selectedSkill, setSelectedSkill] = useState<string>()
+  const [gitBranch, setGitBranch] = useState(initial.gitBranch)
+  const [contextPercent, setContextPercent] = useState(initial.contextPercent)
+  const [thinkingEffort, setThinkingEffort] = useState(initial.thinkingEffort ?? 'medium')
+  const [permissionMode, setPermissionMode] = useState(initial.permissionMode ?? 'ask')
+  const [agentMode, setAgentMode] = useState(initial.agentMode ?? 'default')
   const narrow = columns < 80
   const hasStatus = !navigation.project
     || !navigation.conversation
@@ -148,6 +155,23 @@ export function App({
         ? '切换模型'
         : '切换上下文'
   const historyRuns = useMemo(() => runChoices(items), [items])
+  const commandOptions = useMemo(() => commandsForSkills(skills), [skills])
+  const help = useMemo(() => `# 快捷操作
+
+- **Ctrl+P**：切换项目、对话或模型
+- **Ctrl+E**：使用系统编辑器编写多行提示
+- **Ctrl+C**：取消运行、清空草稿或退出
+
+${commandOptions.map((item) => `- **${item.name}${item.argument ? ` ${item.argument}` : ''}**：${item.description}`).join('\n')}`, [commandOptions])
+  const composerStatus: ComposerStatus = {
+    model: navigation.profile?.model ?? '未选择模型',
+    thinking: navigation.conversation?.thinking_effort ?? thinkingEffort,
+    ...(navigation.project?.root_path ? {projectPath: navigation.project.root_path} : {}),
+    ...(gitBranch ? {gitBranch} : {}),
+    permission: navigation.conversation?.permission_mode ?? permissionMode,
+    ...(contextPercent !== undefined ? {contextPercent} : {}),
+    agentMode: navigation.conversation?.agent_mode ?? agentMode,
+  }
 
   const requestApproval: ApprovalRequest = (next) => new Promise((resolve) => {
     approvalResolver.current = resolve
@@ -169,6 +193,14 @@ export function App({
     setItems(messageItems(context.messages))
     setTranscriptVersion((current) => current + 1)
     setResumeRunId(context.activeRunId)
+    setResources(context.resources ?? [])
+    setSkills(context.skills ?? [])
+    setGitBranch(context.gitBranch)
+    setContextPercent(context.contextPercent)
+    setThinkingEffort(context.thinkingEffort ?? 'medium')
+    setPermissionMode(context.permissionMode ?? 'ask')
+    setAgentMode(context.agentMode ?? 'default')
+    setSelectedSkill(undefined)
   }
 
   useEffect(() => {
@@ -213,8 +245,7 @@ export function App({
         ? onConversation(item.id)
         : onProfile(item.id)
     void action.then((next) => {
-      if (item.kind === 'profile') setNavigation(next.navigation)
-      else applyContext(next)
+      applyContext(next)
       setPickerKind(undefined)
       setMode('chat')
       setNotice('')
@@ -261,10 +292,87 @@ export function App({
     }).catch((error: unknown) => setNotice((error as Error).message)).finally(() => setBusy(false))
   }
 
+  const addResource = (resource: ResourceItem) => {
+    if (resource.kind === 'file') {
+      if (files.includes(resource.path)) return setNotice('该文件已添加')
+      if (files.length >= 10) return setNotice('每条消息最多添加 10 个文件')
+      setFiles((current) => [...current, resource.path])
+      setNotice(`已添加文件 · ${resource.label}`)
+      return
+    }
+    const key = JSON.stringify(resource.reference)
+    if (references.some((item) => JSON.stringify(item) === key)) return setNotice('该引用已添加')
+    setReferences((current) => [...current, resource.reference])
+    setNotice(`已添加引用 · ${resource.label}`)
+  }
+
+  const addPastedFiles = async (text: string) => {
+    const paths = await droppedFilePaths(text)
+    if (!paths.length) return false
+    const next = paths.filter((path) => !files.includes(path))
+    if (files.length + next.length > 10) {
+      setNotice('每条消息最多添加 10 个文件')
+      return true
+    }
+    setFiles((current) => [...current, ...next])
+    setNotice(`已加载 ${next.length} 个拖入文件`)
+    return true
+  }
+
+  const startPrompt = (value: string, requestedSkill = selectedSkill) => {
+    if (!onPrompt) return
+    const optimisticId = `pending-${Date.now()}`
+    const optimistic: Message = {
+      id: optimisticId, role: 'user', content: value, citations: [], model_label: '', status: 'queued',
+      error: null, references: [], attachments: [], run_id: null, run_status: null,
+      created_at: new Date().toISOString(),
+    }
+    setItems((current) => [...current, {kind: 'message', id: `message-${optimisticId}`, message: optimistic}])
+    setBusy(true); setDraft(''); setNotice('')
+    let runStarted = false
+    const handleUpdate: StreamUpdate = (state) => {
+      runStarted = true
+      updateStream(state)
+    }
+    void onPrompt(value, files, references, handleUpdate, requestApproval, requestedSkill).then((result) => {
+      setNavigation(result.context.navigation)
+      setResources(result.context.resources ?? resources)
+      setSkills(result.context.skills ?? skills)
+      setGitBranch(result.context.gitBranch)
+      setContextPercent(result.context.contextPercent)
+      setThinkingEffort(result.context.thinkingEffort ?? thinkingEffort)
+      setPermissionMode(result.context.permissionMode ?? permissionMode)
+      setAgentMode(result.context.agentMode ?? agentMode)
+      setItems((current) => [
+        ...current.map((item) => item.kind === 'message' && item.message.id === optimisticId
+          ? {kind: 'message' as const, id: `message-${result.userMessage.id}`, message: result.userMessage}
+          : item),
+        {kind: 'message', id: `message-${result.assistantMessage.id}`, message: result.assistantMessage},
+      ])
+      setFiles([]); setReferences([]); setSelectedSkill(undefined); setNotice('')
+    }).catch((error: unknown) => {
+      if (!runStarted) setItems((current) => current.filter((item) => item.id !== `message-${optimisticId}`))
+      setNotice((error as Error).message)
+    }).finally(() => {
+      setActive(undefined); setBusy(false)
+    })
+  }
+
   const submit = (raw: string) => {
     const value = raw.trim()
     const [rawCommand = '', argument] = value.split(/\s+/u, 2)
     const command = rawCommand === '/folk' ? '/fork' : rawCommand
+    const skillCommand = commandOptions.find((item) => item.name === command && item.skill)
+    if (skillCommand?.skill) {
+      const skillArguments = value.slice(rawCommand.length).trim()
+      if (skillArguments) startPrompt(skillArguments, skillCommand.skill)
+      else {
+        setSelectedSkill(skillCommand.skill)
+        setDraft('')
+        setNotice(`已选择 Skill · ${skillCommand.skill}`)
+      }
+      return
+    }
     if (command === '/exit') return exit()
     if (command === '/help') { setDraft(''); setMode('help'); return }
     const pickerCommands: Record<string, PickerItem['kind']> = {
@@ -312,8 +420,6 @@ export function App({
     }
     if (value.startsWith('/attach ')) { setResumeRunId(value.slice(8).trim()); setDraft(''); return }
     if (value === '/attach') { setNotice('用法：/attach <run-id>'); return }
-    if (value.startsWith('/file ')) { setFiles((current) => [...current, value.slice(6).trim()]); setDraft(''); return }
-    if (value === '/file') { setNotice('用法：/file <路径>'); return }
     if (value.startsWith('/ref ')) {
       try {
         setReferences((current) => [...current, parseReference(value.slice(5).trim())])
@@ -331,35 +437,7 @@ export function App({
       setDraft('')
       return
     }
-    if (!onPrompt) return
-    const optimisticId = `pending-${Date.now()}`
-    const optimistic: Message = {
-      id: optimisticId, role: 'user', content: value, citations: [], model_label: '', status: 'queued',
-      error: null, references: [], attachments: [], run_id: null, run_status: null,
-      created_at: new Date().toISOString(),
-    }
-    setItems((current) => [...current, {kind: 'message', id: `message-${optimisticId}`, message: optimistic}])
-    setBusy(true); setDraft(''); setNotice('')
-    let runStarted = false
-    const handleUpdate: StreamUpdate = (state) => {
-      runStarted = true
-      updateStream(state)
-    }
-    void onPrompt(value, files, references, handleUpdate, requestApproval).then((result) => {
-      setNavigation(result.context.navigation)
-      setItems((current) => [
-        ...current.map((item) => item.kind === 'message' && item.message.id === optimisticId
-          ? {kind: 'message' as const, id: `message-${result.userMessage.id}`, message: result.userMessage}
-          : item),
-        {kind: 'message', id: `message-${result.assistantMessage.id}`, message: result.assistantMessage},
-      ])
-      setFiles([]); setReferences([]); setNotice('')
-    }).catch((error: unknown) => {
-      if (!runStarted) setItems((current) => current.filter((item) => item.id !== `message-${optimisticId}`))
-      setNotice((error as Error).message)
-    }).finally(() => {
-      setActive(undefined); setBusy(false)
-    })
+    startPrompt(value)
   }
 
   return (
@@ -384,7 +462,12 @@ export function App({
           {busy && !active && <Text {...inkColor(theme.accent)}>● 正在处理…</Text>}
         </Box>
       )}
-      {mode === 'chat' && !approval && !runAction && <Composer theme={theme} active={Boolean(onPrompt) && !busy} narrow={narrow} value={draft} allowEmpty={files.length > 0} onChange={setDraft} onSubmit={submit} />}
+      {mode === 'chat' && !approval && !runAction && <Composer
+        theme={theme} active={Boolean(onPrompt) && !busy} narrow={narrow} value={draft}
+        allowEmpty={files.length > 0} commands={commandOptions} resources={resources} status={composerStatus}
+        {...(selectedSkill ? {selectedSkill} : {})} onChange={setDraft} onSubmit={submit}
+        onResource={addResource} onPasteFiles={addPastedFiles} onClearSkill={() => setSelectedSkill(undefined)}
+      />}
     </Box>
   )
 }

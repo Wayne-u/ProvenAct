@@ -1,8 +1,13 @@
 import {Text} from 'ink'
 import {render} from 'ink-testing-library'
+import {mkdtemp, rm, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {describe, expect, it, vi} from 'vitest'
 
 import type {Message} from '../domain/chat.js'
+import type {ResourceItem} from '../domain/resources.js'
+import type {SkillSummary} from '../core/schemas.js'
 import type {NavigationSnapshot} from '../domain/navigation.js'
 import {App} from './App.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
@@ -44,6 +49,18 @@ const completedAssistant: Message = {
   run_id: 'run-completed-1', run_status: 'succeeded', created_at: timestamp,
 }
 
+const resources: ResourceItem[] = [
+  {id: 'file:src/app.ts', kind: 'file', label: 'src/app.ts', detail: '项目文件', path: 'D:\\work\\src\\app.ts'},
+  {id: 'kb:docs', kind: 'reference', label: '产品文档', detail: '知识库', reference: {kind: 'knowledge_base', knowledge_base_id: 'docs'}},
+]
+
+const skill: SkillSummary = {
+  name: 'review-code', description: '审查当前代码', version: '1', argument_hint: '[范围]', when_to_use: '',
+  allowed_tools: [], paths: [], user_invocable: true, model_invocable: true, source: 'project',
+  relative_path: '.claude/skills/review-code/SKILL.md', sha256: 'a'.repeat(64), enabled: true,
+  valid: true, removable: true, errors: [], shadowed_source: null,
+}
+
 describe('terminal UI', () => {
   it('renders the branded context and opens the context picker', async () => {
     const context = {navigation, messages: []}
@@ -64,7 +81,7 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()).toContain('从这里开始')
     expect(instance.lastFrame()).toContain('示例项目')
     expect(instance.lastFrame()).toContain('OpenCode Go')
-    expect(instance.lastFrame()).toContain('描述你的任务')
+    expect(instance.lastFrame()).toContain('输入消息，@ 添加上下文，/ 使用命令')
     instance.stdin.write('\x10')
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(instance.lastFrame()).toContain('切换上下文')
@@ -120,6 +137,83 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()).toContain('切换对话')
     expect(instance.lastFrame()).toContain('修复测试')
     expect(instance.lastFrame()).not.toContain('OpenCode Go  模型')
+  })
+
+  it('selects files and knowledge bases through the at-resource menu', async () => {
+    const context = {navigation, messages: [], resources}
+    const fileInstance = render(
+      <App
+        initial={context} themeMode="dark" toolDetails={false}
+        onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+        onPrompt={async () => { throw new Error('not called') }}
+      />,
+    )
+    fileInstance.stdin.write('@src')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(fileInstance.lastFrame()).toContain('@src/app.ts')
+    fileInstance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(fileInstance.lastFrame()).toContain('待发送 · 1 个附件 · 0 个引用')
+
+    const knowledgeInstance = render(
+      <App
+        initial={context} themeMode="dark" toolDetails={false}
+        onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+        onPrompt={async () => { throw new Error('not called') }}
+      />,
+    )
+    knowledgeInstance.stdin.write('@产品')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(knowledgeInstance.lastFrame()).toContain('@产品文档')
+    knowledgeInstance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(knowledgeInstance.lastFrame()).toContain('待发送 · 0 个附件 · 1 个引用')
+  })
+
+  it('loads a dropped file path from terminal bracketed paste', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'my-rag-ui-drop-'))
+    const file = join(directory, 'dragged file.txt')
+    await writeFile(file, 'dragged')
+    const context = {navigation, messages: []}
+    try {
+      const instance = render(
+        <App
+          initial={context} themeMode="dark" toolDetails={false}
+          onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+          onPrompt={async () => { throw new Error('not called') }}
+        />,
+      )
+      instance.stdin.write(`\u001b[200~"${file}"\u001b[201~`)
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(instance.lastFrame()).toContain('待发送 · 1 个附件 · 0 个引用')
+      expect(instance.lastFrame()).toContain('已加载 1 个拖入文件')
+    } finally {
+      await rm(directory, {recursive: true, force: true})
+    }
+  })
+
+  it('exposes user-invocable skills as executable slash commands', async () => {
+    const context = {navigation, messages: [], skills: [skill]}
+    const onPrompt = vi.fn(async () => new Promise<never>(() => undefined))
+    const instance = render(
+      <App
+        initial={context} themeMode="dark" toolDetails={false}
+        onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+        onPrompt={onPrompt}
+      />,
+    )
+    instance.stdin.write('/review-code')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(instance.lastFrame()).toContain('审查当前代码')
+    instance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(instance.lastFrame()).toContain('Skill · review-code')
+    instance.stdin.write('检查入口')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    instance.stdin.write('\r')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onPrompt).toHaveBeenCalledOnce()
+    expect(onPrompt.mock.calls[0]?.[5]).toBe('review-code')
   })
 
   it('creates, forks, and reverts sessions from slash commands', async () => {

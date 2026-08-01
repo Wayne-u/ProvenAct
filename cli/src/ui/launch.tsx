@@ -1,15 +1,28 @@
 import {render} from 'ink'
+import {execFile} from 'node:child_process'
 import {isAbsolute, relative, resolve} from 'node:path'
+import {promisify} from 'node:util'
 
 import {ensureAuthenticated} from '../core/auth.js'
 import type {CliRuntime} from '../core/runtime.js'
 import type {CliConfig} from '../core/config.js'
 import {NavigationClient, type NavigationSnapshot} from '../domain/navigation.js'
 import {ChatClient, type ApprovalDecision, type RunReference, type ToolApproval} from '../domain/chat.js'
+import {projectResources} from '../domain/resources.js'
 import {followRun, type StreamState} from '../domain/runSession.js'
 import {App, type AppContext, type PromptResult, type ResumeResult} from './App.js'
 
 const activeStatuses = new Set(['queued', 'running', 'canceling', 'awaiting_approval', 'waiting_task'])
+const execFileAsync = promisify(execFile)
+
+async function currentGitBranch(root: string): Promise<string | undefined> {
+  try {
+    const {stdout} = await execFileAsync('git', ['branch', '--show-current'], {cwd: root, windowsHide: true})
+    return stdout.trim() || undefined
+  } catch {
+    return undefined
+  }
+}
 
 function selectSnapshot(
   projects: NavigationSnapshot['projects'],
@@ -61,7 +74,17 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
   const chat = new ChatClient(runtime.api)
 
   const context = async (next: NavigationSnapshot): Promise<AppContext> => {
-    const messages = next.conversation ? await chat.messages(next.conversation.id) : []
+    const project = next.project
+    const profile = next.profile
+    const [messages, resources, skills, branch, budget] = await Promise.all([
+      next.conversation ? chat.messages(next.conversation.id) : Promise.resolve([]),
+      project ? projectResources(project) : Promise.resolve([]),
+      project ? chat.skills(project.id) : Promise.resolve([]),
+      project ? currentGitBranch(project.root_path) : Promise.resolve(undefined),
+      project && profile
+        ? chat.contextBudget(project.id, profile.id, next.conversation?.id)
+        : Promise.resolve(undefined),
+    ])
     const activeMessage = messages.findLast((item) => (
       item.role === 'assistant' && item.run_id && item.run_status && activeStatuses.has(item.run_status)
     ))
@@ -69,6 +92,13 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       navigation: next,
       messages: activeMessage ? messages.filter((item) => item.id !== activeMessage.id) : messages,
       ...(activeMessage?.run_id ? {activeRunId: activeMessage.run_id} : {}),
+      resources,
+      skills,
+      ...(branch ? {gitBranch: branch} : {}),
+      ...(budget ? {contextPercent: Math.round(budget.model_visible_tokens / budget.input_limit * 100)} : {}),
+      thinkingEffort: next.conversation?.thinking_effort ?? config.thinkingEffort,
+      permissionMode: next.conversation?.permission_mode ?? config.permissionMode,
+      agentMode: next.conversation?.agent_mode ?? config.agentMode,
     }
   }
 
@@ -97,7 +127,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     const selected = profiles.find((item) => item.id === id)
     if (!selected) throw new Error('模型不存在')
     const next = {...snapshot, profile: selected}
-    return {navigation: await persist(next, {modelProfileId: id}), messages: []}
+    return context(await persist(next, {modelProfileId: id}))
   }
   const onNewConversation = async () => {
     const project = snapshot.project
@@ -125,6 +155,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     references: RunReference[],
     onUpdate: (state: StreamState) => void,
     onApproval: (approval: ToolApproval) => Promise<ApprovalDecision>,
+    requestedSkill?: string,
   ): Promise<PromptResult> => {
     const project = snapshot.project
     const profile = snapshot.profile
@@ -148,6 +179,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       agentMode: config.agentMode,
       references,
       files,
+      ...(requestedSkill ? {requestedSkill} : {}),
     })
     onUpdate({
       runId: accepted.run.id,

@@ -69,4 +69,20 @@ describe('chat stream protocol', () => {
     })
     expect(request).toHaveBeenNthCalledWith(2, '/runs/run-1/fork', expect.anything(), {method: 'POST'})
   })
+
+  it('sends manually selected skills in the run payload', async () => {
+    const request = vi.fn(async () => ({}))
+    const client = new ChatClient({request} as unknown as ApiClient)
+
+    await client.createRun('conversation-1', {
+      content: '检查入口', profileId: 'profile-1', thinkingEffort: 'medium', permissionMode: 'ask',
+      agentMode: 'default', references: [], files: [], requestedSkill: 'review-code',
+    })
+
+    const body = request.mock.calls[0]?.[2]?.body
+    expect(body).toBeInstanceOf(FormData)
+    expect(JSON.parse((body as FormData).get('payload') as string)).toMatchObject({
+      requested_skill: 'review-code', skill_arguments: '检查入口',
+    })
+  })
 })

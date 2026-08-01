@@ -1,6 +1,7 @@
 import {Box, Text} from 'ink'
 
 import type {NavigationSnapshot} from '../domain/navigation.js'
+import {permissionLabel} from './StatusBar.js'
 import {inkColor, type Theme} from './theme.js'
 
 export function BrandHeader({navigation, theme, narrow}: {
@@ -14,7 +15,7 @@ export function BrandHeader({navigation, theme, narrow}: {
   return (
     <Box flexDirection={narrow ? 'column' : 'row'} justifyContent="space-between">
       <Text><Text bold {...inkColor(theme.accent)}>MY RAG</Text><Text dimColor>  {project} / {conversation}</Text></Text>
-      <Text dimColor>{profile} · {navigation.conversation?.agent_mode === 'plan' ? 'Plan' : 'Agent'} · {navigation.conversation?.permission_mode ?? 'Ask'}</Text>
+      <Text dimColor>{profile} · {navigation.conversation?.agent_mode === 'plan' ? 'Plan' : 'Agent'} · {navigation.conversation ? permissionLabel(navigation.conversation.permission_mode) : 'Ask'}</Text>
     </Box>
   )
 }

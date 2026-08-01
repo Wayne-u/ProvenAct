@@ -77,9 +77,30 @@ export const knowledgeBaseSchema = z.object({
   updated_at: z.string(),
 })
 
+export const skillSummarySchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  version: z.string(),
+  argument_hint: z.string(),
+  when_to_use: z.string(),
+  allowed_tools: z.array(z.string()),
+  paths: z.array(z.string()),
+  user_invocable: z.boolean(),
+  model_invocable: z.boolean(),
+  source: z.enum(['project', 'user', 'system']),
+  relative_path: z.string(),
+  sha256: z.string(),
+  enabled: z.boolean(),
+  valid: z.boolean(),
+  removable: z.boolean(),
+  errors: z.array(z.string()),
+  shadowed_source: z.enum(['project', 'user', 'system']).nullable(),
+})
+
 export type Health = z.infer<typeof healthSchema>
 export type AuthUser = z.infer<typeof authUserSchema>
 export type SessionCookies = z.infer<typeof sessionCookiesSchema>
 export type Project = z.infer<typeof projectSchema>
 export type Conversation = z.infer<typeof conversationSchema>
 export type ModelProfile = z.infer<typeof modelProfileSchema>
+export type SkillSummary = z.infer<typeof skillSummarySchema>

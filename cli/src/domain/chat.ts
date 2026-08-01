@@ -4,7 +4,7 @@ import {basename} from 'node:path'
 import {z} from 'zod'
 
 import {ApiContractError, type ApiClient} from '../core/api.js'
-import {conversationSchema, type Conversation} from '../core/schemas.js'
+import {conversationSchema, skillSummarySchema, type Conversation, type SkillSummary} from '../core/schemas.js'
 
 const recordSchema = z.record(z.string(), z.unknown())
 
@@ -122,6 +122,11 @@ const forkSchema = z.object({
   workspace_consistent: z.boolean(),
 })
 
+const contextBudgetSchema = z.object({
+  input_limit: z.number().int().positive(),
+  model_visible_tokens: z.number().int().nonnegative(),
+})
+
 export type RunReference =
   | {kind: 'workspace_path'; path: string}
   | {kind: 'knowledge_base'; knowledge_base_id: string}
@@ -140,6 +145,7 @@ export interface RunInput {
   agentMode: 'default' | 'plan'
   references: RunReference[]
   files: string[]
+  requestedSkill?: string
 }
 
 export const terminalRunStatuses = new Set(['succeeded', 'failed', 'canceled'])
@@ -181,6 +187,17 @@ export class ChatClient {
     return this.api.request(`/runs/${runId}/fork`, forkSchema, {method: 'POST'})
   }
 
+  skills(projectId: string): Promise<SkillSummary[]> {
+    return this.api.request(`/projects/${projectId}/skills`, z.array(skillSummarySchema))
+  }
+
+  contextBudget(projectId: string, profileId: string, conversationId?: string) {
+    return this.api.request(`/projects/${projectId}/context-preview`, contextBudgetSchema, {
+      method: 'POST',
+      body: JSON.stringify({profile_id: profileId, conversation_id: conversationId ?? null, references: []}),
+    })
+  }
+
   decideApproval(runId: string, approvalId: string, decision: ApprovalDecision): Promise<ConversationRun> {
     return this.api.request(`/runs/${runId}/approvals/${approvalId}`, runSchema, {
       method: 'POST',
@@ -197,6 +214,10 @@ export class ChatClient {
       permission_mode: input.permissionMode,
       agent_mode: input.agentMode,
       references: input.references,
+      ...(input.requestedSkill ? {
+        requested_skill: input.requestedSkill,
+        skill_arguments: input.content,
+      } : {}),
       attachment_ordinals: input.files.map((_file, index) => index + 1),
     }))
     for (const path of input.files) {

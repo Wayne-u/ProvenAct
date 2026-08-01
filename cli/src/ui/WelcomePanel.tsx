@@ -1,6 +1,7 @@
 import {Box, Text} from 'ink'
 
 import type {NavigationSnapshot} from '../domain/navigation.js'
+import {permissionLabel} from './StatusBar.js'
 import {inkColor, type Theme} from './theme.js'
 
 const starters = [
@@ -27,10 +28,7 @@ export function WelcomePanel({navigation, theme, narrow}: {
   const conversation = navigation.conversation
   const profile = navigation.profile
   const mode = conversation?.agent_mode === 'plan' ? 'Plan' : 'Agent'
-  const rawPermission = conversation?.permission_mode
-  const permission = rawPermission
-    ? rawPermission[0]?.toUpperCase() + rawPermission.slice(1)
-    : undefined
+  const permission = conversation ? permissionLabel(conversation.permission_mode) : undefined
 
   return (
     <Box

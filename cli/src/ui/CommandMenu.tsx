@@ -1,5 +1,6 @@
 import {Box, Text} from 'ink'
 
+import type {SkillSummary} from '../core/schemas.js'
 import {inkColor, type Theme} from './theme.js'
 
 export interface SlashCommand {
@@ -7,10 +8,11 @@ export interface SlashCommand {
   argument?: string
   argumentRequired?: boolean
   aliases?: string[]
+  skill?: string
   description: string
 }
 
-export const slashCommands: SlashCommand[] = [
+const slashCommands: SlashCommand[] = [
   {name: '/help', description: '查看快捷键与全部命令'},
   {name: '/new', description: '在当前项目中新建对话'},
   {name: '/session', description: '浏览并切换对话'},
@@ -19,7 +21,6 @@ export const slashCommands: SlashCommand[] = [
   {name: '/model', description: '切换对话模型'},
   {name: '/fork', argument: '[run-id]', aliases: ['/folk'], description: '从当前或指定运行分叉对话'},
   {name: '/revert', argument: '[run-id]', description: '回退到历史运行检查点'},
-  {name: '/file', argument: '<路径>', argumentRequired: true, description: '为下一条消息添加附件'},
   {name: '/ref', argument: '<作用域>', argumentRequired: true, description: '引用工作区目录或知识库'},
   {name: '/clear-scope', description: '清空待发送附件与引用'},
   {name: '/details', description: '切换工具参数与结果显示'},
@@ -28,10 +29,20 @@ export const slashCommands: SlashCommand[] = [
   {name: '/exit', description: '退出 CLI'},
 ]
 
-export function filterCommands(value: string): SlashCommand[] {
+export function commandsForSkills(skills: SkillSummary[]): SlashCommand[] {
+  const commands = skills.filter((skill) => skill.enabled && skill.valid && skill.user_invocable).map((skill) => ({
+    name: `/${skill.name}`,
+    ...(skill.argument_hint ? {argument: skill.argument_hint} : {}),
+    description: skill.description || skill.when_to_use || '使用此 Skill 处理下一条消息',
+    skill: skill.name,
+  }))
+  return [...slashCommands, ...commands.sort((left, right) => left.name.localeCompare(right.name))]
+}
+
+export function filterCommands(value: string, commands = slashCommands): SlashCommand[] {
   if (!value.startsWith('/') || /\s/u.test(value)) return []
   const query = value.slice(1).toLocaleLowerCase()
-  return slashCommands.filter((item) => (
+  return commands.filter((item) => (
     `${item.name.slice(1)} ${item.aliases?.join(' ') ?? ''} ${item.description}`.toLocaleLowerCase().includes(query)
   ))
 }

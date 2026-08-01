@@ -7,6 +7,9 @@ export interface Theme {
   warning: string | undefined
   danger: string | undefined
   secondary: string | undefined
+  info: string | undefined
+  mode: string | undefined
+  inputBackground: string | undefined
   colorEnabled: boolean
 }
 
@@ -19,6 +22,9 @@ export function createTheme(mode: ThemeMode, environment = process.env): Theme {
       warning: undefined,
       danger: undefined,
       secondary: undefined,
+      info: undefined,
+      mode: undefined,
+      inputBackground: undefined,
       colorEnabled: false,
     }
   }
@@ -30,6 +36,9 @@ export function createTheme(mode: ThemeMode, environment = process.env): Theme {
     warning: dark ? '#D8A84E' : '#956417',
     danger: dark ? '#E27A61' : '#A64F35',
     secondary: dark ? '#A9B6B0' : '#63846D',
+    info: dark ? '#7AA2D6' : '#315E91',
+    mode: dark ? '#C792EA' : '#7B3FA1',
+    inputBackground: dark ? '#2B2B2B' : '#E8E5E1',
     colorEnabled: true,
   }
 }
