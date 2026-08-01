@@ -179,6 +179,19 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()?.split('\n')).toHaveLength(1)
   })
 
+  it('keeps trailing status values visible in a narrow terminal', () => {
+    const instance = render(<StatusBar status={{
+      agentMode: 'plan', model: `model-${'long-'.repeat(8)}`, thinking: 'maximum',
+      projectPath: `D:\\${'deep\\'.repeat(12)}project`, gitBranch: `feature/${'wide-'.repeat(8)}`,
+      permission: 'full_access', contextPercent: 92,
+    }} theme={createTheme('dark')} />, {columns: 72})
+
+    expect(instance.lastFrame()).toContain('Plan')
+    expect(instance.lastFrame()).toContain('Full Access')
+    expect(instance.lastFrame()).toContain('Context 92% used')
+    expect(instance.lastFrame()?.split('\n')).toHaveLength(1)
+  })
+
   it('renders the branded context and opens the context picker', async () => {
     const context = {navigation: {...navigation, conversation: undefined}, messages: []}
     const onProject = vi.fn(async () => context)

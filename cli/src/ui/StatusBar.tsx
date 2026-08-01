@@ -19,8 +19,13 @@ export function permissionLabel(value: keyof typeof permissionLabels): string {
   return permissionLabels[value]
 }
 
-function Slot({width, children}: {width: number; children: ReactNode}) {
-  return <Box width={width} flexShrink={0}><Text wrap="truncate-end">{children}</Text></Box>
+function Segment({maxWidth, children}: {
+  maxWidth: number
+  children: ReactNode
+}) {
+  return <Box maxWidth={maxWidth} flexShrink={0}>
+    <Text wrap="truncate-end"> · {children}</Text>
+  </Box>
 }
 
 export function StatusBar({status, theme}: {
@@ -29,17 +34,19 @@ export function StatusBar({status, theme}: {
 }) {
   const {columns} = useWindowSize()
   const plan = status.agentMode === 'plan'
-  const regular = columns >= 80
-  const showContext = status.contextPercent !== undefined && columns >= 64
-  const showProject = Boolean(status.projectPath) && columns >= 102
-  const showGit = Boolean(status.gitBranch) && columns >= 120
+  const modelWidth = columns < 64 ? 8 : columns < 70 ? 14 : columns < 80 ? 18 : 22
+  const showThinking = columns >= 64
+  const showProject = Boolean(status.projectPath) && columns >= 96
+  const showGit = Boolean(status.gitBranch) && columns >= 113
   return <Box paddingX={1}>
-    <Slot width={8}><Text bold {...inkColor(plan ? theme.warning : theme.info)}>{plan ? 'Plan ·' : 'Build ·'}</Text></Slot>
-    <Slot width={regular ? 22 : 18}><Text>{status.model}</Text></Slot>
-    {regular && <Slot width={12}><Text dimColor>· {status.thinking}</Text></Slot>}
-    {showProject && <Slot width={22}><Text {...inkColor(theme.success)}>· {status.projectPath}</Text></Slot>}
-    {showGit && <Slot width={18}><Text {...inkColor(theme.info)}>· {status.gitBranch}</Text></Slot>}
-    <Slot width={15}><Text {...inkColor(theme.mode)}>· {permissionLabel(status.permission)}</Text></Slot>
-    {showContext && <Slot width={19}><Text {...inkColor(theme.accentStrong)}>· Context {status.contextPercent}% used</Text></Slot>}
+    <Box flexShrink={0}><Text bold {...inkColor(plan ? theme.warning : theme.info)}>{plan ? 'Plan' : 'Build'}</Text></Box>
+    <Segment maxWidth={modelWidth}>{status.model}</Segment>
+    {showThinking && <Segment maxWidth={columns < 80 ? 8 : 11}><Text dimColor>{status.thinking}</Text></Segment>}
+    {showProject && <Segment maxWidth={22}><Text {...inkColor(theme.success)}>{status.projectPath}</Text></Segment>}
+    {showGit && <Segment maxWidth={17}><Text {...inkColor(theme.info)}>{status.gitBranch}</Text></Segment>}
+    <Segment maxWidth={14}><Text {...inkColor(theme.mode)}>{permissionLabel(status.permission)}</Text></Segment>
+    {status.contextPercent !== undefined && <Segment maxWidth={20}>
+      <Text {...inkColor(theme.accentStrong)}>Context {status.contextPercent}% used</Text>
+    </Segment>}
   </Box>
 }
