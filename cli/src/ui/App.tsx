@@ -541,7 +541,7 @@ export function App({
     <Box flexDirection="column" paddingX={1}>
       {mode === 'chat' && !navigation.conversation && items.length === 0 && !active && !approval && !runAction
         && <Box justifyContent="center"><WelcomePanel
-          navigation={navigation} theme={theme} narrow={narrow} skills={skills}
+          navigation={navigation} theme={theme} narrow={narrow} columns={columns} skills={skills}
           {...(gitBranch ? {gitBranch} : {})}
           thinkingEffort={thinkingEffort} permissionMode={permissionMode} agentMode={agentMode}
         /></Box>}

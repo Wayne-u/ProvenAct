@@ -15,6 +15,7 @@ import {createTheme} from './theme.js'
 import {WelcomePanel} from './WelcomePanel.js'
 import {ManagementPanel} from './ManagementPanel.js'
 import {CollectionPicker} from './CollectionPicker.js'
+import {StatusBar} from './StatusBar.js'
 import {completedAssistant, navigation, preferenceContext, resources, skill, toolEvent, userMessage} from './testFixtures.js'
 
 describe('terminal UI', () => {
@@ -130,6 +131,33 @@ describe('terminal UI', () => {
     />)
     expect(instance.lastFrame()).toContain('empty（待创建）')
     expect(instance.lastFrame()).toContain('D:\\work\\empty')
+  })
+
+  it('truncates long welcome values inside a responsive card', () => {
+    const longNavigation = {
+      ...navigation,
+      project: {...navigation.project!, name: '超长项目名称'.repeat(12), root_path: `D:\\${'nested\\'.repeat(20)}workspace`},
+    }
+    const instance = render(<WelcomePanel
+      navigation={longNavigation} theme={createTheme('dark')} narrow columns={68}
+      gitBranch={`feature/${'long-branch-'.repeat(12)}TAIL`}
+    />, {columns: 68})
+
+    expect(instance.lastFrame()).toContain('ProvenAct')
+    expect(instance.lastFrame()).toContain('权限')
+    expect(instance.lastFrame()).not.toContain('TAIL')
+  })
+
+  it('keeps fixed status slots from displacing trailing values', () => {
+    const instance = render(<StatusBar status={{
+      agentMode: 'default', model: `model-${'very-long-'.repeat(8)}`, thinking: 'maximum-thinking-effort',
+      projectPath: `D:\\${'deep\\'.repeat(20)}project`, gitBranch: `feature/${'wide-'.repeat(12)}`,
+      permission: 'full_access', contextPercent: 87,
+    }} theme={createTheme('dark')} />, {columns: 120})
+
+    expect(instance.lastFrame()).toContain('Full Access')
+    expect(instance.lastFrame()).toContain('Context 87%')
+    expect(instance.lastFrame()?.split('\n')).toHaveLength(1)
   })
 
   it('renders the branded context and opens the context picker', async () => {
