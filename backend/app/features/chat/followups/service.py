@@ -9,6 +9,7 @@ from app.features.chat.attachments import StagedAttachment, store_staged
 from app.features.chat.followups.models import ConversationFollowUp, FollowUpAttachment
 from app.features.chat.followups.schemas import FollowUpRead, FollowUpWrite
 from app.features.chat.runs.models import ACTIVE_RUN_STATUSES, ConversationRun
+from app.features.chat.scope import resolve_run_scope
 from app.persistence.models import Conversation, ModelProfile, utcnow
 
 
@@ -122,6 +123,14 @@ def _write_fields(
     item.updated_at = utcnow()
 
 
+def _validate_references(
+    session: Session,
+    conversation: Conversation,
+    body: FollowUpWrite,
+) -> None:
+    resolve_run_scope(session, conversation.project_id, body.references)
+
+
 def _add_staged_attachments(
     session: Session,
     followup_id: str,
@@ -154,6 +163,7 @@ def create_followup(
         raise FollowUpConflict("CONVERSATION_ARCHIVED", "对话已归档，请先恢复")
     if not _active_run(session, conversation.id):
         raise FollowUpConflict("RUN_NOT_ACTIVE", "当前对话没有运行中的任务")
+    _validate_references(session, conversation, body)
     pending = session.scalar(
         select(func.count(ConversationFollowUp.id)).where(
             ConversationFollowUp.conversation_id == conversation.id,
@@ -227,6 +237,7 @@ def save_edit(
     item = session.get(ConversationFollowUp, followup_id)
     if not item or item.conversation_id != conversation.id or item.status != "editing":
         raise FollowUpConflict("FOLLOWUP_NOT_EDITING", "排队消息不在编辑状态")
+    _validate_references(session, conversation, body)
     _validate_attachments(body, staged)
     if not body.content.strip() and not body.retained_attachments and not staged:
         raise ValueError("消息正文和附件不能同时为空")

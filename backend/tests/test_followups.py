@@ -30,6 +30,7 @@ from app.features.chat.followups.service import (
 )
 from app.features.chat.runs.models import ConversationRun, ToolApproval
 from app.features.chat.runs.tool_session import _Checkpoint
+from app.features.chat.scope import ScopeError
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
@@ -195,6 +196,23 @@ def test_followup_round_trips_composer_text_and_positioned_mentions(tmp_path):
         payload = followup_read(session, item)
         assert payload.composer_text == "check @src"
         assert payload.mentions == [mention]
+
+
+def test_followup_rejects_invalid_scope_before_entering_queue(tmp_path):
+    conversation_id, _run_id, profile_id = _active_conversation(tmp_path)
+    body = FollowUpWrite.model_validate(
+        {
+            **_body(profile_id, "invalid scope").model_dump(),
+            "references": [{"kind": "workspace_path", "path": "missing"}],
+        }
+    )
+    with SessionLocal() as session:
+        with pytest.raises(ScopeError) as raised:
+            create_followup(session, conversation_id, body, [])
+        assert raised.value.code == "invalid_workspace_path"
+        assert session.query(ConversationFollowUp).filter_by(
+            conversation_id=conversation_id
+        ).count() == 0
 
 
 @pytest.mark.asyncio

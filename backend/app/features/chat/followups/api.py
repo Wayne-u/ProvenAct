@@ -29,6 +29,7 @@ from app.features.chat.runs.events import add_event
 from app.features.chat.runs.lifecycle import claim_run_project_write
 from app.features.chat.runs.models import ConversationRun, ToolApproval
 from app.features.chat.runs.tool_session import supersede_pending_tool_batch
+from app.features.chat.scope import ScopeError
 
 
 router = APIRouter(tags=["conversation-followups"])
@@ -45,6 +46,10 @@ def _body(payload: str) -> FollowUpWrite:
 
 def _conflict(exc: FollowUpConflict) -> HTTPException:
     return HTTPException(409, {"code": exc.code, "message": str(exc)})
+
+
+def _scope_error(exc: ScopeError) -> HTTPException:
+    return HTTPException(exc.status_code, {"code": exc.code, "message": str(exc)})
 
 
 @router.get("/conversations/{conversation_id}/follow-ups", response_model=list[FollowUpRead])
@@ -91,6 +96,8 @@ async def enqueue_followup(
             raise HTTPException(404, str(exc)) from exc
         except FollowUpConflict as exc:
             raise _conflict(exc) from exc
+        except ScopeError as exc:
+            raise _scope_error(exc) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         except IntegrityError as exc:
@@ -156,6 +163,8 @@ async def update_followup(
             session.commit()
         except FollowUpConflict as exc:
             raise _conflict(exc) from exc
+        except ScopeError as exc:
+            raise _scope_error(exc) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         committed = True
