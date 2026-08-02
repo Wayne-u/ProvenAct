@@ -75,6 +75,7 @@ describe('ConversationTasks', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认停止' }))
     await waitFor(() => expect(stopConversationTask).toHaveBeenCalledWith('chat-1', 'task-1'))
     expect((await screen.findAllByText('已停止')).length).toBeGreaterThan(0)
+    expect(screen.getByText('用户停止（无正常退出码）')).toBeInTheDocument()
   })
 
   it('loads older terminal output inside the modal', async () => {

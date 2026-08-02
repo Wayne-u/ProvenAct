@@ -42,6 +42,15 @@ function timestamp(value: string | null) {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
 }
 
+function exitStatus(task: RuntimeTask) {
+  if (task.status === 'queued') return '尚未开始'
+  if (task.status === 'running') return '运行中'
+  if (task.status === 'canceling') return '正在终止'
+  if (task.status === 'canceled') return '用户停止（无正常退出码）'
+  if (task.status === 'interrupted') return '服务中断'
+  return task.exit_code === null ? '未产生退出码' : `退出码 ${task.exit_code}`
+}
+
 function TaskDetails({
   task,
   output,
@@ -86,7 +95,7 @@ function TaskDetails({
         <div><dt>工作目录</dt><dd title={task.cwd}>{task.cwd}</dd></div>
         <div><dt>开始时间</dt><dd>{timestamp(task.started_at)}</dd></div>
         <div><dt>运行时长</dt><dd>{duration(task)}</dd></div>
-        <div><dt>退出码</dt><dd>{task.exit_code ?? '—'}</dd></div>
+        <div><dt>退出状态</dt><dd>{exitStatus(task)}</dd></div>
       </dl>
 
       <section className="task-output-section" aria-label="命令输出">
