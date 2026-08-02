@@ -110,6 +110,8 @@ class RunCheckpointRead(BaseModel):
     prompt: str
     generation: int
     workspace_change_count: int
+    added_lines: int
+    deleted_lines: int
     changed_paths: list[str] = Field(default_factory=list)
     is_current: bool
     created_at: datetime

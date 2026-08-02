@@ -20,6 +20,7 @@ class GitObjectStore:
         git = shutil.which("git")
         if not git:
             raise RuntimeError("Git 不可用，不能创建运行快照")
+        self.git = git
         self.root = root
         with _INITIALIZE_LOCK:
             if not (root / "HEAD").is_file():
@@ -82,6 +83,48 @@ class GitObjectStore:
                 raise RuntimeError("快照包含重复路径")
             node[parts[-1]] = object_id
         return self._write_tree_node(root)
+
+    def diff_numstat(
+        self,
+        before_blobs: dict[str, str],
+        after_blobs: dict[str, str],
+    ) -> dict[str, tuple[int, int]]:
+        before_tree = self.write_tree(before_blobs)
+        after_tree = self.write_tree(after_blobs)
+        completed = subprocess.run(
+            [
+                self.git,
+                "--git-dir",
+                str(self.root),
+                "diff-tree",
+                "-r",
+                "--no-commit-id",
+                "--no-renames",
+                "--numstat",
+                "-z",
+                before_tree,
+                after_tree,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=30,
+            check=False,
+            creationflags=0x08000000 if os.name == "nt" else 0,
+        )
+        if completed.returncode != 0:
+            detail = completed.stderr.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"无法统计快照代码行变更：{detail or completed.returncode}")
+        changes: dict[str, tuple[int, int]] = {}
+        for raw in completed.stdout.split(b"\0"):
+            if not raw:
+                continue
+            try:
+                added, deleted, path = raw.split(b"\t", 2)
+                changes[path.decode("utf-8")] = (int(added), int(deleted))
+            except (UnicodeDecodeError, ValueError) as exc:
+                raise RuntimeError("Git 快照行变更统计格式无效") from exc
+        return changes
 
     def _write_tree_node(self, node: dict[str, object]) -> str:
         entries: list[tuple[bytes, bytes]] = []

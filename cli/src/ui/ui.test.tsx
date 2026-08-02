@@ -685,11 +685,13 @@ describe('terminal UI', () => {
     const checkpoints = [{
       run_id: 'run-completed-1', run_kind: 'agent' as const, status: 'succeeded' as const,
       prompt: '检查登录流程', generation: 2, workspace_change_count: 2,
+      added_lines: 12, deleted_lines: 4,
       changed_paths: ['src/login.ts', 'src/login.test.ts'], is_current: true,
       created_at: '2026-07-31T08:30:00Z',
     }, {
       run_id: 'run-older', run_kind: 'agent' as const, status: 'succeeded' as const,
       prompt: '较早的任务', generation: 1, workspace_change_count: 0,
+      added_lines: 0, deleted_lines: 0,
       changed_paths: [], is_current: false, created_at: '2026-07-31T07:30:00Z',
     }]
     const revertInstance = render(
@@ -706,6 +708,8 @@ describe('terminal UI', () => {
     await vi.waitFor(() => expect(revertInstance.lastFrame()).toContain('Rewind · 选择会话检查点'))
     expect(revertInstance.lastFrame()).toContain('检查登录流程')
     expect(revertInstance.lastFrame()).toContain('2 个文件变更')
+    expect(revertInstance.lastFrame()).toContain('+12')
+    expect(revertInstance.lastFrame()).toContain('-4')
     await new Promise((resolve) => setTimeout(resolve, 100))
     revertInstance.stdin.write('\u001b[B')
     await new Promise((resolve) => setTimeout(resolve, 10))

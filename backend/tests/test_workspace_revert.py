@@ -21,6 +21,7 @@ from app.features.chat.api.workspace_changes import (
     _context_reconciliation_paths,
     fork_run,
     get_workspace_changes,
+    list_run_checkpoints,
     rollback_to_run,
     revert_workspace_changes,
 )
@@ -280,6 +281,21 @@ async def _append_second_mutation(
         execution.status = "completed"
         session.commit()
     return run_id
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_reports_audited_source_line_changes(tmp_path: Path):
+    workspace, _root, ids = await _captured_run(tmp_path)
+    try:
+        await create_terminal_checkpoint(ids["run"])
+        with SessionLocal() as session:
+            checkpoints = await list_run_checkpoints(ids["conversation"], session)
+
+        assert checkpoints[0].workspace_change_count == 4
+        assert checkpoints[0].added_lines == 2
+        assert checkpoints[0].deleted_lines == 2
+    finally:
+        _cleanup(workspace, ids)
 
 
 @pytest.mark.asyncio

@@ -92,6 +92,34 @@ def revertable_change_count(patches: list[WorkspacePatch]) -> int:
     return sum(change.revertable for change in aggregate_workspace_patches(patches))
 
 
+def workspace_line_changes_by_run(
+    store: WorkspaceSnapshotStore,
+    changes_by_run: dict[str, list[AggregatedChange]],
+) -> dict[str, tuple[int, int]]:
+    before_blobs: dict[str, str] = {}
+    after_blobs: dict[str, str] = {}
+    owners: dict[str, str] = {}
+    for index, (run_id, changes) in enumerate(changes_by_run.items()):
+        for change in changes:
+            if not change.is_text:
+                continue
+            path = f"{index}/{change.path}"
+            owners[path] = run_id
+            if change.first.before_size is not None:
+                before_blobs[path] = change.first.before_blob_id
+            if change.last.after_size is not None:
+                after_blobs[path] = change.last.after_blob_id
+    totals = {run_id: (0, 0) for run_id in changes_by_run}
+    for path, (added, deleted) in store.objects.diff_numstat(
+        before_blobs,
+        after_blobs,
+    ).items():
+        run_id = owners[path]
+        previous_added, previous_deleted = totals[run_id]
+        totals[run_id] = (previous_added + added, previous_deleted + deleted)
+    return totals
+
+
 def _target(workspace: Workspace, relative: str) -> Path:
     normalized = workspace.validate_relative(relative)
     target = workspace.root / Path(normalized)

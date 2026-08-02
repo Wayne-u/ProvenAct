@@ -65,6 +65,8 @@ def test_manual_shell_streams_audits_and_appends_stable_context(
             "prompt": "!Write-Output $env:PROVENACT_MANUAL_SHELL_TEST",
             "generation": 2,
             "workspace_change_count": 0,
+            "added_lines": 0,
+            "deleted_lines": 0,
             "changed_paths": [],
             "is_current": True,
             "created_at": checkpoints.json()[0]["created_at"],

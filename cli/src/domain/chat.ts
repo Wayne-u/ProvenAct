@@ -131,6 +131,8 @@ const checkpointSchema = z.object({
   prompt: z.string(),
   generation: z.number().int().positive(),
   workspace_change_count: z.number().int().nonnegative(),
+  added_lines: z.number().int().nonnegative(),
+  deleted_lines: z.number().int().nonnegative(),
   changed_paths: z.array(z.string()),
   is_current: z.boolean(),
   created_at: z.string(),

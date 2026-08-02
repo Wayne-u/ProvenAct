@@ -23,13 +23,23 @@ function checkpointTime(value: string): string {
   return new Intl.DateTimeFormat('zh-CN', {hour: '2-digit', minute: '2-digit'}).format(new Date(value))
 }
 
-function checkpointMeta(checkpoint: RevertCheckpoint): string {
+function CheckpointMeta({checkpoint, theme, prefix = ''}: {
+  checkpoint: RevertCheckpoint
+  theme: Theme
+  prefix?: string
+}) {
   const state = checkpoint.status === 'succeeded' ? '完成' : checkpoint.status === 'failed' ? '失败' : '取消'
   const changes = checkpoint.workspace_change_count
     ? `${checkpoint.workspace_change_count} 个文件变更`
     : '无 Agent 文件变更'
   const source = checkpoint.run_kind === 'manual_shell' ? 'User Shell' : 'Agent'
-  return `${state} · ${changes} · ${source} · Context Gen ${checkpoint.generation}`
+  return <Text wrap="truncate-end">
+    <Text dimColor>{prefix}{state} · {changes} · </Text>
+    <Text bold {...inkColor(theme.danger)}>+{checkpoint.added_lines}</Text>
+    <Text dimColor> · </Text>
+    <Text bold {...inkColor(theme.success)}>-{checkpoint.deleted_lines}</Text>
+    <Text dimColor> · {source} · Context Gen {checkpoint.generation}</Text>
+  </Text>
 }
 
 export function RunPicker({runs, theme, initialRunId, onSelect, onCancel}: {
@@ -63,7 +73,7 @@ export function RunPicker({runs, theme, initialRunId, onSelect, onCancel}: {
               {' '}<Text bold={active}>{checkpoint.prompt.replace(/\s+/gu, ' ')}</Text>
               {checkpoint.is_current && <Text {...inkColor(theme.success)}>  (current)</Text>}
             </Text>
-            <Text wrap="truncate-end" dimColor>  {active ? '┃' : '│'} {checkpointMeta(checkpoint)}</Text>
+            <CheckpointMeta checkpoint={checkpoint} theme={theme} prefix={`  ${active ? '┃' : '│'} `} />
           </Box>
         })}
       </Box>
@@ -99,7 +109,7 @@ export function RollbackPrompt({checkpoint, theme, onSelect, onBack}: {
       <Box borderStyle="single" borderLeft borderRight={false} borderTop={false} borderBottom={false} borderLeftColor={theme.secondary} paddingLeft={1} marginY={1}>
         <Text wrap="wrap">{checkpoint.prompt}</Text>
       </Box>
-      <Text dimColor>{checkpointMeta(checkpoint)}</Text>
+      <CheckpointMeta checkpoint={checkpoint} theme={theme} />
       {checkpoint.changed_paths.length > 0 && <Text wrap="truncate-end" dimColor>
         该任务变更 · {checkpoint.changed_paths.slice(0, 4).join('、')}
         {checkpoint.changed_paths.length > 4 ? ` 等 ${checkpoint.changed_paths.length} 项` : ''}

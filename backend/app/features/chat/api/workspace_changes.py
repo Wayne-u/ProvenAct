@@ -53,6 +53,7 @@ from app.features.chat.workspace.revert import (
     prepare_workspace_snapshot_reversion,
     prepare_workspace_reversion,
     revertable_change_count,
+    workspace_line_changes_by_run,
 )
 
 
@@ -123,6 +124,22 @@ async def list_run_checkpoints(
     patches_by_run = {run_id: [] for run_id in run_ids}
     for patch in patches:
         patches_by_run[patch.run_id].append(patch)
+    changes_by_run = {
+        run_id: aggregate_workspace_patches(run_patches)
+        for run_id, run_patches in patches_by_run.items()
+    }
+    line_changes: dict[str, tuple[int, int]] = {}
+    if rows:
+        workspace = _run_workspace(session, rows[0][1])
+        store = WorkspaceSnapshotStore(
+            workspace,
+            get_settings().workspace_snapshot_dir,
+        )
+        line_changes = await asyncio.to_thread(
+            workspace_line_changes_by_run,
+            store,
+            changes_by_run,
+        )
     return [
         RunCheckpointRead(
             run_id=run.id,
@@ -130,7 +147,9 @@ async def list_run_checkpoints(
             status=run.status,
             prompt=message.content or "附件消息",
             generation=session.get(ContextGeneration, checkpoint.generation_id).generation,
-            workspace_change_count=len(aggregate_workspace_patches(patches_by_run[run.id])),
+            workspace_change_count=len(changes_by_run[run.id]),
+            added_lines=line_changes[run.id][0],
+            deleted_lines=line_changes[run.id][1],
             changed_paths=json.loads(checkpoint.changed_paths_json),
             is_current=run.id == conversation.active_head_run_id,
             created_at=message.created_at,
