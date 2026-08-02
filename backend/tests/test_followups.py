@@ -14,6 +14,7 @@ from app.features.chat.followups.api import steer_run
 from app.features.chat.followups.models import ConversationFollowUp
 from app.features.chat.followups.promotion import _pending_candidates, _promote_conversation
 from app.features.chat.followups.schemas import (
+    ComposerMention,
     FollowUpWrite,
     RetainedAttachment,
     SteerCreate,
@@ -23,6 +24,7 @@ from app.features.chat.followups.service import (
     begin_edit,
     cancel_edit,
     create_followup,
+    followup_read,
     save_edit,
     followup_attachments,
 )
@@ -95,6 +97,7 @@ def _active_conversation(tmp_path) -> tuple[str, str, str]:
 def _body(profile_id: str, content: str, *, effort: str = "low") -> FollowUpWrite:
     return FollowUpWrite(
         content=content,
+        composer_text=content,
         chat_profile_id=profile_id,
         thinking_effort=effort,
         permission_mode="full_access",
@@ -173,6 +176,25 @@ def test_cancel_edit_restores_original_server_payload(tmp_path):
         session.commit()
         assert restored.status == "pending"
         assert restored.content == "original"
+
+
+def test_followup_round_trips_composer_text_and_positioned_mentions(tmp_path):
+    conversation_id, _run_id, profile_id = _active_conversation(tmp_path)
+    mention = ComposerMention(
+        start=6,
+        end=10,
+        label="src",
+        reference={"kind": "workspace_path", "path": "src"},
+    )
+    body = _body(profile_id, "check ").model_copy(
+        update={"composer_text": "check @src", "mentions": [mention]}
+    )
+    with SessionLocal() as session:
+        item = create_followup(session, conversation_id, body, [])
+        session.commit()
+        payload = followup_read(session, item)
+        assert payload.composer_text == "check @src"
+        assert payload.mentions == [mention]
 
 
 @pytest.mark.asyncio

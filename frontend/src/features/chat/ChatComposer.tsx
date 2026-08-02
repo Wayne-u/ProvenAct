@@ -22,6 +22,7 @@ export function ChatComposer({
   onSubmit,
   onStop,
   disabled,
+  agentDisabled,
   running,
   stopDisabled,
   profiles,
@@ -45,12 +46,16 @@ export function ChatComposer({
   contextControl,
   floatingControl,
   slashCommandOptions,
+  queueControl,
+  editingLabel,
+  onCancelEdit,
 }: {
   input: string
   onInput: (value: string) => void
   onSubmit: (event: FormEvent) => void
   onStop: () => void
   disabled: boolean
+  agentDisabled: boolean
   running: boolean
   stopDisabled: boolean
   profiles: ModelProfile[]
@@ -74,6 +79,9 @@ export function ChatComposer({
   contextControl: ReactNode
   floatingControl?: ReactNode
   slashCommandOptions: SlashCommand[]
+  queueControl?: ReactNode
+  editingLabel?: string
+  onCancelEdit?: () => void
 }) {
   const [commandIndex, setCommandIndex] = useState(0)
   const [mentionIndex, setMentionIndex] = useState(0)
@@ -160,6 +168,7 @@ export function ChatComposer({
       }}
     >
       {floatingControl}
+      {queueControl}
       <CommandMenu commands={commands} activeIndex={commandIndex} onSelect={selectCommand} />
       {mentions.length > 0 && (
         <div className="suggestion-menu mention-menu" role="listbox">{mentions.map((option, index) => (
@@ -169,6 +178,12 @@ export function ChatComposer({
         ))}</div>
       )}
       <div className="composer-editor">
+        {editingLabel && (
+          <div className="followup-editing-label">
+            <span>{editingLabel}</span>
+            <button type="button" onClick={onCancelEdit}>取消</button>
+          </div>
+        )}
         <AttachmentTray attachments={attachments} onRemove={onRemoveAttachment} />
         {selectedSkill && (
           <button type="button" className="composer-skill-chip" aria-label={`移除 Skill ${selectedSkill}`} onClick={() => onSkill(null)}>
@@ -187,7 +202,7 @@ export function ChatComposer({
               onFiles(files)
             }
           }}
-          placeholder={running ? '当前会话正在运行' : disabled ? '当前暂时无法输入' : '随心输入'}
+          placeholder={running ? '输入消息，回车加入队列' : disabled ? '当前暂时无法输入' : '随心输入'}
           disabled={disabled}
           rows={2}
         />
@@ -196,6 +211,7 @@ export function ChatComposer({
         <div className="composer-left">
           <ComposerAddMenu
             disabled={disabled}
+            agentDisabled={agentDisabled}
             agentMode={agentMode}
             onAgentMode={onAgentMode}
             skills={userSkills}
@@ -204,19 +220,18 @@ export function ChatComposer({
             onFiles={onFiles}
           />
           <SelectMenu label="权限模式" className="permission-select" placement="above" value={permissionMode} options={permissionOptions} onChange={onPermissionMode} disabled={disabled} active={permissionMode !== 'auto'} showChevron={false} showTriggerIcon />
-          {agentMode === 'plan' && <button type="button" className="composer-mode-chip" onClick={() => onAgentMode('default')}><ListChecks size={14} />{planCompleted ? '计划完成' : '计划模式'} <X size={11} /></button>}
+          {agentMode === 'plan' && <button type="button" className="composer-mode-chip" disabled={agentDisabled} onClick={() => onAgentMode('default')}><ListChecks size={14} />{planCompleted ? '计划完成' : '计划模式'} <X size={11} /></button>}
         </div>
         <div className="composer-actions">
           {contextControl}
           <ComposerModelPanel profiles={profiles} profileId={profileId} thinking={thinking} disabled={disabled} onProfile={onProfile} onThinking={onThinking} />
-          <button
-            className={`send-button${running ? ' stop-button' : ''}`}
-            type={running ? 'button' : 'submit'}
-            aria-label={running ? '停止回答' : '发送'}
-            disabled={running ? stopDisabled : disabled || !profileId || (!input.trim() && !attachments.length)}
-            onClick={running ? onStop : undefined}
-          >
-            {running ? <Square size={14} fill="currentColor" /> : <Send size={17} />}
+          {running && (
+            <button className="send-button stop-button" type="button" aria-label="停止回答" disabled={stopDisabled} onClick={onStop}>
+              <Square size={14} fill="currentColor" />
+            </button>
+          )}
+          <button className="send-button" type="submit" aria-label={running ? '加入队列' : '发送'} disabled={disabled || !profileId || (!input.trim() && !attachments.length)}>
+            <Send size={17} />
           </button>
         </div>
       </div>

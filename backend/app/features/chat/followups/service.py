@@ -51,6 +51,8 @@ def followup_read(session: Session, item: ConversationFollowUp) -> FollowUpRead:
         mode=item.mode,
         status=item.status,
         content=item.content,
+        composer_text=item.composer_text,
+        mentions=json.loads(item.mentions_json),
         references=json.loads(item.references_json),
         model_profile_id=item.model_profile_id,
         thinking_effort=item.thinking_effort,
@@ -102,6 +104,11 @@ def _write_fields(
     profile_id: str,
 ) -> None:
     item.content = body.content
+    item.composer_text = body.composer_text
+    item.mentions_json = json.dumps(
+        [mention.model_dump(mode="json") for mention in body.mentions],
+        ensure_ascii=False,
+    )
     item.references_json = json.dumps(
         [reference.model_dump(mode="json") for reference in body.references],
         ensure_ascii=False,

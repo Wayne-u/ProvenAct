@@ -7,6 +7,7 @@ from sqlalchemy import inspect
 
 from ...core.config import AGENT_MAX_OUTPUT_TOKENS, get_settings
 from ..context_generation_migration import migrate_context_generations
+from .followups import migrate_followup_composer
 from ..database import Base, engine
 from ..deep_research_removal import rebuild_research_step_tables, remove_deep_research
 from .context_runtime import (
@@ -390,6 +391,7 @@ def migrate_database() -> None:
         migrate_workspace_patch_receipts(connection)
         migrate_waiting_task_index(connection)
         migrate_context_generations(connection)
+        migrate_followup_composer(connection)
         migrate_context_runtime(connection)
         migrate_l3_context_runtime(connection)
         migrate_checkpoint_digests(connection)

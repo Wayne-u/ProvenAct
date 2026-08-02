@@ -1,5 +1,5 @@
 import { File, Image, X } from 'lucide-react'
-import type { DraftAttachment } from './useDraftAttachments'
+import { attachmentName, attachmentSize, type DraftAttachment } from './useDraftAttachments'
 
 function sizeLabel(bytes: number) {
   if (bytes < 1024) return `${bytes} B`
@@ -23,10 +23,10 @@ export function AttachmentTray({
             ? <img src={attachment.previewUrl} alt="" />
             : <span>{attachment.isImage ? <Image size={18} /> : <File size={18} />}</span>}
           <div>
-            <strong>{attachment.file.name}</strong>
-            <small>#{attachment.ordinal} · {sizeLabel(attachment.file.size)}</small>
+            <strong>{attachmentName(attachment)}</strong>
+            <small>#{attachment.ordinal} · {sizeLabel(attachmentSize(attachment))}</small>
           </div>
-          <button type="button" aria-label={`移除 ${attachment.file.name}`} onClick={() => onRemove(attachment.id)}>
+          <button type="button" aria-label={`移除 ${attachmentName(attachment)}`} onClick={() => onRemove(attachment.id)}>
             <X size={13} />
           </button>
         </div>

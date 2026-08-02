@@ -3,19 +3,10 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../../shared/Dialog'
 import { MarkdownContent } from '../../shared/MarkdownContent'
-import { api, createRun, getRun, getRunEvents, streamRun } from '../../shared/api'
+import { api, createRun, getRunEvents } from '../../shared/api'
 import type {
-  Conversation,
-  ConversationRun,
-  ContextCompact,
-  DocumentFolder,
-  KnowledgeBase,
-  Message,
-  ModelProfile,
-  Project,
-  PermissionMode, AgentMode,
-  RunEvent,
-  RunReference, RollbackResult,
+  AgentMode, ContextCompact, Conversation, ConversationRun, DocumentFolder, KnowledgeBase,
+  Message, ModelProfile, Project, RollbackResult, RunEvent, RunReference,
   SkillSummary,
 } from '../../shared/types'
 import { ApprovalPopover } from './ApprovalPopover'
@@ -25,7 +16,6 @@ import type { ThinkingEffort } from './ComposerModelPanel'
 import { isActiveRunStatus, loadConversationHistory } from './conversationHistory'
 import { ContextPanel } from './ContextPanel'
 import { MessageCard } from './MessageCard'
-import { mergeRunEvent } from './assistantStream'
 import { parseSlashCommand, projectCommands } from './commands'
 import {
   draftReferences,
@@ -39,7 +29,11 @@ import { useChatAction } from './useChatAction'
 import { useAgentMode } from './useAgentMode'
 import { useMentionOptions } from './useMentionOptions'
 import { useDraftAttachments } from './useDraftAttachments'
-const disabledProfileMessage = '当前会话使用的模型已被禁用，请重新选择模型。'
+import { useActiveRunStream } from './useActiveRunStream'
+import { FollowUpQueue } from './FollowUpQueue'
+import { useFollowUps } from './useFollowUps'
+import { followUpRequest } from './followUpDraft'
+import { useConversationSettings } from './useConversationSettings'
 export function ChatPanel({ project, knowledgeBases, conversationId, conversations, profiles, skills, refreshConversations, upsertConversation }: {
   project: Project
   knowledgeBases: KnowledgeBase[]
@@ -57,9 +51,6 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   const [events, setEvents] = useState<Record<string, RunEvent[]>>({})
   const [input, setInput] = useState('')
   const [mentionTokens, setMentionTokens] = useState<MentionToken[]>([])
-  const [profileId, setProfileId] = useState('')
-  const [thinking, setThinking] = useState<ThinkingEffort>('off')
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>('auto')
   const [selectedSkill, setSelectedSkill] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [historyLoading, setHistoryLoading] = useState(false)
@@ -72,6 +63,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   const [contextRefreshVersion, setContextRefreshVersion] = useState(0)
   const requestSequence = useRef(0)
   const submitLock = useRef(false)
+  const restoredEditingId = useRef<string | null>(null)
   const eventCursor = useRef<Record<string, number>>({})
   const loadedRunEvents = useRef(new Set<string>())
   const refreshedTerminalRuns = useRef(new Set<string>())
@@ -86,7 +78,8 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     handleScroll,
   } = useChatScroll()
   const navigate = useNavigate()
-  const { attachments, addFiles, removeAttachment, clearAttachments } = useDraftAttachments()
+  const { profileId, thinking, permissionMode, changeProfile, changeThinking, changePermissionMode } = useConversationSettings(conversation, profiles, setCommandFeedback)
+  const { attachments, addFiles, removeAttachment, clearAttachments, restoreAttachments } = useDraftAttachments()
   const { options: mentionOptions, error: mentionError } = useMentionOptions(project, knowledgeBases, folders, input)
   const { busy: actionBusy, isBusy: isActionBusy, run: performChatAction } = useChatAction((key, message) => {
     setCommandFeedback(message)
@@ -152,132 +145,46 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     }
   }
   useEffect(() => {
-    if (indexedConversation) {
-      setConversation(indexedConversation)
-      const savedProfile = profiles.find((item) => item.id === indexedConversation.chat_profile_id)
-      setProfileId(savedProfile?.id || '')
-      setCommandFeedback((current) => indexedConversation.chat_profile_id && !savedProfile
-        ? disabledProfileMessage
-        : current === disabledProfileMessage ? '' : current)
-      setThinking(indexedConversation.thinking_enabled ? indexedConversation.thinking_effort : 'off')
-      setPermissionMode(indexedConversation.permission_mode)
-      return
-    }
-    if (!conversationId) {
-      setProfileId(profiles.find((item) => item.is_default)?.id || profiles[0]?.id || '')
-      setThinking('off')
-      setPermissionMode('auto')
-    }
-  }, [conversationId, indexedConversation, profiles])
+    if (indexedConversation) setConversation(indexedConversation)
+  }, [indexedConversation])
   useEffect(() => {
     if (mentionError) setCommandFeedback(`浏览项目目录失败：${mentionError}`)
   }, [mentionError])
   useEffect(() => { followContent() }, [events, followContent, messages])
   const runByMessage = useMemo(() => Object.fromEntries(Object.values(runs).flatMap((run) => [[run.user_message_id, run], [run.assistant_message_id, run]])), [runs])
   const commandOptions = useMemo(() => projectCommands(skills), [skills])
-  const activeRun = Object.values(runs).find((run) => run.conversation_id === conversation?.id && isActiveRunStatus(run.status))
+  const currentConversationId = conversation?.id
+  const activeRun = Object.values(runs).find((run) => run.conversation_id === currentConversationId && isActiveRunStatus(run.status))
   const activeRunId = activeRun?.id
+  useActiveRunStream({ activeRunId, loadMessages, refreshConversations, eventCursor, refreshedTerminalRuns, refreshingTerminalRuns, setRuns, setEvents, setContextRefreshVersion, setFeedback: setCommandFeedback })
+  const followUpError = useCallback((message: string) => {
+    setCommandFeedback(`排队操作失败：${message}`)
+  }, [])
+  const refreshPromotedRun = useCallback(() => {
+    if (!currentConversationId) return
+    void Promise.all([loadMessages(currentConversationId), refreshConversations()]).catch((error) => {
+      setCommandFeedback(`刷新排队运行失败：${(error as Error).message}`)
+    })
+  }, [currentConversationId, loadMessages, refreshConversations])
+  const followUps = useFollowUps(
+    currentConversationId,
+    Boolean(activeRun),
+    followUpError,
+    refreshPromotedRun,
+  )
   useEffect(() => {
-    if (!activeRunId) return
-    const controller = new AbortController()
-    let lastId = eventCursor.current[activeRunId] || 0
-    let snapshotTimer: number | undefined
-    const applyRunSnapshot = async (run: ConversationRun) => {
-      if (controller.signal.aborted) return
-      if (!isActiveRunStatus(run.status) && !refreshedTerminalRuns.current.has(run.id)) {
-        let refresh = refreshingTerminalRuns.current.get(run.id)
-        if (!refresh) {
-          refresh = Promise.all([
-            loadMessages(run.conversation_id),
-            refreshConversations(),
-          ]).then(() => {
-            if (controller.signal.aborted) return
-            refreshedTerminalRuns.current.add(run.id)
-            setContextRefreshVersion((value) => value + 1)
-          })
-          refreshingTerminalRuns.current.set(run.id, refresh)
-        }
-        try {
-          await refresh
-          return
-        } finally {
-          if (refreshingTerminalRuns.current.get(run.id) === refresh) refreshingTerminalRuns.current.delete(run.id)
-        }
-      }
-      setRuns((current) => ({ ...current, [run.id]: run }))
+    const editing = followUps.editing
+    if (!editing || editing.conversation_id !== currentConversationId) {
+      restoredEditingId.current = null
+      return
     }
-    const updateEvent = (event: RunEvent) => {
-      if (event.id <= lastId) return
-      lastId = Math.max(lastId, event.id)
-      eventCursor.current[activeRunId] = lastId
-      setEvents((current) => mergeRunEvent(current, activeRunId, event))
-      if (event.event_type === 'context_compaction' || event.event_type === 'context_compaction_finished') {
-        setContextRefreshVersion((value) => value + 1)
-      }
-      if (event.event_type === 'context_compaction_started' || event.event_type === 'context_compaction_finished' || event.event_type === 'context_compaction') {
-        setRuns((current) => {
-          const run = current[activeRunId]
-          if (!run) return current
-          return {
-            ...current,
-            [activeRunId]: {
-              ...run,
-              current_activity: event.event_type === 'context_compaction_started'
-                ? '正在压缩上下文'
-                : '模型正在判断是否需要工具',
-            },
-          }
-        })
-      }
-      if (event.event_type.startsWith('tool_')) {
-        if (event.event_type === 'tool_started') {
-          setRuns((current) => {
-            const run = current[activeRunId]
-            if (!run) return current
-            return {
-              ...current,
-              [activeRunId]: {
-                ...run,
-                current_activity: `正在${event.title}`,
-              },
-            }
-          })
-        }
-        if (event.event_type !== 'tool_finished') return
-      }
-      window.clearTimeout(snapshotTimer)
-      snapshotTimer = window.setTimeout(() => {
-        void getRun(activeRunId).then(applyRunSnapshot).catch((error) => {
-          if (!controller.signal.aborted) setCommandFeedback(`刷新运行状态失败：${(error as Error).message}`)
-        })
-      }, 75)
-    }
-    const consume = async () => {
-      while (!controller.signal.aborted) {
-        let run: ConversationRun
-        try {
-          lastId = await streamRun(activeRunId, lastId, updateEvent, controller.signal)
-        } catch (error) {
-          if ((error as Error).name === 'AbortError' || controller.signal.aborted) return
-          setCommandFeedback(`事件流正在重连：${(error as Error).message}`)
-          await new Promise((resolve) => window.setTimeout(resolve, 600))
-          continue
-        }
-        try {
-          run = await getRun(activeRunId)
-          if (controller.signal.aborted) return
-          await applyRunSnapshot(run)
-          if (!isActiveRunStatus(run.status)) return
-        } catch (error) {
-          if ((error as Error).name === 'AbortError' || controller.signal.aborted) return
-          setCommandFeedback(`刷新运行结果失败：${(error as Error).message}`)
-          await new Promise((resolve) => window.setTimeout(resolve, 600))
-        }
-      }
-    }
-    void consume()
-    return () => { controller.abort(); window.clearTimeout(snapshotTimer) }
-  }, [activeRunId, loadMessages, refreshConversations])
+    if (restoredEditingId.current === editing.id) return
+    setInput(editing.composer_text)
+    setMentionTokens(editing.mentions)
+    restoreAttachments(editing.attachments)
+    setSelectedSkill(null)
+    restoredEditingId.current = editing.id
+  }, [currentConversationId, followUps.editing, restoreAttachments])
   const createConversation = async (title = newConversationTitle, agentMode: AgentMode) => {
     const created = await api<Conversation>(`/projects/${project.id}/conversations`, {
       method: 'POST',
@@ -311,6 +218,34 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     setRuns((current) => Object.fromEntries(Object.entries(current).filter(([, run]) => run.conversation_id !== conversationId)))
     setEvents((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))))
   }
+  const clearDraft = () => {
+    setInput('')
+    setMentionTokens([])
+    setSelectedSkill(null)
+    clearAttachments()
+  }
+  const queueOrSaveEdit = async () => {
+    if (!conversation || !profileId) return
+    const request = followUpRequest({
+      text: input,
+      mentions: mentionTokens,
+      attachments,
+      profileId,
+      thinking,
+      permissionMode,
+      agentMode,
+    })
+    if (!request.input.content && !attachments.length) return
+    setSubmitting(true)
+    const saved = followUps.editing
+      ? await followUps.saveEdit(followUps.editing.id, request.input, request.uploads)
+      : await followUps.enqueue(request.input, request.uploads)
+    if (saved) {
+      clearDraft()
+      restoredEditingId.current = null
+    }
+    setSubmitting(false)
+  }
   const startRun = async (content: string, references: RunReference[], requestedSkill = selectedSkill) => {
     if (submitLock.current) return
     if (!profileId) { setCommandFeedback('请先在模型设置中启用对话模型。'); return }
@@ -321,6 +256,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     setInput(''); setMentionTokens([])
     try {
       const target = await ensureConversation()
+      const localAttachments = attachments.filter((item) => item.source === 'local')
       const accepted = await createRun(target.id, {
         content: content.trim(),
         chat_profile_id: profileId,
@@ -328,12 +264,12 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
         permission_mode: permissionMode,
         agent_mode: agentMode,
         references,
-        attachment_ordinals: attachments.map((item) => item.ordinal),
+        attachment_ordinals: localAttachments.map((item) => item.ordinal),
         ...(requestedSkill ? {
           requested_skill: requestedSkill,
           skill_arguments: content.trim(),
         } : {}),
-      }, attachments.map((item) => ({ ordinal: item.ordinal, file: item.file })))
+      }, localAttachments.map((item) => ({ ordinal: item.ordinal, file: item.file })))
       setRuns((current) => ({ ...current, [accepted.run.id]: accepted.run }))
       setEvents((current) => ({ ...current, [accepted.run.id]: [] }))
       setContextRefreshVersion((value) => value + 1)
@@ -362,7 +298,8 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     event.preventDefault()
     const references = draftReferences({ text: input, tokens: mentionTokens })
     const value = stripStructuredMentions({ text: input, tokens: mentionTokens })
-    if ((!value && !attachments.length) || submitting || activeRun || isActionBusy()) return
+    if ((!value && !attachments.length) || submitting || isActionBusy()) return
+    if (followUps.editing || activeRun) { await queueOrSaveEdit(); return }
     if (attachments.length || selectedSkill) { await startRun(value, references); return }
     const slash = parseSlashCommand(value)
     if (!slash) { await startRun(value, references); return }
@@ -388,9 +325,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       if (slash.name === '/thinking') {
         const level = slash.argument as ThinkingEffort
         if (!['off', 'low', 'medium', 'high', 'xhigh', 'max'].includes(level)) throw new Error('用法：/thinking <off|low|medium|high|xhigh|max>')
-        setInput(''); setMentionTokens([]); setThinking(level)
-        const updated = await performChatAction('thinking', '更新 Thinking', () => patchConversation({ thinking_enabled: level !== 'off', ...(level === 'off' ? {} : { thinking_effort: level }) }))
-        if (!updated) setThinking(conversation?.thinking_enabled ? conversation.thinking_effort : 'off')
+        setInput(''); setMentionTokens([]); await changeThinking(level)
         return
       }
       if (slash.name === '/context') { setInput(''); setMentionTokens([]); setContextOpen(true); return }
@@ -421,6 +356,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     const cleared = await performChatAction('clear', '清空会话', async () => {
       await api(`/conversations/${conversation.id}/messages`, { method: 'DELETE' })
       dropConversationRuns(conversation.id); setMessages([]); setConfirmClear(false)
+      await followUps.reload()
       setContextRefreshVersion((value) => value + 1)
     })
     if (!cleared) return
@@ -465,14 +401,6 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       setCommandFeedback(`加载运行轨迹失败：${(error as Error).message}`)
     }
   }
-  const changeProfile = async (value: string) => {
-    if (isActionBusy()) return
-    const previous = profileId
-    setProfileId(value)
-    if (!conversation) return
-    const updated = await performChatAction('profile', '更新模型', () => patchConversation({ chat_profile_id: value }))
-    if (!updated) setProfileId(previous)
-  }
   const revertRun = async (run: ConversationRun) => {
     await performChatAction(`revert:${run.id}`, '回退源码改动', async () => {
       const reverted = await api<ConversationRun>(`/runs/${run.id}/workspace-revert`, { method: 'POST' })
@@ -486,6 +414,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     await performChatAction(`rollback:${run.id}`, '回滚', async () => {
       const result = await api<RollbackResult>(`/runs/${run.id}/rollback`, { method: 'POST', body: JSON.stringify({ mode }) })
       await loadMessages(run.conversation_id)
+      if (mode !== 'code') await followUps.reload()
       setContextRefreshVersion((value) => value + 1)
       setCommandFeedback(`已回滚${mode === 'code' ? '代码' : mode === 'context' ? '会话与上下文' : '代码、会话与上下文'}。${result.context_workspace_consistent ? '' : ' 当前代码与该检查点不一致。'}`)
     })
@@ -499,28 +428,29 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       if (!result.workspace_consistent) setCommandFeedback('Fork 已创建；当前代码与来源检查点不同，历史代码验证已标记过期。')
     })
   }
-  const changeThinking = async (value: ThinkingEffort) => {
-    if (isActionBusy()) return
-    const previous = thinking
-    setThinking(value)
-    if (!conversation) return
-    const updated = await performChatAction('thinking', '更新 Thinking', () => patchConversation({
-      thinking_enabled: value !== 'off',
-      ...(value === 'off' ? {} : { thinking_effort: value }),
-    }))
-    if (!updated) setThinking(previous)
+  const draftEmpty = !input && !mentionTokens.length && !attachments.length && !selectedSkill
+  const editFollowUp = async (id: string) => {
+    if (!draftEmpty) {
+      setCommandFeedback('请先发送或清除当前草稿，再编辑排队消息。')
+      return
+    }
+    await followUps.beginEdit(id)
   }
-  const changePermissionMode = async (value: PermissionMode) => {
-    if (isActionBusy()) return
-    const previous = permissionMode
-    setPermissionMode(value)
-    if (!conversation) return
-    const updated = await performChatAction(
-      'permission-mode',
-      '更新权限模式',
-      () => patchConversation({ permission_mode: value }),
-    )
-    if (!updated) setPermissionMode(previous)
+  const cancelFollowUpEditing = async () => {
+    if (!followUps.editing) return
+    const canceled = await followUps.cancelEdit(followUps.editing.id)
+    if (canceled) clearDraft()
+  }
+  const deleteQueuedFollowUp = async (id: string) => {
+    const editing = followUps.editing?.id === id
+    if (await followUps.remove(id)) {
+      if (editing) clearDraft()
+      restoredEditingId.current = null
+    }
+  }
+  const steerFollowUp = async (id: string) => {
+    if (!activeRun?.generation_id) return
+    await followUps.steer(id, activeRun.id, activeRun.generation_id)
   }
   const contextReferences = useMemo(
     () => draftReferences({ text: input, tokens: mentionTokens }),
@@ -564,7 +494,8 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
           onInput={updateInput}
           onSubmit={(event) => void submit(event)}
           onStop={() => activeRun && void cancelRun(activeRun)}
-          disabled={historyLoading || historyFailed || submitting || Boolean(activeRun) || Boolean(actionBusy)}
+          disabled={historyLoading || historyFailed || submitting || Boolean(actionBusy)}
+          agentDisabled={Boolean(activeRun) || historyLoading || historyFailed || submitting || Boolean(actionBusy)}
           running={Boolean(activeRun)}
           stopDisabled={Boolean(actionBusy) || activeRun?.status === 'canceling'}
           profiles={profiles}
@@ -590,7 +521,10 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
           onMention={selectMention}
           contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} activeRun={activeRun} />}
           floatingControl={showJumpToLatest ? <button type="button" className="chat-jump-latest" aria-label="回到底部" title="回到底部" onClick={jumpToLatest}><ArrowDown size={19} /></button> : null}
-          slashCommandOptions={commandOptions}
+          slashCommandOptions={activeRun ? [] : commandOptions}
+          queueControl={<FollowUpQueue items={followUps.items} busyId={followUps.busyId} canEdit={Boolean(draftEmpty)} canSteer={Boolean(activeRun?.generation_id)} onSteer={(id) => void steerFollowUp(id)} onEdit={(id) => void editFollowUp(id)} onDelete={(id) => void deleteQueuedFollowUp(id)} />}
+          editingLabel={followUps.editing ? '正在编辑排队消息' : undefined}
+          onCancelEdit={() => void cancelFollowUpEditing()}
         />
         </div>
       </section>

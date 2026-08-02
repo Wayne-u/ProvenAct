@@ -4,6 +4,7 @@ import type { AgentMode, SkillSummary } from '../../shared/types'
 
 export function ComposerAddMenu({
   disabled,
+  agentDisabled,
   agentMode,
   onAgentMode,
   skills,
@@ -12,6 +13,7 @@ export function ComposerAddMenu({
   onFiles,
 }: {
   disabled: boolean
+  agentDisabled: boolean
   agentMode: AgentMode
   onAgentMode: (value: AgentMode) => void
   skills: SkillSummary[]
@@ -58,6 +60,7 @@ export function ComposerAddMenu({
           <button type="button" onClick={() => input.current?.click()}><FilePlus2 size={17} /><span><strong>添加文件</strong><small>选择一个或多个文件</small></span></button>
           <button
             type="button"
+            disabled={agentDisabled}
             className={agentMode === 'plan' ? 'active' : ''}
             onClick={() => { onAgentMode(agentMode === 'plan' ? 'default' : 'plan'); setOpen(false) }}
           >
@@ -67,6 +70,7 @@ export function ComposerAddMenu({
           {skills.length ? skills.map((skill) => (
             <button
               type="button"
+              disabled={agentDisabled}
               className={selectedSkill === skill.name ? 'active' : ''}
               key={skill.name}
               onClick={() => { onSkill(skill.name); setOpen(false) }}

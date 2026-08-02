@@ -1,6 +1,8 @@
 import type {
   ContextBudget,
   ConversationRun,
+  FollowUp,
+  FollowUpWriteInput,
   ModelProfile,
   ProjectDirectoryListing,
   RunAccepted,
@@ -67,6 +69,68 @@ export function createRun(
   return api(`/conversations/${conversationId}/runs`, {
     method: 'POST',
     body,
+  })
+}
+
+function followUpForm(
+  input: FollowUpWriteInput,
+  attachments: Array<{ ordinal: number; file: File }>,
+): FormData {
+  const body = new FormData()
+  body.append('payload', JSON.stringify(input))
+  attachments.forEach((attachment) => body.append('files', attachment.file))
+  return body
+}
+
+export function getFollowUps(conversationId: string): Promise<FollowUp[]> {
+  return api(`/conversations/${conversationId}/follow-ups`)
+}
+
+export function enqueueFollowUp(
+  conversationId: string,
+  input: FollowUpWriteInput,
+  attachments: Array<{ ordinal: number; file: File }>,
+): Promise<FollowUp> {
+  return api(`/conversations/${conversationId}/follow-ups`, {
+    method: 'POST',
+    body: followUpForm(input, attachments),
+  })
+}
+
+export function beginFollowUpEdit(conversationId: string, followUpId: string): Promise<FollowUp> {
+  return api(`/conversations/${conversationId}/follow-ups/${followUpId}/edit`, {
+    method: 'POST',
+  })
+}
+
+export function updateFollowUp(
+  conversationId: string,
+  followUpId: string,
+  input: FollowUpWriteInput,
+  attachments: Array<{ ordinal: number; file: File }>,
+): Promise<FollowUp> {
+  return api(`/conversations/${conversationId}/follow-ups/${followUpId}`, {
+    method: 'PUT',
+    body: followUpForm(input, attachments),
+  })
+}
+
+export function cancelFollowUpEdit(conversationId: string, followUpId: string): Promise<FollowUp> {
+  return api(`/conversations/${conversationId}/follow-ups/${followUpId}/cancel-edit`, {
+    method: 'POST',
+  })
+}
+
+export function deleteFollowUp(conversationId: string, followUpId: string): Promise<void> {
+  return api(`/conversations/${conversationId}/follow-ups/${followUpId}`, {
+    method: 'DELETE',
+  })
+}
+
+export function steerRun(runId: string, followUpId: string, generationId: string): Promise<FollowUp> {
+  return api(`/runs/${runId}/steer`, {
+    method: 'POST',
+    body: JSON.stringify({ followup_id: followUpId, generation_id: generationId }),
   })
 }
 

@@ -5,7 +5,7 @@ This document records the implementation and verification of queued Web messages
 ## Backend
 
 - Background `shell_join` completion is delivered at model decision boundaries. Compatible work can continue; conflicting workspace tools fail immediately with `WORKSPACE_BUSY`.
-- `conversation_followups` stores a strict FIFO position, branch, message payload, structured references, model/thinking/permission snapshot, selected skill, and lifecycle state.
+- `conversation_followups` stores a strict FIFO position, branch, model-facing content, the original Composer text, positioned `@` tokens, structured references, model/thinking/permission snapshot, selected skill, and lifecycle state.
 - `followup_attachments` owns queued attachment metadata while sharing the content-addressed message blob store.
 - A conversation accepts at most three pending/editing queue entries and at most one editing entry. Editing pauses promotion without changing the server copy until save.
 - The worker promotes the oldest pending entry into a normal `ConversationRun` only when the conversation is idle. Creation and consumption commit together.

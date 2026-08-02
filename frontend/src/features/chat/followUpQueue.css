@@ -1,0 +1,84 @@
+.followup-queue {
+  display: grid;
+  overflow: hidden;
+  border-bottom: 1px solid rgba(168, 157, 146, .34);
+  border-radius: 20px 20px 0 0;
+  background: rgba(238, 232, 223, .42);
+}
+
+.followup-row {
+  min-width: 0;
+  height: 34px;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: 7px;
+  align-items: center;
+  padding: 0 9px 0 12px;
+}
+
+.followup-row + .followup-row {
+  border-top: 1px solid rgba(168, 157, 146, .2);
+}
+
+.followup-row.editing {
+  background: rgba(217, 119, 87, .08);
+}
+
+.followup-index {
+  color: #a05b43;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.followup-text {
+  min-width: 0;
+  overflow: hidden;
+  color: #5f5953;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.followup-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.followup-actions button {
+  width: 25px;
+  min-width: 25px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: #756e67;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.followup-actions button:hover:not(:disabled) {
+  color: #9d4d34;
+  background: rgba(199, 102, 67, .1);
+}
+
+.followup-editing-label {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 4px;
+  color: #9d4d34;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.followup-editing-label button {
+  padding: 2px 6px;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 10px;
+}

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.features.chat.api.schemas import RunReference
 from app.runtime.tools.contracts import AgentMode
@@ -20,10 +20,21 @@ class RetainedAttachment(BaseModel):
     ordinal: int = Field(ge=1)
 
 
+class ComposerMention(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    label: str = Field(min_length=1, max_length=500)
+    reference: RunReference
+
+
 class FollowUpWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: str = Field(default="", max_length=100_000)
+    composer_text: str = Field(max_length=100_000)
+    mentions: list[ComposerMention] = Field(default_factory=list, max_length=100)
     chat_profile_id: str | None = None
     thinking_effort: ThinkingEffort = "off"
     permission_mode: PermissionMode | None = None
@@ -37,6 +48,15 @@ class FollowUpWrite(BaseModel):
     skill_arguments: str = Field(default="", max_length=10_000)
     attachment_ordinals: list[int] = Field(default_factory=list, max_length=10)
     retained_attachments: list[RetainedAttachment] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode="after")
+    def validate_mentions(self) -> "FollowUpWrite":
+        for mention in self.mentions:
+            if mention.end <= mention.start or self.composer_text[mention.start : mention.end] != (
+                f"@{mention.label}"
+            ):
+                raise ValueError("Composer @ 引用位置无效")
+        return self
 
 
 class FollowUpAttachmentRead(BaseModel):
@@ -57,6 +77,8 @@ class FollowUpRead(BaseModel):
     mode: Literal["queue", "steer"]
     status: Literal["pending", "editing", "consumed"]
     content: str
+    composer_text: str
+    mentions: list[ComposerMention] = Field(default_factory=list)
     references: list[RunReference] = Field(default_factory=list)
     model_profile_id: str
     thinking_effort: ThinkingEffort

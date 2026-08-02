@@ -27,6 +27,8 @@ class ConversationFollowUp(Base, TimestampMixin):
     mode: Mapped[str] = mapped_column(String(16), default="queue", index=True)
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     content: Mapped[str] = mapped_column(Text, default="")
+    composer_text: Mapped[str] = mapped_column(Text, default="")
+    mentions_json: Mapped[str] = mapped_column(Text, default="[]")
     references_json: Mapped[str] = mapped_column(Text, default="[]")
     model_profile_id: Mapped[str] = mapped_column(ForeignKey("model_profiles.id"))
     thinking_effort: Mapped[str] = mapped_column(String(16), default="off")

@@ -50,6 +50,7 @@ function renderComposer(overrides: Partial<ComponentProps<typeof ChatComposer>> 
     onSubmit: vi.fn(),
     onStop: vi.fn(),
     disabled: false,
+    agentDisabled: false,
     running: false,
     stopDisabled: false,
     profiles,
@@ -168,6 +169,7 @@ describe('ChatComposer', () => {
   it('allows attachment-only sends', () => {
     renderComposer({
       attachments: [{
+        source: 'local',
         id: 'attachment-1',
         ordinal: 0,
         file: new File(['content'], 'notes.txt', { type: 'text/plain' }),
@@ -179,11 +181,11 @@ describe('ChatComposer', () => {
     expect(screen.getByRole('button', { name: '发送' })).toBeEnabled()
   })
 
-  it('replaces send with stop while running', () => {
+  it('keeps queue send and stop together while running', () => {
     const onStop = vi.fn()
-    renderComposer({ disabled: true, running: true, onStop })
+    renderComposer({ input: '下一条', running: true, onStop })
 
-    expect(screen.queryByRole('button', { name: '发送' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '加入队列' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: '停止回答' }))
     expect(onStop).toHaveBeenCalledOnce()
   })

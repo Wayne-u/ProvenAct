@@ -2,8 +2,14 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatPanel } from '../features/chat/ChatPanel'
-import { api, createRun, getRun, getRunEvents, streamRun } from '../shared/api'
-import type { Conversation, ConversationRun, KnowledgeBase, Message, ModelProfile, RunAccepted, RunEvent, SkillSummary } from '../shared/types'
+import {
+  api, cancelFollowUpEdit, createRun, enqueueFollowUp, getFollowUps, getRun,
+  getRunEvents, streamRun, updateFollowUp,
+} from '../shared/api'
+import type {
+  Conversation, ConversationRun, FollowUp, KnowledgeBase, Message, ModelProfile,
+  RunAccepted, RunEvent, SkillSummary,
+} from '../shared/types'
 
 vi.mock('../shared/api', () => ({
   api: vi.fn(() => Promise.resolve([])),
@@ -26,6 +32,13 @@ vi.mock('../shared/api', () => ({
   getRun: vi.fn(),
   getRunEvents: vi.fn().mockResolvedValue([]),
   streamRun: vi.fn(),
+  getFollowUps: vi.fn(() => Promise.resolve([])),
+  enqueueFollowUp: vi.fn(),
+  beginFollowUpEdit: vi.fn(),
+  updateFollowUp: vi.fn(),
+  cancelFollowUpEdit: vi.fn(),
+  deleteFollowUp: vi.fn(),
+  steerRun: vi.fn(),
 }))
 
 const kb: KnowledgeBase = {
@@ -78,6 +91,14 @@ const reviewSkill: SkillSummary = {
   model_invocable: true, source: 'project', relative_path: '.claude/skills/review/SKILL.md', paths: [],
   sha256: 'a'.repeat(64), enabled: true, valid: true, removable: true, errors: [], shadowed_source: null,
 }
+const queuedFollowUp: FollowUp = {
+  id: 'followup-1', conversation_id: conversation.id, branch_id: 'branch-1',
+  mode: 'queue', status: 'pending', content: '下一步', composer_text: '下一步',
+  mentions: [], references: [], model_profile_id: profile.id, thinking_effort: 'off',
+  permission_mode: 'auto', agent_mode: 'default', requested_skill: null,
+  skill_arguments: '', target_run_id: null, promoted_run_id: null, attachments: [],
+  created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z',
+}
 
 describe('ChatPanel model selection', () => {
   beforeEach(() => {
@@ -86,6 +107,10 @@ describe('ChatPanel model selection', () => {
     vi.mocked(getRun).mockReset()
     vi.mocked(getRunEvents).mockReset(); vi.mocked(getRunEvents).mockResolvedValue([])
     vi.mocked(streamRun).mockReset()
+    vi.mocked(getFollowUps).mockReset(); vi.mocked(getFollowUps).mockResolvedValue([])
+    vi.mocked(enqueueFollowUp).mockReset()
+    vi.mocked(updateFollowUp).mockReset()
+    vi.mocked(cancelFollowUpEdit).mockReset()
   })
 
   it('requires reselection for a disabled current model without silently switching', async () => {
@@ -333,7 +358,7 @@ describe('ChatPanel model selection', () => {
     await waitFor(() => expect(createRun).toHaveBeenCalledOnce())
   })
 
-  it('uses the composer stop icon as the only active-run cancellation action', async () => {
+  it('keeps the composer available for queued input while a run can still be stopped', async () => {
     const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
     vi.mocked(api).mockImplementation((path, options) => {
       if (path.includes('/messages')) return Promise.resolve([message] as never)
@@ -349,8 +374,75 @@ describe('ChatPanel model selection', () => {
 
     const stop = await screen.findByRole('button', { name: '停止回答' })
     expect(screen.queryByRole('button', { name: '取消回答' })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('添加')).toBeDisabled()
+    expect(screen.getByLabelText('添加')).toBeEnabled()
+    expect(screen.getByRole('textbox')).toBeEnabled()
+    expect(screen.getByRole('button', { name: '加入队列' })).toBeDisabled()
     fireEvent.click(stop)
     await waitFor(() => expect(api).toHaveBeenCalledWith(`/runs/${activeRun.id}/cancel`, { method: 'POST' }))
+  })
+
+  it('queues active-run input with the visible configuration snapshot and clears it immediately', async () => {
+    const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
+    vi.mocked(api).mockImplementation((path) => Promise.resolve(path.includes('/messages') ? [message] : []) as never)
+    vi.mocked(getRun).mockResolvedValue(activeRun)
+    vi.mocked(streamRun).mockImplementation(() => new Promise(() => undefined))
+    vi.mocked(enqueueFollowUp).mockResolvedValue(queuedFollowUp)
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+
+    const composer = await screen.findByRole('textbox')
+    fireEvent.change(composer, { target: { value: '下一步' } })
+    fireEvent.click(screen.getByRole('button', { name: '加入队列' }))
+
+    await waitFor(() => expect(enqueueFollowUp).toHaveBeenCalledWith(conversation.id, expect.objectContaining({
+      content: '下一步', composer_text: '下一步', chat_profile_id: profile.id,
+      thinking_effort: 'off', permission_mode: 'auto', agent_mode: 'default',
+    }), []))
+    expect(composer).toHaveValue('')
+    expect(screen.getByLabelText('排队消息')).toHaveTextContent('下一步')
+  })
+
+  it('keeps a draft intact when enqueueing fails', async () => {
+    const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
+    vi.mocked(api).mockImplementation((path) => Promise.resolve(path.includes('/messages') ? [message] : []) as never)
+    vi.mocked(getRun).mockResolvedValue(activeRun)
+    vi.mocked(streamRun).mockImplementation(() => new Promise(() => undefined))
+    vi.mocked(enqueueFollowUp).mockRejectedValue(new Error('每个对话最多排队 3 条消息'))
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+
+    const composer = await screen.findByRole('textbox')
+    fireEvent.change(composer, { target: { value: '第四条' } })
+    fireEvent.click(screen.getByRole('button', { name: '加入队列' }))
+
+    expect(await screen.findByText('排队操作失败：每个对话最多排队 3 条消息')).toBeInTheDocument()
+    expect(composer).toHaveValue('第四条')
+  })
+
+  it('restores an editing item with stored attachments and saves it using current settings', async () => {
+    const editing: FollowUp = {
+      ...queuedFollowUp,
+      status: 'editing',
+      content: '检查',
+      composer_text: '检查 @src',
+      mentions: [{ start: 3, end: 7, label: 'src', reference: { kind: 'workspace_path', path: 'src' } }],
+      references: [{ kind: 'workspace_path', path: 'src' }],
+      thinking_effort: 'high',
+      permission_mode: 'full_access',
+      attachments: [{ id: 'attachment-1', ordinal: 1, display_name: 'old.txt', mime_type: 'text/plain', size_bytes: 3, is_image: false }],
+    }
+    vi.mocked(getFollowUps).mockResolvedValue([editing])
+    vi.mocked(updateFollowUp).mockResolvedValue({ ...editing, status: 'pending', composer_text: '修改后', content: '修改后' })
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+
+    const composer = await screen.findByRole('textbox')
+    await waitFor(() => expect(composer).toHaveValue('检查 @src'))
+    expect(screen.getByText('old.txt')).toBeInTheDocument()
+    fireEvent.change(composer, { target: { value: '修改后' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => expect(updateFollowUp).toHaveBeenCalledWith(conversation.id, editing.id, expect.objectContaining({
+      composer_text: '修改后', content: '修改后', thinking_effort: 'off',
+      permission_mode: 'auto', retained_attachments: [{ id: 'attachment-1', ordinal: 1 }],
+    }), []))
+    expect(composer).toHaveValue('')
   })
 })
