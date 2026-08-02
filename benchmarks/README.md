@@ -1,4 +1,4 @@
-# LocalRAG Harness-Bench Evaluation
+# ProvenAct Benchmarks
 
 该工程运行两组确定性评测：
 
@@ -7,7 +7,12 @@
   附属脚本、引用文件、重复读取收据、精确编辑、中文保持、资源缺失、项目安装
   和多 Skill 选择。
 
-两组评测都通过 LocalRAG 的项目、会话、工具和工作区闭环执行，不使用 LLM 裁判。
+两组评测都通过 ProvenAct 的项目、会话、工具和工作区闭环执行，不使用 LLM 裁判。
+
+仓库另带 `provenact-001-followup-steering` 真实工程任务。模型需要修复一个订单
+对账模块；Harness 会根据运行轨迹动态补充生产约束、附件和发布审查请求，并验证
+长 Shell 等待、引导、三条队列、撤回编辑、配置快照、FIFO 与静态前缀稳定性。
+业务结果由隐藏用例评分，发布报告由后续排队的 LLM Run 完成，不采信模型自述。
 
 ## 目录
 
@@ -97,7 +102,7 @@ Skill-Harness；使用同一 Run ID 时两组都支持逐项断点续跑。
 ## 分数边界
 
 报告使用 Harness-Bench 官方程序化 `outcome_score`，不伪造上游代理日志中的
-process score。它适合衡量 LocalRAG harness 在真实工具、工作区、长任务和
+process score。它适合衡量 ProvenAct harness 在真实工具、工作区、长任务和
 错误恢复场景下的结果质量。
 
 Skill-Harness 的每个检查都来自运行状态、工具轨迹或工作区产物，不把模型的自述

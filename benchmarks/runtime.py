@@ -9,7 +9,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -259,6 +259,7 @@ class AgentCaseSession:
         timeout: int,
         thinking_effort: str,
         requested_skill: str | None = None,
+        on_started: Callable[[dict], None] | None = None,
     ) -> tuple[dict, list[dict]]:
         started = self.api.start_run(
             self.conversation_id,
@@ -267,6 +268,8 @@ class AgentCaseSession:
             thinking_effort=thinking_effort,
             permission_mode="full_access",
         )
+        if on_started:
+            on_started(started)
         return wait_agent_run(self.api, started["id"], timeout=timeout)
 
     def messages(self) -> list[dict]:

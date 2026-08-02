@@ -19,6 +19,18 @@ from .runtime import (
 )
 from .oracle_compat import prepare_oracle_module
 PUBLIC_MOCK_TASKS = {"003-browser", "006-access-bilibili"}
+LOCAL_HARNESS_TASKS = Path(__file__).parent / "provenact_harness" / "tasks"
+
+
+def load_harness_tasks(source: Path) -> dict[str, Any]:
+    from harnessbench.tasks import load_tasks
+
+    upstream = load_tasks(source / "tasks")
+    local = load_tasks(LOCAL_HARNESS_TASKS)
+    duplicates = sorted(set(upstream).intersection(local))
+    if duplicates:
+        raise RuntimeError(f"ProvenAct Harness 任务 ID 冲突: {duplicates}")
+    return {**upstream, **local}
 
 
 def _load_module(path: Path, name: str) -> Any | None:
@@ -294,10 +306,27 @@ def _run_one(
     try:
         for round_index, prompt_name in enumerate(prompt_names):
             prompt = _prompt(task, prompt_name, workspace, runtime_env)
+            started_hook = getattr(hooks, "on_run_started", None) if hooks else None
+
+            def on_started(run: dict) -> None:
+                if callable(started_hook):
+                    started_hook(
+                        {
+                            "api": api,
+                            "task": task,
+                            "workspace": workspace,
+                            "session_id": session.conversation_id,
+                            "round_index": round_index,
+                        },
+                        state,
+                        run,
+                    )
+
             run, events = session.run(
                 prompt,
                 timeout=task.timeout_sec,
                 thinking_effort=thinking_effort,
+                on_started=on_started if callable(started_hook) else None,
             )
             rounds.append({"run": run, "events": _compact_events(events)})
             try:
@@ -320,6 +349,7 @@ def _run_one(
                         "task": task,
                         "sandbox": workspace.parent,
                         "workspace": workspace,
+                        "api": api,
                         "session_id": session.conversation_id,
                         "round_index": round_index,
                         "prompt_name": prompt_name,
@@ -384,11 +414,8 @@ def _run_tasks(
     thinking_effort: str,
     *,
     benchmark: str,
-    tasks_root: Path,
+    tasks: dict[str, Any],
 ) -> list[dict]:
-    from harnessbench.tasks import load_tasks
-
-    tasks = load_tasks(tasks_root)
     results: list[dict] = []
     for index, task_id in enumerate(task_ids, start=1):
         previous = store.completed(benchmark, task_id)
@@ -426,7 +453,7 @@ def run_harness_bench(
         task_ids,
         thinking_effort,
         benchmark="harness_bench",
-        tasks_root=source / "tasks",
+        tasks=load_harness_tasks(source),
     )
 
 
@@ -437,6 +464,8 @@ def run_skill_harness(
     task_ids: list[str],
     thinking_effort: str,
 ) -> list[dict]:
+    from harnessbench.tasks import load_tasks
+
     return _run_tasks(
         api,
         store,
@@ -444,5 +473,5 @@ def run_skill_harness(
         task_ids,
         thinking_effort,
         benchmark="skill_harness",
-        tasks_root=Path(__file__).parent / "skill_harness" / "tasks",
+        tasks=load_tasks(Path(__file__).parent / "skill_harness" / "tasks"),
     )

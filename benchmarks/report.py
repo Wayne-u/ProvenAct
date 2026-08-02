@@ -217,7 +217,7 @@ def build_report(store: RunStore, manifest: dict) -> dict:
         },
         "measurement_boundary": (
             "使用 Harness-Bench 官方任务、fixtures、hooks 与程序化 oracle，"
-            "通过 LocalRAG API 适配执行；这里报告 outcome score，"
+            "通过 ProvenAct API 适配执行；这里报告 outcome score，"
             "不等同于官方 proxy process score。"
         ),
     }

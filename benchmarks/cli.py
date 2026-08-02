@@ -8,7 +8,7 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 
-from .harness_bench import run_harness_bench, run_skill_harness
+from .harness_bench import load_harness_tasks, run_harness_bench, run_skill_harness
 from .oracle_compat import ORACLE_COMPAT_VERSION
 from .report import build_report
 from .runtime import (
@@ -65,7 +65,7 @@ def _prepare(
     sys.path.insert(0, str(harness_source / "src"))
     from harnessbench.tasks import load_tasks
 
-    harness_tasks = load_tasks(harness_source / "tasks")
+    harness_tasks = load_harness_tasks(harness_source)
     skill_tasks = load_tasks(BENCHMARK_ROOT / "skill_harness" / "tasks")
     selection = {
         "harness_bench": (
@@ -269,7 +269,7 @@ def _find_database_profile(profile_id: str) -> dict:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="LocalRAG Harness-Bench evaluation")
+    parser = argparse.ArgumentParser(description="ProvenAct Harness-Bench evaluation")
     parser.add_argument(
         "action",
         choices=["setup", "profiles", "plan", "preflight", "run"],
