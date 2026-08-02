@@ -1,0 +1,13 @@
+/* Streaming chat continuously repaints behind this dialog. A live backdrop filter
+   would rebuild the full-screen compositor layer on every output chunk. */
+.task-details-backdrop::before {
+  background: linear-gradient(145deg, rgba(56, 51, 47, .7), rgba(47, 43, 40, .78));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.task-details-backdrop > .task-details-modal {
+  background: rgba(247, 244, 239, .98);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}

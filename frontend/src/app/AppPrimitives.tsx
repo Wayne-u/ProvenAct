@@ -16,9 +16,9 @@ export function StatusBadge({ status }: { status: string }) {
   return <span className={`status-badge ${status}`}>{labels[status] || status}</span>
 }
 
-export function Modal({ title, children, onClose, className = '' }: { title: string; children: ReactNode; onClose: () => void; className?: string }) {
+export function Modal({ title, children, onClose, className = '', backdropClassName = '' }: { title: string; children: ReactNode; onClose: () => void; className?: string; backdropClassName?: string }) {
   return createPortal(
-    <div className="modal-backdrop" onMouseDown={onClose}><div className={`modal ${className}`} role="dialog" aria-modal="true" aria-label={title} onMouseDown={(event) => event.stopPropagation()}><div className="modal-head"><h2>{title}</h2><button className="icon-button" aria-label={`关闭${title}`} onClick={onClose}><X size={19} /></button></div>{children}</div></div>,
+    <div className={`modal-backdrop ${backdropClassName}`} onMouseDown={onClose}><div className={`modal ${className}`} role="dialog" aria-modal="true" aria-label={title} onMouseDown={(event) => event.stopPropagation()}><div className="modal-head"><h2>{title}</h2><button className="icon-button" aria-label={`关闭${title}`} onClick={onClose}><X size={19} /></button></div>{children}</div></div>,
     document.body,
   )
 }

@@ -8,6 +8,7 @@ import {
   stopConversationTask,
 } from '../../shared/api'
 import type { RuntimeTask, RuntimeTaskOutput } from '../../shared/types'
+import './taskDetails.css'
 
 const activeStatuses = new Set<RuntimeTask['status']>(['queued', 'running', 'canceling'])
 const stoppableStatuses = new Set<RuntimeTask['status']>(['queued', 'running'])
@@ -75,7 +76,7 @@ function TaskDetails({
   const active = activeStatuses.has(task.status)
   const canStop = stoppableStatuses.has(task.status) && !stopping
   return (
-    <Modal title="后台任务详情" className="task-details-modal" onClose={onClose}>
+    <Modal title="后台任务详情" className="task-details-modal" backdropClassName="task-details-backdrop" onClose={onClose}>
       <div className="task-details-summary">
         <span className={`task-status ${task.status}`}>
           {active && <LoaderCircle className="spin" size={13} />}

@@ -64,7 +64,9 @@ describe('ConversationTasks', () => {
     fireEvent.click(screen.getByRole('button', { name: /后台任务 1/ }))
     fireEvent.click(screen.getByRole('button', { name: /npm run dev/ }))
 
-    expect(await screen.findByRole('dialog', { name: '后台任务详情' })).toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog', { name: '后台任务详情' })
+    expect(dialog).toBeInTheDocument()
+    expect(dialog.parentElement).toHaveClass('task-details-backdrop')
     expect(screen.getByText('D:\\workspace')).toBeInTheDocument()
     expect(screen.getAllByText('PID 4242')).toHaveLength(2)
     expect(await screen.findByText('server started')).toBeInTheDocument()
