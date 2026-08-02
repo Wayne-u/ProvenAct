@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 
 ArtifactWriter = Callable[[str, str, dict[str, Any], int | None], str]
+AccessGuard = Callable[[ToolContext, ToolExecutionProfile], None]
 
 
 async def _finish_shielded(task: asyncio.Task):
@@ -51,6 +52,7 @@ class ToolRuntime:
         policy: ToolPolicy | None = None,
         call_guard: ToolCallGuard | None = None,
         mutation_recorder: MutationRecorder | None = None,
+        access_guard: AccessGuard | None = None,
     ) -> None:
         self.registry = registry
         self.artifact_writer = artifact_writer
@@ -65,6 +67,7 @@ class ToolRuntime:
             call_guard = AllowAllCallGuard()
         self.call_guard = call_guard
         self.mutation_recorder = mutation_recorder
+        self.access_guard = access_guard
 
     def definitions(
         self,
@@ -198,6 +201,8 @@ class ToolRuntime:
             prepared.parameters,
             preflight_context,
         )
+        if self.access_guard:
+            self.access_guard(context, profile)
 
         async def execute_handler():
             if not profile.records_workspace_mutation or not self.mutation_recorder:

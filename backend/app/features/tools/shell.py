@@ -90,11 +90,12 @@ async def run_shell(
             "status": state["status"],
             "kind": "shell_join",
             "join_required": True,
+            "completion_delivery": "event",
             "shell_version": plan.shell_version,
         }
         return ToolResult(
             data,
-            "Shell 命令仍在运行，已转为等待任务",
+            "Shell 命令仍在运行；系统会在完成后主动送达结果，请继续其他不冲突的工作",
             [
                 DisplayField("任务", task_id),
                 DisplayField("状态", state["status"]),

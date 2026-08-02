@@ -58,6 +58,7 @@ from app.features.chat.runs.tool_session import (
 )
 from app.features.chat.runs.skill_transition import skill_after_tool
 from app.features.tasks.registry import task_registry
+from app.features.tasks.model_updates import shell_task_boundary_inputs
 
 
 def _ledger_answer_messages(
@@ -337,6 +338,7 @@ async def process_chat_run(run_id: str) -> None:
             ),
         ),
         mutation_recorder=mutation_recorder,
+        access_guard=task_registry.guard_workspace_access,
     )
     try:
         loop = await run_tool_loop(
@@ -367,6 +369,7 @@ async def process_chat_run(run_id: str) -> None:
                 run_id,
                 client,
             ),
+            boundary_input=lambda state: shell_task_boundary_inputs(run_id, state),
         )
     except Exception:
         persist_loop_metrics(run_id, tool_session.state)

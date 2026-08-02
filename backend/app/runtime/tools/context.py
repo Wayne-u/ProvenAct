@@ -38,6 +38,7 @@ class ToolContextBuffer:
         self.fixed = [dict(message) for message in messages[:system_end]]
         self.history = self._history_turns(history)
         self.current = dict(messages[-1])
+        self.head_inputs: list[dict[str, Any]] = []
         self.groups: list[ToolMessageGroup] = []
         self.max_context_tokens = max_context_tokens
         self.max_tool_tokens = max_tool_tokens
@@ -97,6 +98,7 @@ class ToolContextBuffer:
             *self.fixed,
             *(message for turn in self.history for message in turn),
             self.current,
+            *self.head_inputs,
             *(message for group in self.groups for message in group.messages),
         ]
 
@@ -132,6 +134,11 @@ class ToolContextBuffer:
             )
         )
 
+    def add_head_inputs(self, messages: list[dict[str, Any]]) -> None:
+        if any(message.get("role") != "user" for message in messages):
+            raise ValueError("运行时边界输入必须使用 user 消息")
+        self.head_inputs.extend(dict(message) for message in messages)
+
     def ensure_within_limits(self) -> None:
         total = serialized_tokens(self.messages)
         if self.tool_tokens > self.max_tool_tokens:
@@ -161,6 +168,7 @@ def build_context_buffer(
         max_context_tokens=max_context_tokens,
         max_tool_tokens=max_tool_tokens,
     )
+    buffer.add_head_inputs(state.head_inputs)
     for group in state.groups:
         buffer.add_group(
             group["assistant"],

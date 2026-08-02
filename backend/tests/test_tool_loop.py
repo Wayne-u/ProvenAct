@@ -119,6 +119,51 @@ async def test_tool_loop_projects_model_snapshots_and_final_disposition():
 
 
 @pytest.mark.asyncio
+async def test_boundary_input_supersedes_an_uncommitted_model_answer():
+    class Client:
+        calls = 0
+        prompts = []
+
+        async def tool_decision_with_usage(self, messages, _tools, **_kwargs):
+            self.calls += 1
+            self.prompts.append(messages)
+            content = "旧回答" if self.calls == 1 else "按新消息回答"
+            return {"content": content, "tool_calls": []}, {"finish_reason": "stop"}
+
+    boundary_calls = 0
+
+    async def boundary(_state):
+        nonlocal boundary_calls
+        boundary_calls += 1
+        if boundary_calls == 2:
+            return [{"role": "user", "content": "任务已经完成"}]
+        return []
+
+    async def observe_tool(_activity):
+        return None
+
+    client = Client()
+    outcome = await run_tool_loop(
+        client,
+        ToolLoopState([{"role": "user", "content": "等待任务"}]),
+        ToolRuntime(ToolRegistry([])),
+        tool_context(),
+        max_rounds=2,
+        max_tool_calls=1,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=10_000,
+        thinking_effort="off",
+        observer=observe_tool,
+        boundary_input=boundary,
+    )
+
+    assert outcome.content == "按新消息回答"
+    assert client.calls == 2
+    assert client.prompts[1][-1]["content"] == "任务已经完成"
+
+
+@pytest.mark.asyncio
 async def test_tool_loop_closes_partial_stream_when_canceled():
     class Client:
         async def tool_decision_with_usage(self, *_args, **kwargs):

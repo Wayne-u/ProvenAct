@@ -17,6 +17,7 @@ ToolErrorCode = Literal[
     "POLICY_DENIED",
     "TIMEOUT",
     "TASK_NOT_FOUND",
+    "WORKSPACE_BUSY",
     "ARTIFACT_NOT_FOUND",
     "NO_PROGRESS",
     "EXECUTION_FAILED",

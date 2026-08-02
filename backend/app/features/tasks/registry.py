@@ -13,6 +13,8 @@ from app.features.tasks.models import RuntimeTask
 from app.persistence.database import SessionLocal
 from app.persistence.models import utcnow
 from app.runtime.tools.errors import ToolFailure
+from app.runtime.tools.contracts import ToolContext
+from app.runtime.tools.execution_profile import ToolExecutionProfile
 
 
 TaskStatus = Literal[
@@ -189,6 +191,41 @@ class TaskRegistry:
 
     def update_running_result(self, task_id: str, result: dict[str, Any]) -> None:
         self._update(task_id, status="running", result=result)
+
+    @staticmethod
+    def guard_workspace_access(
+        context: ToolContext,
+        profile: ToolExecutionProfile,
+    ) -> None:
+        if profile.access == "none":
+            return
+        with SessionLocal() as session:
+            tasks = list(
+                session.scalars(
+                    select(RuntimeTask).where(
+                        RuntimeTask.run_id == context.run_id,
+                        RuntimeTask.kind == "shell_join",
+                        RuntimeTask.status.in_({"queued", "running", "canceling"}),
+                    )
+                )
+            )
+        blockers = []
+        for task in tasks:
+            plan = json.loads(task.execution_plan_json or "{}")
+            active_access = str(plan.get("access") or "")
+            conflict = active_access == "workspace_write" or (
+                active_access == "workspace_read"
+                and profile.access in {"path_write", "workspace_write"}
+            )
+            if conflict:
+                blockers.append(task.id)
+        if blockers:
+            raise ToolFailure(
+                "Shell 任务仍在使用工作区；请先继续不冲突的工作，任务结束后系统会主动通知",
+                code="WORKSPACE_BUSY",
+                retryable=True,
+                details={"task_ids": blockers},
+            )
 
     @staticmethod
     def active_join_task_ids(run_id: str) -> tuple[str, ...]:

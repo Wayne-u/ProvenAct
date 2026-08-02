@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.runtime.tools.batch import execute_ready_batch
+from app.runtime.tools.boundary import refresh_after_decision, refresh_boundary_context
 from app.runtime.tools.planning import (
     assistant_tool_message,
     deferred_tool_message,
@@ -17,16 +18,9 @@ from app.runtime.tools.planning import (
     rejected_tool_group,
 )
 from app.runtime.tools.citations import citation_key
-from app.runtime.tools.context import (
-    build_context_buffer,
-    state_context_capacity,
-    visible_context_keys,
-)
-from app.runtime.tools.contracts import (
-    ToolContext,
-    ToolDecisionClient,
-    ToolResultKind,
-)
+from app.runtime.tools.context import build_context_buffer, state_context_capacity
+from app.runtime.tools.context import visible_context_keys
+from app.runtime.tools.contracts import ToolContext, ToolDecisionClient, ToolResultKind
 from app.runtime.tools.denials import project_policy_denial
 from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.failures import render_failure_payload
@@ -44,11 +38,13 @@ from app.runtime.tools.projection import (
     result_token_budget,
 )
 from app.runtime.tools.prompt_lineage import record_prompt_request
+from app.runtime.tools.responses import finish_without_tools
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import (
     AfterTool,
     AssistantStreamObserver,
     AssistantStreamUpdate,
+    BoundaryInput,
     NarrativeObserver,
     PendingPreflight,
     StateObserver,
@@ -88,6 +84,7 @@ async def run_tool_loop(
     approved_call_ids: frozenset[str] = frozenset(),
     rejected_call_ids: frozenset[str] = frozenset(),
     max_parallel_tools: int = 4,
+    boundary_input: BoundaryInput | None = None,
 ) -> ToolLoopOutcome:
     buffer = build_context_buffer(
         state,
@@ -122,6 +119,16 @@ async def run_tool_loop(
                 finish_reason=finish_reason,
                 stop_reason=current_limit,
             )
+        refreshed = await refresh_boundary_context(
+            boundary_input,
+            state,
+            state_observer,
+            buffer,
+            max_context_tokens=state_context_capacity(state, max_context_tokens),
+            max_tool_tokens=max_tool_result_tokens,
+        )
+        if refreshed:
+            buffer = refreshed
         definitions = runtime.definitions()
         if tool_policy == "disabled" and definitions:
             raise RuntimeError("禁用工具的运行不应包含工具定义")
@@ -154,38 +161,34 @@ async def run_tool_loop(
             )
             finish_reason = usage.get("finish_reason", "")
             calls = decision.get("tool_calls") or []
+            refreshed = await refresh_after_decision(
+                boundary_input,
+                state,
+                state_observer,
+                buffer,
+                decision,
+                assistant_stream,
+                max_context_tokens=state_context_capacity(state, max_context_tokens),
+                max_tool_tokens=max_tool_result_tokens,
+            )
+            if refreshed:
+                buffer = refreshed
+                state.round_index += 1
+                continue
         if tool_policy == "disabled" and calls:
             raise RuntimeError("模型调用了本轮未提供的工具")
         if not calls:
-            if not current_limit and tool_policy == "required" and state.round_index == 0:
-                raise RuntimeError("模型未按要求在首轮调用工具")
-            content = (decision.get("content") or "").strip()
-            if not content:
-                if finish_reason == "length":
-                    output_tokens = max(0, int(usage.get("output_tokens", 0) or 0))
-                    reasoning_tokens = max(0, int(usage.get("reasoning_tokens", 0) or 0))
-                    return _outcome(
-                        state,
-                        buffer,
-                        finish_reason=finish_reason,
-                        stop_reason="output_exhausted",
-                        stop_detail=(
-                            "reasoning_only"
-                            f":output_tokens={output_tokens}"
-                            f":reasoning_tokens={reasoning_tokens}"
-                        ),
-                    )
-                raise RuntimeError("模型既未调用工具，也未返回正文")
-            if assistant_stream and not resuming_pending_batch:
-                await assistant_stream(
-                    AssistantStreamUpdate("finished", content, "answer")
-                )
-            return _outcome(
+            return await finish_without_tools(
                 state,
                 buffer,
-                content=content,
+                decision,
+                usage,
                 finish_reason=finish_reason,
-                stop_reason="completed",
+                tool_required=(
+                    not current_limit and tool_policy == "required" and state.round_index == 0
+                ),
+                resuming_pending_batch=resuming_pending_batch,
+                assistant_stream=assistant_stream,
             )
         if assistant_stream and not resuming_pending_batch:
             await assistant_stream(

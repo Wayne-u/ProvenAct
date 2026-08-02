@@ -17,6 +17,7 @@ from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
 from app.features.projects.models import Project
 from app.features.tasks.models import RuntimeTask
 from app.features.tasks.registry import TaskCompletion, TaskRegistry, task_registry
+from app.features.tasks.model_updates import shell_task_boundary_inputs
 from app.features.tools.shell_tasks import start_join_shell_task, start_shell_task
 from app.features.tools.shell import shell_tool
 from app.persistence.database import SessionLocal, init_database
@@ -27,10 +28,85 @@ from app.runtime.tools.artifacts import delete_run_artifacts
 from app.runtime.tools.contracts import ToolContext, ToolRegistry
 from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.runtime import ToolRuntime
+from app.runtime.tools.execution_profile import path_read_profile, path_write_profile
 from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.runtime.workspace.locks import workspace_lock
 from tests.context_test_utils import activate_conversation, message_pair
+
+
+def test_active_join_writer_rejects_conflicting_workspace_tools(tmp_path):
+    run_id = _conversation_runs()[0]
+    task_id = str(uuid4())
+    with SessionLocal.begin() as session:
+        session.add(
+            RuntimeTask(
+                id=task_id,
+                run_id=run_id,
+                call_id="active-writer",
+                kind="shell_join",
+                status="running",
+                execution_plan_json=json.dumps({"access": "workspace_write"}),
+            )
+        )
+
+    with pytest.raises(ToolFailure) as failure:
+        TaskRegistry.guard_workspace_access(
+            ToolContext(run_id),
+            path_read_profile(tmp_path, tmp_path / "source.py"),
+        )
+
+    assert failure.value.code == "WORKSPACE_BUSY"
+    assert failure.value.details == {"task_ids": [task_id]}
+
+
+def test_active_join_reader_only_rejects_writes(tmp_path):
+    run_id = _conversation_runs()[0]
+    with SessionLocal.begin() as session:
+        session.add(
+            RuntimeTask(
+                run_id=run_id,
+                call_id="active-reader",
+                kind="shell_join",
+                status="running",
+                execution_plan_json=json.dumps({"access": "workspace_read"}),
+            )
+        )
+
+    TaskRegistry.guard_workspace_access(
+        ToolContext(run_id),
+        path_read_profile(tmp_path, tmp_path / "source.py"),
+    )
+    with pytest.raises(ToolFailure) as failure:
+        TaskRegistry.guard_workspace_access(
+            ToolContext(run_id),
+            path_write_profile(tmp_path, tmp_path / "source.py"),
+        )
+    assert failure.value.code == "WORKSPACE_BUSY"
+
+
+@pytest.mark.asyncio
+async def test_shell_terminal_state_is_delivered_once_to_the_model():
+    run_id = _conversation_runs()[0]
+    with SessionLocal.begin() as session:
+        session.add(
+            RuntimeTask(
+                run_id=run_id,
+                call_id="completed-shell",
+                kind="shell_join",
+                status="succeeded",
+                execution_plan_json="{}",
+                result_json=json.dumps({"exit_code": 0, "stdout_tail": "done"}),
+            )
+        )
+    state = ToolLoopState([{"role": "user", "content": "继续"}])
+
+    first = await shell_task_boundary_inputs(run_id, state)
+    second = await shell_task_boundary_inputs(run_id, state)
+
+    assert len(first) == 1
+    assert "done" in first[0]["content"]
+    assert second == []
 
 
 def _conversation_runs(
