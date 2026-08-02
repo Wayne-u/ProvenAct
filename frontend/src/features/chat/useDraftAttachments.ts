@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FollowUpAttachment } from '../../shared/types'
+import type { MessageAttachment } from '../../shared/types'
 
 const MAX_FILES = 10
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const visualTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
-export interface LocalDraftAttachment {
+interface LocalDraftAttachment {
   source: 'local'
   id: string
   ordinal: number
@@ -15,7 +15,7 @@ export interface LocalDraftAttachment {
   isImage: boolean
 }
 
-export interface StoredDraftAttachment {
+interface StoredDraftAttachment {
   source: 'stored'
   id: string
   ordinal: number
@@ -88,7 +88,7 @@ export function useDraftAttachments() {
     nextOrdinal.current = 1
   }, [revoke])
 
-  const restoreAttachments = useCallback((stored: FollowUpAttachment[]) => {
+  const restoreAttachments = useCallback((stored: MessageAttachment[]) => {
     setAttachments((current) => {
       current.forEach(revoke)
       return stored.map((item) => ({

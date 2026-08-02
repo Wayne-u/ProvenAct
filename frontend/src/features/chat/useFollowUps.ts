@@ -10,8 +10,6 @@ import {
 } from '../../shared/api'
 import type { FollowUp, FollowUpWriteInput } from '../../shared/types'
 
-type Upload = { ordinal: number; file: File }
-
 export function useFollowUps(
   conversationId: string | undefined,
   active: boolean,
@@ -68,7 +66,7 @@ export function useFollowUps(
     }
   }, [onError])
 
-  const enqueue = useCallback(async (input: FollowUpWriteInput, uploads: Upload[]) => {
+  const enqueue = useCallback(async (input: FollowUpWriteInput, uploads: File[]) => {
     if (!conversationId) return undefined
     return run('enqueue', async () => {
       const created = await enqueueFollowUp(conversationId, input, uploads)
@@ -86,7 +84,7 @@ export function useFollowUps(
     })
   }, [conversationId, run])
 
-  const saveEdit = useCallback(async (id: string, input: FollowUpWriteInput, uploads: Upload[]) => {
+  const saveEdit = useCallback(async (id: string, input: FollowUpWriteInput, uploads: File[]) => {
     if (!conversationId) return undefined
     return run(id, async () => {
       const updated = await updateFollowUp(conversationId, id, input, uploads)

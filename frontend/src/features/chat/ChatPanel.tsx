@@ -233,7 +233,6 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       profileId,
       thinking,
       permissionMode,
-      agentMode,
     })
     if (!request.input.content && !attachments.length) return
     setSubmitting(true)

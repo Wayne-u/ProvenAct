@@ -73,10 +73,7 @@ def _run_body(item: ConversationFollowUp) -> RunCreate:
             "chat_profile_id": item.model_profile_id,
             "thinking_effort": item.thinking_effort,
             "permission_mode": item.permission_mode,
-            "agent_mode": item.agent_mode,
             "references": json.loads(item.references_json),
-            "requested_skill": item.requested_skill,
-            "skill_arguments": item.skill_arguments,
         }
     )
 
@@ -98,8 +95,6 @@ async def _promote_conversation(conversation_id: str) -> bool:
         current_content=current_content,
         references=body.references,
         profile_id=body.chat_profile_id,
-        requested_skill=body.requested_skill,
-        skill_arguments=body.skill_arguments,
     )
     with SessionLocal() as session:
         conversation = lock_conversation(session, conversation_id)

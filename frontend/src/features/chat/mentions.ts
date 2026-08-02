@@ -1,4 +1,4 @@
-import type { DocumentFolder, RunReference } from '../../shared/types'
+import type { ComposerMention, DocumentFolder, RunReference } from '../../shared/types'
 
 export interface MentionOption {
   key: string
@@ -8,12 +8,7 @@ export interface MentionOption {
   reference: RunReference
 }
 
-export interface MentionToken {
-  start: number
-  end: number
-  label: string
-  reference: RunReference
-}
+export type MentionToken = ComposerMention
 
 export interface MentionDraft {
   text: string

@@ -205,27 +205,17 @@ export interface ComposerMention {
   reference: RunReference
 }
 
-export type FollowUpAttachment = MessageAttachment
-
 export interface FollowUp {
   id: string
   conversation_id: string
-  branch_id: string
   mode: 'queue' | 'steer'
   status: 'pending' | 'editing' | 'consumed'
-  content: string
   composer_text: string
   mentions: ComposerMention[]
-  references: RunReference[]
   model_profile_id: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   permission_mode: PermissionMode
-  agent_mode: AgentMode
-  requested_skill: string | null
-  skill_arguments: string
-  target_run_id: string | null
-  promoted_run_id: string | null
-  attachments: FollowUpAttachment[]
+  attachments: MessageAttachment[]
   created_at: string
   updated_at: string
 }
@@ -237,10 +227,7 @@ export interface FollowUpWriteInput {
   chat_profile_id: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   permission_mode: PermissionMode
-  agent_mode: AgentMode
   references: RunReference[]
-  requested_skill?: string
-  skill_arguments?: string
   attachment_ordinals: number[]
   retained_attachments: Array<{ id: string; ordinal: number }>
 }

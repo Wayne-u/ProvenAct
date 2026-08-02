@@ -74,11 +74,11 @@ export function createRun(
 
 function followUpForm(
   input: FollowUpWriteInput,
-  attachments: Array<{ ordinal: number; file: File }>,
+  attachments: File[],
 ): FormData {
   const body = new FormData()
   body.append('payload', JSON.stringify(input))
-  attachments.forEach((attachment) => body.append('files', attachment.file))
+  attachments.forEach((attachment) => body.append('files', attachment))
   return body
 }
 
@@ -89,7 +89,7 @@ export function getFollowUps(conversationId: string): Promise<FollowUp[]> {
 export function enqueueFollowUp(
   conversationId: string,
   input: FollowUpWriteInput,
-  attachments: Array<{ ordinal: number; file: File }>,
+  attachments: File[],
 ): Promise<FollowUp> {
   return api(`/conversations/${conversationId}/follow-ups`, {
     method: 'POST',
@@ -107,7 +107,7 @@ export function updateFollowUp(
   conversationId: string,
   followUpId: string,
   input: FollowUpWriteInput,
-  attachments: Array<{ ordinal: number; file: File }>,
+  attachments: File[],
 ): Promise<FollowUp> {
   return api(`/conversations/${conversationId}/follow-ups/${followUpId}`, {
     method: 'PUT',

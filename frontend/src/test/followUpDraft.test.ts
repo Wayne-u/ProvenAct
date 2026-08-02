@@ -31,7 +31,6 @@ describe('followUpRequest', () => {
       profileId: 'profile-2',
       thinking: 'high',
       permissionMode: 'full_access',
-      agentMode: 'default',
     })
 
     expect(request.input).toMatchObject({
@@ -45,6 +44,6 @@ describe('followUpRequest', () => {
       retained_attachments: [{ id: 'stored-1', ordinal: 2 }],
     })
     expect(request.input.references).toEqual([mentions[0].reference])
-    expect(request.uploads).toEqual([{ ordinal: 3, file: localFile }])
+    expect(request.uploads).toEqual([localFile])
   })
 })

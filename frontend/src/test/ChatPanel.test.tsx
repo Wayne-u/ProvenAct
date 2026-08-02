@@ -92,11 +92,10 @@ const reviewSkill: SkillSummary = {
   sha256: 'a'.repeat(64), enabled: true, valid: true, removable: true, errors: [], shadowed_source: null,
 }
 const queuedFollowUp: FollowUp = {
-  id: 'followup-1', conversation_id: conversation.id, branch_id: 'branch-1',
-  mode: 'queue', status: 'pending', content: '下一步', composer_text: '下一步',
-  mentions: [], references: [], model_profile_id: profile.id, thinking_effort: 'off',
-  permission_mode: 'auto', agent_mode: 'default', requested_skill: null,
-  skill_arguments: '', target_run_id: null, promoted_run_id: null, attachments: [],
+  id: 'followup-1', conversation_id: conversation.id,
+  mode: 'queue', status: 'pending', composer_text: '下一步',
+  mentions: [], model_profile_id: profile.id, thinking_effort: 'off',
+  permission_mode: 'auto', attachments: [],
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z',
 }
 
@@ -395,7 +394,7 @@ describe('ChatPanel model selection', () => {
 
     await waitFor(() => expect(enqueueFollowUp).toHaveBeenCalledWith(conversation.id, expect.objectContaining({
       content: '下一步', composer_text: '下一步', chat_profile_id: profile.id,
-      thinking_effort: 'off', permission_mode: 'auto', agent_mode: 'default',
+      thinking_effort: 'off', permission_mode: 'auto',
     }), []))
     expect(composer).toHaveValue('')
     expect(screen.getByLabelText('排队消息')).toHaveTextContent('下一步')
@@ -421,16 +420,14 @@ describe('ChatPanel model selection', () => {
     const editing: FollowUp = {
       ...queuedFollowUp,
       status: 'editing',
-      content: '检查',
       composer_text: '检查 @src',
       mentions: [{ start: 3, end: 7, label: 'src', reference: { kind: 'workspace_path', path: 'src' } }],
-      references: [{ kind: 'workspace_path', path: 'src' }],
       thinking_effort: 'high',
       permission_mode: 'full_access',
       attachments: [{ id: 'attachment-1', ordinal: 1, display_name: 'old.txt', mime_type: 'text/plain', size_bytes: 3, is_image: false }],
     }
     vi.mocked(getFollowUps).mockResolvedValue([editing])
-    vi.mocked(updateFollowUp).mockResolvedValue({ ...editing, status: 'pending', composer_text: '修改后', content: '修改后' })
+    vi.mocked(updateFollowUp).mockResolvedValue({ ...editing, status: 'pending', composer_text: '修改后' })
     render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
 
     const composer = await screen.findByRole('textbox')
