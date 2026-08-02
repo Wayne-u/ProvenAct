@@ -381,11 +381,12 @@ export interface ToolExecution {
 export interface RuntimeTask {
   id: string
   run_id: string
-  conversation_id: string
-  conversation_title: string
   call_id: string
   kind: string
-  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled' | 'interrupted'
+  status: 'queued' | 'running' | 'canceling' | 'succeeded' | 'failed' | 'canceled' | 'interrupted'
+  command: string
+  cwd: string
+  effect: 'read_only' | 'mutating'
   pid: number | null
   shell_version: string
   exit_code: number | null
@@ -396,6 +397,15 @@ export interface RuntimeTask {
   created_at: string
   started_at: string | null
   finished_at: string | null
+}
+
+export interface RuntimeTaskOutput {
+  content: string
+  start: number
+  end: number
+  total_bytes: number
+  has_more_before: boolean
+  status: RuntimeTask['status']
 }
 
 export interface ConversationRun {

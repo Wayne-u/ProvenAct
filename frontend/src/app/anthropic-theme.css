@@ -47,7 +47,7 @@
 
 .chat-composer::before,
 .workspace-topbar::before,
-.project-task-panel,
+.conversation-task-panel,
 .project-settings-drawer {
   background: var(--glass-surface);
   -webkit-backdrop-filter: var(--glass-filter);
@@ -1294,7 +1294,7 @@ textarea:focus {
   border-color: rgba(45, 41, 38, .7);
 }
 
-.project-topbar .project-tasks-control > .button-link.active {
+.project-topbar .conversation-tasks-control > .button-link.active {
   background: rgba(255, 246, 241, .58);
 }
 
@@ -1304,13 +1304,13 @@ textarea:focus {
   backdrop-filter: var(--glass-filter);
 }
 
-.project-task-panel {
+.conversation-task-panel {
   z-index: 100;
   border-color: var(--glass-border);
   box-shadow: 0 22px 58px rgba(39, 33, 29, .18), var(--glass-highlight);
 }
 
-.project-task-list .runtime-task {
+.conversation-task-card {
   background: rgba(255, 255, 255, .36);
   border-color: rgba(207, 198, 188, .58);
 }

@@ -7,6 +7,7 @@ import type {
   RunCreateInput,
   RunEvent,
   RuntimeTask,
+  RuntimeTaskOutput,
   RunReference,
   WorkspaceBrowse,
 } from './types'
@@ -77,12 +78,21 @@ export function getRunEvents(runId: string, afterId = 0): Promise<RunEvent[]> {
   return api(`/runs/${runId}/events?after_id=${afterId}`)
 }
 
-export function getProjectTasks(projectId: string): Promise<RuntimeTask[]> {
-  return api(`/projects/${projectId}/tasks`)
+export function getConversationTasks(conversationId: string): Promise<RuntimeTask[]> {
+  return api(`/conversations/${conversationId}/tasks`)
 }
 
-export function cancelProjectTask(projectId: string, taskId: string): Promise<RuntimeTask> {
-  return api(`/projects/${projectId}/tasks/${taskId}/cancel`, { method: 'POST' })
+export function stopConversationTask(conversationId: string, taskId: string): Promise<RuntimeTask> {
+  return api(`/conversations/${conversationId}/tasks/${taskId}/stop`, { method: 'POST' })
+}
+
+export function getConversationTaskOutput(
+  conversationId: string,
+  taskId: string,
+  before?: number,
+): Promise<RuntimeTaskOutput> {
+  const query = before === undefined ? '' : `?before=${before}`
+  return api(`/conversations/${conversationId}/tasks/${taskId}/output${query}`)
 }
 
 export async function getToolOutput(executionId: string): Promise<string> {
