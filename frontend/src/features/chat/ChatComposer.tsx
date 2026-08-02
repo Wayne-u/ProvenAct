@@ -177,62 +177,64 @@ export function ChatComposer({
           </button>
         ))}</div>
       )}
-      <div className="composer-editor">
-        {editingLabel && (
-          <div className="followup-editing-label">
-            <span>{editingLabel}</span>
-            <button type="button" onClick={onCancelEdit}>取消</button>
-          </div>
-        )}
-        <AttachmentTray attachments={attachments} onRemove={onRemoveAttachment} />
-        {selectedSkill && (
-          <button type="button" className="composer-skill-chip" aria-label={`移除 Skill ${selectedSkill}`} onClick={() => onSkill(null)}>
-            <Sparkles size={14} /><strong>{selectedSkill}</strong>
-          </button>
-        )}
-        <textarea
-          ref={textarea}
-          value={input}
-          onChange={(event) => onInput(event.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={(event) => {
-            const files = Array.from(event.clipboardData.files)
-            if (files.length) {
-              event.preventDefault()
-              onFiles(files)
-            }
-          }}
-          placeholder={running ? '输入消息，回车加入队列' : disabled ? '当前暂时无法输入' : '随心输入'}
-          disabled={disabled}
-          rows={2}
-        />
-      </div>
-      <div className="composer-footer">
-        <div className="composer-left">
-          <ComposerAddMenu
-            disabled={disabled}
-            agentDisabled={agentDisabled}
-            agentMode={agentMode}
-            onAgentMode={onAgentMode}
-            skills={userSkills}
-            selectedSkill={selectedSkill}
-            onSkill={(name) => onSkill(name)}
-            onFiles={onFiles}
-          />
-          <SelectMenu label="权限模式" className="permission-select" placement="above" value={permissionMode} options={permissionOptions} onChange={onPermissionMode} disabled={disabled} active={permissionMode !== 'auto'} showChevron={false} showTriggerIcon />
-          {agentMode === 'plan' && <button type="button" className="composer-mode-chip" disabled={agentDisabled} onClick={() => onAgentMode('default')}><ListChecks size={14} />{planCompleted ? '计划完成' : '计划模式'} <X size={11} /></button>}
-        </div>
-        <div className="composer-actions">
-          {contextControl}
-          <ComposerModelPanel profiles={profiles} profileId={profileId} thinking={thinking} disabled={disabled} onProfile={onProfile} onThinking={onThinking} />
-          {running && (
-            <button className="send-button stop-button" type="button" aria-label="停止回答" disabled={stopDisabled} onClick={onStop}>
-              <Square size={14} fill="currentColor" />
+      <div className="composer-surface">
+        <div className="composer-editor">
+          {editingLabel && (
+            <div className="followup-editing-label">
+              <span>{editingLabel}</span>
+              <button type="button" onClick={onCancelEdit}>取消</button>
+            </div>
+          )}
+          <AttachmentTray attachments={attachments} onRemove={onRemoveAttachment} />
+          {selectedSkill && (
+            <button type="button" className="composer-skill-chip" aria-label={`移除 Skill ${selectedSkill}`} onClick={() => onSkill(null)}>
+              <Sparkles size={14} /><strong>{selectedSkill}</strong>
             </button>
           )}
-          <button className="send-button" type="submit" aria-label={running ? '加入队列' : '发送'} disabled={disabled || !profileId || (!input.trim() && !attachments.length)}>
-            <Send size={17} />
-          </button>
+          <textarea
+            ref={textarea}
+            value={input}
+            onChange={(event) => onInput(event.target.value)}
+            onKeyDown={onKeyDown}
+            onPaste={(event) => {
+              const files = Array.from(event.clipboardData.files)
+              if (files.length) {
+                event.preventDefault()
+                onFiles(files)
+              }
+            }}
+            placeholder={running ? '输入消息，回车加入队列' : disabled ? '当前暂时无法输入' : '随心输入'}
+            disabled={disabled}
+            rows={2}
+          />
+        </div>
+        <div className="composer-footer">
+          <div className="composer-left">
+            <ComposerAddMenu
+              disabled={disabled}
+              agentDisabled={agentDisabled}
+              agentMode={agentMode}
+              onAgentMode={onAgentMode}
+              skills={userSkills}
+              selectedSkill={selectedSkill}
+              onSkill={(name) => onSkill(name)}
+              onFiles={onFiles}
+            />
+            <SelectMenu label="权限模式" className="permission-select" placement="above" value={permissionMode} options={permissionOptions} onChange={onPermissionMode} disabled={disabled} active={permissionMode !== 'auto'} showChevron={false} showTriggerIcon />
+            {agentMode === 'plan' && <button type="button" className="composer-mode-chip" disabled={agentDisabled} onClick={() => onAgentMode('default')}><ListChecks size={14} />{planCompleted ? '计划完成' : '计划模式'} <X size={11} /></button>}
+          </div>
+          <div className="composer-actions">
+            {contextControl}
+            <ComposerModelPanel profiles={profiles} profileId={profileId} thinking={thinking} disabled={disabled} onProfile={onProfile} onThinking={onThinking} />
+            {running && (
+              <button className="send-button stop-button" type="button" aria-label="停止回答" disabled={stopDisabled} onClick={onStop}>
+                <Square size={14} fill="currentColor" />
+              </button>
+            )}
+            <button className="send-button" type="submit" aria-label={running ? '加入队列' : '发送'} disabled={disabled || !profileId || (!input.trim() && !attachments.length)}>
+              <Send size={17} />
+            </button>
+          </div>
         </div>
       </div>
     </form>

@@ -6,6 +6,7 @@ import { initializeGlassConfig } from './shared/glassConfig'
 import './app/styles.css'
 import './app/anthropic-chat.css'
 import './app/anthropic-theme.css'
+import './app/composer-queue.css'
 
 initializeGlassConfig()
 
