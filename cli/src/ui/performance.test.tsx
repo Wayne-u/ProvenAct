@@ -85,3 +85,32 @@ it('closes the picker before a context switch finishes', async () => {
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(instance.lastFrame()).not.toContain('正在切换项目…')
 })
+
+it('closes session management before switching a conversation finishes', async () => {
+  const context = {navigation, messages: [userMessage]}
+  const collection = {
+    kind: 'conversation' as const,
+    active: [{id: 'conversation-1', label: '修复测试', description: '当前对话', current: true}],
+    archived: [],
+  }
+  const pending = new Promise<typeof context>(() => undefined)
+  const instance = render(
+    <App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={() => pending} onProfile={async () => context}
+      onOpenCollection={async () => ({data: collection, context})}
+      onCollectionAction={async () => ({data: collection, context})}
+      onPrompt={async () => { throw new Error('not called') }}
+    />,
+  )
+
+  instance.stdin.write('/session')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  instance.stdin.write('\r')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(instance.lastFrame()).toContain('会话管理')
+  instance.stdin.write('\r')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(instance.lastFrame()).not.toContain('会话管理')
+  expect(instance.lastFrame()).toContain('正在切换会话…')
+})

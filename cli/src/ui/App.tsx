@@ -192,6 +192,15 @@ export function App({
   }, {isActive: mode === 'chat'})
   useInput((_input, key) => key.escape && setMode('chat'), {isActive: mode === 'help' || mode === 'context'})
 
+  const switchContext = (action: () => Promise<AppContext>, actionNotice: string) => {
+    setPickerKind(undefined); setMode('chat'); setNotice(actionNotice); setBusy(true)
+    void action().then((next) => {
+      applyContext(next); setNotice(next.notice ?? '')
+    }).catch((error: unknown) => {
+      setNotice((error as Error).message)
+    }).finally(() => setBusy(false))
+  }
+
   const select = (item: PickerItem) => {
     if (busy) return
     if (item.kind === 'clear' && item.id === 'cancel') {
@@ -220,13 +229,7 @@ export function App({
     if (!action) return
     const actionNotice = item.kind === 'clear' ? '正在清空会话…'
       : `正在切换${item.kind === 'project' ? '项目' : item.kind === 'conversation' ? '会话' : '模型'}…`
-    setPickerKind(undefined); setMode('chat'); setNotice(actionNotice); setBusy(true)
-    void action().then((next) => {
-      applyContext(next)
-      setNotice(next.notice ?? '')
-    }).catch((error: unknown) => {
-      setNotice((error as Error).message)
-    }).finally(() => setBusy(false))
+    switchContext(action, actionNotice)
   }
 
   const createConversation = (title?: string) => {
@@ -536,7 +539,10 @@ export function App({
       ) : mode === 'collection' && collectionData && onCollectionAction ? (
         <CollectionPicker
           initial={collectionData} theme={theme} onAction={onCollectionAction} onContext={applyContext}
-          onSelect={collectionData.kind === 'project' ? onProject : onConversation} onClose={() => setMode('chat')}
+          onSelect={(id) => switchContext(
+            collectionData.kind === 'project' ? () => onProject(id) : () => onConversation(id),
+            `正在切换${collectionData.kind === 'project' ? '项目' : '会话'}…`,
+          )} onClose={() => setMode('chat')}
         />
       ) : !approval && !runAction && hasStatus && (
         <Box flexDirection="column" marginTop={1}>
