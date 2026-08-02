@@ -26,6 +26,8 @@ ToolStopReason = Literal[
     "round_limit",
     "policy_stop",
     "approval_required",
+    "empty_response",
+    "output_exhausted",
 ]
 AgentMode = Literal["default", "plan"]
 

@@ -28,7 +28,12 @@ async def finish_without_tools(
     content = (decision.get("content") or "").strip()
     if not content:
         if finish_reason != "length":
-            raise RuntimeError("模型既未调用工具，也未返回正文")
+            return tool_loop_outcome(
+                state,
+                buffer,
+                finish_reason=finish_reason,
+                stop_reason="empty_response",
+            )
         output_tokens = max(0, int(usage.get("output_tokens", 0) or 0))
         reasoning_tokens = max(0, int(usage.get("reasoning_tokens", 0) or 0))
         return tool_loop_outcome(

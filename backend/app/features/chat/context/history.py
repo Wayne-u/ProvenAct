@@ -162,6 +162,19 @@ def _run_tool_messages(run: ConversationRun) -> list[dict[str, Any]]:
     ]
 
 
+def _merge_user_content(contents: list[str | list[dict[str, object]]]):
+    if all(isinstance(content, str) for content in contents):
+        return "\n\n".join(str(content) for content in contents if content)
+    blocks = []
+    for content in contents:
+        blocks.extend(
+            [{"type": "text", "text": content}]
+            if isinstance(content, str)
+            else [dict(block) for block in content]
+        )
+    return blocks
+
+
 def run_history_turn(
     session: Session,
     run: ConversationRun,
@@ -186,9 +199,11 @@ def run_history_turn(
     ]
     from app.features.chat.followups.guidance import guidance_history_messages
 
-    turn.extend(
-        guidance_history_messages(session, run, supports_vision=supports_vision)
-    )
+    guidance = guidance_history_messages(session, run, supports_vision=supports_vision)
+    if guidance:
+        turn[0]["content"] = _merge_user_content(
+            [turn[0]["content"], *(message["content"] for message in guidance)]
+        )
     turn.append(
         {
             "role": "assistant",

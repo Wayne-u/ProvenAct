@@ -9,6 +9,7 @@ import pytest
 from app.features.chat.context.models import ContextGeneration
 from app.features.chat.attachments import StagedAttachment
 from app.features.chat.context.store import initialize_conversation_context
+from app.features.chat.context.history import run_history_turn
 from app.features.chat.followups.guidance import run_boundary_inputs
 from app.features.chat.followups.api import steer_run
 from app.features.chat.followups.models import ConversationFollowUp
@@ -35,6 +36,7 @@ from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.tools.state import ToolLoopState
+from app.runtime.tools.context import ToolContextBuffer
 
 
 def _active_conversation(tmp_path) -> tuple[str, str, str]:
@@ -235,6 +237,31 @@ async def test_guidance_is_consumed_once_without_changing_prefix(tmp_path):
     assert "change course" in str(first.messages[0]["content"])
     assert second.messages == []
     assert state.prefix_hash == "stable-prefix"
+
+
+def test_consumed_guidance_keeps_future_history_as_one_complete_turn(tmp_path):
+    conversation_id, run_id, profile_id = _active_conversation(tmp_path)
+    with SessionLocal() as session:
+        item = create_followup(session, conversation_id, _body(profile_id, "change course"), [])
+        run = session.get(ConversationRun, run_id)
+        item.mode = "steer"
+        item.status = "consumed"
+        item.target_run_id = run.id
+        run.status = "succeeded"
+        user = session.get(Message, run.user_message_id)
+        assistant = session.get(Message, run.assistant_message_id)
+        assistant.content = "done"
+        assistant.status = "succeeded"
+        session.flush()
+        turn = run_history_turn(session, run, user, assistant)
+
+    assert [message["role"] for message in turn] == ["user", "assistant"]
+    assert "change course" in str(turn[0]["content"])
+    ToolContextBuffer(
+        [*turn, {"role": "user", "content": "next"}],
+        max_context_tokens=10_000,
+        max_tool_tokens=5_000,
+    )
 
 
 @pytest.mark.asyncio

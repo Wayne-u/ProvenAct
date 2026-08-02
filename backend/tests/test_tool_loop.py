@@ -119,6 +119,32 @@ async def test_tool_loop_projects_model_snapshots_and_final_disposition():
 
 
 @pytest.mark.asyncio
+async def test_tool_loop_returns_empty_response_for_run_level_task_parking():
+    class Client:
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            return {"content": "", "tool_calls": []}, {"finish_reason": "stop"}
+
+    async def observe_tool(_activity):
+        return None
+
+    outcome = await run_tool_loop(
+        Client(),
+        ToolLoopState([{"role": "user", "content": "等待后台任务"}]),
+        ToolRuntime(ToolRegistry([])),
+        tool_context(),
+        max_rounds=1,
+        max_tool_calls=1,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=10_000,
+        thinking_effort="off",
+        observer=observe_tool,
+    )
+
+    assert outcome.stop_reason == "empty_response"
+
+
+@pytest.mark.asyncio
 async def test_boundary_input_supersedes_an_uncommitted_model_answer():
     class Client:
         calls = 0

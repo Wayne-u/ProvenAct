@@ -432,6 +432,8 @@ async def process_chat_run(run_id: str) -> None:
         return
     if _park_run_for_join_tasks(run_id, tool_session, loop):
         return
+    if loop.stop_reason == "empty_response":
+        raise RuntimeError("模型既未调用工具，也未返回正文")
     try:
         incomplete_stop = loop.stop_reason in {
             "round_limit",
