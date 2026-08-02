@@ -53,6 +53,12 @@ def _log_path(run_id: str, call_id: str) -> Path:
     )
 
 
+def tool_log_artifact_path(run_id: str, call_id: str) -> str:
+    return _log_path(run_id, call_id).relative_to(
+        get_settings().context_artifact_dir
+    ).as_posix()
+
+
 def tool_working_directory(run_id: str, call_id: str) -> Path:
     path = (
         get_settings().run_artifact_dir

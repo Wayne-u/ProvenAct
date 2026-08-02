@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,7 +13,7 @@ from app.features.chat.runs.models import ConversationRun
 from app.features.projects.models import Project
 from app.persistence.database import get_session
 from app.persistence.models import Conversation
-from app.runtime.tools.artifacts import resolve_artifact
+from app.runtime.tools.artifacts import resolve_artifact, tool_log_artifact_path
 
 from .models import RuntimeTask
 from .registry import task_registry
@@ -25,11 +25,12 @@ router = APIRouter(tags=["runtime-tasks"])
 class RuntimeTaskRead(BaseModel):
     id: str
     run_id: str
-    conversation_id: str
-    conversation_title: str
     call_id: str
     kind: str
     status: str
+    command: str
+    cwd: str
+    effect: str
     pid: int | None = None
     shell_version: str = ""
     exit_code: int | None = None
@@ -42,26 +43,85 @@ class RuntimeTaskRead(BaseModel):
     finished_at: datetime | None = None
 
 
-def _task_read(
-    task: RuntimeTask,
+class RuntimeTaskOutputRead(BaseModel):
+    content: str
+    start: int
+    end: int
+    total_bytes: int
+    has_more_before: bool
+    status: str
+
+
+def _conversation(session: Session, conversation_id: str) -> Conversation:
+    conversation = session.scalar(
+        select(Conversation)
+        .join(Project, Project.id == Conversation.project_id)
+        .where(
+            Conversation.id == conversation_id,
+            Conversation.archived_at.is_(None),
+            Project.archived_at.is_(None),
+        )
+    )
+    if not conversation:
+        raise HTTPException(404, "对话不存在或已归档")
+    return conversation
+
+
+def _conversation_task(
+    session: Session,
     conversation_id: str,
-    conversation_title: str,
-) -> RuntimeTaskRead:
+    task_id: str,
+) -> RuntimeTask:
+    _conversation(session, conversation_id)
+    task = session.scalar(
+        select(RuntimeTask)
+        .join(ConversationRun, ConversationRun.id == RuntimeTask.run_id)
+        .where(
+            RuntimeTask.id == task_id,
+            ConversationRun.conversation_id == conversation_id,
+        )
+    )
+    if not task:
+        raise HTTPException(404, "后台任务不存在")
+    return task
+
+
+def _execution_details(task: RuntimeTask) -> tuple[str, str, str, str]:
+    payload = json.loads(task.execution_plan_json)
+    shell_plan = payload.get("shell_plan")
+    if not isinstance(shell_plan, dict):
+        raise RuntimeError("后台任务缺少 Shell 执行计划")
+    command = shell_plan.get("display_command") or shell_plan.get("command")
+    cwd = shell_plan.get("cwd")
+    shell_version = shell_plan.get("shell_version")
+    effect = payload.get("effect")
+    if not all(isinstance(value, str) and value for value in (command, cwd, shell_version, effect)):
+        raise RuntimeError("后台任务 Shell 执行计划不完整")
+    return command, cwd, shell_version, effect
+
+
+def _output_path(task: RuntimeTask) -> Path:
+    return resolve_artifact(tool_log_artifact_path(task.run_id, task.call_id))
+
+
+def _task_read(task: RuntimeTask) -> RuntimeTaskRead:
     result = json.loads(task.result_json or "{}")
+    command, cwd, shell_version, effect = _execution_details(task)
     return RuntimeTaskRead(
         id=task.id,
         run_id=task.run_id,
-        conversation_id=conversation_id,
-        conversation_title=conversation_title,
         call_id=task.call_id,
         kind=task.kind,
         status=task.status,
+        command=command,
+        cwd=cwd,
+        effect=effect,
         pid=result.get("pid"),
-        shell_version=str(result.get("shell_version") or ""),
+        shell_version=shell_version,
         exit_code=result.get("exit_code"),
         elapsed_ms=result.get("elapsed_ms"),
         timed_out=bool(result.get("timed_out")),
-        artifact_available=bool(result.get("artifact_path")),
+        artifact_available=_output_path(task).is_file(),
         error=task.error or "",
         created_at=task.created_at,
         started_at=task.started_at,
@@ -69,94 +129,77 @@ def _task_read(
     )
 
 
-def _project(session: Session, project_id: str) -> Project:
-    project = session.scalar(
-        select(Project).where(
-            Project.id == project_id,
-            Project.archived_at.is_(None),
-        )
-    )
-    if not project:
-        raise HTTPException(404, "项目不存在")
-    return project
+def _read_utf8_window(path: Path, before: int | None, max_bytes: int) -> tuple[str, int, int, int]:
+    total = path.stat().st_size
+    end = min(before if before is not None else total, total)
+    start = max(0, end - max_bytes)
+    with path.open("rb") as stream:
+        stream.seek(start)
+        data = stream.read(end - start)
+    for skipped in range(min(4, len(data) + 1)):
+        try:
+            return data[skipped:].decode("utf-8"), start + skipped, end, total
+        except UnicodeDecodeError as exc:
+            if exc.start != 0:
+                return data[skipped:].decode("utf-8", errors="replace"), start + skipped, end, total
+    raise RuntimeError("后台任务输出不是有效的 UTF-8 文本")
 
 
-def _project_task(
-    session: Session,
-    project_id: str,
-    task_id: str,
-) -> tuple[RuntimeTask, str, str]:
-    _project(session, project_id)
-    row = session.execute(
-        select(RuntimeTask, Conversation.id, Conversation.title)
-        .join(ConversationRun, ConversationRun.id == RuntimeTask.run_id)
-        .join(Conversation, Conversation.id == ConversationRun.conversation_id)
-        .where(
-            RuntimeTask.id == task_id,
-            Conversation.project_id == project_id,
-        )
-    ).one_or_none()
-    if not row:
-        raise HTTPException(404, "后台任务不存在")
-    return row
-
-
-@router.get("/projects/{project_id}/tasks", response_model=list[RuntimeTaskRead])
-def get_project_tasks(
-    project_id: str,
+@router.get("/conversations/{conversation_id}/tasks", response_model=list[RuntimeTaskRead])
+def get_conversation_tasks(
+    conversation_id: str,
     limit: int = Query(default=50, ge=1, le=100),
     session: Session = Depends(get_session),
 ):
-    _project(session, project_id)
-    rows = session.execute(
-        select(RuntimeTask, Conversation.id, Conversation.title)
+    _conversation(session, conversation_id)
+    tasks = session.scalars(
+        select(RuntimeTask)
         .join(ConversationRun, ConversationRun.id == RuntimeTask.run_id)
-        .join(Conversation, Conversation.id == ConversationRun.conversation_id)
-        .where(Conversation.project_id == project_id)
+        .where(ConversationRun.conversation_id == conversation_id)
         .order_by(RuntimeTask.created_at.desc(), RuntimeTask.id.desc())
         .limit(limit)
     )
-    return [_task_read(task, conversation_id, title) for task, conversation_id, title in rows]
+    return [_task_read(task) for task in tasks]
 
 
 @router.post(
-    "/projects/{project_id}/tasks/{task_id}/cancel",
+    "/conversations/{conversation_id}/tasks/{task_id}/stop",
     response_model=RuntimeTaskRead,
 )
-async def cancel_project_task(
-    project_id: str,
+async def stop_conversation_task(
+    conversation_id: str,
     task_id: str,
     session: Session = Depends(get_session),
 ):
-    task, _conversation_id, _title = _project_task(
-        session,
-        project_id,
-        task_id,
-    )
+    task = _conversation_task(session, conversation_id, task_id)
+    if task.status not in {"queued", "running"}:
+        raise HTTPException(409, "只有等待或运行中的后台任务可以停止")
     await task_registry.cancel(task.run_id, task.id)
     session.expire_all()
-    task, conversation_id, title = _project_task(session, project_id, task_id)
-    return _task_read(task, conversation_id, title)
+    return _task_read(_conversation_task(session, conversation_id, task_id))
 
 
 @router.get(
-    "/projects/{project_id}/tasks/{task_id}/output",
-    response_class=FileResponse,
+    "/conversations/{conversation_id}/tasks/{task_id}/output",
+    response_model=RuntimeTaskOutputRead,
 )
-def get_project_task_output(
-    project_id: str,
+def get_conversation_task_output(
+    conversation_id: str,
     task_id: str,
+    before: int | None = Query(default=None, ge=0),
+    max_bytes: int = Query(default=64 * 1024, ge=1024, le=512 * 1024),
     session: Session = Depends(get_session),
 ):
-    task, _conversation_id, _title = _project_task(session, project_id, task_id)
-    artifact_path = json.loads(task.result_json or "{}").get("artifact_path")
-    if not artifact_path:
-        raise HTTPException(404, "后台任务输出不存在")
-    path = resolve_artifact(artifact_path)
+    task = _conversation_task(session, conversation_id, task_id)
+    path = _output_path(task)
     if not path.is_file():
-        raise HTTPException(404, "后台任务输出不存在")
-    return FileResponse(
-        path,
-        media_type="text/plain; charset=utf-8",
-        filename=f"shell-task-{task.id}.log",
+        raise HTTPException(404, "后台任务尚无输出")
+    content, start, end, total = _read_utf8_window(path, before, max_bytes)
+    return RuntimeTaskOutputRead(
+        content=content,
+        start=start,
+        end=end,
+        total_bytes=total,
+        has_more_before=start > 0,
+        status=task.status,
     )

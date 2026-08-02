@@ -11,13 +11,14 @@ from sqlalchemy import select, update
 from app.features.chat.runs.models import ConversationRun
 from app.features.tasks.models import RuntimeTask
 from app.persistence.database import SessionLocal
-from app.persistence.models import Conversation, utcnow
+from app.persistence.models import utcnow
 from app.runtime.tools.errors import ToolFailure
 
 
 TaskStatus = Literal[
     "queued",
     "running",
+    "canceling",
     "succeeded",
     "failed",
     "canceled",
@@ -49,7 +50,7 @@ class TaskRegistry:
         with SessionLocal.begin() as session:
             session.execute(
                 update(RuntimeTask)
-                .where(RuntimeTask.status.in_({"queued", "running"}))
+                .where(RuntimeTask.status.in_({"queued", "running", "canceling"}))
                 .values(
                     status="interrupted",
                     error="服务重启，后台任务已中断",
@@ -69,7 +70,7 @@ class TaskRegistry:
         with SessionLocal.begin() as session:
             session.execute(
                 update(RuntimeTask)
-                .where(RuntimeTask.status.in_({"queued", "running"}))
+                .where(RuntimeTask.status.in_({"queued", "running", "canceling"}))
                 .values(
                     status="interrupted",
                     error="服务停止，后台任务已中断",
@@ -139,7 +140,7 @@ class TaskRegistry:
                 error=(
                     "服务停止，后台任务已中断"
                     if self._stopping
-                    else "后台任务已取消"
+                    else "后台任务已停止"
                 ),
                 finished=True,
             )
@@ -198,7 +199,7 @@ class TaskRegistry:
                     .where(
                         RuntimeTask.run_id == run_id,
                         RuntimeTask.kind == "shell_join",
-                        RuntimeTask.status.in_({"queued", "running"}),
+                        RuntimeTask.status.in_({"queued", "running", "canceling"}),
                     )
                     .order_by(RuntimeTask.created_at, RuntimeTask.id)
                 )
@@ -224,7 +225,7 @@ class TaskRegistry:
             .where(
                 RuntimeTask.run_id == run_id,
                 RuntimeTask.kind == "shell_join",
-                RuntimeTask.status.in_({"queued", "running"}),
+                RuntimeTask.status.in_({"queued", "running", "canceling"}),
             )
             .limit(1)
         )
@@ -281,12 +282,17 @@ class TaskRegistry:
         if active:
             self._update(
                 task_id,
-                status="canceled",
-                error="后台任务已取消",
-                finished=True,
+                status="canceling",
             )
             active.task.cancel()
             await asyncio.gather(active.task, return_exceptions=True)
+            with SessionLocal() as session:
+                record = session.get(RuntimeTask, task_id)
+                if record and record.status == "canceling":
+                    record.status = "canceled"
+                    record.error = "后台任务已停止"
+                    record.finished_at = utcnow()
+                    session.commit()
         return await self.read(run_id, task_id)
 
     @staticmethod
@@ -303,21 +309,19 @@ class TaskRegistry:
     @staticmethod
     def _authorize(run_id: str, task_id: str) -> None:
         with SessionLocal() as session:
-            current_project_id = session.scalar(
-                select(Conversation.project_id)
-                .join(ConversationRun, ConversationRun.conversation_id == Conversation.id)
+            current_conversation_id = session.scalar(
+                select(ConversationRun.conversation_id)
                 .where(ConversationRun.id == run_id)
             )
-            owner_project_id = session.scalar(
-                select(Conversation.project_id)
-                .join(ConversationRun, ConversationRun.conversation_id == Conversation.id)
+            owner_conversation_id = session.scalar(
+                select(ConversationRun.conversation_id)
                 .join(RuntimeTask, RuntimeTask.run_id == ConversationRun.id)
                 .where(RuntimeTask.id == task_id)
             )
             if (
-                not current_project_id
-                or not owner_project_id
-                or current_project_id != owner_project_id
+                not current_conversation_id
+                or not owner_conversation_id
+                or current_conversation_id != owner_conversation_id
             ):
                 raise ToolFailure("后台任务不存在", code="TASK_NOT_FOUND")
 

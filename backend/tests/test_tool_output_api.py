@@ -31,13 +31,25 @@ def test_runtime_task_api_lists_status_and_serves_output(tmp_path: Path):
         storage_key = f"runs/{run['id']}/tools/background-output.log"
         path = get_settings().context_artifact_dir / storage_key
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("background output", encoding="utf-8")
+        complete_output = "旧输出\n" + "x" * 1100 + "\nbackground output"
+        path.write_bytes(complete_output.encode("utf-8"))
         with SessionLocal() as session:
             task = RuntimeTask(
                 run_id=run["id"],
                 call_id="background-output",
                 kind="shell",
                 status="succeeded",
+                execution_plan_json=json.dumps(
+                    {
+                        "shell_plan": {
+                            "command": "Write-Output background",
+                            "display_command": "Write-Output background",
+                            "cwd": ".",
+                            "shell_version": "7.6.3",
+                        },
+                        "effect": "read",
+                    }
+                ),
                 result_json=json.dumps(
                     {
                         "shell_version": "7.6.3",
@@ -52,17 +64,18 @@ def test_runtime_task_api_lists_status_and_serves_output(tmp_path: Path):
             task_id = task.id
             session.commit()
 
-        listed = client.get(f"/api/projects/{project['id']}/tasks")
+        listed = client.get(f"/api/conversations/{conversation['id']}/tasks")
         assert listed.status_code == 200
         assert listed.json() == [
             {
                 "id": task_id,
                 "run_id": run["id"],
-                "conversation_id": conversation["id"],
-                "conversation_title": "运行后台命令",
                 "call_id": "background-output",
                 "kind": "shell",
                 "status": "succeeded",
+                "command": "Write-Output background",
+                "cwd": ".",
+                "effect": "read",
                 "pid": None,
                 "shell_version": "7.6.3",
                 "exit_code": 0,
@@ -76,25 +89,35 @@ def test_runtime_task_api_lists_status_and_serves_output(tmp_path: Path):
             }
         ]
         output = client.get(
-            f"/api/projects/{project['id']}/tasks/{task_id}/output"
+            f"/api/conversations/{conversation['id']}/tasks/{task_id}/output",
+            params={"max_bytes": 1024},
         )
         assert output.status_code == 200
-        assert output.text == "background output"
-        canceled = client.post(
-            f"/api/projects/{project['id']}/tasks/{task_id}/cancel"
+        tail = output.json()
+        assert tail["content"].endswith("background output")
+        assert tail["has_more_before"] is True
+        older = client.get(
+            f"/api/conversations/{conversation['id']}/tasks/{task_id}/output",
+            params={"before": tail["start"], "max_bytes": 1024},
+        ).json()
+        assert older["content"] + tail["content"] == complete_output
+        stopped = client.post(
+            f"/api/conversations/{conversation['id']}/tasks/{task_id}/stop"
         )
-        assert canceled.status_code == 200
-        assert canceled.json()["status"] == "succeeded"
+        assert stopped.status_code == 409
+        other_conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        assert client.get(
+            f"/api/conversations/{other_conversation['id']}/tasks"
+        ).json() == []
+        assert client.get(
+            f"/api/conversations/{other_conversation['id']}/tasks/{task_id}/output"
+        ).status_code == 404
         other_project = create_project(
             client,
             tmp_path / "other-runtime-task-project",
-        )
-        assert client.get(f"/api/projects/{other_project['id']}/tasks").json() == []
-        assert (
-            client.get(
-                f"/api/projects/{other_project['id']}/tasks/{task_id}/output"
-            ).status_code
-            == 404
         )
         assert client.post(f"/api/projects/{project['id']}/archive").status_code == 200
         assert client.delete(f"/api/projects/{project['id']}").status_code == 204

@@ -90,8 +90,8 @@ def _conversation_runs(
 
 
 @pytest.mark.asyncio
-async def test_runtime_task_persists_completion_and_allows_same_project():
-    owner_run, later_run = _conversation_runs(2, separate_conversations=True)
+async def test_runtime_task_persists_completion_and_allows_same_conversation():
+    owner_run, later_run = _conversation_runs(2)
     registry = TaskRegistry()
     release = asyncio.Event()
 
@@ -267,8 +267,7 @@ async def test_runtime_task_cancel_and_restart_are_terminal():
 
 @pytest.mark.asyncio
 async def test_runtime_task_is_hidden_from_other_conversations():
-    owner_run = _conversation_runs()[0]
-    other_run = _conversation_runs()[0]
+    owner_run, other_run = _conversation_runs(2, separate_conversations=True)
     registry = TaskRegistry()
 
     async def work(_task_id):
