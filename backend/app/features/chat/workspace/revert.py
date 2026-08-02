@@ -110,6 +110,8 @@ def workspace_line_changes_by_run(
             if change.last.after_size is not None:
                 after_blobs[path] = change.last.after_blob_id
     totals = {run_id: (0, 0) for run_id in changes_by_run}
+    if not owners:
+        return totals
     for path, (added, deleted) in store.objects.diff_numstat(
         before_blobs,
         after_blobs,

@@ -499,6 +499,8 @@ export interface WorkspaceChanges {
   changes: WorkspaceChange[]
   source_change_count: number
   metadata_change_count: number
+  added_lines: number
+  deleted_lines: number
   notice: string
 }
 

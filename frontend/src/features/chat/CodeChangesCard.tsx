@@ -1,12 +1,11 @@
 import { ChevronDown, FileDiff, RotateCcw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../../shared/api'
-import type { ConversationRun, WorkspaceChanges } from '../../shared/types'
+import type { ConversationRun, RunEvent, WorkspaceChanges } from '../../shared/types'
 
-const terminal = new Set(['succeeded', 'failed', 'canceled'])
-
-export function CodeChangesCard({ run, disabled, onRevert }: {
+export function CodeChangesCard({ run, events, disabled, onRevert }: {
   run: ConversationRun
+  events: RunEvent[]
   disabled: boolean
   onRevert?: () => void
 }) {
@@ -14,15 +13,22 @@ export function CodeChangesCard({ run, disabled, onRevert }: {
   const [expanded, setExpanded] = useState(false)
   const [visibleCount, setVisibleCount] = useState(50)
   const [error, setError] = useState('')
+  const workspaceRevision = events.reduce((latest, event) => (
+    event.event_type === 'tool_finished'
+      && event.status === 'succeeded'
+      && event.tool?.tool_name === 'edit_file'
+      ? Math.max(latest, event.id)
+      : latest
+  ), 0)
 
   useEffect(() => {
-    if (!run.workspace_change_count || !terminal.has(run.status)) return
+    if (!run.workspace_change_count) return
     let current = true
     api<WorkspaceChanges>(`/runs/${run.id}/workspace-changes`)
-      .then((result) => { if (current) setChanges(result) })
+      .then((result) => { if (current) { setChanges(result); setError('') } })
       .catch((reason) => { if (current) setError((reason as Error).message) })
     return () => { current = false }
-  }, [run.id, run.status, run.workspace_change_count])
+  }, [run.id, run.workspace_change_count, workspaceRevision])
 
   if (!run.workspace_change_count) return null
   const files = changes?.changes.filter((item) => item.content_kind === 'text') ?? []
@@ -32,12 +38,21 @@ export function CodeChangesCard({ run, disabled, onRevert }: {
       ? `已编辑 ${changes.source_change_count} 个文件${changes.metadata_change_count ? ` · 产物 ${changes.metadata_change_count}` : ''}`
       : `生成 ${changes.metadata_change_count} 个非源码文件`
     : `检测到 ${run.workspace_change_count} 项工作区变化`
+  const lineChanges = changes
+    ? { added: changes.added_lines, deleted: changes.deleted_lines }
+    : null
   return <section className="code-changes-card">
     <header>
       <FileDiff size={15} />
       <button type="button" className="code-changes-toggle" onClick={() => setExpanded((value) => !value)} disabled={!changes}>
-        <strong>{title}</strong>
-        <span>{files.slice(0, 3).map((item) => item.path).join(' · ') || (error ? `读取失败：${error}` : '正在读取变更')}</span>
+        <div className="code-changes-title">
+          <strong>{title}</strong>
+          {lineChanges && <span className="code-line-delta" aria-label={`新增 ${lineChanges.added} 行，删除 ${lineChanges.deleted} 行`}>
+            <b className="added">+{lineChanges.added}</b>
+            <b className="deleted">-{lineChanges.deleted}</b>
+          </span>}
+        </div>
+        <span className="code-change-paths">{files.slice(0, 3).map((item) => item.path).join(' · ') || (error ? `读取失败：${error}` : '正在读取变更')}</span>
         <ChevronDown className={expanded ? 'open' : ''} size={13} />
       </button>
       {run.can_revert && onRevert && <button type="button" className="code-revert" onClick={onRevert} disabled={disabled} title="撤销本次代码修改"><RotateCcw size={14} /> 撤销</button>}

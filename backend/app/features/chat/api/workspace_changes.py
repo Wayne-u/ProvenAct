@@ -176,7 +176,7 @@ def _run_workspace(session: Session, run: ConversationRun) -> Workspace:
 
 
 @router.get("/runs/{run_id}/workspace-changes", response_model=WorkspaceChangesRead)
-def get_workspace_changes(run_id: str, session: Session = Depends(get_session)):
+async def get_workspace_changes(run_id: str, session: Session = Depends(get_session)):
     run = active_project_run(session, run_id)
     rows = list(
         session.execute(
@@ -189,6 +189,15 @@ def get_workspace_changes(run_id: str, session: Session = Depends(get_session)):
     patches = [patch for patch, _tool_name in rows]
     tool_names = {patch.tool_execution_id: tool_name for patch, tool_name in rows}
     aggregated = aggregate_workspace_patches(patches)
+    added_lines, deleted_lines = 0, 0
+    if any(change.is_text for change in aggregated):
+        workspace = _run_workspace(session, run)
+        store = WorkspaceSnapshotStore(workspace, get_settings().workspace_snapshot_dir)
+        added_lines, deleted_lines = (await asyncio.to_thread(
+            workspace_line_changes_by_run,
+            store,
+            {run.id: aggregated},
+        ))[run.id]
     changes = [
         WorkspaceChangeRead(
             id=change.last.id,
@@ -217,6 +226,8 @@ def get_workspace_changes(run_id: str, session: Session = Depends(get_session)):
         changes=changes,
         source_change_count=revertable_change_count(patches),
         metadata_change_count=sum(not item.is_text for item in aggregated),
+        added_lines=added_lines,
+        deleted_lines=deleted_lines,
         notice="构建目录和二进制只记录元数据，不参与源码回退。",
     )
 

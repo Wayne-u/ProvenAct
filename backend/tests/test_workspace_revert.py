@@ -814,13 +814,29 @@ def _cleanup(workspace: Workspace, ids: dict[str, str]) -> None:
 
 
 @pytest.mark.asyncio
+async def test_running_workspace_changes_report_live_line_totals(tmp_path: Path):
+    workspace, _root, ids = await _captured_run(tmp_path)
+    try:
+        with SessionLocal() as session:
+            run = session.get(ConversationRun, ids["run"])
+            run.status = "running"
+            session.commit()
+        with SessionLocal() as session:
+            changes = await get_workspace_changes(ids["run"], session)
+        assert (changes.added_lines, changes.deleted_lines) == (2, 2)
+    finally:
+        _cleanup(workspace, ids)
+
+
+@pytest.mark.asyncio
 async def test_terminal_run_reverts_source_once_but_keeps_build_artifacts(tmp_path: Path):
     workspace, root, ids = await _captured_run(tmp_path)
     try:
         with SessionLocal() as session:
-            changes = get_workspace_changes(ids["run"], session)
+            changes = await get_workspace_changes(ids["run"], session)
             assert changes.source_change_count == 3
             assert changes.metadata_change_count == 1
+            assert (changes.added_lines, changes.deleted_lines) == (2, 2)
             reverted = await revert_workspace_changes(ids["run"], session)
             assert reverted.reverted_at is not None
             assert reverted.can_revert is False

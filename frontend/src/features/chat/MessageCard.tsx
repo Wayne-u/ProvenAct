@@ -82,7 +82,7 @@ export function MessageCard({
           </small>
         ) : null}
         {citations}
-        {message.role === 'assistant' && run && <CodeChangesCard run={run} disabled={actionBusy} onRevert={onRevert} />}
+        {message.role === 'assistant' && run && <CodeChangesCard run={run} events={events} disabled={actionBusy} onRevert={onRevert} />}
         {message.role === 'assistant' && (run || message.model_label) && (
           <div className="message-meta">
             {run && ['succeeded', 'failed', 'canceled'].includes(run.status) && <div className="message-actions">

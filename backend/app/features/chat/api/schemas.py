@@ -342,6 +342,8 @@ class WorkspaceChangesRead(BaseModel):
     changes: list[WorkspaceChangeRead]
     source_change_count: int
     metadata_change_count: int
+    added_lines: int
+    deleted_lines: int
     notice: str
 
 
