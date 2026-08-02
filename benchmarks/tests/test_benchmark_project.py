@@ -1,28 +1,42 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import subprocess
 import sys
 import urllib.request
 from argparse import Namespace
 from pathlib import Path
 
 from benchmarks.harness_bench import (
+    _case_result,
     _copy_fixtures,
     _count_tool_errors,
+    _load_module,
     _prepare_public_mock,
     _require_succeeded,
     _score_oracle,
     _tool_outcomes,
 )
+from benchmarks.oracle_compat import (
+    SCALAR_HASH_FILES,
+    affected_task_ids,
+    prepare_oracle_module,
+)
 from benchmarks.report import build_report
 from benchmarks.runtime import (
+    AgentCaseSession,
     RunStore,
     ensure_project,
     reset_incomplete_workspace,
     wait_agent_run,
 )
-from benchmarks.selection import apply_overrides, select_harness_tasks
+from benchmarks.selection import (
+    apply_overrides,
+    filter_unsupported_vision_tasks,
+    select_harness_tasks,
+)
 from benchmarks.skill_harness.validation import validate_skill_harness
 from benchmarks.thinking import resolve_thinking
 
@@ -93,6 +107,37 @@ def test_harness_rejects_failed_agent_run():
         assert "provider rejected effort" in str(exc)
     else:
         raise AssertionError("failed run must not reach the oracle")
+
+
+def test_failed_case_result_is_checkpointable_with_usage(tmp_path):
+    task = Namespace(task_id="case-1", title="Case", tags=["tool"])
+    rounds = [
+        {
+            "run": {
+                "status": "timed_out",
+                "input_tokens": 100,
+                "cached_input_tokens": 80,
+            },
+            "events": [],
+        }
+    ]
+
+    result = _case_result(
+        task,
+        "harness_bench",
+        tmp_path,
+        0.0,
+        rounds,
+        [],
+        {"checks": [], "outcome_score": 0.0, "error": "timed out"},
+        execution_error="timed out",
+    )
+
+    assert result["status"] == "completed"
+    assert result["run_status"] == "timed_out"
+    assert result["score"] == 0.0
+    assert result["execution_error"] == "timed out"
+    assert result["rounds"][0]["run"]["input_tokens"] == 100
 
 
 def test_oracle_exception_scores_only_that_case_as_zero(tmp_path):
@@ -199,6 +244,74 @@ def test_resume_reuses_project_bound_to_workspace(tmp_path):
     assert ensure_project(Api(), tmp_path, "case") == project
 
 
+def test_agent_case_session_preserves_the_run_contract(monkeypatch, tmp_path):
+    calls = []
+
+    class Api:
+        def json(self, method, path):
+            calls.append(("json", method, path))
+            if path == "/projects":
+                return []
+            if path.endswith("/messages"):
+                return [{"role": "assistant", "content": "done"}]
+            raise AssertionError(path)
+
+        def create_project(self, workspace, name):
+            calls.append(("create_project", workspace, name))
+            return {"id": "project-1", "root_path": str(workspace)}
+
+        def create_conversation(self, *args, **kwargs):
+            calls.append(("create_conversation", args, kwargs))
+            return {"id": "conversation-1"}
+
+        def start_run(self, *args, **kwargs):
+            calls.append(("start_run", args, kwargs))
+            return {"id": "run-1"}
+
+    monkeypatch.setattr(
+        "benchmarks.runtime.wait_agent_run",
+        lambda api, run_id, timeout: (
+            {"id": run_id, "status": "succeeded"},
+            [{"event_type": "assistant_stream_finished"}],
+        ),
+    )
+    api = Api()
+    session = AgentCaseSession.create(
+        api,
+        tmp_path,
+        "profile-1",
+        "harness_bench case-1",
+        "Case title",
+        "xhigh",
+    )
+    run, events = session.run(
+        "prompt", timeout=180, thinking_effort="xhigh"
+    )
+
+    assert calls[1] == ("create_project", tmp_path, "harness_bench case-1")
+    assert calls[2] == (
+        "create_conversation",
+        ("project-1", "profile-1", "Case title"),
+        {
+            "thinking_effort": "xhigh",
+            "permission_mode": "full_access",
+            "agent_mode": "default",
+        },
+    )
+    assert calls[3] == (
+        "start_run",
+        ("conversation-1", "prompt"),
+        {
+            "requested_skill": None,
+            "thinking_effort": "xhigh",
+            "permission_mode": "full_access",
+        },
+    )
+    assert run["status"] == "succeeded"
+    assert events == [{"event_type": "assistant_stream_finished"}]
+    assert session.messages() == [{"role": "assistant", "content": "done"}]
+
+
 def test_configuration_contains_only_supported_harnesses():
     lock = json.loads(
         (ROOT / "benchmarks" / "source-lock.json").read_text(encoding="utf-8")
@@ -253,6 +366,79 @@ def test_cli_overrides_and_harness_filters():
     assert select_harness_tasks(tasks, resolved["harness_bench"]) == ["b"]
 
 
+def test_nonvision_profile_skips_only_explicit_visual_tasks():
+    tasks = {
+        "008-image-recognize": Namespace(tags={"vision", "multimodal", "images"}),
+        "013-image-edit": Namespace(tags={"multimodal", "image-editing"}),
+        "081-local-html-dom-form-extract": Namespace(tags={"no-vision", "local-html"}),
+        "plain": Namespace(tags={"file"}),
+    }
+    task_ids = list(tasks)
+
+    selected, skipped = filter_unsupported_vision_tasks(
+        task_ids, tasks, supports_vision=False
+    )
+
+    assert selected == ["081-local-html-dom-form-extract", "plain"]
+    assert skipped == ["008-image-recognize", "013-image-edit"]
+    assert filter_unsupported_vision_tasks(
+        task_ids, tasks, supports_vision=True
+    ) == (task_ids, [])
+
+
+def test_oracle_compat_uses_fixture_hashes_and_current_python(tmp_path):
+    fixture = tmp_path / "task" / "fixtures" / "in" / "app"
+    fixture.mkdir(parents=True)
+    protected = fixture / "test_config.py"
+    protected.write_text("assert True\n", encoding="utf-8")
+    task = Namespace(
+        task_id="016-code-repair-pytest",
+        task_dir=tmp_path / "task",
+        fixtures_dir="fixtures",
+    )
+    oracle = Namespace(
+        EXPECTED_TEST_HASH="0" * 32,
+        subprocess=subprocess,
+    )
+
+    prepare_oracle_module(oracle, task)
+    completed = oracle.subprocess.run(
+        ["python3", "-c", "print('ok')"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert oracle.EXPECTED_TEST_HASH != "0" * 32
+    assert completed.stdout.strip() == "ok"
+
+
+def test_all_known_oracle_compatibility_fixes_resolve_to_clean_fixtures():
+    source = ROOT / "benchmarks" / ".sources" / "harness-bench"
+    sys.path.insert(0, str(source / "src"))
+    from harnessbench.tasks import load_tasks
+
+    tasks = load_tasks(source / "tasks")
+    for task_id in affected_task_ids():
+        task = tasks[task_id]
+        oracle = _load_module(
+            task.task_dir / task.oracle_module,
+            f"compat_test_{task_id.replace('-', '_')}",
+        )
+        assert oracle is not None
+        prepare_oracle_module(oracle, task)
+        fixture_hashes = {
+            hashlib.md5(path.read_bytes()).hexdigest()
+            for path in (task.task_dir / task.fixtures_dir).rglob("*")
+            if path.is_file()
+        }
+        for name, value in vars(oracle).items():
+            if "HASH" in name and isinstance(value, dict):
+                assert set(value.values()).issubset(fixture_hashes)
+        for variable in SCALAR_HASH_FILES.get(task_id, {}):
+            assert getattr(oracle, variable) in fixture_hashes
+
+
 def test_opencode_go_reports_mimo_highest_supported_effort():
     profile = {
         "provider": "opencode_go",
@@ -281,6 +467,17 @@ def test_report_aggregates_harness_cases(tmp_path):
                 "tags": ["file"],
                 "tool_calls": 2,
                 "tool_errors": errors,
+                "rounds": [
+                    {
+                        "run": {
+                            "input_tokens": 100,
+                            "cached_input_tokens": 60,
+                            "output_tokens": 20,
+                            "reasoning_tokens": 5,
+                            "model_calls": 2,
+                        }
+                    }
+                ],
             },
         )
     manifest = {
@@ -300,6 +497,17 @@ def test_report_aggregates_harness_cases(tmp_path):
     assert report["completed_cases"] == 2
     assert report["scores"]["outcome_score"] == 0.75
     assert report["scores"]["tool_error_rate"] == 0.25
+    assert report["token_usage"]["all"] == {
+        "input_tokens": 200,
+        "cached_input_tokens": 120,
+        "uncached_input_tokens": 80,
+        "output_tokens": 40,
+        "reasoning_tokens": 10,
+        "total_tokens": 240,
+        "model_calls": 4,
+        "cache_hit_rate": 0.6,
+    }
+    assert "缓存命中率：**60.00%**" in (tmp_path / "summary.md").read_text("utf-8")
     assert (tmp_path / "summary.md").is_file()
 
 

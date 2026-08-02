@@ -18,6 +18,10 @@ from .streaming import collect_chat_completion
 MODEL_MAX_RECONNECTS = 5
 
 
+class EmptyModelStreamError(RuntimeError):
+    pass
+
+
 def _usage_member(source: Any, name: str) -> Any:
     if source is None:
         return None
@@ -72,6 +76,21 @@ def normalize_model_usage(usage: Any) -> dict[str, int]:
     }
 
 
+def _is_empty_model_stream(streamed) -> bool:
+    message = streamed.message
+    usage = normalize_model_usage(streamed.usage)
+    return not any(
+        (
+            message.get("content"),
+            message.get("reasoning_content"),
+            message.get("tool_calls"),
+            streamed.finish_reason,
+            usage["input_tokens"],
+            usage["output_tokens"],
+        )
+    )
+
+
 class ModelClient:
     def __init__(self, profile: ModelProfile):
         self.profile = profile
@@ -85,6 +104,29 @@ class ModelClient:
     def _client(self) -> AsyncOpenAI:
         return AsyncOpenAI(
             **self._client_options,
+        )
+
+    async def _stream_with_empty_reconnects(
+        self,
+        kwargs: dict[str, Any],
+        on_text_snapshot: Callable[[str], Awaitable[None]],
+    ):
+        for reconnects in range(MODEL_MAX_RECONNECTS + 1):
+            async with self._client() as client:
+                stream = await client.chat.completions.create(
+                    **kwargs,
+                    stream=True,
+                    stream_options={"include_usage": True},
+                )
+                streamed = await collect_chat_completion(
+                    stream,
+                    visible_text=self.provider.visible_stream_text,
+                    on_text_snapshot=on_text_snapshot,
+                )
+            if not _is_empty_model_stream(streamed):
+                return streamed, reconnects
+        raise EmptyModelStreamError(
+            f"模型连续返回空流，已重连 {MODEL_MAX_RECONNECTS} 次"
         )
 
     async def embeddings(
@@ -174,19 +216,14 @@ class ModelClient:
         started = time.perf_counter()
         async with local_inference_slot(self.provider.is_local):
             try:
-                async with self._client() as client:
-                    if on_text_snapshot:
-                        stream = await client.chat.completions.create(
-                            **kwargs,
-                            stream=True,
-                            stream_options={"include_usage": True},
+                if on_text_snapshot:
+                    streamed, empty_stream_reconnects = (
+                        await self._stream_with_empty_reconnects(
+                            kwargs, on_text_snapshot
                         )
-                        streamed = await collect_chat_completion(
-                            stream,
-                            visible_text=self.provider.visible_stream_text,
-                            on_text_snapshot=on_text_snapshot,
-                        )
-                    else:
+                    )
+                else:
+                    async with self._client() as client:
                         response = await client.chat.completions.create(**kwargs)
             finally:
                 await self._unload()
@@ -196,6 +233,7 @@ class ModelClient:
             reasoning_content = streamed.reasoning_content
             finish_reason = streamed.finish_reason
         else:
+            empty_stream_reconnects = 0
             usage = response.usage
             message = response.choices[0].message
             reasoning_content = getattr(message, "reasoning_content", None)
@@ -209,6 +247,7 @@ class ModelClient:
             "latency_ms": int((time.perf_counter() - started) * 1000),
             "content_chars": len(content),
             "reasoning_chars": len(reasoning_content or ""),
+            "empty_stream_reconnects": empty_stream_reconnects,
         }
 
     async def tool_decision(
@@ -260,19 +299,14 @@ class ModelClient:
         started = time.perf_counter()
         async with local_inference_slot(self.provider.is_local):
             try:
-                async with self._client() as client:
-                    if on_text_snapshot:
-                        stream = await client.chat.completions.create(
-                            **kwargs,
-                            stream=True,
-                            stream_options={"include_usage": True},
+                if on_text_snapshot:
+                    streamed, empty_stream_reconnects = (
+                        await self._stream_with_empty_reconnects(
+                            kwargs, on_text_snapshot
                         )
-                        streamed = await collect_chat_completion(
-                            stream,
-                            visible_text=self.provider.visible_stream_text,
-                            on_text_snapshot=on_text_snapshot,
-                        )
-                    else:
+                    )
+                else:
+                    async with self._client() as client:
                         response = await client.chat.completions.create(**kwargs)
             finally:
                 await self._unload()
@@ -281,6 +315,7 @@ class ModelClient:
             finish_reason = streamed.finish_reason
             raw_decision = streamed.message
         else:
+            empty_stream_reconnects = 0
             usage = response.usage
             finish_reason = response.choices[0].finish_reason or ""
             raw_decision = response.choices[0].message.model_dump(exclude_none=True)
@@ -289,4 +324,5 @@ class ModelClient:
             **normalize_model_usage(usage),
             "finish_reason": finish_reason,
             "latency_ms": int((time.perf_counter() - started) * 1000),
+            "empty_stream_reconnects": empty_stream_reconnects,
         }

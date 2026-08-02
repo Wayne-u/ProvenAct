@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 BENCHMARKS = {"harness_bench", "skill_harness"}
 THINKING_EFFORTS = {"off", "low", "medium", "high", "xhigh", "max"}
+VISION_TASK_TAGS = {"vision", "multimodal"}
 
 
 def _require_unique(values: list[str], label: str) -> None:
@@ -83,3 +84,20 @@ def select_harness_tasks(
         ]
     maximum = config.get("max_cases")
     return task_ids if maximum is None else task_ids[:maximum]
+
+
+def filter_unsupported_vision_tasks(
+    task_ids: list[str],
+    tasks: dict,
+    *,
+    supports_vision: bool,
+) -> tuple[list[str], list[str]]:
+    if supports_vision:
+        return list(task_ids), []
+    skipped = [
+        task_id
+        for task_id in task_ids
+        if VISION_TASK_TAGS.intersection(tasks[task_id].tags)
+    ]
+    skipped_set = set(skipped)
+    return [task_id for task_id in task_ids if task_id not in skipped_set], skipped

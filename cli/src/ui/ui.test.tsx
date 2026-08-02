@@ -53,7 +53,13 @@ describe('terminal UI', () => {
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(instance.lastFrame()).toContain('Shell · PowerShell')
     expect(instance.lastFrame()).toContain('Unrestricted')
+    expect(instance.lastFrame()).not.toContain('!')
     expect(onShell).not.toHaveBeenCalled()
+    instance.stdin.write('\x7f')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('Build ·'))
+    expect(instance.lastFrame()).not.toContain('Shell · PowerShell')
+    instance.stdin.write('!')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('Shell · PowerShell'))
     instance.stdin.write('\r')
     await vi.waitFor(() => expect(instance.lastFrame()).toContain('Shell · PowerShell'))
     expect(instance.lastFrame()).toContain('Unrestricted')
@@ -106,6 +112,55 @@ describe('terminal UI', () => {
     instance.stdin.write('\x04')
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(onAction).toHaveBeenCalledWith({kind: 'delete', entity: 'project', id: 'archived'})
+  })
+
+  it('restores an archived conversation into the active group without entering it', async () => {
+    const initial = {
+      kind: 'conversation' as const, active: [],
+      archived: [{id: 'archived', label: '旧会话', description: '已归档', current: false}],
+    }
+    const restored = {
+      kind: 'conversation' as const,
+      active: [{id: 'archived', label: '旧会话', description: '未归档', current: false}], archived: [],
+    }
+    const onAction = vi.fn(async () => ({data: restored, context: {navigation, messages: []}}))
+    const onSelect = vi.fn()
+    const onClose = vi.fn()
+    const instance = render(<CollectionPicker
+      initial={initial} theme={createTheme('dark')} onSelect={onSelect}
+      onAction={onAction} onContext={() => undefined} onClose={onClose}
+    />)
+
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(onAction).toHaveBeenCalledWith({
+      kind: 'restore', entity: 'conversation', id: 'archived',
+    }))
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('旧会话  未归档'))
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(instance.lastFrame()).toContain('未归档')
+  })
+
+  it('wraps collection navigation from the first item to the last', async () => {
+    const data = {
+      kind: 'project' as const,
+      active: [
+        {id: 'first', label: '第一个', description: 'D:\\first', current: true},
+        {id: 'last', label: '最后一个', description: 'D:\\last', current: false},
+      ],
+      archived: [],
+    }
+    const onSelect = vi.fn()
+    const instance = render(<CollectionPicker
+      initial={data} theme={createTheme('dark')} onSelect={onSelect}
+      onAction={async () => ({data, context: {navigation, messages: []}})}
+      onContext={() => undefined} onClose={() => undefined}
+    />)
+
+    instance.stdin.write('\u001b[A')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('❯   最后一个'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(onSelect).toHaveBeenCalledWith('last'))
   })
 
   it('saves checked knowledge bases as one batch', async () => {
@@ -173,6 +228,37 @@ describe('terminal UI', () => {
     }, 'skills'))
   })
 
+  it('searches skills and wraps selection to the last result', async () => {
+    const second = {...skill, name: 'write-docs', sha256: 'b'.repeat(64), enabled: false}
+    const data = {
+      kind: 'skills' as const, project: navigation.project,
+      skills: [skill, second], knowledgeBases: [],
+    }
+    const onAction = vi.fn(async () => ({data, context: {navigation, messages: []}}))
+    const searched = render(<ManagementPanel
+      initial={data} theme={createTheme('dark')} onAction={onAction}
+      onContext={() => undefined} onClose={() => undefined}
+    />)
+
+    searched.stdin.write('write')
+    await vi.waitFor(() => expect(searched.lastFrame()).toContain('/write-docs'))
+    expect(searched.lastFrame()).not.toContain('/review-code')
+
+    const wrapped = render(<ManagementPanel
+      initial={data} theme={createTheme('dark')} onAction={onAction}
+      onContext={() => undefined} onClose={() => undefined}
+    />)
+    wrapped.stdin.write('\u001b[A')
+    await vi.waitFor(() => expect(wrapped.lastFrame()).toContain('❯ [ ] /write-docs'))
+    wrapped.stdin.write(' ')
+    await vi.waitFor(() => expect(wrapped.lastFrame()).toContain('[x] /write-docs'))
+    wrapped.stdin.write('\r')
+    await vi.waitFor(() => expect(onAction).toHaveBeenCalledWith({
+      kind: 'save-skills',
+      states: [{name: 'write-docs', enabled: true, sha256: second.sha256}],
+    }, 'skills'))
+  })
+
   it('keeps knowledge selection read-only before a project exists', async () => {
     const data = {
       kind: 'knowledge' as const, project: undefined, skills: [],
@@ -200,6 +286,8 @@ describe('terminal UI', () => {
     />)
     expect(instance.lastFrame()).toContain('empty（待创建）')
     expect(instance.lastFrame()).toContain('D:\\work\\empty')
+    expect(instance.lastFrame()).toContain('╭─┬─╮')
+    expect(instance.lastFrame()?.split('\n').length).toBeLessThanOrEqual(12)
   })
 
   it('truncates long welcome values inside a responsive card', () => {
@@ -354,11 +442,13 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()?.split('\n').length).toBeLessThanOrEqual(3)
   })
 
-  it('keeps parity with every web conversation command', () => {
-    expect(commandsForSkills([]).map((item) => item.name)).toEqual(expect.arrayContaining([
+  it('exposes the primary project and session management commands without redundant aliases', () => {
+    const commands = commandsForSkills([]).map((item) => item.name)
+    expect(commands).toEqual(expect.arrayContaining([
       '/new', '/clear', '/rename', '/model', '/thinking', '/context', '/compact', '/help',
-      '/permission', '/mode', '/manage', '/archive', '/delete', '/skills', '/knowledge',
+      '/permission', '/mode', '/project', '/session', '/skills', '/knowledge',
     ]))
+    expect(commands).not.toEqual(expect.arrayContaining(['/manage', '/archive', '/delete']))
   })
 
   it('opens Skill management from slash commands', async () => {
@@ -494,6 +584,10 @@ describe('terminal UI', () => {
     expect(budget.lastFrame()).toContain('上下文预算')
     expect(budget.lastFrame()).toContain('当前模型输入')
     expect(budget.lastFrame()).toContain('L3 触发 81% · 回落目标 30%')
+    expect(budget.lastFrame()).toContain('输入消息，@ 添加上下文，/ 使用命令')
+    budget.stdin.write('\u001b')
+    await vi.waitFor(() => expect(budget.lastFrame()).not.toContain('上下文预算'))
+    expect(budget.lastFrame()).toContain('输入消息，@ 添加上下文，/ 使用命令')
 
     const rename = render(<App {...props} />)
     rename.stdin.write('/rename 新会话名称')
@@ -817,6 +911,26 @@ describe('terminal UI', () => {
     await vi.waitFor(() => expect(instance.lastFrame()).toContain('会话管理'))
     instance.stdin.write('\r')
     await vi.waitFor(() => expect((instance.lastFrame() ?? '').match(/检查登录流程/gu)).toHaveLength(1))
+  })
+
+  it('keeps Ctrl+O out of the draft and shows the conversation hint', async () => {
+    const context = {navigation, messages: []}
+    const instance = render(
+      <App
+        initial={context} themeMode="dark" toolDetails={false}
+        onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+        onPrompt={async () => { throw new Error('not called') }}
+      />,
+    )
+
+    expect(instance.lastFrame()).toContain('Ctrl+O 展开工具详情')
+    instance.stdin.write('draft')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('draft'))
+    instance.stdin.write('\u000f')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('Ctrl+O 折叠工具详情'))
+    expect(instance.lastFrame()).not.toContain('drafto')
+    instance.stdin.write('x')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('draftx'))
   })
 
   it('toggles every tool detail with Ctrl+O while a run is active', async () => {

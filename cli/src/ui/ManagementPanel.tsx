@@ -1,5 +1,5 @@
 import {useMemo, useState} from 'react'
-import {Box, Text, useInput} from 'ink'
+import {Box, Text, useInput, usePaste, useWindowSize} from 'ink'
 
 import type {ManagerAction, ManagerData} from '../domain/management.js'
 import type {AppContext} from './AppContracts.js'
@@ -55,8 +55,10 @@ export function ManagementPanel({initial, theme, onAction, onContext, onClose}: 
   onContext: (context: AppContext) => void
   onClose: () => void
 }) {
+  const {rows} = useWindowSize()
   const initialItems = useMemo(() => entries(initial), [initial])
   const [data, setData] = useState(initial)
+  const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(0)
   const [checked, setChecked] = useState(() => enabledIds(initialItems))
   const [saved, setSaved] = useState(() => enabledIds(initialItems))
@@ -64,9 +66,17 @@ export function ManagementPanel({initial, theme, onAction, onContext, onClose}: 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const items = useMemo(() => entries(data), [data])
+  const allItems = useMemo(() => entries(data), [data])
+  const items = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase()
+    return needle
+      ? allItems.filter((item) => `${item.label} ${item.detail}`.toLocaleLowerCase().includes(needle))
+      : allItems
+  }, [allItems, query])
   const index = Math.min(selected, Math.max(0, items.length - 1))
   const selectedItem = items[index]
+  const visibleCount = Math.max(4, rows - 8)
+  const pageStep = Math.min(visibleCount, items.length)
 
   const apply = (action: ManagerAction) => {
     setBusy(true); setError(''); setNotice(''); setConfirming('')
@@ -74,11 +84,15 @@ export function ManagementPanel({initial, theme, onAction, onContext, onClose}: 
       const nextItems = entries(result.data)
       const nextChecked = enabledIds(nextItems)
       setData(result.data); setChecked(nextChecked); setSaved(new Set(nextChecked)); onContext(result.context)
-      setSelected((value) => Math.min(value, Math.max(0, nextItems.length - 1)))
+      const nextVisible = query.trim()
+        ? nextItems.filter((item) => `${item.label} ${item.detail}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+        : nextItems
+      setSelected((value) => Math.min(value, Math.max(0, nextVisible.length - 1)))
       setNotice(action.kind === 'delete-skill' ? 'Skill 已卸载' : '更改已保存')
     }).catch((reason: unknown) => setError((reason as Error).message)).finally(() => setBusy(false))
   }
 
+  usePaste((text) => setQuery((value) => value + text.replace(/[\r\n]+/g, ' ')), {isActive: !busy})
   useInput((input, key) => {
     if (busy) return
     if (key.escape) {
@@ -86,8 +100,12 @@ export function ManagementPanel({initial, theme, onAction, onContext, onClose}: 
       else onClose()
       return
     }
-    if (key.upArrow) { setSelected((value) => Math.max(0, value - 1)); setConfirming(''); return }
-    if (key.downArrow) { setSelected((value) => Math.min(Math.max(0, items.length - 1), value + 1)); setConfirming(''); return }
+    if (key.upArrow && items.length) { setSelected((value) => (Math.min(value, items.length - 1) - 1 + items.length) % items.length); setConfirming(''); return }
+    if (key.downArrow && items.length) { setSelected((value) => (Math.min(value, items.length - 1) + 1) % items.length); setConfirming(''); return }
+    if (key.pageUp && items.length) { setSelected((value) => (Math.min(value, items.length - 1) - pageStep + items.length) % items.length); setConfirming(''); return }
+    if (key.pageDown && items.length) { setSelected((value) => (Math.min(value, items.length - 1) + pageStep) % items.length); setConfirming(''); return }
+    if (key.home && items.length) { setSelected(0); setConfirming(''); return }
+    if (key.end && items.length) { setSelected(items.length - 1); setConfirming(''); return }
     if (input === ' ' && selectedItem?.toggleable) {
       setChecked((value) => {
         const next = new Set(value)
@@ -103,38 +121,45 @@ export function ManagementPanel({initial, theme, onAction, onContext, onClose}: 
       apply({kind: 'delete-skill', name: selectedItem.id, sha256: selectedItem.sha256})
       return
     }
-    if (!key.return) return
-    if (sameSelection(checked, saved)) { setNotice('没有待保存的更改'); return }
-    if (data.kind === 'knowledge') apply({kind: 'save-knowledge', ids: [...checked]})
-    else apply({
-      kind: 'save-skills',
-      states: items.filter((item) => item.toggleable && checked.has(item.id) !== saved.has(item.id)).map((item) => ({
-        name: item.id, enabled: checked.has(item.id), sha256: item.sha256!,
-      })),
-    })
+    if (key.return) {
+      if (sameSelection(checked, saved)) { setNotice('没有待保存的更改'); return }
+      if (data.kind === 'knowledge') apply({kind: 'save-knowledge', ids: [...checked]})
+      else apply({
+        kind: 'save-skills',
+        states: allItems.filter((item) => item.toggleable && checked.has(item.id) !== saved.has(item.id)).map((item) => ({
+          name: item.id, enabled: checked.has(item.id), sha256: item.sha256!,
+        })),
+      })
+      return
+    }
+    if (key.backspace) { setQuery((value) => value.slice(0, -1)); setSelected(0); setConfirming(''); return }
+    if (!key.ctrl && !key.meta && input && !/\p{Cc}/u.test(input)) {
+      setQuery((value) => value + input); setSelected(0); setConfirming('')
+    }
   })
 
-  const start = Math.max(0, Math.min(index - 4, items.length - 10))
+  const start = Math.max(0, Math.min(index - Math.floor(visibleCount / 2), items.length - visibleCount))
   const emptyLabel = data.kind === 'skills' ? '当前项目没有可管理的 Skill。' : '还没有可挂载的知识库。'
   return <Box flexDirection="column" marginTop={1}>
     <Text bold {...inkColor(theme.accentStrong)}>{titles[data.kind]}</Text>
     <Text dimColor wrap="truncate-end">{data.project ? `${data.project.name} · ${data.project.root_path}` : '当前启动目录尚无项目'}</Text>
     {!data.project && <Text {...inkColor(theme.warning)}>发送第一条消息创建项目后即可保存设置。</Text>}
+    <Text><Text {...inkColor(theme.accent)}>› </Text>{query || <Text dimColor>输入关键词筛选</Text>}</Text>
     <Box flexDirection="column" marginTop={1}>
-      {items.slice(start, start + 10).map((item, offset) => {
+      {items.slice(start, start + visibleCount).map((item, offset) => {
         const active = start + offset === index
         return <Text key={item.id} wrap="truncate-end" dimColor={!item.toggleable} {...inkColor(active ? theme.accentStrong : undefined)}>
           {active ? '❯' : ' '} [{checked.has(item.id) ? 'x' : ' '}] <Text bold={active}>{item.label}</Text><Text dimColor>  {item.detail}</Text>
         </Text>
       })}
-      {!items.length && <Text dimColor>{emptyLabel}</Text>}
+      {!items.length && <Text dimColor>{query ? '没有匹配项' : emptyLabel}</Text>}
     </Box>
     {confirming && <Text {...inkColor(theme.danger)}>再次按 Ctrl+D 确认卸载 Skill，Esc 取消</Text>}
     {error && <Text {...inkColor(theme.danger)}>! {error}</Text>}
     {notice && <Text {...inkColor(theme.success)}>✓ {notice}</Text>}
     {busy && <Text {...inkColor(theme.accent)}>● 正在保存…</Text>}
     <Text dimColor>{data.kind === 'skills'
-      ? '↑↓ 选择 · Space 开关 · Enter 保存全部 · Ctrl+D 卸载 · Esc 返回'
-      : '↑↓ 选择 · Space 挂载/卸载 · Enter 保存全部 · Esc 返回'}</Text>
+      ? '↑↓ 循环 · PgUp/PgDn 翻页 · Space 开关 · Enter 保存 · Ctrl+D 卸载 · Esc 返回'
+      : '↑↓ 循环 · PgUp/PgDn 翻页 · Space 挂载/卸载 · Enter 保存 · Esc 返回'}</Text>
   </Box>
 }

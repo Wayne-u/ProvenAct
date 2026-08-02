@@ -7,11 +7,9 @@ import type {NavigationSnapshot} from '../domain/navigation.js'
 import {permissionLabel} from './StatusBar.js'
 import {inkColor, type Theme} from './theme.js'
 
-const starters = ['梳理当前项目并规划下一步', '结合 @知识库 查找资料', '分析 @文件 并直接实施']
-
 function ContextRow({label, value, theme, width}: {label: string; value: string; theme: Theme; width: number}) {
   return <Box width={width} flexShrink={0}>
-    <Text wrap="truncate-end"><Text {...inkColor(theme.secondary)}>{label.padEnd(6)}</Text>{value}</Text>
+    <Text wrap="truncate-end"><Text {...inkColor(theme.secondary)}>{label.padEnd(label === 'Git' ? 7 : 5)}</Text>{value}</Text>
   </Box>
 }
 
@@ -41,25 +39,27 @@ export function WelcomePanel({
   const model = profile ? `${profile.model} · ${profile.name}${profile.supports_vision ? ' · 视觉' : ''}` : '未选择'
   const cardWidth = Math.max(16, Math.min(96, columns - 4))
   const twoColumns = !narrow && columns >= 88
-  const innerWidth = cardWidth - (twoColumns ? 6 : 4)
+  const innerWidth = cardWidth - (twoColumns ? 7 : 5)
   const columnWidth = twoColumns ? Math.floor((innerWidth - 4) / 2) : innerWidth
 
   return <Box
-    flexDirection="column" borderStyle="round" borderColor={agentMode === 'plan' ? theme.warning : theme.info}
-    paddingX={twoColumns ? 2 : 1} paddingY={1} width={cardWidth}
+    flexDirection="column" borderStyle="round" borderColor={theme.mode}
+    paddingX={twoColumns ? 2 : 1} width={cardWidth}
   >
-    <Box justifyContent="space-between" width={innerWidth}>
-      <Text wrap="truncate-end"><Text bold {...inkColor(theme.accentStrong)}>◆ ProvenAct</Text><Text dimColor>  agentic workspace</Text></Text>
-      {twoColumns && <Text dimColor>LOCAL-FIRST · STREAMING</Text>}
-    </Box>
-
-    <Box flexDirection="column" marginTop={1} width={innerWidth}>
-      <Text bold>准备就绪</Text>
-      <Text dimColor wrap="truncate-end">描述目标，或用 @ 添加文件与知识库；ProvenAct 会在当前目录推进任务。</Text>
-    </Box>
-
-    <Box flexDirection="column" marginTop={1} width={innerWidth}>
-      {starters.slice(0, narrow ? 2 : 3).map((item) => <Text key={item} dimColor wrap="truncate-end">· {item}</Text>)}
+    <Box gap={1} width={innerWidth}>
+      <Box flexDirection="column" width={6} flexShrink={0}>
+        <Text bold {...inkColor(theme.mode)}>╭─┬─╮</Text>
+        <Text bold {...inkColor(theme.mode)}>┤• •├</Text>
+        <Text bold {...inkColor(theme.mode)}>╰───╯</Text>
+      </Box>
+      <Box flexDirection="column" width={innerWidth - 7}>
+        <Box justifyContent="space-between">
+          <Text wrap="truncate-end"><Text bold {...inkColor(theme.accentStrong)}>ProvenAct</Text><Text dimColor>  agentic workspace</Text></Text>
+          {twoColumns && <Text dimColor>LOCAL · STREAM</Text>}
+        </Box>
+        <Text wrap="wrap"><Text bold>准备就绪</Text><Text dimColor>  描述目标，@ 添加上下文，/ 查看命令</Text></Text>
+        <Text dimColor wrap="wrap">Tip  梳理当前项目并规划下一步</Text>
+      </Box>
     </Box>
 
     <Box flexDirection={twoColumns ? 'row' : 'column'} gap={twoColumns ? 4 : 0} marginTop={1}>
@@ -75,7 +75,7 @@ export function WelcomePanel({
       </Box>
     </Box>
     <Box marginTop={1} width={innerWidth}>
-      <Text dimColor wrap="truncate-end">知识库 {knowledgeLabel} · Skill {enabledSkills} 已启用 · /manage 管理工作区</Text>
+      <Text dimColor wrap="truncate-end">知识库 {knowledgeLabel} · Skill {enabledSkills} 已启用 · /project 管理项目</Text>
     </Box>
   </Box>
 }

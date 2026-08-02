@@ -40,7 +40,8 @@ export function App({
     initial.messages, initial.events, initial.navigation.conversation?.agent_mode ?? initial.agentMode,
   ))
   const [resumeRunId, setResumeRunId] = useState(initial.activeRunId)
-  const [mode, setMode] = useState<'chat' | 'picker' | 'help' | 'context' | 'manage' | 'collection'>('chat')
+  const [mode, setMode] = useState<'chat' | 'picker' | 'help' | 'manage' | 'collection'>('chat')
+  const [contextVisible, setContextVisible] = useState(false)
   const [managerData, setManagerData] = useState<ManagerData>()
   const [collectionData, setCollectionData] = useState<CollectionData>()
   const [pickerKind, setPickerKind] = useState<PickerItem['kind']>()
@@ -161,12 +162,22 @@ export function App({
 
   useInput((input, key) => {
     if (key.ctrl && input.toLowerCase() === 'o') {
+      const preservedDraft = draft
       setDetails((current) => !current)
+      queueMicrotask(() => setDraft(preservedDraft))
       return
     }
     if (approval || runAction) return
+    if (inputMode === 'chat' && key.escape && contextVisible) {
+      setContextVisible(false)
+      return
+    }
     if (inputMode === 'shell' && key.escape && !busy) {
       setInputMode('chat'); setDraft(''); setNotice('')
+      return
+    }
+    if (inputMode === 'shell' && !draft && (key.backspace || key.delete) && !busy) {
+      setInputMode('chat'); setNotice('')
       return
     }
     if (inputMode === 'chat' && key.shift && key.tab && !busy && !preferenceSaving.current && onPreference) {
@@ -190,7 +201,7 @@ export function App({
     }
     if (key.ctrl && input === 'd' && !draft && !busy) exit()
   }, {isActive: mode === 'chat'})
-  useInput((_input, key) => key.escape && setMode('chat'), {isActive: mode === 'help' || mode === 'context'})
+  useInput((_input, key) => key.escape && setMode('chat'), {isActive: mode === 'help'})
 
   const switchContext = (action: () => Promise<AppContext>, actionNotice: string) => {
     setPickerKind(undefined); setMode('chat'); setNotice(actionNotice); setBusy(true)
@@ -381,14 +392,18 @@ export function App({
     })
   }
 
+  const changeDraft = (value: string) => {
+    if (inputMode === 'chat' && value === '!') {
+      setInputMode('shell'); setDraft(''); setNotice('')
+      return
+    }
+    setDraft(value)
+  }
+
   const submit = (raw: string) => {
     const value = raw.trim()
     if (inputMode === 'shell') {
       if (value) startShell(value)
-      return
-    }
-    if (value === '!') {
-      setInputMode('shell'); setDraft(''); setNotice('')
       return
     }
     if (value.startsWith('!')) {
@@ -415,15 +430,15 @@ export function App({
     }
     if (command === '/exit') return exit()
     if (command === '/help') { setDraft(''); setMode('help'); return }
-    if (command === '/context') { setDraft(''); setMode('context'); return }
+    if (command === '/context') { setDraft(''); setContextVisible((current) => !current); return }
     const managerKind = ({'/skills': 'skills', '/knowledge': 'knowledge'} as const)[
       command as '/skills' | '/knowledge'
     ]
     if (managerKind) { openManager(managerKind); return }
     const collectionKind = ({
-      '/project': 'project', '/manage': 'project',
-      '/session': 'conversation', '/conversation': 'conversation', '/archive': 'conversation', '/delete': 'conversation',
-    } as const)[command as '/project' | '/manage' | '/session' | '/conversation' | '/archive' | '/delete']
+      '/project': 'project',
+      '/session': 'conversation', '/conversation': 'conversation',
+    } as const)[command as '/project' | '/session' | '/conversation']
     if (collectionKind) { openCollection(collectionKind); return }
     if (command === '/clear') {
       if (!navigation.conversation) { setDraft(''); setNotice('当前没有可清空的会话'); return }
@@ -518,6 +533,8 @@ export function App({
           thinkingEffort={thinkingEffort} permissionMode={permissionMode} agentMode={agentMode}
         /></Box>}
       {mode === 'chat' && <Transcript items={items} theme={theme} details={details} {...(active ? {active} : {})} />}
+      {mode === 'chat' && navigation.conversation && <Text dimColor>Ctrl+O {details ? '折叠' : '展开'}工具详情</Text>}
+      {mode === 'chat' && contextVisible && <ContextPanel {...(contextBudget ? {budget: contextBudget} : {})} theme={theme} />}
       {approval && <ApprovalPrompt key={approval.id} approval={approval} theme={theme} onDecision={decideApproval} />}
       {runAction?.stage === 'target' && <RunPicker
         runs={checkpoints} theme={theme} {...(runAction.selectedRunId ? {initialRunId: runAction.selectedRunId} : {})}
@@ -532,8 +549,6 @@ export function App({
         <Picker title={pickerTitle(pickerKind)} items={shownPickerItems} {...(currentPickerId ? {currentId: currentPickerId} : {})} theme={theme} active={!busy} onSelect={select} onCancel={() => { setPickerKind(undefined); setMode('chat') }} />
       ) : mode === 'help' ? (
         <Box flexDirection="column" marginTop={1}><TerminalMarkdown text={help} theme={theme} /><Text dimColor>按 Esc 返回</Text></Box>
-      ) : mode === 'context' ? (
-        <ContextPanel {...(contextBudget ? {budget: contextBudget} : {})} theme={theme} />
       ) : mode === 'manage' && managerData && onManageAction ? (
         <ManagementPanel initial={managerData} theme={theme} onAction={onManageAction} onContext={applyContext} onClose={() => setMode('chat')} />
       ) : mode === 'collection' && collectionData && onCollectionAction ? (
@@ -556,7 +571,7 @@ export function App({
         theme={theme} active={Boolean(inputMode === 'shell' ? onShell : onPrompt) && !busy} value={draft}
         inputMode={inputMode}
         allowEmpty={files.length > 0} commands={commandOptions} resources={resources} status={composerStatus}
-        contextItems={contextItems} onChange={setDraft} onSubmit={submit}
+        contextItems={contextItems} onChange={changeDraft} onSubmit={submit}
         onResource={addResource} onPasteFiles={addPastedFiles} onRemoveContext={removeContextItem}
       />}
     </Box>

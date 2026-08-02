@@ -73,6 +73,33 @@ def _check_rate(results: list[dict], check_id: str) -> float | None:
     return _mean([1.0 if check.get("pass") else 0.0 for check in checks])
 
 
+def _token_usage(results: list[dict]) -> dict[str, int | float | None]:
+    runs = [
+        round_data.get("run") or {}
+        for result in results
+        for round_data in result.get("rounds", [])
+    ]
+    input_tokens = sum(int(run.get("input_tokens", 0) or 0) for run in runs)
+    cached_input_tokens = sum(
+        int(run.get("cached_input_tokens", 0) or 0) for run in runs
+    )
+    output_tokens = sum(int(run.get("output_tokens", 0) or 0) for run in runs)
+    return {
+        "input_tokens": input_tokens,
+        "cached_input_tokens": cached_input_tokens,
+        "uncached_input_tokens": input_tokens - cached_input_tokens,
+        "output_tokens": output_tokens,
+        "reasoning_tokens": sum(
+            int(run.get("reasoning_tokens", 0) or 0) for run in runs
+        ),
+        "total_tokens": input_tokens + output_tokens,
+        "model_calls": sum(int(run.get("model_calls", 0) or 0) for run in runs),
+        "cache_hit_rate": (
+            round(cached_input_tokens / input_tokens, 4) if input_tokens else None
+        ),
+    }
+
+
 def build_report(store: RunStore, manifest: dict) -> dict:
     cases = store.case_results("harness_bench")
     skill_cases = store.case_results("skill_harness")
@@ -111,6 +138,11 @@ def build_report(store: RunStore, manifest: dict) -> dict:
         "completed_by_benchmark": {
             "harness_bench": len(cases),
             "skill_harness": len(skill_cases),
+        },
+        "token_usage": {
+            "all": _token_usage(cases + skill_cases),
+            "harness_bench": _token_usage(cases),
+            "skill_harness": _token_usage(skill_cases),
         },
         "scores": {
             "outcome_score": _mean([float(item["score"]) for item in cases]),
@@ -198,6 +230,14 @@ def _score(value) -> str:
     return "N/A" if value is None else f"{value:.4f}"
 
 
+def _integer(value: int) -> str:
+    return f"{value:,}"
+
+
+def _percentage(value) -> str:
+    return "N/A" if value is None else f"{value:.2%}"
+
+
 def _tag_lines(items: dict[str, dict]) -> list[str]:
     return [
         f"| `{tag}` | {_score(value['score'])} | {value['case_count']} |"
@@ -209,6 +249,8 @@ def _markdown(report: dict) -> str:
     scores = report["scores"]
     target = report["profiles"]["target"]
     thinking = report["thinking"]["target"]
+    usage = report["token_usage"]
+    total_usage = usage["all"]
     lines = [
         f"# Harness 评测结论：{report['run_id']}",
         "",
@@ -217,6 +259,37 @@ def _markdown(report: dict) -> str:
             f"- 思考强度：`{thinking['requested']}` → "
             f"`{thinking.get('effective_reasoning_effort', 'unknown')}`"
         ),
+        "",
+        "## Token 与缓存",
+        "",
+        (
+            f"- 总 Token：**{_integer(total_usage['total_tokens'])}**；"
+            f"输入：**{_integer(total_usage['input_tokens'])}**；"
+            f"输出：**{_integer(total_usage['output_tokens'])}**"
+        ),
+        (
+            f"- 缓存输入：**{_integer(total_usage['cached_input_tokens'])}**；"
+            f"未缓存输入：**{_integer(total_usage['uncached_input_tokens'])}**；"
+            f"缓存命中率：**{_percentage(total_usage['cache_hit_rate'])}**"
+        ),
+        (
+            f"- Reasoning Token：**{_integer(total_usage['reasoning_tokens'])}**；"
+            f"模型调用：**{_integer(total_usage['model_calls'])}**"
+        ),
+        "",
+        "| 评测集 | 输入 Token | 缓存输入 | 输出 Token | 总 Token | 缓存命中率 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+        *[
+            (
+                f"| `{name}` | {_integer(values['input_tokens'])} | "
+                f"{_integer(values['cached_input_tokens'])} | "
+                f"{_integer(values['output_tokens'])} | "
+                f"{_integer(values['total_tokens'])} | "
+                f"{_percentage(values['cache_hit_rate'])} |"
+            )
+            for name, values in usage.items()
+            if name != "all"
+        ],
         "",
     ]
     skill = scores["skill_harness"]
@@ -265,7 +338,7 @@ def _markdown(report: dict) -> str:
         "## Harness-Bench 结论",
         "",
         (
-            "在本次 85 项选择内，harness 的总体 outcome score "
+            f"在本次 {report['completed_cases']} 项选择内，harness 的总体 outcome score "
             f"为 {_score(scores['outcome_score'])}；只有 "
             f"{scores['perfect_cases']}/{report['completed_cases']} 个用例完全通过。"
         ),

@@ -86,7 +86,7 @@ export function Composer({
   const menuVisible = active && commands.length > 0 && dismissedValue !== value
   const resourceMenuVisible = active && !menuVisible && matchingResources.length > 0 && dismissedValue !== value
   const displayInputMode = inputMode === 'shell' || value.trimStart().startsWith('!') ? 'shell' : 'chat'
-  const modeColor = displayInputMode === 'shell' || status.agentMode === 'plan' ? theme.warning : theme.info
+  const modeColor = displayInputMode === 'shell' ? theme.shell : status.agentMode === 'plan' ? theme.warning : theme.info
   useEffect(() => { setSelectedCommand(0); setSelectedResource(0) }, [value])
   useEffect(() => setSelectedContext(Math.max(0, contextItems.length - 1)), [contextItems.length])
   usePaste((text) => {
@@ -178,7 +178,7 @@ export function Composer({
           <Text dimColor>←→ 选择 · Backspace 删除</Text>
         </Box>}
         <Box>{active
-          ? <><Text bold {...inkColor(inputMode === 'shell' ? theme.warning : theme.info)}>{inputMode === 'shell' ? '! ' : ''}</Text><TextInput value={value} onChange={onChange} onSubmit={submit} placeholder={inputMode === 'shell' ? '输入 PowerShell 命令，Esc 返回对话' : '输入消息，@ 添加上下文，/ 使用命令'} /></>
+          ? <TextInput value={value} onChange={onChange} onSubmit={submit} placeholder={inputMode === 'shell' ? '输入 PowerShell 命令，Backspace/Esc 返回对话' : '输入消息，@ 添加上下文，/ 使用命令'} />
           : <Text dimColor>Ctrl+P 选择项目、对话和模型</Text>}</Box>
       </Box>
       <StatusBar status={{...status, inputMode: displayInputMode}} theme={theme} />

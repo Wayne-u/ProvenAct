@@ -32,7 +32,7 @@ function MessageView({message, mode = 'default', theme}: {message: Message; mode
       flexDirection="column" marginTop={1} paddingX={1} paddingY={1}
       backgroundColor={theme.inputBackground} borderStyle="single"
       borderLeft borderRight={false} borderTop={false} borderBottom={false}
-      borderLeftColor={mode === 'plan' || mode === 'shell' ? theme.warning : theme.info}
+      borderLeftColor={mode === 'shell' ? theme.shell : mode === 'plan' ? theme.warning : theme.info}
     >
       <TerminalMarkdown text={message.content || (message.status === 'running' ? '…' : '')} theme={theme} />
       {message.attachments.length > 0 && <Text dimColor>附件 · {message.attachments.map((item) => item.display_name).join('、')}</Text>}
@@ -59,7 +59,7 @@ function EventView({event, theme, details}: {event: RunEvent; theme: Theme; deta
     const finished = event.event_type === 'manual_shell_finished'
     const failed = event.status === 'failed'
     return <Box flexDirection="column" marginTop={1}>
-      <Text {...inkColor(failed ? theme.danger : finished ? theme.success : theme.warning)}>
+      <Text {...inkColor(failed ? theme.danger : finished ? theme.success : theme.shell)}>
         {failed ? '×' : finished ? '✓' : '●'} <Text bold>! {Array.isArray(command) ? command.join(' ') : command || 'PowerShell'}</Text>
         {finished && event.tool && <Text dimColor> · {duration(event.tool.elapsed_ms)}</Text>}
       </Text>

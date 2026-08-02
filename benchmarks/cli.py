@@ -9,6 +9,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from .harness_bench import run_harness_bench, run_skill_harness
+from .oracle_compat import ORACLE_COMPAT_VERSION
 from .report import build_report
 from .runtime import (
     BENCHMARK_ROOT,
@@ -18,7 +19,11 @@ from .runtime import (
     profile_or_raise,
     write_json,
 )
-from .selection import apply_overrides, select_harness_tasks
+from .selection import (
+    apply_overrides,
+    filter_unsupported_vision_tasks,
+    select_harness_tasks,
+)
 from .skill_harness.validation import validate_skill_harness
 from .sources import setup_sources, source_lock, verify_sources
 from .thinking import resolve_thinking
@@ -49,7 +54,10 @@ def _config(suite: str) -> dict:
     return all_config[suite]
 
 
-def _prepare(args) -> tuple[dict, dict, dict[str, str]]:
+def _prepare(
+    args,
+    target_profile: dict | None = None,
+) -> tuple[dict, dict, dict[str, str]]:
     sources = verify_sources()
     config = apply_overrides(_config(args.suite), args)
     enabled = set(config["enabled_benchmarks"])
@@ -79,6 +87,15 @@ def _prepare(args) -> tuple[dict, dict, dict[str, str]]:
             else []
         ),
     }
+    skipped = {"harness_bench": []}
+    if target_profile is not None and "harness_bench" in enabled:
+        selection["harness_bench"], skipped["harness_bench"] = (
+            filter_unsupported_vision_tasks(
+                selection["harness_bench"],
+                harness_tasks,
+                supports_vision=bool(target_profile.get("supports_vision")),
+            )
+        )
     selection_hash = hashlib.sha256(
         json.dumps(
             {
@@ -97,11 +114,13 @@ def _prepare(args) -> tuple[dict, dict, dict[str, str]]:
             for benchmark, task_ids in selection.items()
         },
         "selection": selection,
+        "skipped": skipped,
         "selection_hash": selection_hash,
         "thinking": {"target": {"requested": config["thinking_effort"]}},
         "source_commits": {
             name: spec["commit"] for name, spec in source_lock().items()
         },
+        "oracle_compat_version": ORACLE_COMPAT_VERSION,
     }
     return plan, config, sources
 
@@ -133,6 +152,7 @@ def _database_profiles() -> list[dict]:
                 "base_url": row.base_url,
                 "model": row.model,
                 "has_api_key": bool(row.api_key_ref),
+                "supports_vision": bool(row.supports_vision),
             }
             for row in rows
         ]
@@ -152,7 +172,6 @@ def _profiles() -> None:
 
 
 def _run(args) -> None:
-    plan, config, sources = _prepare(args)
     if not args.profile_id:
         raise RuntimeError("运行必须显式提供 ProfileId")
     store = RunStore.create(args.suite, args.run_id)
@@ -162,6 +181,7 @@ def _run(args) -> None:
         api = acceptance_api(server.api_root)
         stack.callback(api.close)
         target = profile_or_raise(api, args.profile_id)
+        plan, config, sources = _prepare(args, target)
         plan["thinking"] = {
             "target": resolve_thinking(target, config["thinking_effort"])
         }
@@ -186,7 +206,7 @@ def _run(args) -> None:
                 sources,
                 store,
                 args.profile_id,
-                config["harness_bench"],
+                plan["selection"]["harness_bench"],
                 config["thinking_effort"],
             )
         if "skill_harness" in enabled:
@@ -194,7 +214,7 @@ def _run(args) -> None:
                 api,
                 store,
                 args.profile_id,
-                config["skill_harness"],
+                plan["selection"]["skill_harness"],
                 config["thinking_effort"],
             )
     report = build_report(store, manifest)
@@ -203,7 +223,8 @@ def _run(args) -> None:
 
 
 def _preflight(args) -> None:
-    plan, _config_value, _sources = _prepare(args)
+    profile = _find_database_profile(args.profile_id) if args.profile_id else None
+    plan, _config_value, _sources = _prepare(args, profile)
     source = Path(_sources["harness_bench"])
     sys.path.insert(0, str(source / "src"))
     from harnessbench.tasks import load_tasks
@@ -220,6 +241,7 @@ def _preflight(args) -> None:
             {
                 "suite": args.suite,
                 "selection_hash": plan["selection_hash"],
+                "skipped": plan["skipped"],
                 "benchmarks": {
                     name: (
                         skill_validation
@@ -234,6 +256,16 @@ def _preflight(args) -> None:
             indent=2,
         )
     )
+
+
+def _find_database_profile(profile_id: str) -> dict:
+    profile = next(
+        (item for item in _database_profiles() if item["id"] == profile_id),
+        None,
+    )
+    if profile is None:
+        raise RuntimeError(f"模型配置不存在: {profile_id}")
+    return profile
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -272,18 +304,9 @@ def main() -> None:
     elif args.action == "profiles":
         _profiles()
     elif args.action == "plan":
-        plan, _config_value, _sources = _prepare(args)
-        if args.profile_id:
-            profile = next(
-                (
-                    item
-                    for item in _database_profiles()
-                    if item["id"] == args.profile_id
-                ),
-                None,
-            )
-            if profile is None:
-                raise RuntimeError(f"模型配置不存在: {args.profile_id}")
+        profile = _find_database_profile(args.profile_id) if args.profile_id else None
+        plan, _config_value, _sources = _prepare(args, profile)
+        if profile:
             plan["thinking"]["target"] = resolve_thinking(
                 profile, plan["thinking"]["target"]["requested"]
             )

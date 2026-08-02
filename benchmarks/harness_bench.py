@@ -13,14 +13,11 @@ from types import SimpleNamespace
 from typing import Any
 
 from .runtime import (
+    AgentCaseSession,
     RunStore,
-    ensure_project,
     reset_incomplete_workspace,
-    wait_agent_run,
 )
-from .selection import select_harness_tasks
-
-
+from .oracle_compat import prepare_oracle_module
 PUBLIC_MOCK_TASKS = {"003-browser", "006-access-bilibili"}
 
 
@@ -184,6 +181,45 @@ def _require_succeeded(run: dict) -> None:
     )
 
 
+def _case_result(
+    task,
+    benchmark: str,
+    workspace: Path,
+    started_at: float,
+    rounds: list[dict],
+    messages: list[dict],
+    oracle: dict,
+    *,
+    execution_error: str | None = None,
+) -> dict:
+    tool_events = [
+        event["tool"]
+        for round_data in rounds
+        for event in round_data["events"]
+        if event.get("event_type") == "tool_finished" and event.get("tool")
+    ]
+    result = {
+        "status": "completed",
+        "benchmark": benchmark,
+        "case_id": task.task_id,
+        "title": task.title,
+        "tags": task.tags,
+        "score": float(oracle.get("outcome_score", 0.0)),
+        "oracle": oracle,
+        "run_status": rounds[-1]["run"]["status"] if rounds else "not_started",
+        "tool_calls": len(tool_events),
+        "tool_errors": _count_tool_errors(tool_events),
+        "tool_outcomes": _tool_outcomes(tool_events),
+        "rounds": rounds,
+        "messages": messages,
+        "workspace": str(workspace),
+        "elapsed_seconds": round(time.perf_counter() - started_at, 3),
+    }
+    if execution_error:
+        result["execution_error"] = execution_error
+    return result
+
+
 def _score_oracle(
     oracle_module,
     workspace: Path,
@@ -245,40 +281,46 @@ def _run_one(
                 {key: value for key, value in prepared.items() if isinstance(value, str)}
             )
 
-    project = ensure_project(api, workspace, f"{benchmark} {task.task_id}")
-    conversation = api.create_conversation(
-        project["id"],
+    session = AgentCaseSession.create(
+        api,
+        workspace,
         profile_id,
+        f"{benchmark} {task.task_id}",
         task.title,
-        thinking_effort=(
-            "medium" if thinking_effort == "off" else thinking_effort
-        ),
-        permission_mode="full_access",
-        agent_mode="default",
+        thinking_effort,
     )
     rounds: list[dict] = []
     prompt_names = list(task.prompt_files or []) or [task.prompt_file]
     try:
         for round_index, prompt_name in enumerate(prompt_names):
             prompt = _prompt(task, prompt_name, workspace, runtime_env)
-            started = api.start_run(
-                conversation["id"],
+            run, events = session.run(
                 prompt,
+                timeout=task.timeout_sec,
                 thinking_effort=thinking_effort,
-                permission_mode="full_access",
-            )
-            run, events = wait_agent_run(
-                api, started["id"], timeout=task.timeout_sec
             )
             rounds.append({"run": run, "events": _compact_events(events)})
-            _require_succeeded(run)
+            try:
+                _require_succeeded(run)
+            except RuntimeError as exc:
+                error = str(exc)
+                return _case_result(
+                    task,
+                    benchmark,
+                    workspace,
+                    started_at,
+                    rounds,
+                    session.messages(),
+                    {"checks": [], "outcome_score": 0.0, "error": error},
+                    execution_error=error,
+                )
             if hooks and callable(getattr(hooks, "after_round", None)):
                 updated = hooks.after_round(
                     {
                         "task": task,
                         "sandbox": workspace.parent,
                         "workspace": workspace,
-                        "session_id": conversation["id"],
+                        "session_id": session.conversation_id,
                         "round_index": round_index,
                         "prompt_name": prompt_name,
                     },
@@ -309,41 +351,23 @@ def _run_one(
         )
         if not has_oracle:
             raise RuntimeError(f"无有效 oracle: {task.oracle_module}")
-        messages = api.json(
-            "GET", f"/conversations/{conversation['id']}/messages"
-        )
+        prepare_oracle_module(oracle_module, task)
+        messages = session.messages()
         oracle = _score_oracle(
             oracle_module,
             workspace,
             rounds=rounds,
             messages=messages,
         )
-        outcome = float(oracle.get("outcome_score", 0.0))
-        tool_events = [
-            event["tool"]
-            for round_data in rounds
-            for event in round_data["events"]
-            if event.get("event_type") == "tool_finished" and event.get("tool")
-        ]
-        tool_errors = _count_tool_errors(tool_events)
-        tool_outcomes = _tool_outcomes(tool_events)
-        return {
-            "status": "completed",
-            "benchmark": benchmark,
-            "case_id": task.task_id,
-            "title": task.title,
-            "tags": task.tags,
-            "score": outcome,
-            "oracle": oracle,
-            "run_status": rounds[-1]["run"]["status"] if rounds else "not_started",
-            "tool_calls": len(tool_events),
-            "tool_errors": tool_errors,
-            "tool_outcomes": tool_outcomes,
-            "rounds": rounds,
-            "messages": messages,
-            "workspace": str(workspace),
-            "elapsed_seconds": round(time.perf_counter() - started_at, 3),
-        }
+        return _case_result(
+            task,
+            benchmark,
+            workspace,
+            started_at,
+            rounds,
+            messages,
+            oracle,
+        )
     finally:
         if hooks and callable(getattr(hooks, "cleanup_runtime", None)):
             hooks.cleanup_runtime(
@@ -356,7 +380,7 @@ def _run_tasks(
     api,
     store: RunStore,
     profile_id: str,
-    config: dict,
+    task_ids: list[str],
     thinking_effort: str,
     *,
     benchmark: str,
@@ -365,7 +389,6 @@ def _run_tasks(
     from harnessbench.tasks import load_tasks
 
     tasks = load_tasks(tasks_root)
-    task_ids = select_harness_tasks(tasks, config, label=benchmark)
     results: list[dict] = []
     for index, task_id in enumerate(task_ids, start=1):
         previous = store.completed(benchmark, task_id)
@@ -391,7 +414,7 @@ def run_harness_bench(
     sources: dict[str, str],
     store: RunStore,
     profile_id: str,
-    config: dict,
+    task_ids: list[str],
     thinking_effort: str,
 ) -> list[dict]:
     source = Path(sources["harness_bench"])
@@ -400,7 +423,7 @@ def run_harness_bench(
         api,
         store,
         profile_id,
-        config,
+        task_ids,
         thinking_effort,
         benchmark="harness_bench",
         tasks_root=source / "tasks",
@@ -411,14 +434,14 @@ def run_skill_harness(
     api,
     store: RunStore,
     profile_id: str,
-    config: dict,
+    task_ids: list[str],
     thinking_effort: str,
 ) -> list[dict]:
     return _run_tasks(
         api,
         store,
         profile_id,
-        config,
+        task_ids,
         thinking_effort,
         benchmark="skill_harness",
         tasks_root=Path(__file__).parent / "skill_harness" / "tasks",

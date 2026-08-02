@@ -1,5 +1,5 @@
 import {render} from 'ink-testing-library'
-import {expect, it} from 'vitest'
+import {expect, it, vi} from 'vitest'
 
 import type {Message} from '../domain/chat.js'
 import {App} from './App.js'
@@ -105,12 +105,10 @@ it('closes session management before switching a conversation finishes', async (
   )
 
   instance.stdin.write('/session')
-  await new Promise((resolve) => setTimeout(resolve, 10))
+  await vi.waitFor(() => expect(instance.lastFrame()).toContain('/session'))
   instance.stdin.write('\r')
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  expect(instance.lastFrame()).toContain('会话管理')
+  await vi.waitFor(() => expect(instance.lastFrame()).toContain('会话管理'))
   instance.stdin.write('\r')
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  expect(instance.lastFrame()).not.toContain('会话管理')
+  await vi.waitFor(() => expect(instance.lastFrame()).not.toContain('会话管理'))
   expect(instance.lastFrame()).toContain('正在切换会话…')
 })

@@ -143,12 +143,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       } else if (action.kind === 'restore') {
         const restored = await management.restoreProject(action.id)
         projects = [...projects.filter((item) => item.id !== restored.id), restored]
-        const conversations = await client.conversations(restored.id)
-        const next = selectSnapshot(
-          projects, conversations, profiles, withSelection(config, {projectId: restored.id}),
-          undefined, restored.root_path,
-        )
-        await persist(next, {projectId: restored.id, conversationId: undefined})
+        snapshot = {...snapshot, projects}
       } else await management.deleteProject(action.id)
     } else {
       const project = snapshot.project
@@ -160,10 +155,9 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
         snapshot = {...snapshot, conversations, ...(wasCurrent ? {conversation: undefined} : {})}
         if (wasCurrent) await persist(snapshot, {conversationId: undefined})
       } else if (action.kind === 'restore') {
-        const restored = await management.restoreConversation(action.id)
+        await management.restoreConversation(action.id)
         const conversations = await client.conversations(project.id)
-        snapshot = {...snapshot, conversations, conversation: restored}
-        await persist(snapshot, {conversationId: restored.id})
+        snapshot = {...snapshot, conversations}
       } else await management.deleteConversation(action.id)
     }
     const [data, nextContext] = await Promise.all([loadCollection(action.entity), context(snapshot)])

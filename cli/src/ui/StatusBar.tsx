@@ -71,12 +71,12 @@ export function StatusBar({status, theme}: {
   const reserved = cellWidth(mode) + cellWidth(permission) + 3 + (context ? cellWidth(context) + 3 : 0)
   const widths = allocateWidths(flexible, Math.max(0, columns - 4 - reserved))
   return <Box paddingX={1}>
-    <Box flexShrink={0}><Text bold {...inkColor(shell || plan ? theme.warning : theme.info)}>{mode}</Text></Box>
+    <Box flexShrink={0}><Text bold {...inkColor(shell ? theme.shell : plan ? theme.warning : theme.info)}>{mode}</Text></Box>
     {widths[0] > 0 && <Segment maxWidth={widths[0]}>{flexible[0]}</Segment>}
     {widths[1] > 0 && <Segment maxWidth={widths[1]}><Text dimColor>{flexible[1]}</Text></Segment>}
     {status.projectPath && widths[2] > 0 && <Segment maxWidth={widths[2]}><Text {...inkColor(theme.success)}>{status.projectPath}</Text></Segment>}
     {status.gitBranch && widths[3] > 0 && <Segment maxWidth={widths[3]}><Text {...inkColor(theme.info)}>{status.gitBranch}</Text></Segment>}
-    <Segment maxWidth={cellWidth(permission) + 3}><Text {...inkColor(theme.mode)}>{permission}</Text></Segment>
+    <Segment maxWidth={cellWidth(permission) + 3}><Text {...inkColor(shell ? theme.shell : theme.mode)}>{permission}</Text></Segment>
     {context && <Segment maxWidth={cellWidth(context) + 3}><Text {...inkColor(theme.accentStrong)}>{context}</Text></Segment>}
   </Box>
 }

@@ -38,7 +38,7 @@ export function ContextPanel({budget, theme}: {budget?: ContextBudget; theme: Th
       <BudgetRow label="工具与 Skill" value={budget.tool_schema_tokens + budget.skill_catalog_tokens + budget.active_skill_tokens} limit={budget.input_limit} theme={theme} barWidth={barWidth} />
       <Text dimColor>输入上限 {tokens(budget.input_limit)} · 剩余 {tokens(budget.remaining_tokens)}</Text>
       <Text dimColor>L3 触发 {Math.round(budget.compaction_trigger_ratio)}% · 回落目标 {Math.round(budget.compaction_target_ratio)}%</Text>
-      <Text dimColor>按 Esc 返回</Text>
+      <Text dimColor>Esc 或 /context 收起</Text>
     </Box>
   )
 }

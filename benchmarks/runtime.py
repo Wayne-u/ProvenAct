@@ -224,45 +224,52 @@ def profile_or_raise(api, profile_id: str) -> dict:
     return profile
 
 
-def run_agent_case(
-    api,
-    workspace: Path,
-    profile_id: str,
-    title: str,
-    prompts: list[str],
-    *,
-    timeout: int,
-    thinking_effort: str,
-    requested_skill: str | None = None,
-) -> dict:
-    project = ensure_project(api, workspace, title)
-    conversation = api.create_conversation(
-        project["id"],
-        profile_id,
-        title,
-        thinking_effort=(
-            "medium" if thinking_effort == "off" else thinking_effort
-        ),
-        permission_mode="full_access",
-        agent_mode="default",
-    )
-    rounds: list[dict] = []
-    for prompt in prompts:
-        started = api.start_run(
-            conversation["id"],
+@dataclass(frozen=True)
+class AgentCaseSession:
+    api: Any
+    conversation_id: str
+
+    @classmethod
+    def create(
+        cls,
+        api,
+        workspace: Path,
+        profile_id: str,
+        project_name: str,
+        conversation_title: str,
+        thinking_effort: str,
+    ) -> "AgentCaseSession":
+        project = ensure_project(api, workspace, project_name)
+        conversation = api.create_conversation(
+            project["id"],
+            profile_id,
+            conversation_title,
+            thinking_effort=(
+                "medium" if thinking_effort == "off" else thinking_effort
+            ),
+            permission_mode="full_access",
+            agent_mode="default",
+        )
+        return cls(api, conversation["id"])
+
+    def run(
+        self,
+        prompt: str,
+        *,
+        timeout: int,
+        thinking_effort: str,
+        requested_skill: str | None = None,
+    ) -> tuple[dict, list[dict]]:
+        started = self.api.start_run(
+            self.conversation_id,
             prompt,
             requested_skill=requested_skill,
             thinking_effort=thinking_effort,
             permission_mode="full_access",
         )
-        run, events = wait_agent_run(api, started["id"], timeout=timeout)
-        rounds.append({"run": run, "events": events})
-        if run["status"] != "succeeded":
-            break
-    messages = api.json("GET", f"/conversations/{conversation['id']}/messages")
-    return {
-        "project_id": project["id"],
-        "conversation_id": conversation["id"],
-        "rounds": rounds,
-        "messages": messages,
-    }
+        return wait_agent_run(self.api, started["id"], timeout=timeout)
+
+    def messages(self) -> list[dict]:
+        return self.api.json(
+            "GET", f"/conversations/{self.conversation_id}/messages"
+        )
