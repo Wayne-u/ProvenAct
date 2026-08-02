@@ -56,4 +56,18 @@ describe('CodeChangesCard', () => {
     await waitFor(() => expect(screen.getByLabelText('新增 20 行，删除 7 行')).toBeInTheDocument())
     expect(api).toHaveBeenCalledTimes(2)
   })
+
+  it.each([
+    [8, 0, '+8'],
+    [0, 5, '-5'],
+    [0, 0, ''],
+  ])('hides zero line-change directions for %i additions and %i deletions', async (added, deleted, expected) => {
+    vi.mocked(api).mockResolvedValue({ ...changes, added_lines: added, deleted_lines: deleted })
+    const { container } = render(<CodeChangesCard run={run} events={[]} disabled={false} />)
+
+    await waitFor(() => expect(api).toHaveBeenCalledOnce())
+    expect(container.querySelector('.code-line-delta')?.textContent || '').toBe(expected)
+    expect(screen.queryByText('+0')).not.toBeInTheDocument()
+    expect(screen.queryByText('-0')).not.toBeInTheDocument()
+  })
 })

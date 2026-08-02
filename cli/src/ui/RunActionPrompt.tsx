@@ -34,10 +34,9 @@ function CheckpointMeta({checkpoint, theme, prefix = ''}: {
     : '无 Agent 文件变更'
   const source = checkpoint.run_kind === 'manual_shell' ? 'User Shell' : 'Agent'
   return <Text wrap="truncate-end">
-    <Text dimColor>{prefix}{state} · {changes} · </Text>
-    <Text bold {...inkColor(theme.danger)}>+{checkpoint.added_lines}</Text>
-    <Text dimColor> · </Text>
-    <Text bold {...inkColor(theme.success)}>-{checkpoint.deleted_lines}</Text>
+    <Text dimColor>{prefix}{state} · {changes}</Text>
+    {checkpoint.added_lines > 0 && <><Text dimColor> · </Text><Text bold {...inkColor(theme.danger)}>+{checkpoint.added_lines}</Text></>}
+    {checkpoint.deleted_lines > 0 && <><Text dimColor> · </Text><Text bold {...inkColor(theme.success)}>-{checkpoint.deleted_lines}</Text></>}
     <Text dimColor> · {source} · Context Gen {checkpoint.generation}</Text>
   </Text>
 }

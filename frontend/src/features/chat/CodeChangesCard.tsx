@@ -38,18 +38,21 @@ export function CodeChangesCard({ run, events, disabled, onRevert }: {
       ? `已编辑 ${changes.source_change_count} 个文件${changes.metadata_change_count ? ` · 产物 ${changes.metadata_change_count}` : ''}`
       : `生成 ${changes.metadata_change_count} 个非源码文件`
     : `检测到 ${run.workspace_change_count} 项工作区变化`
-  const lineChanges = changes
+  const lineChanges = changes && (changes.added_lines > 0 || changes.deleted_lines > 0)
     ? { added: changes.added_lines, deleted: changes.deleted_lines }
     : null
+  const lineChangeLabel = lineChanges
+    ? [lineChanges.added > 0 ? `新增 ${lineChanges.added} 行` : '', lineChanges.deleted > 0 ? `删除 ${lineChanges.deleted} 行` : ''].filter(Boolean).join('，')
+    : ''
   return <section className="code-changes-card">
     <header>
       <FileDiff size={15} />
       <button type="button" className="code-changes-toggle" onClick={() => setExpanded((value) => !value)} disabled={!changes}>
         <div className="code-changes-title">
           <strong>{title}</strong>
-          {lineChanges && <span className="code-line-delta" aria-label={`新增 ${lineChanges.added} 行，删除 ${lineChanges.deleted} 行`}>
-            <b className="added">+{lineChanges.added}</b>
-            <b className="deleted">-{lineChanges.deleted}</b>
+          {lineChanges && <span className="code-line-delta" aria-label={lineChangeLabel}>
+            {lineChanges.added > 0 && <b className="added">+{lineChanges.added}</b>}
+            {lineChanges.deleted > 0 && <b className="deleted">-{lineChanges.deleted}</b>}
           </span>}
         </div>
         <span className="code-change-paths">{files.slice(0, 3).map((item) => item.path).join(' · ') || (error ? `读取失败：${error}` : '正在读取变更')}</span>

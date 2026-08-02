@@ -693,6 +693,16 @@ describe('terminal UI', () => {
       prompt: '较早的任务', generation: 1, workspace_change_count: 0,
       added_lines: 0, deleted_lines: 0,
       changed_paths: [], is_current: false, created_at: '2026-07-31T07:30:00Z',
+    }, {
+      run_id: 'run-add-only', run_kind: 'agent' as const, status: 'succeeded' as const,
+      prompt: '只新增代码', generation: 1, workspace_change_count: 1,
+      added_lines: 7, deleted_lines: 0,
+      changed_paths: ['src/new.ts'], is_current: false, created_at: '2026-07-31T07:20:00Z',
+    }, {
+      run_id: 'run-delete-only', run_kind: 'agent' as const, status: 'succeeded' as const,
+      prompt: '只删除代码', generation: 1, workspace_change_count: 1,
+      added_lines: 0, deleted_lines: 3,
+      changed_paths: ['src/old.ts'], is_current: false, created_at: '2026-07-31T07:10:00Z',
     }]
     const revertInstance = render(
       <App
@@ -710,6 +720,10 @@ describe('terminal UI', () => {
     expect(revertInstance.lastFrame()).toContain('2 个文件变更')
     expect(revertInstance.lastFrame()).toContain('+12')
     expect(revertInstance.lastFrame()).toContain('-4')
+    expect(revertInstance.lastFrame()).toContain('+7')
+    expect(revertInstance.lastFrame()).toContain('-3')
+    expect(revertInstance.lastFrame()).not.toContain('+0')
+    expect(revertInstance.lastFrame()).not.toContain('-0')
     await new Promise((resolve) => setTimeout(resolve, 100))
     revertInstance.stdin.write('\u001b[B')
     await new Promise((resolve) => setTimeout(resolve, 10))
