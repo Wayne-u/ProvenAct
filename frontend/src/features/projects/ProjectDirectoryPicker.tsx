@@ -31,13 +31,23 @@ export function ProjectDirectoryPicker({ onClose, onSelect }: {
     catch (reason) { setError((reason as Error).message); setBusy(false) }
   }
 
+  const goBack = () => {
+    if (!listing) return
+    if (listing.parent) {
+      void browse(listing.parent)
+      return
+    }
+    setError('')
+    setListing(null)
+  }
+
   return (
-    <Modal title="选择项目文件夹" onClose={() => { if (!busy) onClose() }}>
+    <Modal title="选择项目文件夹" className="workspace-picker-modal" onClose={() => { if (!busy) onClose() }}>
       <div className="workspace-picker">
         {listing ? (
           <>
             <div className="workspace-picker-path">
-              <button type="button" disabled={!listing.parent} onClick={() => listing.parent && void browse(listing.parent)} aria-label="上一级"><ChevronLeft size={15} /></button>
+              <button type="button" onClick={goBack} aria-label={listing.parent ? '上一级' : '返回磁盘列表'}><ChevronLeft size={15} /></button>
               <code title={listing.path}>{listing.path}</code>
             </div>
             <div className="workspace-directory-list">
@@ -50,7 +60,7 @@ export function ProjectDirectoryPicker({ onClose, onSelect }: {
         )}
         {error && <p className="tool-error">{error}</p>}
         <div className="workspace-picker-actions">
-          <button type="button" className="primary" disabled={!listing || busy} onClick={() => void select()}>{busy ? '正在创建…' : '使用当前目录'}</button>
+          <button type="button" className="primary workspace-picker-use-button" disabled={!listing || busy} onClick={() => void select()}>{busy ? '正在创建…' : '使用当前目录'}</button>
         </div>
       </div>
     </Modal>
