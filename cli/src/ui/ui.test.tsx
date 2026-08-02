@@ -51,6 +51,9 @@ describe('terminal UI', () => {
 
     instance.stdin.write('!')
     await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(instance.lastFrame()).toContain('Shell · PowerShell')
+    expect(instance.lastFrame()).toContain('Unrestricted')
+    expect(onShell).not.toHaveBeenCalled()
     instance.stdin.write('\r')
     await vi.waitFor(() => expect(instance.lastFrame()).toContain('Shell · PowerShell'))
     expect(instance.lastFrame()).toContain('Unrestricted')
