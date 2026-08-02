@@ -60,3 +60,28 @@ it('shows a mode switch before persistence finishes', async () => {
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(instance.lastFrame()).toContain('Plan ·')
 })
+
+it('closes the picker before a context switch finishes', async () => {
+  const context = {navigation, messages: [userMessage]}
+  let finishSwitch!: (context: typeof context) => void
+  const pending = new Promise<typeof context>((resolve) => { finishSwitch = resolve })
+  const instance = render(
+    <App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={() => pending} onConversation={async () => context} onProfile={async () => context}
+      onPrompt={async () => { throw new Error('not called') }}
+    />,
+  )
+
+  instance.stdin.write('\x10')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(instance.lastFrame()).toContain('切换上下文')
+  instance.stdin.write('\r')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(instance.lastFrame()).not.toContain('切换上下文')
+  expect(instance.lastFrame()).toContain('正在切换项目…')
+
+  finishSwitch(context)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(instance.lastFrame()).not.toContain('正在切换项目…')
+})

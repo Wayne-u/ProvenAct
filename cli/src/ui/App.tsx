@@ -82,10 +82,10 @@ export function App({
   const help = useMemo(() => helpText(commandOptions), [commandOptions])
   const composerStatus: ComposerStatus = {
     model: navigation.profile?.model ?? '未选择模型',
-    thinking: navigation.conversation && !navigation.conversation.thinking_enabled ? 'off' : navigation.conversation?.thinking_effort ?? thinkingEffort,
+    thinking: thinkingEffort,
     ...(navigation.project?.root_path ? {projectPath: navigation.project.root_path} : {}),
     ...(gitBranch ? {gitBranch} : {}),
-    permission: navigation.conversation?.permission_mode ?? permissionMode,
+    permission: permissionMode,
     ...(contextPercent !== undefined ? {contextPercent} : {}),
     agentMode,
     inputMode,
@@ -197,25 +197,20 @@ export function App({
     if (item.kind === 'clear' && item.id === 'cancel') {
       setPickerKind(undefined); setMode('chat'); return
     }
-    if (onPreference && item.kind === 'agent') {
+    if (onPreference && ['agent', 'permission', 'thinking'].includes(item.kind)) {
       if (preferenceSaving.current) return
-      const previousMode = agentMode
-      setAgentMode(item.id as AgentMode); setPickerKind(undefined); setMode('chat'); setNotice('')
+      const previous = {agentMode, permissionMode, thinkingEffort}
+      if (item.kind === 'agent') setAgentMode(item.id as AgentMode)
+      else if (item.kind === 'permission') setPermissionMode(item.id as typeof permissionMode)
+      else setThinkingEffort(item.id as typeof thinkingEffort)
+      setPickerKind(undefined); setMode('chat'); setNotice('')
       preferenceSaving.current = true
-      void onPreference('agent', item.id).then((next) => {
-        setAgentMode(next.agentMode)
-      }).catch((error: unknown) => {
-        setAgentMode(previousMode); setNotice((error as Error).message)
-      }).finally(() => { preferenceSaving.current = false })
-      return
-    }
-    if (onPreference && ['permission', 'thinking'].includes(item.kind)) {
-      setBusy(true)
       void onPreference(item.kind as PreferenceKind, item.id).then((next) => {
-        applyPreference(next); setPickerKind(undefined); setMode('chat'); setNotice('')
+        applyPreference(next)
       }).catch((error: unknown) => {
-        setNotice((error as Error).message); setPickerKind(undefined); setMode('chat')
-      }).finally(() => setBusy(false))
+        setAgentMode(previous.agentMode); setPermissionMode(previous.permissionMode)
+        setThinkingEffort(previous.thinkingEffort); setNotice((error as Error).message)
+      }).finally(() => { preferenceSaving.current = false })
       return
     }
     const action = item.kind === 'project' ? () => onProject(item.id)
@@ -223,16 +218,14 @@ export function App({
         : item.kind === 'profile' ? () => onProfile(item.id)
           : item.kind === 'clear' ? onClear : undefined
     if (!action) return
-    setBusy(true)
+    const actionNotice = item.kind === 'clear' ? '正在清空会话…'
+      : `正在切换${item.kind === 'project' ? '项目' : item.kind === 'conversation' ? '会话' : '模型'}…`
+    setPickerKind(undefined); setMode('chat'); setNotice(actionNotice); setBusy(true)
     void action().then((next) => {
       applyContext(next)
-      setPickerKind(undefined)
-      setMode('chat')
       setNotice(next.notice ?? '')
     }).catch((error: unknown) => {
       setNotice((error as Error).message)
-      setPickerKind(undefined)
-      setMode('chat')
     }).finally(() => setBusy(false))
   }
 

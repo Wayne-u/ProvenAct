@@ -30,13 +30,14 @@ export function CollectionPicker({initial, theme, onSelect, onAction, onContext,
   const [selected, setSelected] = useState(0)
   const [confirming, setConfirming] = useState('')
   const [busy, setBusy] = useState(false)
+  const [busyLabel, setBusyLabel] = useState('')
   const [error, setError] = useState('')
   const items = useMemo(() => filteredItems(data, query), [data, query])
   const index = Math.min(selected, Math.max(0, items.length - 1))
   const selectedItem = items[index]
 
   const update = (action: CollectionAction, close = false) => {
-    setBusy(true); setError(''); setConfirming('')
+    setBusy(true); setBusyLabel('正在保存…'); setError(''); setConfirming('')
     void onAction(action).then((result) => {
       setData(result.data); onContext(result.context)
       if (close) onClose()
@@ -68,7 +69,7 @@ export function CollectionPicker({initial, theme, onSelect, onAction, onContext,
     if (key.return && selectedItem) {
       if (selectedItem.archived) update({kind: 'restore', entity: data.kind, id: selectedItem.id}, true)
       else {
-        setBusy(true); setError('')
+        setBusy(true); setBusyLabel('正在进入…'); setError('')
         void onSelect(selectedItem.id).then((context) => { onContext(context); onClose() })
           .catch((reason: unknown) => setError((reason as Error).message)).finally(() => setBusy(false))
       }
@@ -103,7 +104,7 @@ export function CollectionPicker({initial, theme, onSelect, onAction, onContext,
     </Box>
     {confirming && <Text {...inkColor(theme.danger)}>再次按 Ctrl+D 确认永久删除，Esc 取消</Text>}
     {error && <Text {...inkColor(theme.danger)}>! {error}</Text>}
-    {busy && <Text {...inkColor(theme.accent)}>● 正在保存…</Text>}
+    {busy && <Text {...inkColor(theme.accent)}>● {busyLabel}</Text>}
     <Text dimColor>↑↓ 选择 · Enter 进入/恢复 · Ctrl+D 归档/删除 · Esc 返回</Text>
   </Box>
 }

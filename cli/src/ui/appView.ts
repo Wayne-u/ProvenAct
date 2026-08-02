@@ -45,9 +45,8 @@ export function selectedPickerId(
   if (kind === 'project') return navigation.project?.id
   if (kind === 'conversation') return navigation.conversation?.id
   if (kind === 'profile') return navigation.profile?.id
-  if (kind === 'permission') return navigation.conversation?.permission_mode ?? permission
-  if (kind === 'thinking') return navigation.conversation && !navigation.conversation.thinking_enabled
-    ? 'off' : navigation.conversation?.thinking_effort ?? thinking
+  if (kind === 'permission') return permission
+  if (kind === 'thinking') return thinking
   if (kind === 'agent') return agent
   return kind === 'clear' ? 'cancel' : undefined
 }
