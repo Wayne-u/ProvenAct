@@ -58,7 +58,7 @@ from app.features.chat.runs.tool_session import (
 )
 from app.features.chat.runs.skill_transition import skill_after_tool
 from app.features.tasks.registry import task_registry
-from app.features.tasks.model_updates import shell_task_boundary_inputs
+from app.features.chat.followups.guidance import has_pending_guidance, run_boundary_inputs
 
 
 def _ledger_answer_messages(
@@ -369,7 +369,7 @@ async def process_chat_run(run_id: str) -> None:
                 run_id,
                 client,
             ),
-            boundary_input=lambda state: shell_task_boundary_inputs(run_id, state),
+            boundary_input=lambda state: run_boundary_inputs(run_id, state),
         )
     except Exception:
         persist_loop_metrics(run_id, tool_session.state)
@@ -494,6 +494,22 @@ async def process_chat_run(run_id: str) -> None:
             session.commit()
             return
         if run.status == "canceled":
+            return
+        if has_pending_guidance(session, run):
+            run.status = "queued"
+            run.stage = "chatting"
+            run.current_activity = "已收到用户引导，等待继续"
+            run.tool_checkpoint_json = tool_session.checkpoint_json(loop.state)
+            assistant.content = ""
+            assistant.status = "running"
+            add_event(
+                session,
+                run.id,
+                "guidance_pending",
+                "用户引导将在下一个决策边界应用",
+                status="running",
+            )
+            session.commit()
             return
         run.status = "succeeded"
         run.stage = "done"

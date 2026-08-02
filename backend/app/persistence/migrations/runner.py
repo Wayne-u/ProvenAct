@@ -90,6 +90,7 @@ def _make_knowledge_base_embedding_nullable() -> None:
 
 
 def _reset_chat_tables(connection) -> None:
+    from ...features.chat.followups.models import ConversationFollowUp, FollowUpAttachment
     from ...features.chat.context.models import (
         ContextArtifact,
         ContextFact,
@@ -120,6 +121,8 @@ def _reset_chat_tables(connection) -> None:
         ConversationPermissionGrant.__table__,
         Message.__table__,
         ConversationRun.__table__,
+        ConversationFollowUp.__table__,
+        FollowUpAttachment.__table__,
         RunCheckpoint.__table__,
         ModelCallUsage.__table__,
         ToolExecution.__table__,

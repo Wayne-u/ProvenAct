@@ -11,7 +11,9 @@ from app.features.chat.context.budget import prepare_chat_context
 from app.features.chat.context.models import ContextGeneration
 from app.features.chat.attachments import (
     StagedAttachment,
+    StoredAttachment,
     clone_attachments,
+    clone_stored_attachments,
     persist_staged,
     prompt_content,
 )
@@ -127,6 +129,8 @@ def create_conversation_run(
     body: RunCreate,
     staged_attachments: list[StagedAttachment] | None = None,
     attachment_source_message_id: str | None = None,
+    stored_attachments: list[StoredAttachment] | None = None,
+    persist_configuration: bool = True,
 ) -> ConversationRun:
     if conversation.archived_at is not None:
         raise ScopeError(409, "conversation_archived", "对话已归档，请先恢复")
@@ -217,6 +221,10 @@ def create_conversation_run(
                 attachment_source_message_id,
                 user_message.id,
             )
+        )
+    if stored_attachments:
+        attachments.extend(
+            clone_stored_attachments(session, stored_attachments, user_message.id)
         )
     run_id = uid()
     prepared_context = prepare_chat_context(
@@ -331,11 +339,12 @@ def create_conversation_run(
                 {"label": "调用方式", "value": active_skill.invocation},
             ],
         )
-    conversation.chat_profile_id = profile.id
-    conversation.thinking_enabled = body.thinking_effort != "off"
-    if body.thinking_effort != "off":
-        conversation.thinking_effort = body.thinking_effort
-    conversation.permission_mode = permission_mode
+    if persist_configuration:
+        conversation.chat_profile_id = profile.id
+        conversation.thinking_enabled = body.thinking_effort != "off"
+        if body.thinking_effort != "off":
+            conversation.thinking_effort = body.thinking_effort
+        conversation.permission_mode = permission_mode
     if conversation.title == "新对话":
         conversation.title = " ".join(body.content.split())[:32] or (
             attachments[0].display_name[:32] if attachments else "附件消息"

@@ -50,3 +50,32 @@ async def finish_without_tools(
         finish_reason=finish_reason,
         stop_reason="completed",
     )
+
+
+def finish_after_tools(
+    state: ToolLoopState,
+    buffer: ToolContextBuffer,
+    *,
+    terminal_content: str,
+    terminal_tool: str,
+    policy_detail: str,
+    finish_reason: str,
+) -> ToolLoopOutcome | None:
+    if terminal_content:
+        return tool_loop_outcome(
+            state,
+            buffer,
+            content=terminal_content,
+            finish_reason=finish_reason,
+            stop_reason="terminal_tool",
+            terminated_by_tool=terminal_tool,
+        )
+    if policy_detail:
+        return tool_loop_outcome(
+            state,
+            buffer,
+            finish_reason=finish_reason,
+            stop_reason="policy_stop",
+            stop_detail=policy_detail,
+        )
+    return None

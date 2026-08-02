@@ -430,10 +430,17 @@ def update_conversation(
 
 @router.delete("/conversations/{conversation_id}/messages", status_code=204)
 def clear_conversation(conversation_id: str, session: Session = Depends(get_session)):
+    from app.features.chat.followups.models import ConversationFollowUp
+
     conversation = _active_conversation(session, conversation_id)
     _ensure_no_active_run(session, conversation_id)
     storage_keys = conversation_storage_keys(session, [conversation_id])
     delete_conversation_runs(session, [conversation_id])
+    session.execute(
+        delete(ConversationFollowUp).where(
+            ConversationFollowUp.conversation_id == conversation_id
+        )
+    )
     session.execute(delete(Message).where(Message.conversation_id == conversation_id))
     reset_conversation_context(session, conversation)
     conversation.updated_at = utcnow()

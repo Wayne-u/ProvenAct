@@ -184,6 +184,11 @@ def run_history_turn(
         },
         *_run_tool_messages(run),
     ]
+    from app.features.chat.followups.guidance import guidance_history_messages
+
+    turn.extend(
+        guidance_history_messages(session, run, supports_vision=supports_vision)
+    )
     turn.append(
         {
             "role": "assistant",

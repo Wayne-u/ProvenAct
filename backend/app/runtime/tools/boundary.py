@@ -5,6 +5,7 @@ from app.runtime.tools.state import (
     AssistantStreamObserver,
     AssistantStreamUpdate,
     BoundaryInput,
+    BoundaryUpdate,
     StateObserver,
     ToolLoopState,
 )
@@ -13,19 +14,18 @@ from app.runtime.tools.state import (
 async def apply_boundary_inputs(
     callback: BoundaryInput | None,
     state: ToolLoopState,
-) -> bool:
+) -> BoundaryUpdate | None:
     if callback is None:
-        return False
-    messages = await callback(state)
-    if not messages:
-        return False
-    if any(message.get("role") != "user" for message in messages):
+        return None
+    update = await callback(state)
+    if any(message.get("role") != "user" for message in update.messages):
         raise ValueError("运行时边界输入必须使用 user 消息")
-    if state.groups:
-        state.groups[-1].setdefault("internal_messages", []).extend(messages)
-    else:
-        state.head_inputs.extend(messages)
-    return True
+    if update.messages:
+        if state.groups:
+            state.groups[-1].setdefault("internal_messages", []).extend(update.messages)
+        else:
+            state.head_inputs.extend(update.messages)
+    return update
 
 
 async def refresh_boundary_context(
@@ -37,10 +37,15 @@ async def refresh_boundary_context(
     max_context_tokens: int,
     max_tool_tokens: int,
 ) -> ToolContextBuffer | None:
-    if not await apply_boundary_inputs(callback, state):
+    update = await apply_boundary_inputs(callback, state)
+    if update is None:
         return None
-    if observer:
+    if update.messages and observer:
         await observer(state, buffer.tool_tokens)
+    if update.ack:
+        await update.ack()
+    if not update.messages:
+        return None
     refreshed = build_context_buffer(
         state,
         max_context_tokens=max_context_tokens,

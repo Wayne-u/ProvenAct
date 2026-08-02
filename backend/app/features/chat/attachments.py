@@ -9,12 +9,14 @@ import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from fastapi import UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.features.chat.followups.models import ConversationFollowUp, FollowUpAttachment
 from app.persistence.models import Message, MessageAttachment
 
 MAX_ATTACHMENTS = 10
@@ -37,6 +39,17 @@ class StagedAttachment:
     size_bytes: int
     sha256: str
     path: Path
+    is_image: bool
+
+
+class StoredAttachment(Protocol):
+    id: str
+    ordinal: int
+    display_name: str
+    mime_type: str
+    size_bytes: int
+    sha256: str
+    storage_key: str
     is_image: bool
 
 
@@ -133,14 +146,9 @@ def persist_staged(
     message_id: str,
     staged: list[StagedAttachment],
 ) -> list[MessageAttachment]:
-    root = get_settings().chat_attachment_dir
+    store_staged(staged)
     attachments: list[MessageAttachment] = []
     for item in staged:
-        target = root / item.sha256
-        if target.exists():
-            item.path.unlink(missing_ok=True)
-        else:
-            item.path.replace(target)
         attachment = MessageAttachment(
             message_id=message_id,
             ordinal=item.ordinal,
@@ -157,13 +165,35 @@ def persist_staged(
     return attachments
 
 
+def store_staged(staged: list[StagedAttachment]) -> None:
+    root = get_settings().chat_attachment_dir
+    for item in staged:
+        target = root / item.sha256
+        if target.exists():
+            item.path.unlink(missing_ok=True)
+        else:
+            item.path.replace(target)
+
+
 def clone_attachments(
     session: Session,
     source_message_id: str,
     target_message_id: str,
 ) -> list[MessageAttachment]:
+    return clone_stored_attachments(
+        session,
+        message_attachments(session, source_message_id),
+        target_message_id,
+    )
+
+
+def clone_stored_attachments(
+    session: Session,
+    source: list[StoredAttachment],
+    target_message_id: str,
+) -> list[MessageAttachment]:
     copies = []
-    for item in message_attachments(session, source_message_id):
+    for item in source:
         copied = MessageAttachment(
             message_id=target_message_id,
             ordinal=item.ordinal,
@@ -180,7 +210,7 @@ def clone_attachments(
     return copies
 
 
-def attachment_path(attachment: MessageAttachment) -> Path:
+def attachment_path(attachment: StoredAttachment) -> Path:
     if not re.fullmatch(r"[0-9a-f]{64}", attachment.storage_key):
         raise RuntimeError("附件存储键无效")
     path = get_settings().chat_attachment_dir / attachment.storage_key
@@ -194,7 +224,7 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def attachment_input_path(run_id: str, attachment: MessageAttachment) -> Path:
+def attachment_input_path(run_id: str, attachment: StoredAttachment) -> Path:
     if not _SAFE_RUN_ID.fullmatch(run_id):
         raise RuntimeError("当前运行标识无效")
     source = attachment_path(attachment)
@@ -223,7 +253,7 @@ def attachment_input_path(run_id: str, attachment: MessageAttachment) -> Path:
 
 def prompt_text(
     content: str,
-    attachments: list[MessageAttachment],
+    attachments: list[StoredAttachment],
     *,
     run_id: str,
 ) -> str:
@@ -246,7 +276,7 @@ def prompt_text(
 
 def prompt_content(
     content: str,
-    attachments: list[MessageAttachment],
+    attachments: list[StoredAttachment],
     *,
     run_id: str,
     supports_vision: bool,
@@ -321,16 +351,25 @@ def vision_warnings(
 
 def cleanup_unreferenced_blobs(session: Session, storage_keys: set[str] | None = None) -> None:
     root = get_settings().chat_attachment_dir
-    keys = storage_keys or {
-        path.name
-        for path in root.iterdir()
-        if path.is_file() and re.fullmatch(r"[0-9a-f]{64}", path.name)
-    }
+    keys = (
+        storage_keys
+        if storage_keys is not None
+        else {
+            path.name
+            for path in root.iterdir()
+            if path.is_file() and re.fullmatch(r"[0-9a-f]{64}", path.name)
+        }
+    )
     for key in keys:
         referenced = session.scalar(
             select(func.count(MessageAttachment.id)).where(MessageAttachment.storage_key == key)
         )
-        if not referenced:
+        queued = session.scalar(
+            select(func.count(FollowUpAttachment.id)).where(
+                FollowUpAttachment.storage_key == key
+            )
+        )
+        if not referenced and not queued:
             (root / key).unlink(missing_ok=True)
 
 
@@ -340,7 +379,7 @@ def conversation_storage_keys(
 ) -> set[str]:
     if not conversation_ids:
         return set()
-    return set(
+    message_keys = set(
         session.scalars(
             select(MessageAttachment.storage_key)
             .join(Message, Message.id == MessageAttachment.message_id)
@@ -348,3 +387,15 @@ def conversation_storage_keys(
             .distinct()
         )
     )
+    followup_keys = set(
+        session.scalars(
+            select(FollowUpAttachment.storage_key)
+            .join(
+                ConversationFollowUp,
+                ConversationFollowUp.id == FollowUpAttachment.followup_id,
+            )
+            .where(ConversationFollowUp.conversation_id.in_(conversation_ids))
+            .distinct()
+        )
+    )
+    return message_keys | followup_keys

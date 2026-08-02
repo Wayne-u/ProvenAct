@@ -12,6 +12,7 @@ from ..features.chat.runs.lifecycle import (
 )
 from ..features.chat.runs.dispatcher import process_conversation_run
 from ..features.chat.runs.supervisor import ConversationRunSupervisor
+from ..features.chat.followups.promotion import promote_followups
 from ..features.files.service import cancel_document_ingestion
 from ..features.files.storage_operations import (
     cleanup_expired_import_sessions,
@@ -100,6 +101,9 @@ class JobWorker:
 
     async def run(self) -> None:
         while not self.stopping:
+            await promote_followups(
+                max(0, get_settings().agent_run_parallelism - self.run_supervisor.active_count)
+            )
             await self.run_supervisor.fill()
             with SessionLocal() as session:
                 cleanup = session.scalar(

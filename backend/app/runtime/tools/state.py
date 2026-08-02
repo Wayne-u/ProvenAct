@@ -83,6 +83,7 @@ class ToolLoopState:
     skill_invocation_attempted: bool = False
     task_statuses: dict[str, str] = field(default_factory=dict)
     head_inputs: list[dict[str, Any]] = field(default_factory=list)
+    guidance_ids: list[str] = field(default_factory=list)
     input_limit: int = 0
     tool_schema_tokens: int = 0
     tool_schema_hash: str = ""
@@ -174,7 +175,16 @@ AfterTool = Callable[
     str | AfterToolTransition | None,
 ]
 StateObserver = Callable[[ToolLoopState, int], Awaitable[None]]
-BoundaryInput = Callable[[ToolLoopState], Awaitable[list[dict[str, Any]]]]
+BoundaryAck = Callable[[], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class BoundaryUpdate:
+    messages: list[dict[str, Any]]
+    ack: BoundaryAck | None = None
+
+
+BoundaryInput = Callable[[ToolLoopState], Awaitable[BoundaryUpdate]]
 
 
 async def observe_finished_durably(

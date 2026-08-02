@@ -24,7 +24,7 @@ from app.runtime.tools.execution_profile import (
 )
 from app.runtime.tools.prompt_lineage import record_prompt_request
 from app.runtime.tools.runtime import ToolRuntime
-from app.runtime.tools.state import AssistantStreamUpdate, ToolLoopState
+from app.runtime.tools.state import AssistantStreamUpdate, BoundaryUpdate, ToolLoopState
 from tests.tool_runtime_support import FakeRuntime, fake_spec, tool_context
 
 
@@ -136,8 +136,8 @@ async def test_boundary_input_supersedes_an_uncommitted_model_answer():
         nonlocal boundary_calls
         boundary_calls += 1
         if boundary_calls == 2:
-            return [{"role": "user", "content": "任务已经完成"}]
-        return []
+            return BoundaryUpdate([{"role": "user", "content": "任务已经完成"}])
+        return BoundaryUpdate([])
 
     async def observe_tool(_activity):
         return None

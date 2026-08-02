@@ -38,6 +38,8 @@ from app.features.chat.api.presenters import (
 )
 from app.features.chat.runs.events import add_event
 from app.features.chat.runs.lifecycle import claim_run_project_write
+from app.features.chat.attachments import cleanup_unreferenced_blobs
+from app.features.chat.followups.service import clear_unconsumed_followups
 from app.features.chat.api.schemas import (
     ConversationRunRead,
     WorkspaceChangeRead,
@@ -362,6 +364,7 @@ async def rollback_to_run(
             else []
         )
         reversion = None
+        followup_storage_keys: set[str] = set()
         workspace_reverted = False
         affected_paths = _context_reconciliation_paths(patches)
         if body.mode == "both":
@@ -402,6 +405,9 @@ async def rollback_to_run(
                     item.code_validation_stale = True
             if body.mode in {"context", "both"}:
                 generation = apply_context_rollback(session, conversation, checkpoint)
+                followup_storage_keys = clear_unconsumed_followups(
+                    session, conversation.id
+                )
             else:
                 generation = session.get(ContextGeneration, conversation.current_generation_id)
             if body.mode == "code" and workspace_reverted:
@@ -434,6 +440,7 @@ async def rollback_to_run(
             raise
         if reversion:
             reversion.finalize()
+        cleanup_unreferenced_blobs(session, followup_storage_keys)
         return RunRollbackRead(
             mode=body.mode,
             checkpoint_id=checkpoint.id,

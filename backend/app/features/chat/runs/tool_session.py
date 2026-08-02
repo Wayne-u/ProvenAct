@@ -96,6 +96,18 @@ class ChatToolSession:
         ).model_dump_json()
 
 
+def supersede_pending_tool_batch(checkpoint_json: str) -> str:
+    checkpoint = _Checkpoint.model_validate_json(checkpoint_json)
+    state = ToolLoopState.from_dict(checkpoint.state)
+    state.pending_assistant = None
+    state.pending_calls = []
+    state.pending_approvals = []
+    state.pending_occurrences = {}
+    state.pending_preflights = {}
+    state.pending_finish_reason = ""
+    return checkpoint.model_copy(update={"state": state.to_dict()}).model_dump_json()
+
+
 def _checkpoint_registry(checkpoint: _Checkpoint, candidates: list[ToolSpec]) -> ToolRegistry:
     by_name = {spec.name: spec for spec in candidates}
     missing = set(checkpoint.tool_names) - set(by_name)

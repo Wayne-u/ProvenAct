@@ -38,7 +38,7 @@ from app.runtime.tools.projection import (
     result_token_budget,
 )
 from app.runtime.tools.prompt_lineage import record_prompt_request
-from app.runtime.tools.responses import finish_without_tools
+from app.runtime.tools.responses import finish_after_tools, finish_without_tools
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import (
     AfterTool,
@@ -104,6 +104,16 @@ async def run_tool_loop(
         usage: dict[str, Any] = {}
         resuming_pending_batch = bool(state.pending_calls)
         remaining_budget = max(0, max_tool_calls - state.tool_calls_used)
+        refreshed = await refresh_boundary_context(
+            boundary_input,
+            state,
+            state_observer,
+            buffer,
+            max_context_tokens=state_context_capacity(state, max_context_tokens),
+            max_tool_tokens=max_tool_result_tokens,
+        )
+        if refreshed:
+            buffer = refreshed
         current_limit = limit_reason(
             state,
             max_rounds=max_rounds,
@@ -119,16 +129,6 @@ async def run_tool_loop(
                 finish_reason=finish_reason,
                 stop_reason=current_limit,
             )
-        refreshed = await refresh_boundary_context(
-            boundary_input,
-            state,
-            state_observer,
-            buffer,
-            max_context_tokens=state_context_capacity(state, max_context_tokens),
-            max_tool_tokens=max_tool_result_tokens,
-        )
-        if refreshed:
-            buffer = refreshed
         definitions = runtime.definitions()
         if tool_policy == "disabled" and definitions:
             raise RuntimeError("禁用工具的运行不应包含工具定义")
@@ -576,20 +576,24 @@ async def run_tool_loop(
         )
         buffer.ensure_within_limits()
         state.round_index += 1
-        if terminal_content:
-            return _outcome(
-                state,
-                buffer,
-                content=terminal_content,
-                finish_reason=finish_reason,
-                stop_reason="terminal_tool",
-                terminated_by_tool=terminal_tool,
-            )
-        if policy_detail:
-            return _outcome(
-                state,
-                buffer,
-                finish_reason=finish_reason,
-                stop_reason="policy_stop",
-                stop_detail=policy_detail,
-            )
+        refreshed = await refresh_boundary_context(
+            boundary_input,
+            state,
+            state_observer,
+            buffer,
+            max_context_tokens=state_context_capacity(state, max_context_tokens),
+            max_tool_tokens=max_tool_result_tokens,
+        )
+        if refreshed:
+            buffer = refreshed
+            continue
+        finished = finish_after_tools(
+            state,
+            buffer,
+            terminal_content=terminal_content,
+            terminal_tool=terminal_tool,
+            policy_detail=policy_detail,
+            finish_reason=finish_reason,
+        )
+        if finished:
+            return finished

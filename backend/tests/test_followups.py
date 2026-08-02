@@ -1,0 +1,340 @@
+from __future__ import annotations
+
+import json
+import hashlib
+from uuid import uuid4
+
+import pytest
+
+from app.features.chat.context.models import ContextGeneration
+from app.features.chat.attachments import StagedAttachment
+from app.features.chat.context.store import initialize_conversation_context
+from app.features.chat.followups.guidance import run_boundary_inputs
+from app.features.chat.followups.api import steer_run
+from app.features.chat.followups.models import ConversationFollowUp
+from app.features.chat.followups.promotion import _pending_candidates, _promote_conversation
+from app.features.chat.followups.schemas import (
+    FollowUpWrite,
+    RetainedAttachment,
+    SteerCreate,
+)
+from app.features.chat.followups.service import (
+    FollowUpConflict,
+    begin_edit,
+    cancel_edit,
+    create_followup,
+    save_edit,
+    followup_attachments,
+)
+from app.features.chat.runs.models import ConversationRun, ToolApproval
+from app.features.chat.runs.tool_session import _Checkpoint
+from app.features.projects.models import Project
+from app.persistence.database import SessionLocal, init_database
+from app.persistence.models import Conversation, Message, ModelProfile
+from app.runtime.tools.state import ToolLoopState
+
+
+def _active_conversation(tmp_path) -> tuple[str, str, str]:
+    init_database()
+    with SessionLocal() as session:
+        profile = session.query(ModelProfile).filter_by(kind="chat", is_enabled=True).first()
+        assert profile
+        root = tmp_path / str(uuid4())
+        root.mkdir()
+        project = Project(
+            name=f"followups-{uuid4()}",
+            root_path=str(root),
+            root_key=str(root).casefold(),
+        )
+        session.add(project)
+        session.flush()
+        conversation = Conversation(project_id=project.id, chat_profile_id=profile.id)
+        session.add(conversation)
+        session.flush()
+        initialize_conversation_context(session, conversation)
+        user = Message(
+            conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
+            seq=1,
+            role="user",
+            content="start",
+        )
+        assistant = Message(
+            conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
+            seq=2,
+            role="assistant",
+            content="",
+            status="running",
+        )
+        session.add_all([user, assistant])
+        session.flush()
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
+            generation_id=conversation.current_generation_id,
+            initial_generation_id=conversation.current_generation_id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            status="running",
+            stage="chatting",
+            model_profile_id=profile.id,
+            scope_json="{}",
+            workspace_root=str(root),
+        )
+        session.add(run)
+        session.flush()
+        generation = session.get(ContextGeneration, conversation.current_generation_id)
+        generation.raw_tail_message_ids_json = json.dumps([user.id, assistant.id])
+        conversation.active_head_run_id = run.id
+        conversation.next_message_seq = 3
+        session.commit()
+        return conversation.id, run.id, profile.id
+
+
+def _body(profile_id: str, content: str, *, effort: str = "low") -> FollowUpWrite:
+    return FollowUpWrite(
+        content=content,
+        chat_profile_id=profile_id,
+        thinking_effort=effort,
+        permission_mode="full_access",
+    )
+
+
+def _staged(tmp_path, ordinal: int, value: bytes) -> StagedAttachment:
+    path = tmp_path / f"staged-{uuid4()}"
+    path.write_bytes(value)
+    digest = hashlib.sha256(value).hexdigest()
+    return StagedAttachment(
+        ordinal=ordinal,
+        display_name=f"file-{ordinal}.txt",
+        mime_type="text/plain",
+        size_bytes=len(value),
+        sha256=digest,
+        path=path,
+        is_image=False,
+    )
+
+
+def test_followup_queue_caps_at_three_and_keeps_config_snapshots(tmp_path):
+    conversation_id, _run_id, profile_id = _active_conversation(tmp_path)
+    with SessionLocal() as session:
+        items = [
+            create_followup(session, conversation_id, _body(profile_id, str(index)), [])
+            for index in range(3)
+        ]
+        session.commit()
+        assert [item.content for item in items] == ["0", "1", "2"]
+        assert all(item.thinking_effort == "low" for item in items)
+        assert all(item.permission_mode == "full_access" for item in items)
+        with pytest.raises(FollowUpConflict) as raised:
+            create_followup(session, conversation_id, _body(profile_id, "four"), [])
+        assert raised.value.code == "FOLLOWUP_QUEUE_FULL"
+
+
+def test_editing_pauses_promotion_and_preserves_fifo_position(tmp_path):
+    conversation_id, run_id, profile_id = _active_conversation(tmp_path)
+    with SessionLocal() as session:
+        first = create_followup(session, conversation_id, _body(profile_id, "first"), [])
+        second = create_followup(session, conversation_id, _body(profile_id, "second"), [])
+        session.commit()
+        first_id, second_id = first.id, second.id
+        begin_edit(session, conversation_id, first_id)
+        run = session.get(ConversationRun, run_id)
+        run.status = "succeeded"
+        session.commit()
+    assert conversation_id not in _pending_candidates(10)
+    with SessionLocal() as session:
+        item, _ = save_edit(
+            session,
+            conversation_id,
+            first_id,
+            _body(profile_id, "first edited", effort="high"),
+            [],
+        )
+        session.commit()
+        ordered = list(
+            session.query(ConversationFollowUp)
+            .filter_by(conversation_id=conversation_id, mode="queue", status="pending")
+            .order_by(ConversationFollowUp.queue_position)
+        )
+        assert [entry.id for entry in ordered] == [first_id, second_id]
+        assert item.thinking_effort == "high"
+
+
+def test_cancel_edit_restores_original_server_payload(tmp_path):
+    conversation_id, _run_id, profile_id = _active_conversation(tmp_path)
+    with SessionLocal() as session:
+        item = create_followup(session, conversation_id, _body(profile_id, "original"), [])
+        session.commit()
+        begin_edit(session, conversation_id, item.id)
+        session.commit()
+        restored = cancel_edit(session, conversation_id, item.id)
+        session.commit()
+        assert restored.status == "pending"
+        assert restored.content == "original"
+
+
+@pytest.mark.asyncio
+async def test_guidance_is_consumed_once_without_changing_prefix(tmp_path):
+    conversation_id, run_id, profile_id = _active_conversation(tmp_path)
+    with SessionLocal() as session:
+        item = create_followup(session, conversation_id, _body(profile_id, "change course"), [])
+        run = session.get(ConversationRun, run_id)
+        item.mode = "steer"
+        item.target_run_id = run.id
+        item.target_generation_id = run.generation_id
+        session.commit()
+    state = ToolLoopState([{"role": "user", "content": "start"}])
+    state.prefix_hash = "stable-prefix"
+    first = await run_boundary_inputs(run_id, state)
+    assert first.ack
+    await first.ack()
+    second = await run_boundary_inputs(run_id, state)
+    assert len(first.messages) == 1
+    assert "change course" in str(first.messages[0]["content"])
+    assert second.messages == []
+    assert state.prefix_hash == "stable-prefix"
+
+
+@pytest.mark.asyncio
+async def test_fifo_promotion_creates_one_normal_run_at_a_time(tmp_path):
+    conversation_id, run_id, profile_id = _active_conversation(tmp_path)
+    with SessionLocal() as session:
+        first = create_followup(session, conversation_id, _body(profile_id, "first"), [])
+        second = create_followup(session, conversation_id, _body(profile_id, "second"), [])
+        old_run = session.get(ConversationRun, run_id)
+        old_run.status = "succeeded"
+        old_run.stage = "done"
+        session.get(Message, old_run.assistant_message_id).content = "done"
+        session.get(Message, old_run.assistant_message_id).status = "succeeded"
+        session.commit()
+        first_id, second_id = first.id, second.id
+    assert await _promote_conversation(conversation_id)
+    with SessionLocal() as session:
+        first = session.get(ConversationFollowUp, first_id)
+        second = session.get(ConversationFollowUp, second_id)
+        promoted = session.get(ConversationRun, first.promoted_run_id)
+        assert first.status == "consumed"
+        assert second.status == "pending"
+        assert promoted.status == "queued"
+        assert promoted.thinking_effort == "low"
+        assert session.get(Message, promoted.user_message_id).content == "first"
+    assert not await _promote_conversation(conversation_id)
+
+
+@pytest.mark.asyncio
+async def test_steer_resumes_waiting_run_and_uses_current_run_config(tmp_path):
+    conversation_id, run_id, profile_id = _active_conversation(tmp_path)
+    with SessionLocal() as session:
+        item = create_followup(
+            session,
+            conversation_id,
+            _body(profile_id, "guide", effort="max"),
+            [],
+        )
+        run = session.get(ConversationRun, run_id)
+        run.status = "waiting_task"
+        run.stage = "waiting_task"
+        run.thinking_effort = "low"
+        session.commit()
+        generation_id = run.generation_id
+        item_id = item.id
+    with SessionLocal() as session:
+        steered = steer_run(
+            run_id,
+            SteerCreate(followup_id=item_id, generation_id=generation_id),
+            session,
+        )
+        run = session.get(ConversationRun, run_id)
+        assert steered.mode == "steer"
+        assert run.status == "queued"
+        assert run.thinking_effort == "low"
+    state = ToolLoopState([{"role": "user", "content": "start"}])
+    update = await run_boundary_inputs(run_id, state)
+    assert "guide" in str(update.messages)
+    assert update.ack
+    await update.ack()
+
+
+def test_edit_reuses_uploaded_attachment_and_only_stores_new_file(tmp_path):
+    conversation_id, _run_id, profile_id = _active_conversation(tmp_path)
+    first_file = _staged(tmp_path, 1, b"first")
+    with SessionLocal() as session:
+        body = _body(profile_id, "with files").model_copy(
+            update={"attachment_ordinals": [1]}
+        )
+        item = create_followup(session, conversation_id, body, [first_file])
+        session.commit()
+        existing = followup_attachments(session, item.id)[0]
+        item_id, attachment_id = item.id, existing.id
+        begin_edit(session, conversation_id, item.id)
+        session.commit()
+    second_file = _staged(tmp_path, 1, b"second")
+    with SessionLocal() as session:
+        body = _body(profile_id, "edited files").model_copy(
+            update={
+                "attachment_ordinals": [1],
+                "retained_attachments": [
+                    RetainedAttachment(id=attachment_id, ordinal=2)
+                ],
+            }
+        )
+        item, _removed = save_edit(
+            session, conversation_id, item_id, body, [second_file]
+        )
+        session.commit()
+        attachments = followup_attachments(session, item.id)
+        assert [entry.ordinal for entry in attachments] == [1, 2]
+        assert attachments[1].id == attachment_id
+        assert [entry.display_name for entry in attachments] == ["file-1.txt", "file-1.txt"]
+
+
+def test_steer_cancels_unexecuted_approval_and_clears_pending_batch(tmp_path):
+    conversation_id, run_id, profile_id = _active_conversation(tmp_path)
+    state = ToolLoopState([{"role": "user", "content": "start"}])
+    state.pending_assistant = {"role": "assistant", "content": "", "tool_calls": []}
+    state.pending_calls = [
+        {"id": "call-1", "type": "function", "function": {"name": "shell", "arguments": "{}"}}
+    ]
+    state.pending_approvals = [{"call_id": "call-1"}]
+    checkpoint = _Checkpoint(
+        state=state.to_dict(),
+        tool_names=(),
+        tool_policy="auto",
+        max_rounds=8,
+        max_tool_calls=8,
+        max_output_tokens=1000,
+        max_tool_result_tokens=1000,
+        max_context_tokens=10000,
+    ).model_dump_json()
+    with SessionLocal() as session:
+        item = create_followup(session, conversation_id, _body(profile_id, "redirect"), [])
+        run = session.get(ConversationRun, run_id)
+        run.status = "awaiting_approval"
+        run.stage = "awaiting_approval"
+        run.tool_checkpoint_json = checkpoint
+        approval = ToolApproval(
+            run_id=run.id,
+            call_id="call-1",
+            tool_name="shell",
+            reason="test",
+            rule_key="shell",
+        )
+        session.add(approval)
+        session.commit()
+        generation_id, item_id, approval_id = run.generation_id, item.id, approval.id
+    with SessionLocal() as session:
+        steer_run(
+            run_id,
+            SteerCreate(followup_id=item_id, generation_id=generation_id),
+            session,
+        )
+        run = session.get(ConversationRun, run_id)
+        approval = session.get(ToolApproval, approval_id)
+        restored = ToolLoopState.from_dict(json.loads(run.tool_checkpoint_json)["state"])
+        assert run.status == "queued"
+        assert approval.status == "canceled"
+        assert approval.decision == "superseded"
+        assert restored.pending_calls == []
+        assert restored.pending_approvals == []
