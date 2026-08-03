@@ -25,6 +25,7 @@
 
 /* Rich chat composer */
 .chat-composer {
+  z-index: 2;
   width: min(820px, calc(100% - 48px));
   border-radius: 20px;
   overflow: visible;

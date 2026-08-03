@@ -396,3 +396,25 @@ wait for completion.
   Prefix Hash. A release may intentionally revise fixed prompt or ToolSpec wording and refresh its canonical
   regression snapshot; it does not have to preserve old wording forever.
 - No CLI file, fallback projection, or second streaming path was added.
+
+## Step 13 — Bottom-jump visibility and stacking
+
+### Why
+
+Opening a tool-details row forced the bottom-jump control visible without measuring the viewport, and the
+control lived inside the Composer's stacking context. It could therefore cover context/configuration popovers
+and remain visible at the follow threshold.
+
+### Changes
+
+- Detail expansion now waits for layout, measures the real scroll position, and shows the control only when the
+  viewport is outside the existing 80-pixel follow threshold.
+- The control is a sibling below the Composer in the dock stacking order. Composer menus and approval controls
+  stay above it without increasing global z-index values.
+- The threshold boundary is treated as following the latest content, matching resize and manual-scroll logic.
+
+### Review
+
+- The existing scroll hook, button, and smooth-jump behavior are reused. No observer, timer loop, or duplicate
+  scroll state was added.
+- The change is Web-only; CLI files remain untouched.

@@ -45,7 +45,6 @@ export function ChatComposer({
   mentionOptions,
   onMention,
   contextControl,
-  floatingControl,
   slashCommandOptions,
   queueControl,
   editingLabel,
@@ -79,7 +78,6 @@ export function ChatComposer({
   mentionOptions: MentionOption[]
   onMention: (option: MentionOption) => void
   contextControl: ReactNode
-  floatingControl?: ReactNode
   slashCommandOptions: SlashCommand[]
   queueControl?: ReactNode
   editingLabel?: string
@@ -169,7 +167,6 @@ export function ChatComposer({
         if (!disabled) onFiles(Array.from(event.dataTransfer.files))
       }}
     >
-      {floatingControl}
       {queueControl}
       <CommandMenu commands={commands} activeIndex={commandIndex} onSelect={selectCommand} />
       {mentions.length > 0 && (

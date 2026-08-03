@@ -8,6 +8,7 @@ export function useChatScroll() {
   const following = useRef(true)
   const jumping = useRef(false)
   const frame = useRef(0)
+  const toggleFrame = useRef(0)
   const [showJump, setShowJump] = useState(false)
 
   const scheduleLatest = useCallback(() => {
@@ -43,7 +44,7 @@ export function useChatScroll() {
     if (!element) return
     const atBottom = (
       element.scrollHeight - element.scrollTop - element.clientHeight
-      < BOTTOM_THRESHOLD
+      <= BOTTOM_THRESHOLD
     )
     if (jumping.current) {
       if (atBottom) jumping.current = false
@@ -67,9 +68,10 @@ export function useChatScroll() {
     }
     const handleToggle = (event: Event) => {
       const details = event.target
-      if (event.isTrusted && details instanceof HTMLDetailsElement && details.open) {
+      if (details instanceof HTMLDetailsElement && details.open) {
         following.current = false
-        setShowJump(true)
+        window.cancelAnimationFrame(toggleFrame.current)
+        toggleFrame.current = window.requestAnimationFrame(handleScroll)
       }
     }
     viewportElement.addEventListener('wheel', cancelJump, { passive: true })
@@ -78,13 +80,17 @@ export function useChatScroll() {
 
     return () => {
       observer.disconnect()
+      window.cancelAnimationFrame(toggleFrame.current)
       viewportElement.removeEventListener('wheel', cancelJump)
       viewportElement.removeEventListener('touchstart', cancelJump)
       viewportElement.removeEventListener('toggle', handleToggle, true)
     }
-  }, [followContent])
+  }, [followContent, handleScroll])
 
-  useEffect(() => () => window.cancelAnimationFrame(frame.current), [])
+  useEffect(() => () => {
+    window.cancelAnimationFrame(frame.current)
+    window.cancelAnimationFrame(toggleFrame.current)
+  }, [])
 
   return {
     viewport,

@@ -492,6 +492,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
             onResetGrants={resetToolGrants}
           />
         ) : null}
+        {showJumpToLatest ? <button type="button" className="chat-jump-latest" aria-label="回到底部" title="回到底部" onClick={jumpToLatest}><ArrowDown size={19} /></button> : null}
         <ChatComposer
           input={input}
           onInput={updateInput}
@@ -524,7 +525,6 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
           mentionOptions={mentionOptions}
           onMention={selectMention}
           contextControl={<ContextPanel projectId={project.id} conversationId={conversation?.id} profileId={profileId} references={contextReferences} open={contextOpen} onOpen={setContextOpen} refreshVersion={contextRefreshVersion} activeRun={activeRun} />}
-          floatingControl={showJumpToLatest ? <button type="button" className="chat-jump-latest" aria-label="回到底部" title="回到底部" onClick={jumpToLatest}><ArrowDown size={19} /></button> : null}
           slashCommandOptions={activeRun ? [] : commandOptions}
           queueControl={<FollowUpQueue items={followUps.items} busyId={followUps.busyId} canEdit={Boolean(draftEmpty)} canSteer={Boolean(activeRun?.generation_id)} onSteer={(id) => void steerFollowUp(id)} onEdit={(id) => void editFollowUp(id)} onDelete={(id) => void deleteQueuedFollowUp(id)} />}
           editingLabel={followUps.editing ? '正在编辑排队消息' : undefined}
