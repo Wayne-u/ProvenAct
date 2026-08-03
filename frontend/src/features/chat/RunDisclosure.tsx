@@ -159,7 +159,7 @@ export function RunDisclosure({
   run,
   events,
   guidance = [],
-  progressStreaming = false,
+  progressText = '',
   onRestart,
   onLoadEvents,
   citationCount,
@@ -168,7 +168,7 @@ export function RunDisclosure({
   run: ConversationRun
   events: RunEvent[]
   guidance?: Message['guidance']
-  progressStreaming?: boolean
+  progressText?: string
   onRestart: () => void
   onLoadEvents: () => void
   citationCount: number
@@ -201,7 +201,9 @@ export function RunDisclosure({
     ? displayedEvents.filter((event) => !event.tool || !liveToolIds.has(event.tool.id))
     : displayedEvents
   const explicitStatus = run.status !== 'running' || run.current_activity === '正在压缩上下文'
-  const liveLabel = compactStatus(run, allEvents, citationCount)
+  const liveLabel = explicitStatus
+    ? compactStatus(run, allEvents, citationCount)
+    : progressText.trim().replace(/\s+/g, ' ') || compactStatus(run, allEvents, citationCount)
   return (
     <details
       className={`run-disclosure ${run.status}`}
@@ -215,7 +217,7 @@ export function RunDisclosure({
       <summary>
         <ChevronRight size={14} />
         <em className={`run-mode-badge ${run.agent_mode}`}>{run.agent_mode === 'plan' ? 'Plan' : 'Default'}</em>
-        <span className={progressStreaming && !explicitStatus ? 'run-progress-streaming' : undefined}>{active ? liveLabel : compactStatus(run, allEvents, citationCount)}{run.scope.warnings.length ? ` · 范围警告 ${run.scope.warnings.length}` : ''}</span>
+        <span title={active ? liveLabel : undefined}>{active ? liveLabel : compactStatus(run, allEvents, citationCount)}{run.scope.warnings.length ? ` · 范围警告 ${run.scope.warnings.length}` : ''}</span>
       </summary>
       <div className="run-disclosure-body">
         {run.scope.warnings.length > 0 && <div className="scope-warning" role="alert">{run.scope.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}

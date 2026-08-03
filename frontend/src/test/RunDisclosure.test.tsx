@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MessageCard } from '../features/chat/MessageCard'
 import { RunDisclosure } from '../features/chat/RunDisclosure'
+import { ToolExecutionDetails } from '../features/chat/ToolExecutionDetails'
+import { getToolOutput } from '../shared/api'
 import type { ConversationRun, Message, RunEvent } from '../shared/types'
 
 vi.mock('../shared/api', () => ({
@@ -36,6 +38,8 @@ const toolEvent: RunEvent = {
 }
 
 describe('RunDisclosure', () => {
+  afterEach(() => vi.useRealTimers())
+
   it('shows the chat timeline without duplicating the code-change action', () => {
     render(<RunDisclosure run={run} events={[toolEvent]} citationCount={1} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
@@ -59,18 +63,33 @@ describe('RunDisclosure', () => {
       <RunDisclosure
         run={{ ...run, status: 'running', finished_at: null, current_activity: '正在验证 CUDA 训练结果' }}
         events={tools}
-        progressStreaming
+        progressText="已完成环境检查，正在验证 CUDA 训练结果"
         citationCount={0}
         onRestart={vi.fn()}
         onLoadEvents={vi.fn()}
       />,
     )
 
-    expect(screen.getByText(/正在验证 CUDA 训练结果 · 工具/)).toHaveClass('run-progress-streaming')
+    expect(screen.getByText('已完成环境检查，正在验证 CUDA 训练结果')).toBeInTheDocument()
     const liveTools = document.querySelector('.run-live-tools')!
     expect(liveTools.querySelectorAll('.tool-execution')).toHaveLength(3)
     expect(liveTools).not.toHaveTextContent('工具 1')
     expect(liveTools).toHaveTextContent('工具 4')
+  })
+
+  it('treats naive backend timestamps as UTC and strips terminal control sequences', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-03T12:00:08Z'))
+    vi.mocked(getToolOutput).mockResolvedValue('\u001b[32;1mcompleted\u001b[0m')
+    const runningTool = { ...toolEvent.tool!, tool_name: 'shell', status: 'running' as const }
+    const { rerender } = render(<ToolExecutionDetails tool={runningTool} startedAt="2026-08-03T12:00:00" />)
+    expect(screen.getByText('已运行 8 秒')).toBeInTheDocument()
+
+    vi.useRealTimers()
+    rerender(<ToolExecutionDetails tool={{ ...runningTool, status: 'completed' }} startedAt="2026-08-03T12:00:00" />)
+    fireEvent.click(screen.getByText('搜索知识库'))
+    expect(await screen.findByText('completed')).toBeInTheDocument()
+    expect(document.querySelector('.shell-output')).not.toHaveTextContent('[32;1m')
   })
 
   it('loads events when a closed disclosure is opened', () => {
@@ -110,9 +129,9 @@ describe('RunDisclosure', () => {
       id: 4, event_type: 'context_compaction_started', status: 'running', title: '正在压缩上下文',
       detail: '正在更新语义快照。', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:03Z',
     }
-    render(<RunDisclosure run={{ ...run, status: 'running', finished_at: null, current_activity: '正在压缩上下文' }} events={[toolEvent, compaction]} progressStreaming citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<RunDisclosure run={{ ...run, status: 'running', finished_at: null, current_activity: '正在压缩上下文' }} events={[toolEvent, compaction]} progressText="上一阶段" citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
-    expect(screen.getByText(/正在压缩上下文 · 工具/)).not.toHaveClass('run-progress-streaming')
+    expect(screen.getByText(/正在压缩上下文 · 工具/)).toBeInTheDocument()
     expect(screen.getByText('正在压缩上下文')).toBeInTheDocument()
     expect(screen.getByText('正在更新语义快照。').closest('.context-compaction-event')).not.toBeNull()
     expect(document.querySelector('.run-live-tools')).toBeNull()

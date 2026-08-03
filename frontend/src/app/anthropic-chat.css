@@ -73,10 +73,6 @@
   line-height: 1.76;
 }
 
-@keyframes stream-caret {
-  50% { opacity: 0; }
-}
-
 .message.user {
   display: flex;
   justify-content: flex-end;
@@ -190,15 +186,6 @@
 .run-disclosure[open] > summary,
 .tool-execution[open] > summary {
   color: #6f483a;
-}
-
-.run-live-tools {
-  border-left-color: #d8d0c6;
-  background: linear-gradient(90deg, rgba(239, 235, 229, .78), transparent 72%);
-}
-
-.run-progress-streaming::after {
-  background: #b45f43;
 }
 
 .run-actions button,

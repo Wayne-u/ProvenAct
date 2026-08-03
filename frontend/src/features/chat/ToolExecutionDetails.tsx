@@ -45,10 +45,33 @@ function toolPresentation(toolName: string) {
 
 function elapsedLabel(tool: ToolExecution, startedAt: string, now: number) {
   if (tool.status === 'running' && startedAt) {
-    return `已运行 ${Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000))} 秒`
+    const timestamp = /(?:Z|[+-]\d{2}:\d{2})$/i.test(startedAt) ? startedAt : `${startedAt}Z`
+    return `已运行 ${Math.max(0, Math.floor((now - Date.parse(timestamp)) / 1000))} 秒`
   }
   if (!tool.elapsed_ms) return ''
   return tool.elapsed_ms < 1000 ? '<1 秒' : `${Math.round(tool.elapsed_ms / 1000)} 秒`
+}
+
+function terminalText(value: string) {
+  let output = ''
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code === 27) {
+      const marker = value[index + 1]
+      if (marker === '[') {
+        index += 2
+        while (index < value.length && !(value.charCodeAt(index) >= 64 && value.charCodeAt(index) <= 126)) index += 1
+      } else if (marker === ']') {
+        index += 2
+        while (index < value.length && value.charCodeAt(index) !== 7 && !(value.charCodeAt(index) === 27 && value[index + 1] === '\\')) index += 1
+        if (value.charCodeAt(index) === 27) index += 1
+      }
+      continue
+    }
+    if ((code < 32 && code !== 9 && code !== 10 && code !== 13) || code === 127) continue
+    output += value[index]
+  }
+  return output.replace(/\r\n/g, '\n')
 }
 
 export function ToolExecutionDetails({ tool, progress = '', startedAt = '' }: { tool: ToolExecution; progress?: string; startedAt?: string }) {
@@ -64,7 +87,7 @@ export function ToolExecutionDetails({ tool, progress = '', startedAt = '' }: { 
   const [output, setOutput] = useState('')
   const [outputLoading, setOutputLoading] = useState(false)
   const [outputError, setOutputError] = useState('')
-  const [now, setNow] = useState(0)
+  const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (!running || !startedAt) return
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -91,7 +114,7 @@ export function ToolExecutionDetails({ tool, progress = '', startedAt = '' }: { 
       <div className="tool-execution-body">
         {shell ? <section className="shell-output">
           <h5>Shell</h5>
-          <pre>{command && <><span className="shell-command">$ {command}</span>{'\n'}</>}{running ? progress : outputLoading ? '正在读取完整输出…' : outputError || output}</pre>
+          <pre>{command && <><span className="shell-command">$ {command}</span>{'\n'}</>}{terminalText(running ? progress : outputLoading ? '正在读取完整输出…' : outputError || output)}</pre>
         </section> : <>
           <FieldList title="调用参数" fields={tool.parameters} />
           <FieldList title="执行结果" fields={tool.results} />

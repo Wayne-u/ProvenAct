@@ -226,3 +226,32 @@ entered the running conversation.
   `output/playwright/glass-consistency`.
 - A timeline test verifies `tool before → guidance bubble → tool after` document order and history/SSE
   deduplication.
+
+## Step 8 — Recoverable model progress and correct live Shell presentation
+
+### Why
+
+The compact Run row discarded every completed `continued` model response, so refreshing an active conversation
+left only a generic tool counter even though the durable Run events still contained the model's latest work
+summary. Live Shell duration also parsed the backend's naive UTC timestamp as local time, adding exactly eight
+hours in the Asia/Shanghai UI. The trailing live-tool wrapper had introduced an extra inset panel around Shell.
+
+### Changes
+
+- The Run row now projects only completed `continued` responses as one stable, replaceable progress line. It is
+  rebuilt from persisted events after refresh and never renders token deltas as chat messages.
+- Removed the streaming caret and its animation completely; the UI no longer simulates character-by-character
+  output.
+- Naive backend event timestamps are interpreted as UTC, so live Shell duration begins at the real elapsed
+  second instead of 28,800 seconds later.
+- Live tools retain their chronological position but use the same flat presentation as completed tool rows;
+  the extra border, tinted inset, and indentation were removed.
+- Shell output strips terminal control sequences before display while leaving the stored artifact unchanged.
+
+### Review
+
+- The progress implementation reuses durable assistant stream events; it adds no polling, fallback state,
+  backend event, or static-prefix content.
+- Only completed model phases update the progress line. Stream start and delta events cannot flash transient
+  prose or a typing marker.
+- CLI files were not changed.

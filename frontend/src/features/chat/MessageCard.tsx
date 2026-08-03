@@ -74,7 +74,7 @@ export function MessageCard({
             run={run}
             events={events}
             guidance={message.guidance}
-            progressStreaming={stream?.progressStreaming || false}
+            progressText={stream?.progressText || ''}
             citationCount={message.citations.length}
             onRestart={onRestart}
             onLoadEvents={onLoadEvents}
