@@ -397,6 +397,13 @@ wait for completion.
   regression snapshot; it does not have to preserve old wording forever.
 - No CLI file, fallback projection, or second streaming path was added.
 
+### Verification
+
+- Guidance/stream focused regression: 34 backend tests and 39 frontend tests passed; Ruff and targeted ESLint
+  passed.
+- The final full regression passed: 580 backend/benchmark tests and 138 frontend tests, plus ESLint, Knip, and
+  the production build.
+
 ## Step 13 — Bottom-jump visibility and stacking
 
 ### Why
@@ -418,3 +425,8 @@ and remain visible at the follow threshold.
 - The existing scroll hook, button, and smooth-jump behavior are reused. No observer, timer loop, or duplicate
   scroll state was added.
 - The change is Web-only; CLI files remain untouched.
+
+### Verification
+
+- Scroll and ChatPanel regression: 18 tests passed; targeted ESLint passed.
+- The user completed the real-page check and confirmed the corrected streaming and interaction behavior.
