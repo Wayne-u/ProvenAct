@@ -85,37 +85,47 @@ def test_runtime_reliability_oracle_requires_delivery_and_nonblocking_work(
     assert failing["outcome_score"] < passing["outcome_score"]
 
 
-def test_hook_waits_for_the_long_integration_shell():
+def test_hook_waits_for_a_real_background_integration_task(monkeypatch):
     hooks = _load_module(TASK_ROOT / "hooks.py", "provenact_hooks_test")
 
     class Api:
-        event_reads = 0
+        run_reads = 0
 
         def json(self, _method, path):
-            if path.endswith("/events"):
-                self.event_reads += 1
-                command = (
-                    "python -m pytest tests/test_reconciliation.py -q"
-                    if self.event_reads == 1
-                    else "python -m pytest tests/test_partner_integration.py -q"
-                )
-                return [{
-                    "event_type": "tool_started",
-                    "tool": {
-                        "tool_name": "shell",
-                        "parameters": [{"label": "命令", "value": command}],
-                    },
-                }]
+            self.run_reads += 1
             return {"status": "running"}
 
     api = Api()
-    hooks._wait_for_test_shell(api, "run-1", timeout=1)
-    assert api.event_reads == 2
+    task = SimpleNamespace(id="task-1")
+    attempts = iter([None, task])
+    monkeypatch.setattr(hooks, "_matching_shell_task", lambda _run_id: next(attempts))
+    monkeypatch.setattr(hooks.time, "sleep", lambda _seconds: None)
+
+    assert hooks._wait_for_test_shell_task(api, "run-1", timeout=1) == "task-1"
+    assert api.run_reads == 1
+    assert hooks._is_integration_command("python -m pytest tests/test_partner_integration.py -q")
+    assert not hooks._is_integration_command("python -m pytest tests/test_reconciliation.py -q")
+
+
+def test_runtime_delay_is_harness_owned_and_applies_once(monkeypatch):
+    plugin_path = (
+        Path(__file__).parents[1] / "provenact_harness" / "runtime_delay_plugin.py"
+    )
+    plugin = _load_module(plugin_path, "provenact_runtime_delay_test")
+    sleeps = []
+    monkeypatch.setenv("PROVENACT_BENCH_DELAY_TEST", "test_partner_integration.py")
+    monkeypatch.setenv("PROVENACT_BENCH_DELAY_SECONDS", "24")
+    monkeypatch.setattr(plugin.time, "sleep", sleeps.append)
+    item = SimpleNamespace(path=Path("tests/test_partner_integration.py"))
+
+    plugin.pytest_runtest_setup(item)
+    plugin.pytest_runtest_setup(item)
+
+    assert sleeps == [24]
     fixture = (TASK_ROOT / "fixtures" / "tests" / "test_partner_integration.py").read_text(
         encoding="utf-8"
     )
-    assert "time.sleep(35)" in fixture
-    assert "integration-ready" not in fixture
+    assert "sleep(" not in fixture
 
 
 def test_local_task_fingerprint_changes_with_case_content(tmp_path):

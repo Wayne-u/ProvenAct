@@ -57,29 +57,41 @@ def _wait_promoted(followup_id: str, timeout: float = 90) -> str:
     raise TimeoutError(f"排队消息未自动创建 Run: {followup_id}")
 
 
-def _wait_for_test_shell(api, run_id: str, timeout: float = 300) -> None:
+def _is_integration_command(command: str) -> bool:
+    normalized = command.casefold()
+    return "test_partner_integration" in normalized or (
+        ("pytest" in normalized or "unittest" in normalized)
+        and "test_reconciliation" not in normalized
+    )
+
+
+def _matching_shell_task(run_id: str) -> RuntimeTask | None:
+    with SessionLocal() as session:
+        tasks = session.scalars(
+            select(RuntimeTask).where(
+                RuntimeTask.run_id == run_id,
+                RuntimeTask.kind == "shell_join",
+            )
+        )
+        for task in tasks:
+            plan = json.loads(task.execution_plan_json or "{}")
+            command = str((plan.get("shell_plan") or {}).get("command") or "")
+            if _is_integration_command(command):
+                return task
+    return None
+
+
+def _wait_for_test_shell_task(api, run_id: str, timeout: float = 300) -> str:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        events = api.json("GET", f"/runs/{run_id}/events")
-        for event in events:
-            tool = event.get("tool") or {}
-            parameters = {item["label"]: item["value"] for item in tool.get("parameters") or []}
-            command = str(parameters.get("命令") or "").casefold()
-            runs_integration = "test_partner_integration" in command or (
-                ("pytest" in command or "unittest" in command)
-                and "test_reconciliation" not in command
-            )
-            if (
-                event.get("event_type") == "tool_started"
-                and tool.get("tool_name") == "shell"
-                and runs_integration
-            ):
-                return
+        task = _matching_shell_task(run_id)
+        if task:
+            return task.id
         run = api.json("GET", f"/runs/{run_id}")
         if run["status"] in {"succeeded", "failed", "canceled"}:
-            raise RuntimeError("模型未运行完整测试就结束了首轮")
+            raise RuntimeError("模型未触发真实后台集成测试就结束了首轮")
         time.sleep(0.3)
-    raise TimeoutError("模型没有在时限内启动测试")
+    raise TimeoutError("模型没有在时限内触发后台集成测试")
 
 
 def _wait_guidance_applied(api, run_id: str, timeout: float = 90) -> None:
@@ -97,7 +109,7 @@ def on_run_started(context: dict, state: dict, run: dict) -> None:
     conversation_id = context["session_id"]
     evidence = state.setdefault("evidence", {})
     try:
-        _wait_for_test_shell(api, run["id"])
+        evidence["observed_shell_task_id"] = _wait_for_test_shell_task(api, run["id"])
         guide = _enqueue(
             api,
             conversation_id,

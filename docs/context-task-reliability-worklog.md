@@ -296,3 +296,36 @@ converted into guidance, but a second submission must wait until that slot is du
 - Frontend regression: 30 files / 135 tests passed; ESLint, Knip, and production build passed.
 - The isolated real-stack Playwright layout scenario passed. The user's running instance was inspected only up
   to its login screen; its changed administrator password and data were not reset for testing.
+
+## Step 10 — Honest long-task Harness instrumentation and refresh regression
+
+### Why
+
+The first real LLM benchmark scored 0.89, but its missing runtime-task evidence was not a product failure. The
+model removed the visible `time.sleep(35)` while expanding the integration tests, and the hook mistook the
+resulting 0.05-second foreground test for a long task. That made the task-delivery portion of the score invalid.
+
+### Changes
+
+- The artificial delay now belongs to an external pytest plugin loaded only by the isolated benchmark server.
+  It delays the first partner-integration test once, outside the model-editable workspace.
+- The isolated server uses a one-second foreground-yield boundary and a 24-second integration delay, keeping
+  the command below the model's 30-second timeout while leaving enough time to observe non-blocking work.
+- The hook no longer trusts a `tool_started` title. It proceeds only after a real `shell_join` RuntimeTask whose
+  persisted execution plan contains the integration-test command.
+- Added a full ChatPanel refresh regression: an active Run reloads its persisted completed stage summary and
+  does not project that text as a transient assistant chat message.
+
+### Review
+
+- The benchmark prompt remains outcome-oriented and contains no instruction to poll, wait, steer, queue, or
+  edit a particular file. Runtime behavior remains a Harness/product decision.
+- The delay plugin does not enter production, the evaluated workspace, model context, or static prefix.
+- No typing cursor, stream-delta text, CLI code, event bus, or fallback path was added.
+
+### Verification
+
+- Backend and benchmark regression: 578 tests passed; Ruff passed.
+- Frontend regression: 30 files / 136 tests passed; ESLint, Knip, and production build passed.
+- A real plugin process confirmed the delay is applied exactly once even after the editable fixture no longer
+  contains any sleep call.

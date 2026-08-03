@@ -124,6 +124,11 @@ class IsolatedServer:
                 "AGENT_TOOL_PARALLELISM": "4",
                 "LOCAL_INFERENCE_PARALLELISM": "1",
                 "SHELL_PROCESS_PARALLELISM": "4",
+                "SHELL_FOREGROUND_YIELD_SECONDS": "1",
+                "PYTHONPATH": str(ROOT),
+                "PYTEST_PLUGINS": "benchmarks.provenact_harness.runtime_delay_plugin",
+                "PROVENACT_BENCH_DELAY_TEST": "test_partner_integration.py",
+                "PROVENACT_BENCH_DELAY_SECONDS": "24",
             }
         )
         for key in ("DATA_DIR", "PRIVATE_STATE_DIR", "WORKSPACE_SNAPSHOT_DIR"):

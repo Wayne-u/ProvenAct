@@ -165,6 +165,24 @@ describe('ChatPanel model selection', () => {
     expect(messageLoads).toBe(2)
   })
 
+  it('restores the latest completed model stage after refreshing an active run', async () => {
+    const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
+    const persistedProgress: RunEvent = {
+      id: 7, event_type: 'assistant_stream_finished', status: 'continued', title: '阶段说明',
+      detail: '已定位订单串账根因，正在运行集成验证。', fields: [], citations: [], tool: null,
+      created_at: '2026-07-14T00:00:01Z',
+    }
+    vi.mocked(api).mockImplementation((path) => Promise.resolve(path.includes('/messages') ? [message] : []) as never)
+    vi.mocked(getRun).mockResolvedValue(activeRun)
+    vi.mocked(getRunEvents).mockResolvedValue([persistedProgress])
+    vi.mocked(streamRun).mockImplementation(() => new Promise(() => undefined))
+
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+
+    expect(await screen.findByText('已定位订单串账根因，正在运行集成验证。')).toBeInTheDocument()
+    expect(screen.queryByText('已定位订单串账根因，正在运行集成验证。', { selector: '.message-body > div' })).not.toBeInTheDocument()
+  })
+
   it('refreshes the authoritative tool count instead of incrementing every finished event', async () => {
     const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
     let resolveSnapshot!: (value: ConversationRun) => void
