@@ -36,7 +36,6 @@ from app.features.tools.web_search import network_tools
 from app.features.network.runtime import create_run_network_snapshot
 from app.features.tools.knowledge import knowledge_tools
 from app.features.skills.policy import skill_tool_allowlist
-from app.features.skills.matching import unique_path_skill
 from app.features.skills.runtime import (
     SkillActivation,
     activation_system_message,
@@ -160,18 +159,13 @@ def create_conversation_run(
     requested_skill = skill_catalog.get(body.requested_skill) if body.requested_skill else None
     if body.requested_skill and (not requested_skill or not requested_skill.user_invocable):
         raise ValueError("Skill 不存在、已禁用或不允许用户调用")
-    selected_skill = requested_skill or unique_path_skill(
-        skill_catalog,
-        body.content,
-        tuple(snapshot.workspace_paths),
-    )
     active_skill = (
         SkillActivation(
-            skill=selected_skill,
-            invocation="manual" if requested_skill else "model",
-            arguments=body.skill_arguments if requested_skill else "",
+            skill=requested_skill,
+            invocation="manual",
+            arguments=body.skill_arguments,
         )
-        if selected_skill
+        if requested_skill
         else None
     )
     catalog_message = catalog_system_message(
@@ -194,7 +188,6 @@ def create_conversation_run(
                     *available_skill_tools,
                 )
             },
-            active_skill,
             skill_catalog,
         )
     )

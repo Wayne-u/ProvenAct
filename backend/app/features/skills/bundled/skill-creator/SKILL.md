@@ -15,7 +15,7 @@ metadata:
 2. 确认目标范围。项目 Skill 使用 `.claude/skills/<name>`；用户没有指定且希望跨项目复用时，使用用户 Skill 安装流程。
 3. 使用小写字母、数字和连字符命名，目录名必须与 frontmatter `name` 一致，名称不超过 64 个字符。
 4. 更新时先读取现有 `SKILL.md` 和它直接引用的资源。只在确有复用价值时增加 `scripts/`、`references/` 或 `assets/`。
-5. 使用精确文件编辑在工作区内创建或修改 Skill。用户级 Skill 完成后调用 `install_skill`，把工作区相对目录作为 `source`；项目级 Skill 可以直接写入 `.claude/skills/<name>`。
+5. 使用精确文件编辑在工作区内创建或修改 Skill。项目级 Skill 可以直接写入 `.claude/skills/<name>`；用户级 Skill 先在工作区完成并验证，再加载 `skill-installer`，按其脚本流程安装该绝对目录。
 6. 重新读取最终文件，检查 frontmatter、正文和引用路径。
 
 ## SKILL.md 格式

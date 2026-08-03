@@ -73,11 +73,18 @@ def _check_rate(results: list[dict], check_id: str) -> float | None:
     return _mean([1.0 if check.get("pass") else 0.0 for check in checks])
 
 
+def _event_count(results: list[dict], event_type: str) -> int:
+    return sum(
+        event.get("event_type") == event_type
+        for result in results
+        for event in ((result.get("rounds") or [{}])[-1].get("events") or [])
+    )
+
+
 def _token_usage(results: list[dict]) -> dict[str, int | float | None]:
     runs = [
-        round_data.get("run") or {}
+        (result.get("rounds") or [{}])[-1].get("run") or {}
         for result in results
-        for round_data in result.get("rounds", [])
     ]
     input_tokens = sum(int(run.get("input_tokens", 0) or 0) for run in runs)
     cached_input_tokens = sum(
@@ -128,6 +135,7 @@ def build_report(store: RunStore, manifest: dict) -> dict:
         for item in sorted(cases, key=lambda item: float(item["score"]))[:10]
     ]
     errors_by_tool, errors_by_code = _tool_error_breakdown(cases)
+    skill_errors_by_tool, skill_errors_by_code = _tool_error_breakdown(skill_cases)
     report = {
         "run_id": store.root.name,
         "suite": manifest["suite"],
@@ -175,7 +183,8 @@ def build_report(store: RunStore, manifest: dict) -> dict:
                 "perfect_cases": sum(
                     float(item["score"]) == 1 for item in skill_cases
                 ),
-                "activation_rate": _check_rate(skill_cases, "active_skill"),
+                "load_events": _event_count(skill_cases, "skill_activated"),
+                "load_rate": _check_rate(skill_cases, "skill_loaded"),
                 "invoke_rate": _check_rate(skill_cases, "invoke_skill"),
                 "real_path_rate": _check_rate(skill_cases, "real_paths"),
                 "script_execution_rate": _check_rate(
@@ -188,7 +197,7 @@ def build_report(store: RunStore, manifest: dict) -> dict:
                     skill_cases, "missing_read"
                 ),
                 "project_install_rate": _check_rate(
-                    skill_cases, "install_skill"
+                    skill_cases, "installer_script"
                 ),
                 "powershell_rate": _check_rate(
                     skill_cases, "powershell_adaptation"
@@ -211,6 +220,8 @@ def build_report(store: RunStore, manifest: dict) -> dict:
                 "tool_errors": sum(
                     int(item.get("tool_errors", 0)) for item in skill_cases
                 ),
+                "tool_errors_by_tool": skill_errors_by_tool,
+                "tool_errors_by_code": skill_errors_by_code,
                 "tool_outcomes": _tool_outcome_totals(skill_cases),
                 "by_tag": _tag_scores(skill_cases),
             },
@@ -304,7 +315,8 @@ def _markdown(report: dict) -> str:
                 ),
                 f"- Outcome score：**{_score(skill['outcome_score'])}**",
                 f"- 完全通过：**{skill['perfect_cases']}**",
-                f"- Skill 激活率：**{_score(skill['activation_rate'])}**",
+                f"- Skill 加载事件：**{skill['load_events']}**",
+                f"- Skill 加载率：**{_score(skill['load_rate'])}**",
                 f"- `invoke_skill` 调用率：**{_score(skill['invoke_rate'])}**",
                 f"- 激活屏障通过率：**{_score(skill['activation_barrier_rate'])}**",
                 f"- `file_unchanged` 通过率：**{_score(skill['file_unchanged_rate'])}**",

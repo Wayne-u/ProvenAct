@@ -1,9 +1,10 @@
 import {useMemo, useState} from 'react'
-import {Box, Text, useInput, usePaste, useWindowSize} from 'ink'
+import {Box, Text, usePaste, useWindowSize} from 'ink'
 
 import type {CollectionAction, CollectionData, CollectionItem} from '../domain/management.js'
 import type {AppContext} from './AppContracts.js'
 import {inkColor, type Theme} from './theme.js'
+import {useKeyInput} from './useKeyInput.js'
 
 type ListedItem = CollectionItem & {archived: boolean}
 
@@ -52,7 +53,7 @@ export function CollectionPicker({initial, theme, onSelect, onAction, onContext,
   }
 
   usePaste((text) => setQuery((value) => value + text.replace(/[\r\n]+/g, ' ')), {isActive: !busy})
-  useInput((input, key) => {
+  useKeyInput((input, key) => {
     if (busy) return
     if (key.escape) {
       if (confirming) setConfirming('')

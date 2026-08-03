@@ -90,6 +90,33 @@ async def test_github_repository_discovers_multiple_skills_without_workspace_cop
 
 
 @pytest.mark.asyncio
+async def test_github_repository_root_skill_keeps_repository_name(monkeypatch):
+    content = _archive(
+        {
+            "SKILL.md": (
+                b"---\nname: repo\ndescription: Root workflow\n---\n\n# Root\n"
+            ),
+        }
+    )
+
+    async def download(url: str, **_kwargs):
+        return WebDownload(
+            content=content,
+            final_url=url,
+            mime_type="application/x-gzip",
+            status_code=200,
+            content_type="application/x-gzip",
+        )
+
+    monkeypatch.setattr(github_source, "download_public_url", download)
+    async with github_skill_directories(
+        "https://github.com/owner/repo",
+        blocked_domains=(),
+    ) as directories:
+        assert [path.name for path in directories] == ["repo"]
+
+
+@pytest.mark.asyncio
 async def test_github_tree_ignores_links_outside_selected_skill(monkeypatch):
     content = _archive_with_link(
         {

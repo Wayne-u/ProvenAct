@@ -705,7 +705,6 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
             "task_cancel",
             "web_search",
             "web_fetch",
-            "install_skill",
             "invoke_skill",
         }
         assert session.scalar(

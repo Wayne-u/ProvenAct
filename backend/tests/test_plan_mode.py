@@ -99,13 +99,6 @@ async def test_plan_mode_allows_reads_and_denies_every_mutating_profile(
                 {"task_id": "00000000-0000-0000-0000-000000000000"},
             ),
         ),
-        (
-            "install",
-            runtime.prepare(
-                "install_skill",
-                {"source": "skills/example"},
-            ),
-        ),
     ]
 
     decisions = await runtime.preflight(
@@ -120,7 +113,6 @@ async def test_plan_mode_allows_reads_and_denies_every_mutating_profile(
         "shell-write",
         "shell-background-write",
         "cancel",
-        "install",
     ):
         assert decisions[call_id].action == "deny"
         assert decisions[call_id].failure_code == "POLICY_DENIED"

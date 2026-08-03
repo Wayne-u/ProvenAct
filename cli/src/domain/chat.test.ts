@@ -135,4 +135,17 @@ describe('chat stream protocol', () => {
 
     expect(request).toHaveBeenCalledWith('/conversations/conversation-1/checkpoints', expect.anything())
   })
+
+  it('uses the current-conversation background task endpoints', async () => {
+    const request = vi.fn(async () => [])
+    const client = new ChatClient({request} as unknown as ApiClient)
+
+    await client.tasks('conversation-1')
+    await client.taskOutput('conversation-1', 'task-1', 128)
+    await client.stopTask('conversation-1', 'task-1')
+
+    expect(request).toHaveBeenNthCalledWith(1, '/conversations/conversation-1/tasks', expect.anything())
+    expect(request).toHaveBeenNthCalledWith(2, '/conversations/conversation-1/tasks/task-1/output?before=128', expect.anything())
+    expect(request).toHaveBeenNthCalledWith(3, '/conversations/conversation-1/tasks/task-1/stop', expect.anything(), {method: 'POST'})
+  })
 })

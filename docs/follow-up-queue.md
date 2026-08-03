@@ -1,6 +1,6 @@
-# Web Follow-up Queue and Run Guidance
+# Follow-up Queue and Run Guidance
 
-This document records the implementation and verification of queued Web messages and active-run guidance. The CLI is explicitly outside this change.
+This document records the implementation and verification of queued messages and active-run guidance shared by Web and CLI clients.
 
 ## Backend
 
@@ -26,3 +26,11 @@ This document records the implementation and verification of queued Web messages
 - Queue rows connect directly above the Composer with steer, recall-edit, and delete actions.
 - Editing restores positioned mentions and stored attachments; saving reuses retained blobs and uploads only new files.
 - Model, thinking, and permission controls remain live during a Run and queue entries capture the visible values.
+
+## CLI
+
+- While a Run is active, `Enter` queues a normal Composer submission instead of starting a parallel Run. The Composer, slash menu, model, thinking, and permission controls stay responsive.
+- Compact queue rows remain directly above the Composer. `/queue` opens the keyboard manager: arrows cycle, `E` recalls an item for editing, `G` steers the active Run, and `Ctrl+D` deletes.
+- Stored attachments and references are restored during editing. `Ctrl+X` cancels the edit without replacing the server copy.
+- The CLI polls the queue only while the conversation is idle. When an item is promoted, it reloads context and attaches to the promoted Run automatically.
+- During approval, `Tab` switches between the approval choices and the queue Composer. Composer focus collapses the approval card so slash completion remains visible; steering supersedes the pending approval.

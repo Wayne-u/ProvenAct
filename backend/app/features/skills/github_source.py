@@ -211,7 +211,7 @@ async def github_skill_directories(
     with tempfile.TemporaryDirectory(prefix="localrag-skill-") as temporary:
         root = _extract_archive(
             download.content,
-            Path(temporary) / "repository",
+            Path(temporary) / source.repository,
             source.path,
         )
         selected = root.joinpath(*source.path)

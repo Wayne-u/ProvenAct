@@ -538,7 +538,7 @@ def test_skill_harness_has_ten_deterministic_tasks():
     validation = validate_skill_harness(tasks)
     assert validation == {
         "tasks": 10,
-        "skill_fixtures": 11,
+        "skill_fixtures": 12,
         "bundled_scripts": 3,
         "oracles": "validated",
         "inputs": "validated",
@@ -559,9 +559,17 @@ def test_report_aggregates_skill_harness_checks(tmp_path):
             "tool_calls": 2,
             "tool_errors": 0,
             "tool_outcomes": {"success": 1, "file_unchanged": 1},
+            "rounds": [
+                {
+                    "run": {"input_tokens": 10, "cached_input_tokens": 5},
+                    "events": [
+                        {"event_type": "skill_activated", "title": "skill-a"}
+                    ],
+                }
+            ],
             "oracle": {
                 "checks": [
-                    {"id": "active_skill", "pass": True},
+                    {"id": "skill_loaded", "pass": True},
                     {"id": "invoke_skill", "pass": True},
                     {"id": "activation_barrier", "pass": True},
                     {"id": "file_unchanged", "pass": True},
@@ -587,7 +595,8 @@ def test_report_aggregates_skill_harness_checks(tmp_path):
 
     skill = report["scores"]["skill_harness"]
     assert skill["outcome_score"] == 1.0
-    assert skill["activation_rate"] == 1.0
+    assert skill["load_rate"] == 1.0
+    assert skill["load_events"] == 1
     assert skill["invoke_rate"] == 1.0
     assert skill["activation_barrier_rate"] == 1.0
     assert skill["file_unchanged_rate"] == 1.0

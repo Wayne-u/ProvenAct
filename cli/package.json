@@ -24,7 +24,6 @@
   "dependencies": {
     "commander": "^15.0.0",
     "ink": "^7.1.1",
-    "ink-text-input": "^6.0.0",
     "marked": "^18.0.7",
     "react": "^19.2.8",
     "zod": "^4.4.3"

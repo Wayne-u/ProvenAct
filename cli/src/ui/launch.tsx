@@ -5,15 +5,17 @@ import {ensureAuthenticated} from '../core/auth.js'
 import type {CliRuntime} from '../core/runtime.js'
 import type {CliConfig} from '../core/config.js'
 import {NavigationClient, type NavigationSnapshot} from '../domain/navigation.js'
-import {ChatClient, type ApprovalDecision, type RunReference, type ToolApproval} from '../domain/chat.js'
+import {ChatClient, type RunReference} from '../domain/chat.js'
+import {FollowUpClient, type FollowUpInput} from '../domain/followUps.js'
 import {
   ManagementClient, type CollectionAction, type CollectionData, type CollectionKind,
   type ManagerAction, type ManagerData, type ManagerKind,
 } from '../domain/management.js'
 import {followRun, type StreamState} from '../domain/runSession.js'
 import {App} from './App.js'
-import type {AppContext, PromptResult, ResumeResult} from './AppContracts.js'
+import type {AppContext, ApprovalRequest, PromptResult, ResumeResult} from './AppContracts.js'
 import {loadAppContext, projectForWorkingDirectory, selectSnapshot} from './launchContext.js'
+import {detectKittyKeyboard} from './terminalCapabilities.js'
 
 export {projectForWorkingDirectory} from './launchContext.js'
 
@@ -37,10 +39,11 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
   let config = withSelection(runtime.config, {projectId: project?.id, conversationId: undefined})
   let snapshot = selectSnapshot(projects, conversations, profiles, config, undefined, workingDirectory)
   const chat = new ChatClient(runtime.api)
+  const followUps = new FollowUpClient(runtime.api)
   const management = new ManagementClient(runtime.api)
 
   const context = (next: NavigationSnapshot): Promise<AppContext> => (
-    loadAppContext(next, chat, config, workingDirectory)
+    loadAppContext(next, chat, followUps, config, workingDirectory)
   )
 
   const persist = async (next: NavigationSnapshot, values: Partial<CliConfig>) => {
@@ -259,10 +262,11 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       : '当前没有可压缩的已完成上下文'
     return {...await context(snapshot), notice}
   }
-  const handleApprovals = (onApproval: (approval: ToolApproval) => Promise<ApprovalDecision>) => (
+  const handleApprovals = (onApproval: ApprovalRequest) => (
     async (run: Awaited<ReturnType<ChatClient['run']>>) => {
       for (const approval of run.pending_approvals) {
-        await chat.decideApproval(run.id, approval.id, await onApproval(approval))
+        const decision = await onApproval(approval)
+        if (decision !== 'superseded') await chat.decideApproval(run.id, approval.id, decision)
       }
     }
   )
@@ -272,7 +276,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     files: string[],
     references: RunReference[],
     onUpdate: (state: StreamState) => void,
-    onApproval: (approval: ToolApproval) => Promise<ApprovalDecision>,
+    onApproval: ApprovalRequest,
     requestedSkill?: string,
   ): Promise<PromptResult> => {
     const profile = snapshot.profile
@@ -294,6 +298,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       text: '',
       status: accepted.run.status,
       activity: accepted.run.current_activity,
+      ...(accepted.run.generation_id ? {generationId: accepted.run.generation_id} : {}),
     })
     await followRun(chat, accepted.run.id, onUpdate, {
       onApproval: handleApprovals(onApproval),
@@ -316,6 +321,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       text: '',
       status: accepted.run.status,
       activity: accepted.run.current_activity,
+      ...(accepted.run.generation_id ? {generationId: accepted.run.generation_id} : {}),
     })
     await followRun(chat, accepted.run.id, onUpdate)
     const messages = await chat.messages(conversation.id)
@@ -327,12 +333,16 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
   const onResume = async (
     runId: string,
     onUpdate: (state: StreamState) => void,
-    onApproval: (approval: ToolApproval) => Promise<ApprovalDecision>,
+    onApproval: ApprovalRequest,
   ): Promise<ResumeResult> => {
     const existing = await chat.run(runId)
     if (existing.conversation_id !== snapshot.conversation?.id) {
       throw new Error('只能在当前对话中续接运行，请先用 Ctrl+P 切换对话')
     }
+    onUpdate({
+      runId, cursor: 0, text: '', status: existing.status, activity: existing.current_activity,
+      ...(existing.generation_id ? {generationId: existing.generation_id} : {}),
+    })
     const run = await followRun(chat, runId, onUpdate, {
       onApproval: handleApprovals(onApproval),
     })
@@ -342,11 +352,23 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
     return {context: await context(snapshot), assistantMessage}
   }
 
+  const enhancedKeyboard = await detectKittyKeyboard(process.stdin, process.stdout)
+  process.stdout.write('\u001b[?1007l\u001b[?1006l\u001b[?1002l\u001b[?1000l')
+  const setScrollMode = (mode: 'off' | 'alternate' | 'mouse') => {
+    process.stdout.write(mode === 'alternate'
+      ? '\u001b[?1000l\u001b[?1002l\u001b[?1006l\u001b[?1007h'
+      : mode === 'mouse'
+        ? '\u001b[?1007l\u001b[?1000l\u001b[?1006h\u001b[?1002h'
+        : '\u001b[?1007l\u001b[?1000l\u001b[?1002l\u001b[?1006l')
+  }
   const instance = render(
     <App
       initial={await context(snapshot)}
       themeMode={config.theme}
       toolDetails={config.toolDetails}
+      alternateScroll={enhancedKeyboard}
+      mouseScroll
+      onScrollMode={setScrollMode}
       onProject={onProject}
       onConversation={onConversation}
       onProfile={onProfile}
@@ -404,12 +426,62 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
         return {data, context: nextContext}
       }}
       onCollectionAction={onCollectionAction}
+      onTasks={() => {
+        if (!snapshot.conversation) throw new Error('当前没有会话')
+        return chat.tasks(snapshot.conversation.id)
+      }}
+      onTaskOutput={(taskId, before) => {
+        if (!snapshot.conversation) throw new Error('当前没有会话')
+        return chat.taskOutput(snapshot.conversation.id, taskId, before)
+      }}
+      onStopTask={(taskId) => {
+        if (!snapshot.conversation) throw new Error('当前没有会话')
+        return chat.stopTask(snapshot.conversation.id, taskId)
+      }}
+      followUpActions={{
+        list: () => {
+          if (!snapshot.conversation) throw new Error('当前没有会话')
+          return followUps.list(snapshot.conversation.id)
+        },
+        enqueue: (input: FollowUpInput) => {
+          if (!snapshot.conversation) throw new Error('当前没有会话')
+          return followUps.enqueue(snapshot.conversation.id, input)
+        },
+        beginEdit: (id) => {
+          if (!snapshot.conversation) throw new Error('当前没有会话')
+          return followUps.beginEdit(snapshot.conversation.id, id)
+        },
+        update: (id, input) => {
+          if (!snapshot.conversation) throw new Error('当前没有会话')
+          return followUps.update(snapshot.conversation.id, id, input)
+        },
+        cancelEdit: (id) => {
+          if (!snapshot.conversation) throw new Error('当前没有会话')
+          return followUps.cancelEdit(snapshot.conversation.id, id)
+        },
+        remove: (id) => {
+          if (!snapshot.conversation) throw new Error('当前没有会话')
+          return followUps.remove(snapshot.conversation.id, id)
+        },
+        steer: (id, runId, generationId) => followUps.steer(runId, id, generationId),
+        refresh: () => context(snapshot),
+      }}
       onPrompt={onPrompt}
       onShell={onShell}
       onResume={onResume}
       onCancel={async (runId) => { await chat.cancel(runId) }}
     />,
-    {maxFps: 60, exitOnCtrlC: false},
+    {
+      maxFps: 60, exitOnCtrlC: false, incrementalRendering: true, alternateScreen: true,
+      kittyKeyboard: {
+        mode: enhancedKeyboard ? 'enabled' : 'disabled',
+        flags: ['disambiguateEscapeCodes', 'reportEventTypes', 'reportAllKeysAsEscapeCodes'],
+      },
+    },
   )
-  await instance.waitUntilExit()
+  try {
+    await instance.waitUntilExit()
+  } finally {
+    setScrollMode('off')
+  }
 }

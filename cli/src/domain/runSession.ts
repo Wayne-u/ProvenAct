@@ -9,6 +9,9 @@ export interface StreamState {
   text: string
   status: string
   activity: string
+  contextEpoch?: number
+  contextUsedTokens?: number
+  generationId?: string
   event?: RunEvent
 }
 
@@ -51,12 +54,24 @@ export async function followRun(
     signal?.addEventListener('abort', abort, {once: true})
     let approvalEvent = false
     let disconnected = false
+    let snapshotTimer: ReturnType<typeof setTimeout> | undefined
+    let acceptSnapshot = true
     try {
       const streamedCursor = await client.stream(runId, cursor, (event) => {
         cursor = Math.max(cursor, event.id)
         text = projectAssistantText(text, event)
         approvalEvent ||= event.event_type === 'awaiting_approval'
         onUpdate({runId, cursor: event.id, text, status: event.status, activity: event.title, event})
+        clearTimeout(snapshotTimer)
+        snapshotTimer = setTimeout(() => {
+          void client.run(runId).then((run) => {
+            if (acceptSnapshot) onUpdate({
+              runId, cursor, text, status: run.status, activity: run.current_activity,
+              contextEpoch: run.context_epoch, contextUsedTokens: run.context_used_tokens,
+              ...(run.generation_id ? {generationId: run.generation_id} : {}),
+            })
+          }).catch(() => { if (acceptSnapshot) streamController.abort() })
+        }, 75)
         if (approvalEvent) streamController.abort()
       }, streamController.signal)
       cursor = Math.max(cursor, streamedCursor)
@@ -67,6 +82,8 @@ export async function followRun(
       }
       disconnected = !approvalEvent
     } finally {
+      acceptSnapshot = false
+      clearTimeout(snapshotTimer)
       signal?.removeEventListener('abort', abort)
     }
     if (cursor > previousCursor) reconnects = 0
@@ -86,7 +103,11 @@ export async function followRun(
       await delay(400, undefined, {signal})
       continue
     }
-    onUpdate({runId, cursor, text, status: run.status, activity: run.current_activity})
+    onUpdate({
+      runId, cursor, text, status: run.status, activity: run.current_activity,
+      contextEpoch: run.context_epoch, contextUsedTokens: run.context_used_tokens,
+      ...(run.generation_id ? {generationId: run.generation_id} : {}),
+    })
     if (run.status === 'awaiting_approval') {
       if (!onApproval) throw new ApprovalRequiredError(run)
       await onApproval(run)

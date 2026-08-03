@@ -13,10 +13,10 @@ export function useComposerScope(resources: ResourceItem[], setNotice: (notice: 
     [selectedSkill, files, references, resources],
   )
 
-  const addResource = (resource: ResourceItem) => {
+  const addResource = (resource: ResourceItem, fileLimit = 10) => {
     if (resource.kind === 'file') {
       if (files.includes(resource.path)) return setNotice('该文件已添加')
-      if (files.length >= 10) return setNotice('每条消息最多添加 10 个文件')
+      if (files.length >= fileLimit) return setNotice('每条消息最多添加 10 个文件')
       setFiles((current) => [...current, resource.path])
     } else {
       const key = JSON.stringify(resource.reference)
@@ -26,11 +26,11 @@ export function useComposerScope(resources: ResourceItem[], setNotice: (notice: 
     setNotice('')
   }
 
-  const addPastedFiles = async (text: string) => {
+  const addPastedFiles = async (text: string, fileLimit = 10) => {
     const paths = await droppedFilePaths(text)
     if (!paths.length) return false
     const next = paths.filter((path) => !files.includes(path))
-    if (files.length + next.length > 10) {
+    if (files.length + next.length > fileLimit) {
       setNotice('每条消息最多添加 10 个文件')
       return true
     }

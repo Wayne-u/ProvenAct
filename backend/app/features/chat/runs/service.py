@@ -25,7 +25,6 @@ from app.runtime.usage import add_model_usage
 from app.features.models.client import ModelClient
 from app.features.projects.shell_policy import ShellPolicyDocument, default_shell_policy
 from app.runtime.tools.permission_mode import doom_loop_action
-from app.features.skills.policy import SkillToolGuard, skill_preapproved_tools
 from app.features.tools.shell_permission import ShellPermissionPolicy, group_conversation_grants
 from app.features.chat.citations import used_citations
 from app.features.chat.workspace.ledger import build_execution_ledger
@@ -315,27 +314,19 @@ async def process_chat_run(run_id: str) -> None:
                 grant_patterns,
                 permission_mode=run.permission_mode,
                 shell_available=policy_document is not None,
-                preapproved_tools=lambda: skill_preapproved_tools(
-                    (tool_session.state.active_skill or {})
-                    .get("skill", {})
-                    .get("allowed_tools", ())
-                ),
             )
         ),
-        call_guard=SkillToolGuard(
-            tool_session.state,
-            DoomLoopGuard(
-                (
-                    doom_loop_action(
-                        run.permission_mode,
-                        policy_document.permission.doom_loop,
-                    )
-                    if policy_document
-                    else "deny"
-                ),
-                grant_patterns.get("doom_loop", ()),
-                run.shell_policy_hash if policy_document else "",
+        call_guard=DoomLoopGuard(
+            (
+                doom_loop_action(
+                    run.permission_mode,
+                    policy_document.permission.doom_loop,
+                )
+                if policy_document
+                else "deny"
             ),
+            grant_patterns.get("doom_loop", ()),
+            run.shell_policy_hash if policy_document else "",
         ),
         mutation_recorder=mutation_recorder,
         access_guard=task_registry.guard_workspace_access,
@@ -362,7 +353,7 @@ async def process_chat_run(run_id: str) -> None:
             max_single_tool_result_tokens=get_settings().agent_tool_result_max_tokens,
             max_batch_tool_result_tokens=(get_settings().agent_tool_result_batch_max_tokens),
             artifact_preview_chars=get_settings().agent_tool_artifact_preview_chars,
-            after_tool=skill_after_tool(run_id, registry),
+            after_tool=skill_after_tool(run_id),
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
             state_observer=loop_state_observer(

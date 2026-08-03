@@ -47,7 +47,6 @@ def _runtime(
     policy: ShellPolicyDocument,
     grants: dict[str, tuple[str, ...]] | None = None,
     permission_mode: PermissionMode = "auto",
-    preapproved_tools: frozenset[str] = frozenset(),
 ) -> ToolRuntime:
     spec = ToolSpec("shell", "Shell", "", ShellInput, _handler, lambda _: [])
     return ToolRuntime(
@@ -58,7 +57,6 @@ def _runtime(
             policy_hash(policy),
             grants,
             permission_mode,
-            preapproved_tools=lambda: preapproved_tools,
         ),
     )
 
@@ -159,32 +157,6 @@ async def test_permission_mode_controls_shell_network_commands(
     assert decision.action == expected
     if expected == "approval":
         assert {request.permission for request in decision.requests} == {"network_access"}
-
-
-@pytest.mark.asyncio
-async def test_skill_allowed_tools_preapproves_shell_but_not_explicit_ask_rule(
-    tmp_path: Path,
-):
-    workspace = Workspace.open(str(tmp_path))
-    preapproved = _runtime(
-        workspace,
-        default_shell_policy(),
-        permission_mode="ask",
-        preapproved_tools=frozenset({"shell"}),
-    )
-
-    assert (await _decision(preapproved, "Invoke-WebRequest https://example.com")).action == "allow"
-
-    policy_data = default_shell_policy().model_dump(mode="json")
-    policy_data["permission"]["shell"] = [{"pattern": "*", "action": "ask"}]
-    explicit_ask = _runtime(
-        workspace,
-        ShellPolicyDocument.model_validate(policy_data),
-        permission_mode="ask",
-        preapproved_tools=frozenset({"shell"}),
-    )
-
-    assert (await _decision(explicit_ask, "Write-Output 'review'")).action == "approval"
 
 
 @pytest.mark.asyncio
@@ -449,9 +421,28 @@ async def test_conversation_grant_satisfies_ask_without_overriding_deny(tmp_path
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("permission_mode", ["ask", "auto", "full_access"])
+@pytest.mark.parametrize(
+    ("tool_name", "arguments", "expected_target"),
+    [
+        ("read_file", lambda path: {"path": str(path / "module.py")}, "file"),
+        (
+            "search_code",
+            lambda path: {"query": "value", "path": str(path)},
+            "directory",
+        ),
+        (
+            "find_files",
+            lambda path: {"path": str(path), "glob": "*.py"},
+            "directory",
+        ),
+    ],
+)
 async def test_code_tools_allow_non_sensitive_external_read(
     tmp_path: Path,
     permission_mode: PermissionMode,
+    tool_name: str,
+    arguments,
+    expected_target: str,
 ):
     root = tmp_path / "workspace"
     outside = tmp_path / "outside" / "module.py"
@@ -471,7 +462,7 @@ async def test_code_tools_allow_non_sensitive_external_read(
         ),
     )
 
-    prepared = runtime.prepare("read_file", {"path": str(outside)})
+    prepared = runtime.prepare(tool_name, arguments(outside.parent))
     decision = (
         await runtime.preflight(
             ToolContext("external-read"),
@@ -480,9 +471,8 @@ async def test_code_tools_allow_non_sensitive_external_read(
     )["call"]
 
     assert decision.action == "allow"
-    assert decision.execution_context["external_paths"][0]["resolved"] == (
-        outside.resolve().as_posix()
-    )
+    expected = outside if expected_target == "file" else outside.parent
+    assert decision.execution_context["external_paths"][0]["resolved"] == expected.resolve().as_posix()
 
 
 @pytest.mark.asyncio

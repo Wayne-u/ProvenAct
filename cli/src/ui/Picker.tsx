@@ -1,7 +1,8 @@
 import {useEffect, useMemo, useState} from 'react'
-import {Box, Text, useInput, usePaste, useWindowSize} from 'ink'
+import {Box, Text, usePaste, useWindowSize} from 'ink'
 
 import {inkColor, type Theme} from './theme.js'
+import {useKeyInput} from './useKeyInput.js'
 
 export interface PickerItem {
   id: string
@@ -33,7 +34,7 @@ export function Picker({title, items, currentId, theme, active = true, onSelect,
   const start = Math.max(0, Math.min(selected - Math.floor(visibleCount / 2), filtered.length - visibleCount))
   useEffect(() => setSelected(Math.max(0, filtered.findIndex((item) => item.id === currentId))), [currentId, query])
   usePaste((text) => setQuery((value) => value + text.replace(/[\r\n]+/g, ' ')), {isActive: active})
-  useInput((input, key) => {
+  useKeyInput((input, key) => {
     if (key.escape) return onCancel()
     if (key.upArrow && filtered.length) return setSelected((value) => (Math.min(value, filtered.length - 1) - 1 + filtered.length) % filtered.length)
     if (key.downArrow && filtered.length) return setSelected((value) => (Math.min(value, filtered.length - 1) + 1) % filtered.length)

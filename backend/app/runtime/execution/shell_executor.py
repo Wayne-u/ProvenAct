@@ -119,6 +119,7 @@ class PowerShellExecutor:
             output_sink=output_sink,
             max_output_bytes=max_output_bytes,
             inherit_environment=True,
+            workspace_root=workspace.root,
         )
 
     async def run(
@@ -169,6 +170,7 @@ class PowerShellExecutor:
             max_output_bytes=max_output_bytes,
             detached=detached,
             spawn_observer=spawn_observer,
+            workspace_root=workspace.root,
         )
 
     async def _execute(
@@ -184,6 +186,7 @@ class PowerShellExecutor:
         detached: bool = False,
         spawn_observer: Callable[[int], None] | None = None,
         inherit_environment: bool = False,
+        workspace_root: Path,
     ) -> ShellExecutionResult:
         async with shell_process_slot(detached=detached):
             result = await CommandExecutor().run(
@@ -203,6 +206,7 @@ class PowerShellExecutor:
                     spawn_observer=spawn_observer,
                     native_output_encoding=(locale.getencoding() if os.name == "nt" else "utf-8"),
                     inherit_environment=inherit_environment,
+                    environment={"PROVENACT_WORKSPACE_ROOT": str(workspace_root)},
                 )
             )
         stdout, stderr, line_truncated = _bounded_lines(result.stdout, result.stderr)

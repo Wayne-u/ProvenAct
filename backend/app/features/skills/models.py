@@ -67,7 +67,11 @@ class SkillFrontmatter(BaseModel):
         if len(value) != len(set(value)):
             raise ValueError("allowed-tools 不能重复")
         for name in value:
-            if not name or len(name) > 64 or not name.replace("_", "").isalnum():
+            if (
+                not name.strip()
+                or len(name) > 64
+                or any(ord(character) < 32 for character in name)
+            ):
                 raise ValueError(f"无效工具名：{name}")
         return value
 

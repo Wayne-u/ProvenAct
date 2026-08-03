@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from sqlalchemy import update
+from sqlalchemy import func, select
 
 from app.core.config import get_settings
-from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.runtime import (
+    MAX_SKILL_LOADS_PER_RUN,
     SkillActivation,
     SkillCatalogSnapshot,
     activation_context_message,
@@ -12,12 +12,11 @@ from app.features.skills.runtime import (
 from app.features.skills.storage import load_skill_content
 from app.persistence.database import SessionLocal
 from app.runtime.context import serialized_tokens
-from app.runtime.tools.contracts import ToolRegistry
 from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.state import AfterToolTransition, ToolLoopState
 
 from .events import add_event
-from .models import ConversationRun
+from .models import ConversationRun, RunEvent
 
 
 def _next_request_messages(
@@ -39,7 +38,7 @@ def _next_request_messages(
     return [*initial, *groups, assistant, result, *internal_messages]
 
 
-def skill_after_tool(run_id: str, registry: ToolRegistry):
+def skill_after_tool(run_id: str):
     def transition(
         invoked,
         state: ToolLoopState,
@@ -56,11 +55,20 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             if invoked.name != "invoke_skill":
                 return
 
-            if state.active_skill is not None or run.active_skill_json != "{}":
-                raise ToolFailure("本次运行已经激活一个 Skill", retryable=False)
-            if state.skill_invocation_attempted:
-                raise ToolFailure("本次运行已经尝试激活 Skill", retryable=False)
-            state.skill_invocation_attempted = True
+            load_count = session.scalar(
+                select(func.count())
+                .select_from(RunEvent)
+                .where(
+                    RunEvent.run_id == run_id,
+                    RunEvent.event_type == "skill_activated",
+                )
+            ) or 0
+            if load_count >= MAX_SKILL_LOADS_PER_RUN:
+                raise ToolFailure(
+                    f"本次运行已加载 {MAX_SKILL_LOADS_PER_RUN} 次 Skill，没有继续加载进展空间",
+                    code="NO_PROGRESS",
+                    retryable=False,
+                )
             skill = catalog.get(str(invoked.result.data.get("skill") or ""))
             if not skill or not skill.model_invocable:
                 raise ToolFailure(
@@ -68,7 +76,7 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
                     retryable=False,
                 )
             if skill.sha256 != invoked.result.data.get("sha256"):
-                raise ToolFailure("Skill 激活收据与运行快照不一致", retryable=False)
+                raise ToolFailure("Skill 加载收据与运行快照不一致", retryable=False)
 
             activation = SkillActivation(
                 skill=skill,
@@ -77,7 +85,6 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             )
             content = load_skill_content(session, skill.sha256)
             activation_message = activation_context_message(activation, content)
-            allowlist = skill_tool_allowlist(registry.names, activation, catalog)
             initial_messages = list(state.initial_messages)
             input_limit = (
                 state.input_limit
@@ -96,25 +103,10 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             minimum = get_settings().agent_tool_min_tokens
             if remaining < minimum:
                 raise ToolFailure(
-                    f"Skill 激活后仅剩 {max(0, remaining)} tokens，"
+                    f"Skill 加载后仅剩 {max(0, remaining)} tokens，"
                     f"低于 {minimum} token 工具上下文要求"
                 )
 
-            active_tokens = serialized_tokens([activation_message])
-            changed = session.execute(
-                update(ConversationRun)
-                .where(
-                    ConversationRun.id == run_id,
-                    ConversationRun.status == "running",
-                    ConversationRun.active_skill_json == "{}",
-                )
-                .values(
-                    active_skill_json=activation.model_dump_json(),
-                    active_skill_tokens=active_tokens,
-                )
-            )
-            if changed.rowcount != 1:
-                raise RuntimeError("Skill 激活提交发生冲突")
             add_event(
                 session,
                 run_id,
@@ -127,8 +119,7 @@ def skill_after_tool(run_id: str, registry: ToolRegistry):
             )
             session.commit()
 
-        state.active_skill = activation.model_dump(mode="json")
-        state.tool_allowlist = allowlist
+        state.skill_load_count = load_count + 1
         state.input_limit = input_limit
         state.round_index = -1
         return AfterToolTransition(internal_messages=(activation_message,))

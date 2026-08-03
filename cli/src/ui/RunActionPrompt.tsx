@@ -1,9 +1,10 @@
 import {useState} from 'react'
-import {Box, Text, useInput} from 'ink'
+import {Box, Text} from 'ink'
 
 import type {RevertCheckpoint} from '../domain/chat.js'
 import type {TranscriptItem} from './Transcript.js'
 import {inkColor, type Theme} from './theme.js'
+import {useKeyInput} from './useKeyInput.js'
 
 export interface RunChoice {
   id: string
@@ -52,7 +53,7 @@ export function RunPicker({runs, theme, initialRunId, onSelect, onCancel}: {
     0,
     runs.findIndex((checkpoint) => checkpoint.run_id === initialRunId),
   ))
-  useInput((_input, key) => {
+  useKeyInput((_input, key) => {
     if (key.escape) return onCancel()
     if (key.upArrow) return setSelected((value) => (value - 1 + runs.length) % runs.length)
     if (key.downArrow) return setSelected((value) => (value + 1) % runs.length)
@@ -94,7 +95,7 @@ export function RollbackPrompt({checkpoint, theme, onSelect, onBack}: {
   onBack: () => void
 }) {
   const [selected, setSelected] = useState(0)
-  useInput((_input, key) => {
+  useKeyInput((_input, key) => {
     if (key.escape) return onBack()
     if (key.upArrow) return setSelected((value) => (value - 1 + rollbackModes.length) % rollbackModes.length)
     if (key.downArrow) return setSelected((value) => (value + 1) % rollbackModes.length)

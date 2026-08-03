@@ -263,7 +263,6 @@ def get_context_preview(
                     spec.name
                     for spec in (*knowledge_tools(knowledge_scopes), *extra_tools)
                 },
-                active_skill,
                 skill_catalog,
             )
         )

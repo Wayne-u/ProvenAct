@@ -118,7 +118,7 @@ export function ContextPanel({ projectId, conversationId, profileId, references,
                 <BudgetRow label="系统指令" value={budget.system_tokens} />
                 <BudgetRow label="工具 Schema" value={budget.tool_schema_tokens} />
                 <BudgetRow label="Skill 目录" value={budget.skill_catalog_tokens} />
-                <BudgetRow label="活动 Skill" value={budget.active_skill_tokens} />
+                <BudgetRow label="显式 Skill" value={budget.active_skill_tokens} />
                 <BudgetRow label="语义状态" value={budget.semantic_tokens} />
                 <BudgetRow label="对话" value={budget.dialogue_tokens} />
                 <BudgetRow label="历史工具" value={budget.historical_tool_context_tokens} />

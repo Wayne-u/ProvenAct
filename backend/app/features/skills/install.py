@@ -32,6 +32,7 @@ class InstalledSkill:
     record: SkillRecord
     scope: InstallScope
     changed_paths: tuple[str, ...]
+    changed: bool
 
 
 def _validate_source_tree(source: Path) -> tuple[str, ...]:
@@ -87,6 +88,7 @@ def install_skill_from_directory(
     workspace: Workspace,
     source: Path,
     scope: InstallScope,
+    allow_unchanged: bool = False,
 ) -> InstalledSkill:
     if not source.is_dir():
         raise SkillInstallError("Skill 来源目录不存在")
@@ -106,7 +108,20 @@ def install_skill_from_directory(
     )
     target_root.mkdir(parents=True, exist_ok=True)
     destination = target_root / source_record.name
-    if destination.exists():
+    if os.path.lexists(destination):
+        if allow_unchanged and not is_link_or_junction(destination):
+            existing = load_skill_directory(destination, target_root.resolve(), scope)
+            if existing.valid and existing.sha256 == source_record.sha256:
+                session.execute(
+                    delete(ProjectDisabledSkill).where(
+                        ProjectDisabledSkill.project_id == project_id,
+                        ProjectDisabledSkill.skill_name == source_record.name,
+                    )
+                )
+                session.flush()
+                return InstalledSkill(
+                    existing.with_enabled(True), scope, (), changed=False
+                )
         raise SkillInstallError(f"Skill {source_record.name} 已存在，未执行覆盖")
 
     staging_root = target_root / f".install-{uuid.uuid4().hex}"
@@ -134,4 +149,4 @@ def install_skill_from_directory(
         if scope == "project"
         else ()
     )
-    return InstalledSkill(record.with_enabled(True), scope, changed_paths)
+    return InstalledSkill(record.with_enabled(True), scope, changed_paths, changed=True)

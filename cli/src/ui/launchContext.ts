@@ -4,6 +4,7 @@ import {promisify} from 'node:util'
 
 import type {CliConfig} from '../core/config.js'
 import type {ChatClient} from '../domain/chat.js'
+import type {FollowUpClient} from '../domain/followUps.js'
 import type {NavigationSnapshot} from '../domain/navigation.js'
 import {projectResources} from '../domain/resources.js'
 import type {AppContext} from './AppContracts.js'
@@ -53,12 +54,13 @@ export function projectForWorkingDirectory(
 export async function loadAppContext(
   snapshot: NavigationSnapshot,
   chat: ChatClient,
+  followUps: FollowUpClient,
   config: CliConfig,
   workingDirectory: string,
 ): Promise<AppContext> {
   const project = snapshot.project
   const profile = snapshot.profile
-  const [messages, resources, skills, branch, budget] = await Promise.all([
+  const [messages, resources, skills, branch, budget, queued] = await Promise.all([
     snapshot.conversation ? chat.messages(snapshot.conversation.id) : Promise.resolve([]),
     projectResources(project ?? {root_path: snapshot.workingDirectory ?? workingDirectory, knowledge_bases: []}),
     project ? chat.skills(project.id) : Promise.resolve([]),
@@ -66,6 +68,7 @@ export async function loadAppContext(
     project && profile
       ? chat.contextBudget(project.id, profile.id, snapshot.conversation?.id)
       : Promise.resolve(undefined),
+    snapshot.conversation ? followUps.list(snapshot.conversation.id) : Promise.resolve([]),
   ])
   const events = Object.fromEntries(await Promise.all(
     messages.flatMap((message) => message.run_id ? [message.run_id] : [])
@@ -88,5 +91,6 @@ export async function loadAppContext(
     thinkingEffort: snapshot.conversation?.thinking_effort ?? config.thinkingEffort,
     permissionMode: snapshot.conversation?.permission_mode ?? config.permissionMode,
     agentMode: snapshot.conversation?.agent_mode ?? config.agentMode,
+    followUps: queued,
   }
 }

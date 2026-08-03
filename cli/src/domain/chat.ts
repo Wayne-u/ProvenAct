@@ -81,6 +81,9 @@ const runSchema = z.object({
   assistant_message_id: z.string(),
   status: z.string(),
   stage: z.string(),
+  generation_id: z.string().nullable(),
+  context_epoch: z.number().int().nonnegative(),
+  context_used_tokens: z.number().int().nonnegative(),
   current_activity: z.string(),
   model_profile_id: z.string(),
   thinking_effort: z.string(),
@@ -168,6 +171,36 @@ const compactSchema = z.object({
   generation: z.number().int().nonnegative(),
 })
 
+const runtimeTaskSchema = z.object({
+  id: z.string(),
+  run_id: z.string(),
+  call_id: z.string(),
+  kind: z.string(),
+  status: z.enum(['queued', 'running', 'canceling', 'succeeded', 'failed', 'canceled', 'interrupted']),
+  command: z.string(),
+  cwd: z.string(),
+  effect: z.enum(['read_only', 'mutating']),
+  pid: z.number().int().nullable(),
+  shell_version: z.string(),
+  exit_code: z.number().int().nullable(),
+  elapsed_ms: z.number().int().nullable(),
+  timed_out: z.boolean(),
+  artifact_available: z.boolean(),
+  error: z.string(),
+  created_at: z.string(),
+  started_at: z.string().nullable(),
+  finished_at: z.string().nullable(),
+})
+
+const runtimeTaskOutputSchema = z.object({
+  content: z.string(),
+  start: z.number().int(),
+  end: z.number().int(),
+  total_bytes: z.number().int(),
+  has_more_before: z.boolean(),
+  status: runtimeTaskSchema.shape.status,
+})
+
 export type RunReference =
   | {kind: 'workspace_path'; path: string}
   | {kind: 'knowledge_base'; knowledge_base_id: string}
@@ -179,6 +212,8 @@ export type ToolApproval = z.infer<typeof approvalSchema>
 export type ApprovalDecision = 'once' | 'conversation' | 'reject'
 export type ContextBudget = z.infer<typeof contextBudgetSchema>
 export type RevertCheckpoint = z.infer<typeof checkpointSchema>
+export type RuntimeTask = z.infer<typeof runtimeTaskSchema>
+export type RuntimeTaskOutput = z.infer<typeof runtimeTaskOutputSchema>
 
 export interface RunInput {
   content: string
@@ -246,6 +281,19 @@ export class ChatClient {
 
   checkpoints(conversationId: string): Promise<RevertCheckpoint[]> {
     return this.api.request(`/conversations/${conversationId}/checkpoints`, z.array(checkpointSchema))
+  }
+
+  tasks(conversationId: string): Promise<RuntimeTask[]> {
+    return this.api.request(`/conversations/${conversationId}/tasks`, z.array(runtimeTaskSchema))
+  }
+
+  taskOutput(conversationId: string, taskId: string, before?: number): Promise<RuntimeTaskOutput> {
+    const query = before === undefined ? '' : `?before=${before}`
+    return this.api.request(`/conversations/${conversationId}/tasks/${taskId}/output${query}`, runtimeTaskOutputSchema)
+  }
+
+  stopTask(conversationId: string, taskId: string): Promise<RuntimeTask> {
+    return this.api.request(`/conversations/${conversationId}/tasks/${taskId}/stop`, runtimeTaskSchema, {method: 'POST'})
   }
 
   skills(projectId: string): Promise<SkillSummary[]> {

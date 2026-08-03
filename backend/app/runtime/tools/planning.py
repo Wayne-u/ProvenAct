@@ -269,7 +269,7 @@ async def deferred_tool_message(
     plan: ToolCallPlan,
     observer: ToolObserver,
 ) -> dict[str, Any]:
-    message = "已因 Skill 上下文屏障延后；Skill 激活后请根据新上下文重新规划"
+    message = "已因 Skill 上下文屏障延后；Skill 加载后请根据新上下文重新规划"
     await observer(
         ToolActivity(
             "deferred",

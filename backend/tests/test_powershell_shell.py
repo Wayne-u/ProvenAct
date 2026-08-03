@@ -758,7 +758,6 @@ async def test_shell_tool_uses_real_absolute_workspace_path(tmp_path: Path):
             workspace,
             policy,
             policy_hash(policy),
-            preapproved_tools=lambda: frozenset({"shell"}),
         ),
     )
     escaped = str(source.resolve()).replace("'", "''")
@@ -783,6 +782,17 @@ async def test_shell_tool_uses_real_absolute_workspace_path(tmp_path: Path):
         assert invoked.result.fields[1].value == command
     finally:
         delete_run_artifacts(["virtual-workspace"])
+
+
+@pytest.mark.asyncio
+async def test_powershell_executor_injects_authoritative_workspace_root(tmp_path: Path):
+    workspace = Workspace.open(str(tmp_path))
+
+    result = await PowerShellExecutor().run_user_command(
+        workspace, "Write-Output $env:PROVENACT_WORKSPACE_ROOT"
+    )
+
+    assert Path(result.stdout_tail.strip()) == tmp_path.resolve()
 
 
 @pytest.mark.asyncio

@@ -282,7 +282,7 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
     const contextDialog = page.getByRole('dialog', { name: '上下文预算' })
     await contextDialog.getByText('详情', { exact: true }).click()
     await expect(contextDialog.locator('.context-budget-row').filter({ hasText: 'Skill 目录' }).locator('strong')).toHaveText('0')
-    await expect(contextDialog.locator('.context-budget-row').filter({ hasText: '活动 Skill' }).locator('strong')).not.toHaveText('0')
+    await expect(contextDialog.locator('.context-budget-row').filter({ hasText: '显式 Skill' }).locator('strong')).not.toHaveText('0')
     await page.getByRole('button', { name: '查看上下文' }).click()
 
     await expect(page.getByText('SKILL_E2E_OK')).toBeVisible({ timeout: 30_000 })

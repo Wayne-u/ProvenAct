@@ -1,13 +1,15 @@
 import type {AgentMode, PermissionMode, ThinkingEffort} from '../core/config.js'
 import type {SkillSummary} from '../core/schemas.js'
 import type {
-  ApprovalDecision, ContextBudget, Message, RevertCheckpoint, RunEvent, RunReference, ToolApproval,
+  ApprovalDecision, ContextBudget, Message, RevertCheckpoint, RunEvent, RunReference, RuntimeTask,
+  RuntimeTaskOutput, ToolApproval,
 } from '../domain/chat.js'
 import type {
   CollectionAction, CollectionData, CollectionKind, ManagerAction, ManagerData, ManagerKind,
 } from '../domain/management.js'
 import type {NavigationSnapshot} from '../domain/navigation.js'
 import type {ResourceItem} from '../domain/resources.js'
+import type {FollowUp, FollowUpInput} from '../domain/followUps.js'
 import type {StreamState} from '../domain/runSession.js'
 import type {PreferenceContext, PreferenceKind} from './preferences.js'
 import type {ThemeMode} from './theme.js'
@@ -26,6 +28,7 @@ export interface AppContext {
   thinkingEffort?: ThinkingEffort
   permissionMode?: PermissionMode
   agentMode?: AgentMode
+  followUps?: FollowUp[]
 }
 
 export interface PromptResult {
@@ -39,14 +42,29 @@ export interface ResumeResult {
   assistantMessage: Message
 }
 
-export type ApprovalRequest = (approval: ToolApproval) => Promise<ApprovalDecision>
+export type ApprovalResolution = ApprovalDecision | 'superseded'
+export type ApprovalRequest = (approval: ToolApproval) => Promise<ApprovalResolution>
 export type StreamUpdate = (state: StreamState) => void
 export type RollbackMode = 'code' | 'context' | 'both'
+
+export interface FollowUpActions {
+  list: () => Promise<FollowUp[]>
+  enqueue: (input: FollowUpInput) => Promise<FollowUp>
+  beginEdit: (id: string) => Promise<FollowUp>
+  update: (id: string, input: FollowUpInput) => Promise<FollowUp>
+  cancelEdit: (id: string) => Promise<FollowUp>
+  remove: (id: string) => Promise<void>
+  steer: (id: string, runId: string, generationId: string) => Promise<FollowUp>
+  refresh: () => Promise<AppContext>
+}
 
 export interface AppProps {
   initial: AppContext
   themeMode: ThemeMode
   toolDetails: boolean
+  alternateScroll?: boolean
+  mouseScroll?: boolean
+  onScrollMode?: (mode: 'off' | 'alternate' | 'mouse') => void
   onProject: (id: string) => Promise<AppContext>
   onConversation: (id: string) => Promise<AppContext>
   onProfile: (id: string) => Promise<AppContext>
@@ -63,6 +81,10 @@ export interface AppProps {
   onManageAction?: (action: ManagerAction, kind: ManagerKind) => Promise<{data: ManagerData; context: AppContext}>
   onOpenCollection?: (kind: CollectionKind) => Promise<{data: CollectionData; context: AppContext}>
   onCollectionAction?: (action: CollectionAction) => Promise<{data: CollectionData; context: AppContext}>
+  onTasks?: () => Promise<RuntimeTask[]>
+  onTaskOutput?: (taskId: string, before?: number) => Promise<RuntimeTaskOutput>
+  onStopTask?: (taskId: string) => Promise<RuntimeTask>
+  followUpActions?: FollowUpActions
   onPrompt?: (
     value: string,
     files: string[],

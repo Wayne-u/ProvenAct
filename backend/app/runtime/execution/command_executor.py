@@ -32,6 +32,7 @@ class CommandRequest:
     spawn_observer: Callable[[int], None] | None = None
     native_output_encoding: str = "utf-8"
     inherit_environment: bool = False
+    environment: dict[str, str] | None = None
 
     def __post_init__(self) -> None:
         if not self.argv or not self.argv[0].strip():
@@ -71,6 +72,11 @@ def _clean_environment() -> dict[str, str]:
         "TMP",
         "HOME",
         "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "XDG_DATA_HOME",
+        "DATA_DIR",
+        "PRIVATE_STATE_DIR",
         "COMSPEC",
     }
     environment = {key: value for key, value in os.environ.items() if key.upper() in allowed}
@@ -318,9 +324,11 @@ class CommandExecutor:
 
     async def _run(self, request: CommandRequest, cwd: Path) -> CommandResult:
         argv = resolved_argv(request.argv, cwd)
+        environment = dict(os.environ) if request.inherit_environment else _clean_environment()
+        environment.update(request.environment or {})
         options = {
             "cwd": cwd,
-            "env": dict(os.environ) if request.inherit_environment else _clean_environment(),
+            "env": environment,
             "stdin": (
                 asyncio.subprocess.PIPE
                 if request.stdin_bytes is not None

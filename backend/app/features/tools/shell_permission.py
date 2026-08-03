@@ -4,7 +4,6 @@ import hashlib
 import re
 import shutil
 from collections import defaultdict
-from collections.abc import Callable
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -28,7 +27,7 @@ _CREDENTIAL_ARGUMENT = re.compile(
 )
 _POLICY_PATH = re.compile(r"(?i)(?:^|[\\/])\.provenact[\\/]permissions\.json(?:$|[\s'\"])")
 _POLICY_READ_COMMANDS = {"cat", "gc", "get-content", "get-item", "gi", "test-path"}
-_PATH_TOOLS = {"read_file", "search_code", "edit_file"}
+_PATH_TOOLS = {"read_file", "search_code", "find_files", "edit_file"}
 _NETWORK_COMMANDS = {
     "curl",
     "ftp",
@@ -157,7 +156,6 @@ class ShellPermissionPolicy:
         grants: dict[str, tuple[str, ...]] | None = None,
         permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
         shell_available: bool = True,
-        preapproved_tools: Callable[[], frozenset[str]] | None = None,
     ) -> None:
         self.workspace = workspace
         self.policy = policy
@@ -165,7 +163,6 @@ class ShellPermissionPolicy:
         self.permission_mode = permission_mode
         self.grants = grants or {}
         self.shell_available = shell_available
-        self.preapproved_tools = preapproved_tools or (lambda: frozenset())
         self.analyzer = PowerShellAnalyzer()
 
     def _granted(self, permission: str, value: str) -> bool:
@@ -209,7 +206,6 @@ class ShellPermissionPolicy:
                 failure_code="CAPABILITY_UNAVAILABLE",
             )
         arguments = prepared.arguments
-        preapproved = prepared.spec.name in self.preapproved_tools()
         requests: list[PermissionRequest] = []
         denied: list[str] = []
         paths: list[ShellPathAccess]
@@ -221,7 +217,6 @@ class ShellPermissionPolicy:
         if (
             self.permission_mode == "ask"
             and "network_read" in prepared.spec.capabilities
-            and not preapproved
         ):
             target = _network_target(prepared)
             requests.append(
@@ -259,7 +254,7 @@ class ShellPermissionPolicy:
                 if action == "deny":
                     denied.append(f"Shell 规则拒绝子命令：{command.text}")
                     continue
-                if self.permission_mode == "ask" and not preapproved and _uses_network(command):
+                if self.permission_mode == "ask" and _uses_network(command):
                     requests.append(
                         self._request(
                             "network_access",
@@ -271,7 +266,7 @@ class ShellPermissionPolicy:
                         )
                     )
                 if _modifies_package_environment(command) and (
-                    (self.permission_mode == "ask" and not preapproved)
+                    self.permission_mode == "ask"
                     or (
                         self.permission_mode == "auto"
                         and not _project_local_package_environment(self.workspace, command)
@@ -293,9 +288,7 @@ class ShellPermissionPolicy:
                     )
                     continue
                 must_ask = self.permission_mode != "full_access" and (
-                    action == "ask"
-                    or (action != "allow" and not preapproved)
-                    or (command.opaque and not preapproved)
+                    action != "allow" or command.opaque
                 )
                 if not must_ask or (not command.opaque and self._granted("shell", command.text)):
                     continue

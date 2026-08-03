@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,6 +16,7 @@ from .storage import store_skill_content
 
 MAX_CATALOG_TOKENS = 2_000
 CATALOG_MIN_TOKENS = 256
+MAX_SKILL_LOADS_PER_RUN = 4
 SKILL_CATALOG_PREFIX = "以下是本次运行已启用 Skill 的权威目录"
 
 
@@ -105,9 +108,10 @@ def catalog_system_message(
         "不等同于工作区文件。用户询问有哪些 Skill、Skill 能力或使用方式时，直接依据"
         "此目录回答，不得搜索工作区。用户目标与某项“可自动调用”Skill 的说明明确匹配时，"
         "应尽早单独调用 invoke_skill；若必须先读取或搜索以确认文件类型，可在得到证据后"
-        "激活，但必须早于编辑、Shell 等修改或执行型工具。paths 是 Skill 自己声明的"
+        "加载，但必须早于编辑、Shell 等修改或执行型工具。paths 是 Skill 自己声明的"
         "适用工作区路径模式；"
-        "没有明确匹配项时直接处理任务。一次运行只能激活一个 Skill，且 Skill 不是权限来源。\n"
+        "没有明确匹配项时直接处理任务。一个运行可以按需依次加载多个 Skill；"
+        "Skill 不提供、移除或预批准工具。\n"
     )
     automatic = tuple(skill for skill in catalog.skills if skill.model_invocable)
 
@@ -223,9 +227,12 @@ def _activation_content(
 ) -> str:
     skill = activation.skill
     skill_root = str(skill.root)
-    expanded_content = content.replace("${CLAUDE_SKILL_DIR}", skill_root)
+    python_executable = str(Path(sys.executable).resolve())
+    expanded_content = content.replace("${CLAUDE_SKILL_DIR}", skill_root).replace(
+        "${PROVENACT_PYTHON}", python_executable
+    )
     return (
-        f"当前运行已激活 Skill `{skill.name}`（来源 {skill.source}，SHA {skill.sha256}）。"
+        f"当前运行已加载 Skill `{skill.name}`（来源 {skill.source}，SHA {skill.sha256}）。"
         f"\nSkill 根目录（实际文件系统路径）：`{skill_root}`。"
         "SKILL.md 正文已完整注入；不要再次读取它。"
         "仅在正文明确引用附属资源时，按需读取具体文件，不要枚举 Skill 根目录。"

@@ -113,7 +113,7 @@ describe('ContextPanel', () => {
     expect(screen.getByText('8.1K 已用')).toBeInTheDocument()
     expect(screen.getByText('100K 剩余')).toBeInTheDocument()
     expect(screen.getByText('Skill 目录').closest('.context-budget-row')).toHaveTextContent('0')
-    expect(screen.getByText('活动 Skill').closest('.context-budget-row')).toHaveTextContent('900')
+    expect(screen.getByText('显式 Skill').closest('.context-budget-row')).toHaveTextContent('900')
     expect(screen.getByText('Context Epoch').closest('.context-budget-row')).toHaveTextContent('1')
     expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1)
   })

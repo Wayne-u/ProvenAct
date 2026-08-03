@@ -32,7 +32,7 @@ def agent_mode_message(mode: AgentMode) -> dict[str, str]:
     else:
         content = (
             "AgentMode=plan。本 Run 只调查和规划，不实施修改。可以精确读取文件、扫描仓库、"
-            "检索知识与公开网页、激活 Skill 内容，并运行经执行策略严格证明为只读的 Shell；"
+            "检索知识与公开网页、加载 Skill 内容，并运行经执行策略严格证明为只读的 Shell；"
             "不得编辑文件、安装环境、执行 Skill/工作区脚本、取消进程，或通过不透明 Shell "
             "改变任何外部状态。最终直接输出 Markdown 实施计划，不要创建执行 Run；计划至少"
             "包含目标与现状、影响范围、实施顺序、接口或迁移、测试验收和未决问题。"

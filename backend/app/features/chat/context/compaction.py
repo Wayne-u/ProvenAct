@@ -14,7 +14,6 @@ from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.tools.web_search import network_tools
 from app.features.tools.knowledge import knowledge_tools
 from app.features.network.runtime import create_run_network_snapshot
-from app.features.skills.matching import unique_path_skill
 from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.runtime import (
     SkillActivation,
@@ -73,18 +72,13 @@ def _request_context(
     requested = catalog.get(requested_skill) if requested_skill else None
     if requested_skill and (not requested or not requested.user_invocable):
         raise ValueError("Skill 不存在、已禁用或不允许用户调用")
-    selected = requested or unique_path_skill(
-        catalog,
-        current_content,
-        tuple(resolved.snapshot.workspace_paths),
-    )
     active_skill = (
         SkillActivation(
-            skill=selected,
-            invocation="manual" if requested else "model",
-            arguments=skill_arguments if requested else "",
+            skill=requested,
+            invocation="manual",
+            arguments=skill_arguments,
         )
-        if selected
+        if requested
         else None
     )
     skill_specs = tuple(skill_tools("", resolved.workspace))
@@ -101,17 +95,12 @@ def _request_context(
     tool_allowlist = frozenset(
         skill_tool_allowlist(
             all_tool_names,
-            active_skill,
             catalog,
         )
     )
-    catalog_message = (
-        None
-        if active_skill
-        else catalog_system_message(
-            catalog,
-            context_window=profile.context_window or 200_000,
-        )
+    catalog_message = catalog_system_message(
+        catalog,
+        context_window=profile.context_window or 200_000,
     )
     pressure = measure_chat_context_pressure(
         session,

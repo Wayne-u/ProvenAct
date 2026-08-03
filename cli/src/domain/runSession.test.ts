@@ -16,12 +16,36 @@ function completedRun(): ConversationRun {
   return {
     id: 'run-1', conversation_id: 'conversation-1', user_message_id: 'user-1',
     assistant_message_id: 'assistant-1', status: 'succeeded', stage: 'finished',
+    generation_id: 'generation-1', context_epoch: 0, context_used_tokens: 1200,
     current_activity: '已完成', model_profile_id: 'profile-1', thinking_effort: 'medium',
     permission_mode: 'ask', agent_mode: 'default', pending_approvals: [], error: null,
   }
 }
 
 describe('run session', () => {
+  it('refreshes live context from run snapshots 75ms after streamed events', async () => {
+    vi.useFakeTimers()
+    let finishStream!: () => void
+    const stream = vi.fn((_runId, _afterId, onEvent: (item: RunEvent) => void) => {
+      onEvent(event(1, '处理中'))
+      return new Promise<number>((resolve) => { finishStream = () => resolve(1) })
+    })
+    const run = vi.fn()
+      .mockResolvedValueOnce({...completedRun(), status: 'running', context_epoch: 2, context_used_tokens: 42_000})
+      .mockResolvedValueOnce(completedRun())
+    const client = {stream, run} as unknown as ChatClient
+    const snapshots: {contextEpoch?: number; contextUsedTokens?: number}[] = []
+    const following = followRun(client, 'run-1', (state) => snapshots.push(state))
+
+    await vi.advanceTimersByTimeAsync(74)
+    expect(run).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(snapshots).toContainEqual(expect.objectContaining({contextEpoch: 2, contextUsedTokens: 42_000}))
+    finishStream()
+    await following
+    vi.useRealTimers()
+  })
+
   it('reconnects with the last durable event cursor', async () => {
     const cursors: number[] = []
     const stream = vi.fn(async (_runId, afterId: number, onEvent: (item: RunEvent) => void) => {

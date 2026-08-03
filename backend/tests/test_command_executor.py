@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -10,6 +11,30 @@ from app.runtime.execution.command_executor import CommandExecutor, CommandReque
 
 def python_request(root: Path, source: str, **kwargs) -> CommandRequest:
     return CommandRequest((sys.executable, "-c", source), root, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_clean_environment_keeps_state_roots_but_not_secrets(
+    tmp_path: Path, monkeypatch
+):
+    expected = {
+        "LOCALAPPDATA": str(tmp_path / "local"),
+        "DATA_DIR": str(tmp_path / "data"),
+        "PRIVATE_STATE_DIR": str(tmp_path / "private"),
+    }
+    for name, value in expected.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PROVENACT_TEST_SECRET", "hidden")
+
+    result = await CommandExecutor().run(
+        python_request(
+            tmp_path,
+            "import json,os; print(json.dumps({k: os.environ.get(k) for k in "
+            "('LOCALAPPDATA','DATA_DIR','PRIVATE_STATE_DIR','PROVENACT_TEST_SECRET')}))",
+        )
+    )
+
+    assert json.loads(result.stdout) == {**expected, "PROVENACT_TEST_SECRET": None}
 
 
 @pytest.mark.asyncio

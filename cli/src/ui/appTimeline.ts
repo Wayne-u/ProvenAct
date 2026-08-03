@@ -45,6 +45,16 @@ export function retainedEvent(state: StreamState): TranscriptItem | undefined {
   return keepEvent(event) ? {kind: 'event', id: `${state.runId}-event-${event.id}`, event} : undefined
 }
 
+export function composerHistory(items: TranscriptItem[], inputMode: 'chat' | 'shell'): string[] {
+  return items.flatMap((item) => {
+    if (item.kind !== 'message' || item.message.role !== 'user') return []
+    const shell = item.mode === 'shell' || item.message.run_kind === 'manual_shell'
+    if ((inputMode === 'shell') !== shell) return []
+    const value = shell ? item.message.content.replace(/^!\s?/u, '') : item.message.content
+    return value.trim() ? [value] : []
+  })
+}
+
 export function optimisticUserMessage(
   id: string,
   content: string,

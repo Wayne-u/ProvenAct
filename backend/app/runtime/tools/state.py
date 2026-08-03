@@ -80,7 +80,7 @@ class ToolLoopState:
     pending_finish_reason: str = ""
     active_skill: dict[str, Any] | None = None
     tool_allowlist: list[str] | None = None
-    skill_invocation_attempted: bool = False
+    skill_load_count: int = 0
     task_statuses: dict[str, str] = field(default_factory=dict)
     head_inputs: list[dict[str, Any]] = field(default_factory=list)
     guidance_ids: list[str] = field(default_factory=list)

@@ -160,7 +160,6 @@ async def test_shell_uses_real_run_bound_attachment_path(tmp_path: Path):
             workspace,
             policy,
             policy_hash(policy),
-            preapproved_tools=lambda: frozenset({"shell"}),
         ),
     )
     escaped_input = str(input_path).replace("'", "''")

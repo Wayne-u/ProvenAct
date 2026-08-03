@@ -1,8 +1,9 @@
 import {useState} from 'react'
-import {Box, Text, useInput} from 'ink'
+import {Box, Text} from 'ink'
 
 import type {ApprovalDecision, ToolApproval} from '../domain/chat.js'
 import {inkColor, type Theme} from './theme.js'
+import {useKeyInput} from './useKeyInput.js'
 
 const toolLabels: Record<string, string> = {
   shell: '运行 Shell 命令',
@@ -12,9 +13,10 @@ const toolLabels: Record<string, string> = {
   web_search: '搜索网页',
 }
 
-export function ApprovalPrompt({approval, theme, onDecision}: {
+export function ApprovalPrompt({approval, theme, active = true, onDecision}: {
   approval: ToolApproval
   theme: Theme
+  active?: boolean
   onDecision: (decision: ApprovalDecision) => void
 }) {
   const options: {decision: ApprovalDecision; label: string; shortcut: string}[] = [
@@ -25,14 +27,14 @@ export function ApprovalPrompt({approval, theme, onDecision}: {
     {decision: 'reject', label: '拒绝', shortcut: '3 / N'},
   ]
   const [selected, setSelected] = useState(0)
-  useInput((input, key) => {
+  useKeyInput((input, key) => {
     if (key.upArrow || key.leftArrow) setSelected((current) => (current - 1 + options.length) % options.length)
     else if (key.downArrow || key.rightArrow) setSelected((current) => (current + 1) % options.length)
     else if (key.return) onDecision(options[selected]!.decision)
     else if (input === '1' || input.toLowerCase() === 'y') onDecision('once')
     else if (approval.can_grant_conversation && (input === '2' || input.toLowerCase() === 'a')) onDecision('conversation')
     else if (input === '3' || input.toLowerCase() === 'n' || key.escape) onDecision('reject')
-  })
+  }, {isActive: active})
 
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={theme.warning} paddingX={1} marginTop={1}>

@@ -1,25 +1,316 @@
-import {Text} from 'ink'
+import {Box, Text} from 'ink'
 import {render} from 'ink-testing-library'
 import {mkdtemp, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {describe, expect, it, vi} from 'vitest'
 
-import type {Message, RunEvent} from '../domain/chat.js'
+import type {Message, RunEvent, RuntimeTask, ToolApproval} from '../domain/chat.js'
+import type {FollowUp} from '../domain/followUps.js'
 import {App} from './App.js'
 import {ApprovalPrompt} from './ApprovalPrompt.js'
 import {CommandMenu, commandsForSkills} from './CommandMenu.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
 import {Transcript} from './Transcript.js'
+import {TranscriptViewport} from './TranscriptViewport.js'
 import {createTheme} from './theme.js'
 import {WelcomePanel} from './WelcomePanel.js'
 import {ManagementPanel} from './ManagementPanel.js'
 import {CollectionPicker} from './CollectionPicker.js'
 import {StatusBar} from './StatusBar.js'
 import {messageItems} from './appTimeline.js'
+import type {PreferenceContext} from './preferences.js'
+import type {ApprovalResolution, FollowUpActions} from './AppContracts.js'
 import {completedAssistant, navigation, preferenceContext, resources, skill, toolEvent, userMessage} from './testFixtures.js'
 
+const queuedFollowUp: FollowUp = {
+  id: 'followup-1', conversation_id: 'conversation-1', branch_id: 'branch-1',
+  mode: 'queue', status: 'pending', content: '下一步', composer_text: '下一步', mentions: [], references: [],
+  model_profile_id: 'profile-1', thinking_effort: 'medium', permission_mode: 'ask',
+  target_run_id: null, promoted_run_id: null, attachments: [],
+  created_at: '2026-08-03T00:00:00Z', updated_at: '2026-08-03T00:00:00Z',
+}
+
+function queueActions(context: {navigation: typeof navigation; messages: Message[]}, overrides: Partial<FollowUpActions> = {}): FollowUpActions {
+  return {
+    list: async () => [], enqueue: async () => queuedFollowUp,
+    beginEdit: async () => ({...queuedFollowUp, status: 'editing'}),
+    update: async (_id, input) => ({...queuedFollowUp, composer_text: input.composerText}),
+    cancelEdit: async () => queuedFollowUp, remove: async () => undefined,
+    steer: async () => ({...queuedFollowUp, mode: 'steer'}), refresh: async () => context,
+    ...overrides,
+  }
+}
+
 describe('terminal UI', () => {
+  it('opens current-conversation background tasks and confirms stopping from details', async () => {
+    const task: RuntimeTask = {
+      id: 'task-1', run_id: 'run-1', call_id: 'call-1', kind: 'detached_service', status: 'running',
+      command: 'npm run dev', cwd: 'D:\\work', effect: 'mutating', pid: 13136, shell_version: '7.5.2',
+      exit_code: null, elapsed_ms: 29_113_200, timed_out: false, artifact_available: true, error: '',
+      created_at: '2026-08-02T07:00:00Z', started_at: '2026-08-02T07:00:01Z', finished_at: null,
+    }
+    const context = {navigation, messages: [userMessage]}
+    const onTasks = vi.fn(async () => [task])
+    const onTaskOutput = vi.fn(async () => ({
+      content: 'server listening on 3000', start: 0, end: 24, total_bytes: 24,
+      has_more_before: false, status: 'running' as const,
+    }))
+    const onStopTask = vi.fn(async () => ({
+      ...task, status: 'canceled' as const, error: '后台任务已停止', finished_at: '2026-08-02T07:00:05Z',
+    }))
+    const onScrollMode = vi.fn((mode: 'off' | 'alternate' | 'mouse') => mode)
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      onTasks={onTasks} onTaskOutput={onTaskOutput} onStopTask={onStopTask}
+      mouseScroll onScrollMode={onScrollMode}
+      onPrompt={async () => { throw new Error('not called') }}
+    />)
+
+    instance.stdin.write('\x02')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('仅显示当前会话'))
+    expect(instance.lastFrame()).toContain('npm run dev')
+    expect(instance.lastFrame()).toContain('29113 秒')
+    expect(instance.lastFrame()).not.toContain('29113.2 秒')
+    expect(onScrollMode).toHaveBeenLastCalledWith('alternate')
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('server listening on 3000'))
+    expect(onTaskOutput).toHaveBeenCalledWith('task-1', undefined)
+    instance.stdin.write('s')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('Enter 确认'))
+    expect(onStopTask).not.toHaveBeenCalled()
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(onStopTask).toHaveBeenCalledWith('task-1'))
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('已停止'))
+    instance.stdin.write('\x02')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('输入消息，@ 添加上下文，/ 使用命令'))
+    expect(onScrollMode).toHaveBeenLastCalledWith('mouse')
+    expect(instance.lastFrame()).toContain('检查登录流程')
+    instance.unmount()
+  })
+
+  it('keeps slash commands responsive and queues a second submission with the visible settings', async () => {
+    const contextBudget = {
+      context_window: 200_000, input_limit: 180_000, used_tokens: 12_000,
+      model_visible_tokens: 15_000, remaining_tokens: 165_000, active_run_id: null,
+      generation_id: 'generation-1', context_epoch: 0, compaction_trigger_tokens: 145_000,
+      compaction_target_tokens: 54_000, compaction_trigger_ratio: 81, compaction_target_ratio: 30,
+      system_tokens: 2_000, semantic_tokens: 3_000, dialogue_tokens: 7_000,
+      historical_tool_context_tokens: 0, tool_schema_tokens: 2_000, skill_catalog_tokens: 800,
+      active_skill_tokens: 200, active_tool_context_tokens: 0,
+    }
+    const context = {navigation, messages: [], contextBudget, followUps: []}
+    const enqueue = vi.fn(async () => ({...queuedFollowUp, content: '第二条', composer_text: '第二条'}))
+    const onPrompt = vi.fn(async (_value: string, _files: string[], _references: unknown[], onUpdate: (state: unknown) => void) => {
+      onUpdate({runId: 'active-run', cursor: 1, text: '', status: 'running', activity: '正在生成回答', contextUsedTokens: 90_000, generationId: 'generation-1'})
+      return new Promise<never>(() => undefined)
+    })
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      followUpActions={queueActions(context, {enqueue})}
+      onPrompt={onPrompt}
+    />)
+
+    instance.stdin.write('第一条')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('› 第一条'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('Context 50% used'))
+    instance.stdin.write('/')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('/help  查看快捷键与全部命令'))
+    instance.stdin.write('\x03')
+    await vi.waitFor(() => expect(instance.lastFrame()).not.toContain('› /'))
+    instance.stdin.write('第二条')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('› 第二条'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('↳ 排队 1 · 第二条'))
+    expect(instance.lastFrame()).toContain('输入消息，回车加入队列')
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      content: '第二条', composerText: '第二条', profileId: 'profile-1',
+      thinkingEffort: 'medium', permissionMode: 'ask',
+    }))
+    expect(onPrompt).toHaveBeenCalledTimes(1)
+    instance.unmount()
+  })
+
+  it('keeps background-task navigation independent from the native conversation history', async () => {
+    const messages = Array.from({length: 10}, (_, index) => ({
+      ...userMessage, id: `task-modal-history-${index}`, content: `任务弹窗历史 ${index}`,
+    }))
+    const context = {navigation, messages}
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      onTasks={async () => []}
+      onTaskOutput={async () => { throw new Error('not called') }}
+      onStopTask={async () => { throw new Error('not called') }}
+      onPrompt={async () => { throw new Error('not called') }}
+    />)
+
+    instance.stdin.write('\x02')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('当前会话没有后台任务'))
+    instance.stdin.write('\u001b[A')
+    instance.stdin.write('\x02')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('输入消息，@ 添加上下文，/ 使用命令'))
+    instance.unmount()
+  })
+
+  it('keeps the queued draft when the three-message limit rejects it', async () => {
+    const context = {navigation, messages: [], followUps: []}
+    const onPrompt = vi.fn(async (_value, _files, _references, onUpdate) => {
+      onUpdate({runId: 'run-live', cursor: 1, text: '', status: 'running', activity: '运行中', generationId: 'generation-live'})
+      return new Promise<never>(() => undefined)
+    })
+    const enqueue = vi.fn(async () => { throw new Error('每个对话最多排队 3 条消息') })
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      followUpActions={queueActions(context, {enqueue})} onPrompt={onPrompt}
+    />)
+
+    instance.stdin.write('开始')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('› 开始'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('◐ 运行中'))
+    instance.stdin.write('第四条')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('› 第四条'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('排队操作失败：每个对话最多排队 3 条消息'))
+    expect(instance.lastFrame()).toContain('› 第四条')
+    instance.unmount()
+  })
+
+  it('recalls a queued message for editing and retains its stored attachments', async () => {
+    const stored = {
+      ...queuedFollowUp,
+      attachments: [{id: 'attachment-1', ordinal: 1, display_name: 'old.txt', mime_type: 'text/plain', size_bytes: 3, is_image: false}],
+      references: [{kind: 'workspace_path' as const, path: 'src'}],
+    }
+    const editing = {...stored, status: 'editing' as const}
+    const context = {navigation, messages: [], followUps: [stored]}
+    const beginEdit = vi.fn(async () => editing)
+    const update = vi.fn(async (_id: string, input: Parameters<FollowUpActions['update']>[1]) => ({
+      ...stored, composer_text: input.composerText, content: input.content,
+    }))
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      followUpActions={queueActions(context, {list: async () => [stored], beginEdit, update})}
+      onPrompt={async () => { throw new Error('not called') }}
+    />)
+
+    instance.stdin.write('/queue')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('❯ /queue'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('排队消息'))
+    instance.stdin.write('e')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('编辑排队消息 · Ctrl+X 取消编辑'))
+    expect(instance.lastFrame()).toContain('old.txt')
+    instance.stdin.write('修')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('› 下一步修'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update).toHaveBeenCalledWith('followup-1', expect.objectContaining({
+      composerText: '下一步修', content: '下一步修', references: stored.references,
+      retainedAttachments: stored.attachments,
+    }))
+    expect(beginEdit).toHaveBeenCalledWith('followup-1')
+    instance.unmount()
+  })
+
+  it('guides the active run from the keyboard queue manager', async () => {
+    const context = {navigation, messages: [], followUps: [queuedFollowUp]}
+    const steer = vi.fn(async () => ({...queuedFollowUp, mode: 'steer' as const}))
+    const onPrompt = vi.fn(async (_value, _files, _references, onUpdate) => {
+      onUpdate({runId: 'run-live', cursor: 1, text: '', status: 'running', activity: '运行中', generationId: 'generation-live'})
+      return new Promise<never>(() => undefined)
+    })
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      followUpActions={queueActions(context, {list: async () => [queuedFollowUp], steer})}
+      onPrompt={onPrompt}
+    />)
+
+    instance.stdin.write('开始')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('› 开始'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('◐ 运行中'))
+    instance.stdin.write('/queue')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('❯ /queue'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('G 引导当前运行'))
+    instance.stdin.write('g')
+    await vi.waitFor(() => expect(steer).toHaveBeenCalledWith('followup-1', 'run-live', 'generation-live'))
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('当前没有排队消息'))
+    instance.unmount()
+  })
+
+  it('keeps queue input available during approval and lets guidance supersede it', async () => {
+    const approval: ToolApproval = {
+      id: 'approval-live', call_id: 'call-live', tool_name: 'shell', status: 'pending', decision: '',
+      reason: '需要运行测试', risk_types: ['process'], targets: ['npm test'], command: 'npm test', cwd: 'D:\\work',
+      permission_requests: [], plan_hash: 'plan', policy_hash: 'policy', can_grant_conversation: true,
+    }
+    const context = {navigation, messages: [], followUps: [queuedFollowUp]}
+    const steer = vi.fn(async () => ({...queuedFollowUp, mode: 'steer' as const}))
+    let resolution: ApprovalResolution | undefined
+    const onPrompt = vi.fn(async (_value, _files, _references, onUpdate, onApproval) => {
+      onUpdate({runId: 'run-approval', cursor: 1, text: '', status: 'awaiting_approval', activity: '等待批准', generationId: 'generation-approval'})
+      resolution = await onApproval(approval)
+      return new Promise<never>(() => undefined)
+    })
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      followUpActions={queueActions(context, {list: async () => [queuedFollowUp], steer})}
+      onPrompt={onPrompt}
+    />)
+
+    instance.stdin.write('开始')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('› 开始'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('需要运行测试'))
+    expect(instance.lastFrame()).toContain('当前：批准选项')
+    instance.stdin.write('\t')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('当前：排队输入'))
+    instance.stdin.write('/queue')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('❯ /queue'))
+    instance.stdin.write('\r')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('G 引导当前运行'))
+    instance.stdin.write('g')
+    await vi.waitFor(() => expect(resolution).toBe('superseded'))
+    expect(steer).toHaveBeenCalledWith('followup-1', 'run-approval', 'generation-approval')
+    instance.unmount()
+  })
+
+  it('detects server promotion and resumes the promoted run', async () => {
+    const promoted = {...navigation, conversation: navigation.conversation}
+    const promotedContext = {navigation: promoted, messages: [], followUps: [], activeRunId: 'run-promoted'}
+    const list = vi.fn(async () => [])
+    const refresh = vi.fn(async () => promotedContext)
+    const onResume = vi.fn(async (_runId, onUpdate) => {
+      onUpdate({runId: 'run-promoted', cursor: 0, text: '', status: 'running', activity: '接续排队消息', generationId: 'generation-promoted'})
+      return new Promise<never>(() => undefined)
+    })
+    const context = {navigation, messages: [], followUps: [queuedFollowUp]}
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      followUpActions={queueActions(context, {list, refresh})}
+      onResume={onResume} onPrompt={async () => { throw new Error('not called') }}
+    />)
+
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled(), {timeout: 2000})
+    await vi.waitFor(() => expect(onResume).toHaveBeenCalledWith(
+      'run-promoted', expect.any(Function), expect.any(Function),
+    ), {timeout: 2000})
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('接续排队消息'), {timeout: 2000})
+    expect(list).toHaveBeenCalled()
+    instance.unmount()
+  })
+
   it('enters unrestricted shell mode and streams user command output', async () => {
     const context = {navigation, messages: []}
     const shellEvent: RunEvent = {
@@ -69,8 +360,15 @@ describe('terminal UI', () => {
     await new Promise((resolve) => setTimeout(resolve, 10))
     instance.stdin.write('\r')
     await vi.waitFor(() => expect(onShell).toHaveBeenCalledWith('Write-Output ok', expect.any(Function)))
-    expect(instance.lastFrame()).toContain('! Write-Output ok')
-    expect(instance.lastFrame()).toContain('shell-output')
+    expect(instance.lastFrame()).toContain('● ! Write-Output ok · 运行中 · 输出已折叠')
+    expect(instance.lastFrame()).not.toContain('shell-output')
+    instance.stdin.write('\x0f')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('参数 · 命令: Write-Output ok'))
+    expect(instance.lastFrame()).toContain('输出 · 已折叠')
+    expect(instance.lastFrame()).not.toContain('shell-output')
+    instance.stdin.write('\x0f')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('shell-output'))
+    expect(instance.lastFrame()).not.toContain('输出已折叠')
     instance.stdin.write('\x03')
     await vi.waitFor(() => expect(onCancel).toHaveBeenCalledWith('shell-run'))
   })
@@ -361,6 +659,7 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()).toContain('示例项目')
     expect(instance.lastFrame()).toContain('mimo-v2.5')
     expect(instance.lastFrame()).toContain('输入消息，@ 添加上下文，/ 使用命令')
+    expect(instance.lastFrame()).toContain('› 输入消息')
     expect(instance.lastFrame()).not.toContain('❯ 输入消息')
     instance.stdin.write('\x10')
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -429,8 +728,53 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()).not.toContain('OpenCode Go  模型')
   })
 
+  it('supports legacy and enhanced arrow sequences in inline menus', async () => {
+    const context = {navigation, messages: []}
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      onPrompt={async () => { throw new Error('not called') }}
+    />)
+
+    instance.stdin.write('/')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('❯ /help'))
+    instance.stdin.write('\u001b[B')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('❯ /new'))
+    instance.stdin.write('\u001b[A')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('❯ /help'))
+    instance.stdin.write('\u001b[1;1:1B')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('❯ /new'))
+    instance.stdin.write('\u001b[1;1:3B')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(instance.lastFrame()).toContain('❯ /new')
+    expect(instance.lastFrame()).not.toContain('❯ /clear')
+    instance.stdin.write('\u001b[<65;10;5M\u001b[<64;10;5M')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(instance.lastFrame()).toContain('❯ /new')
+    expect(instance.lastFrame()).not.toContain('[<')
+    instance.unmount()
+  })
+
+  it('reopens the slash command menu after it was dismissed once', async () => {
+    const context = {navigation, messages: []}
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      onPrompt={async () => { throw new Error('not called') }}
+    />)
+
+    instance.stdin.write('/')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('↑↓ 选择 · Enter 执行'))
+    instance.stdin.write('\u001b')
+    await vi.waitFor(() => expect(instance.lastFrame()).not.toContain('↑↓ 选择 · Enter 执行'))
+    instance.stdin.write('\x7f')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('› 输入消息'))
+    instance.stdin.write('/')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('↑↓ 选择 · Enter 执行'))
+  })
+
   it('keeps every slash command row to one terminal line', () => {
-    const longSkill = {...skill, description: `开头${'很长的说明'.repeat(80)}结尾标记`}
+    const longSkill = {...skill, description: `开头\n${'很长的说明'.repeat(80)}\n结尾标记`}
     const commands = commandsForSkills([longSkill]).filter((item) => item.skill)
     const instance = render(
       <CommandMenu commands={commands} selected={0} theme={createTheme('dark')} />,
@@ -438,6 +782,7 @@ describe('terminal UI', () => {
     )
 
     expect(instance.lastFrame()).toContain('/review-code')
+    expect(commands[0]?.description).not.toContain('\n')
     expect(instance.lastFrame()).not.toContain('结尾标记')
     expect(instance.lastFrame()?.split('\n').length).toBeLessThanOrEqual(3)
   })
@@ -554,6 +899,32 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()).toContain('/session')
     expect((instance.lastFrame() ?? '').match(/检查登录流程/gu)).toHaveLength(1)
     expect(instance.lastFrame()).not.toContain('已切换到')
+  })
+
+  it('coalesces rapid Shift+Tab presses instead of dropping them', async () => {
+    const context = {navigation, messages: []}
+    const planConversation = {...navigation.conversation!, agent_mode: 'plan' as const}
+    const planNavigation = {...navigation, conversation: planConversation, conversations: [planConversation]}
+    const requests: {value: string; resolve: (context: PreferenceContext) => void}[] = []
+    const onPreference = vi.fn((_kind: string, value: string) => new Promise<PreferenceContext>((resolve) => {
+      requests.push({value, resolve})
+    }))
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      onPreference={onPreference} onPrompt={async () => { throw new Error('not called') }}
+    />)
+
+    instance.stdin.write('\u001b[Z')
+    instance.stdin.write('\u001b[Z')
+    await vi.waitFor(() => expect(onPreference).toHaveBeenCalledTimes(1))
+    expect(requests[0]?.value).toBe('plan')
+    expect(instance.lastFrame()).toContain('Build ·')
+    requests[0]!.resolve(preferenceContext(planNavigation))
+    await vi.waitFor(() => expect(onPreference).toHaveBeenCalledTimes(2))
+    expect(requests[1]?.value).toBe('default')
+    requests[1]!.resolve(preferenceContext(navigation))
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('Build ·'))
   })
 
   it('matches the web conversation commands for context and session actions', async () => {
@@ -862,6 +1233,52 @@ describe('terminal UI', () => {
     expect(frame.indexOf('✓ 读取文本文件')).toBeLessThan(frame.indexOf('第一轮任务已经完成'))
   })
 
+  it('renders sent user messages like the compact composer', () => {
+    const instance = render(<Transcript
+      items={[{kind: 'message', id: 'sent-user', message: userMessage, mode: 'default'}]}
+      theme={createTheme('dark')} details={false}
+    />)
+    const frame = instance.lastFrame() ?? ''
+
+    expect(frame).toContain('› 检查登录流程')
+    expect(frame).toContain('─')
+    expect(frame).not.toContain('│')
+  })
+
+  it('navigates prompt history and restores the unfinished draft', async () => {
+    const historical = {...userMessage, content: '之前的问题'}
+    const context = {navigation, messages: [historical, completedAssistant]}
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      onPrompt={async () => { throw new Error('not called') }}
+    />)
+
+    instance.stdin.write('尚未发送的草稿')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('› 尚未发送的草稿'))
+    instance.stdin.write('\u001b[A')
+    await vi.waitFor(() => expect(instance.lastFrame()?.match(/之前的问题/gu)).toHaveLength(2))
+    instance.stdin.write('\u001b[B')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('› 尚未发送的草稿'))
+    expect(instance.lastFrame()?.match(/之前的问题/gu)).toHaveLength(1)
+  })
+
+  it('handles consecutive history keys without waiting for a render', async () => {
+    const first = {...userMessage, id: 'history-first', content: '第一条历史'}
+    const second = {...userMessage, id: 'history-second', content: '第二条历史'}
+    const context = {navigation, messages: [first, second, completedAssistant]}
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      onPrompt={async () => { throw new Error('not called') }}
+    />)
+
+    instance.stdin.write('\u001b[A')
+    instance.stdin.write('\u001b[A')
+    await vi.waitFor(() => expect(instance.lastFrame()?.match(/第一条历史/gu)).toHaveLength(2))
+    expect(instance.lastFrame()?.match(/第二条历史/gu)).toHaveLength(1)
+  })
+
   it('keeps a visible canceled status for manual shell runs', () => {
     const runId = 'manual-shell-canceled'
     const messages: Message[] = [{
@@ -881,6 +1298,65 @@ describe('terminal UI', () => {
     />)
 
     expect(instance.lastFrame()).toContain('运行已取消')
+  })
+
+  it('expands User Shell metadata before its detailed output', () => {
+    const event: RunEvent = {
+      ...toolEvent, event_type: 'manual_shell_finished', title: 'Shell 命令退出码 0', detail: '完整 Shell 输出',
+      tool: {
+        ...toolEvent.tool!, tool_name: 'shell', display_name: 'User Shell', summary: 'Shell 命令退出码 0',
+        parameters: [{label: '命令', value: 'Get-Date'}, {label: '工作目录', value: 'D:\\work'}],
+        results: [{label: '退出码', value: '0'}, {label: '耗时', value: '0.2 秒'}],
+      },
+    }
+    const items = [{kind: 'event' as const, id: 'manual-shell', event}]
+    const theme = createTheme('dark')
+    const instance = render(<Transcript items={items} theme={theme} details={false} />)
+
+    expect(instance.lastFrame()).toContain('! Get-Date')
+    expect(instance.lastFrame()).not.toContain('参数 ·')
+    expect(instance.lastFrame()).not.toContain('完整 Shell 输出')
+    instance.rerender(<Transcript items={items} theme={theme} details />)
+    expect(instance.lastFrame()).toContain('参数 · 工作目录: D:\\work')
+    expect(instance.lastFrame()).toContain('结果 · 退出码: 0')
+    expect(instance.lastFrame()).toContain('输出 · 已折叠')
+    expect(instance.lastFrame()).not.toContain('完整 Shell 输出')
+    instance.rerender(<Transcript items={items} theme={theme} details shellOutput />)
+    expect(instance.lastFrame()).toContain('完整 Shell 输出')
+  })
+
+  it('keeps the conversation viewport scrolled when tool details expand', async () => {
+    const history = Array.from({length: 8}, (_, index) => ({
+      kind: 'message' as const, id: `history-${index}`,
+      message: {...userMessage, id: `history-${index}`, content: `历史消息 ${index}`}, mode: 'default' as const,
+    }))
+    const items = [...history, {kind: 'event' as const, id: 'viewport-tool', event: toolEvent}]
+    const theme = createTheme('dark')
+    const view = (details: boolean) => <Box height={8} flexDirection="column">
+      <TranscriptViewport items={items} theme={theme} details={details} />
+    </Box>
+    const instance = render(view(false))
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    instance.stdin.write('\u001b[5~')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('PgUp/PgDn · 历史'))
+    instance.rerender(view(true))
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('PgUp/PgDn · 历史'))
+    expect(instance.lastFrame()).not.toContain('结果 ·')
+  })
+
+  it('scrolls the conversation viewport from alternate-screen wheel input', async () => {
+    const items = Array.from({length: 10}, (_, index) => ({
+      kind: 'message' as const, id: `wheel-${index}`,
+      message: {...userMessage, id: `wheel-${index}`, content: `滚轮历史 ${index}`}, mode: 'default' as const,
+    }))
+    const instance = render(<Box height={8} flexDirection="column">
+      <TranscriptViewport items={items} theme={createTheme('dark')} details={false} alternateScroll />
+    </Box>)
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    instance.stdin.write('\u001b[A')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('滚轮/拖动/PgUp/PgDn · 历史'))
   })
 
   it('does not duplicate messages after returning home and reopening a session', async () => {
@@ -927,10 +1403,31 @@ describe('terminal UI', () => {
     instance.stdin.write('draft')
     await vi.waitFor(() => expect(instance.lastFrame()).toContain('draft'))
     instance.stdin.write('\u000f')
-    await vi.waitFor(() => expect(instance.lastFrame()).toContain('Ctrl+O 折叠工具详情'))
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('Ctrl+O 展开 Shell 输出'))
     expect(instance.lastFrame()).not.toContain('drafto')
     instance.stdin.write('x')
     await vi.waitFor(() => expect(instance.lastFrame()).toContain('draftx'))
+    instance.stdin.write('\u000f')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('Ctrl+O 折叠工具详情'))
+    instance.stdin.write('\u000f')
+    await vi.waitFor(() => expect(instance.lastFrame()).toContain('Ctrl+O 展开工具详情'))
+    expect(instance.lastFrame()).toContain('draftx')
+    expect(instance.lastFrame()).not.toContain('draftxo')
+  })
+
+  it('keeps terminal mouse control sequences out of the composer', async () => {
+    const context = {navigation, messages: []}
+    const instance = render(<App
+      initial={context} themeMode="dark" toolDetails={false}
+      onProject={async () => context} onConversation={async () => context} onProfile={async () => context}
+      onPrompt={async () => { throw new Error('not called') }}
+    />)
+
+    instance.stdin.write('\u001b[<0;86;20M')
+    instance.stdin.write('\u001b[<16;64;28M\u001b[<0;57;30m')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(instance.lastFrame()).toContain('输入消息，@ 添加上下文，/ 使用命令')
+    expect(instance.lastFrame()).not.toContain('[<')
   })
 
   it('toggles every tool detail with Ctrl+O while a run is active', async () => {
@@ -952,6 +1449,9 @@ describe('terminal UI', () => {
     instance.stdin.write('\r')
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(instance.lastFrame()).not.toContain('参数 ·')
+    instance.stdin.write('\u000f')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(instance.lastFrame()).toContain('参数 · 路径: src/app.ts')
     instance.stdin.write('\u000f')
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(instance.lastFrame()).toContain('参数 · 路径: src/app.ts')
@@ -1047,6 +1547,19 @@ describe('terminal UI', () => {
     expect(instance.lastFrame()).toContain('参数 · 路径: src/app.ts')
     instance.rerender(<Transcript items={items} theme={theme} details={false} />)
     expect(instance.lastFrame()).not.toContain('参数 ·')
+  })
+
+  it('animates the active answer indicator with a rotating circle', async () => {
+    const instance = render(<Transcript
+      items={[]} theme={createTheme('dark')} details={false}
+      active={{runId: 'run-active', cursor: 0, text: '', status: 'running', activity: '正在生成回答'}}
+    />)
+
+    await new Promise((resolve) => setTimeout(resolve, 420))
+    const frames = instance.frames.flatMap((value) => value.match(/[◐◓◑◒](?= 正在生成回答)/gu) ?? [])
+    expect(new Set(frames).size).toBeGreaterThan(1)
+    expect(instance.lastFrame()).not.toContain('● 正在生成回答')
+    instance.unmount()
   })
 
   it('uses the event title and failure marker for failed tools', () => {

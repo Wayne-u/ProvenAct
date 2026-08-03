@@ -2,9 +2,8 @@ import {spawn} from 'node:child_process'
 import {readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {basename, join} from 'node:path'
-import {useEffect, useMemo, useState} from 'react'
-import {Box, Text, useApp, useInput, usePaste} from 'ink'
-import TextInput from 'ink-text-input'
+import {useEffect, useMemo, useRef, useState} from 'react'
+import {Box, Text, useApp, usePaste} from 'ink'
 
 import type {ResourceItem} from '../domain/resources.js'
 import type {RunReference} from '../domain/chat.js'
@@ -12,11 +11,61 @@ import {CommandMenu, filterCommands} from './CommandMenu.js'
 import {activeResourceQuery, filterResources, ResourceMenu} from './ResourceMenu.js'
 import {StatusBar, type ComposerStatus} from './StatusBar.js'
 import {inkColor, type Theme} from './theme.js'
+import {useKeyInput} from './useKeyInput.js'
 
 export interface ComposerContextItem {
   id: string
   kind: 'skill' | 'file' | 'reference'
   label: string
+}
+
+function ComposerTextInput({value, placeholder, active, onChange, onSubmit}: {
+  value: string
+  placeholder: string
+  active: boolean
+  onChange: (value: string) => void
+  onSubmit: () => void
+}) {
+  const characters = Array.from(value)
+  const [cursor, setCursor] = useState(characters.length)
+  const cursorRef = useRef(cursor)
+  const charactersRef = useRef(characters)
+  charactersRef.current = characters
+  const moveCursor = (next: number) => { cursorRef.current = next; setCursor(next) }
+  useEffect(() => {
+    const next = Math.min(cursorRef.current, characters.length)
+    cursorRef.current = next; setCursor(next)
+  }, [characters.length])
+  useKeyInput((input, key) => {
+    const currentCharacters = charactersRef.current
+    const currentCursor = cursorRef.current
+    if (key.ctrl || key.upArrow || key.downArrow || key.tab) return
+    if (key.return) { onSubmit(); return }
+    if (key.leftArrow) { moveCursor(Math.max(0, currentCursor - 1)); return }
+    if (key.rightArrow) { moveCursor(Math.min(currentCharacters.length, currentCursor + 1)); return }
+    if (key.home) { moveCursor(0); return }
+    if (key.end) { moveCursor(currentCharacters.length); return }
+    if (key.backspace || key.delete) {
+      if (currentCursor === 0) return
+      const next = [...currentCharacters]
+      next.splice(currentCursor - 1, 1)
+      charactersRef.current = next; moveCursor(currentCursor - 1); onChange(next.join(''))
+      return
+    }
+    if (!input) return
+    const inserted = Array.from(input)
+    const next = [...currentCharacters]
+    next.splice(currentCursor, 0, ...inserted)
+    charactersRef.current = next; moveCursor(currentCursor + inserted.length); onChange(next.join(''))
+  }, {isActive: active})
+  if (!value) {
+    const [first = ' ', ...rest] = Array.from(placeholder)
+    return <Text><Text inverse>{first}</Text><Text dimColor>{rest.join('')}</Text></Text>
+  }
+  return <Text>
+    {characters.map((character, index) => <Text key={`${index}-${character}`} inverse={index === cursor}>{character}</Text>)}
+    {cursor === characters.length && <Text inverse> </Text>}
+  </Text>
 }
 
 function compactLabel(value: string): string {
@@ -55,22 +104,28 @@ function runEditor(command: string, file: string): Promise<void> {
 
 export function Composer({
   theme, active, value, allowEmpty = false, commands: allCommands, resources, status,
-  contextItems, onChange, onSubmit, onResource, onPasteFiles, onRemoveContext, inputMode = 'chat',
+  contextItems, history, onChange, onSubmit, onResource, onPasteFiles, onRemoveContext,
+  onMenuVisible, inputMode = 'chat', alternateScroll = false, focused = true, queueing = false,
 }: {
   theme: Theme
   active: boolean
+  focused?: boolean
+  queueing?: boolean
   value: string
   allowEmpty?: boolean
   inputMode?: 'chat' | 'shell'
+  alternateScroll?: boolean
   commands: Parameters<typeof filterCommands>[1]
   resources: ResourceItem[]
   status: ComposerStatus
   contextItems: ComposerContextItem[]
+  history: string[]
   onChange: (value: string) => void
   onSubmit: (value: string) => void
   onResource: (resource: ResourceItem) => void
   onPasteFiles: (text: string) => Promise<boolean>
   onRemoveContext: (item: ComposerContextItem) => void
+  onMenuVisible?: (visible: boolean) => void
 }) {
   const {suspendTerminal} = useApp()
   const [editing, setEditing] = useState(false)
@@ -78,21 +133,44 @@ export function Composer({
   const [selectedResource, setSelectedResource] = useState(0)
   const [selectedContext, setSelectedContext] = useState(0)
   const [dismissedValue, setDismissedValue] = useState<string>()
+  const [historyIndex, setHistoryIndex] = useState<number>()
+  const historyIndexRef = useRef<number | undefined>(undefined)
+  const historyDraftRef = useRef('')
   const commands = useMemo(() => inputMode === 'chat' ? filterCommands(value, allCommands) : [], [allCommands, inputMode, value])
   const resourceQuery = useMemo(() => inputMode === 'chat' ? activeResourceQuery(value) : undefined, [inputMode, value])
   const matchingResources = useMemo(() => (
     resourceQuery ? filterResources(resources, resourceQuery.query) : []
   ), [resourceQuery, resources])
-  const menuVisible = active && commands.length > 0 && dismissedValue !== value
+  const menuVisible = active && focused && commands.length > 0 && dismissedValue !== value
   const resourceMenuVisible = active && !menuVisible && matchingResources.length > 0 && dismissedValue !== value
   const displayInputMode = inputMode === 'shell' || value.trimStart().startsWith('!') ? 'shell' : 'chat'
   const modeColor = displayInputMode === 'shell' ? theme.shell : status.agentMode === 'plan' ? theme.warning : theme.info
-  useEffect(() => { setSelectedCommand(0); setSelectedResource(0) }, [value])
+  useEffect(() => {
+    setSelectedCommand(0); setSelectedResource(0)
+    if (dismissedValue !== undefined && dismissedValue !== value) setDismissedValue(undefined)
+  }, [dismissedValue, value])
   useEffect(() => setSelectedContext(Math.max(0, contextItems.length - 1)), [contextItems.length])
+  useEffect(() => {
+    onMenuVisible?.(menuVisible || resourceMenuVisible)
+    return () => onMenuVisible?.(false)
+  }, [menuVisible, onMenuVisible, resourceMenuVisible])
+  useEffect(() => {
+    historyIndexRef.current = undefined; historyDraftRef.current = ''
+    setHistoryIndex(undefined)
+  }, [history.length, inputMode])
+  useEffect(() => {
+    if (historyIndex !== undefined && value !== history[historyIndex]) {
+      historyIndexRef.current = undefined; setHistoryIndex(undefined)
+    }
+  }, [history, historyIndex, value])
+  const changeValue = (next: string) => {
+    historyIndexRef.current = undefined; historyDraftRef.current = ''
+    setHistoryIndex(undefined); onChange(next)
+  }
   usePaste((text) => {
-    void onPasteFiles(text).then((handled) => { if (!handled) onChange(value + text) })
-  }, {isActive: active && !editing && inputMode === 'chat'})
-  useInput((input, key) => {
+    void onPasteFiles(text).then((handled) => { if (!handled) changeValue(value + text) })
+  }, {isActive: active && focused && !editing && inputMode === 'chat'})
+  useKeyInput((input, key) => {
     if (!active || editing) return
     if (resourceMenuVisible && key.upArrow) {
       setSelectedResource((current) => (current - 1 + matchingResources.length) % matchingResources.length)
@@ -106,7 +184,7 @@ export function Composer({
       const resource = matchingResources[selectedResource]
       if (resource && resourceQuery) {
         onResource(resource)
-        onChange(value.slice(0, resourceQuery.start))
+        changeValue(value.slice(0, resourceQuery.start))
       }
       return
     }
@@ -120,66 +198,88 @@ export function Composer({
     }
     if (menuVisible && key.tab && !key.shift) {
       const command = commands[selectedCommand]
-      if (command) onChange(`${command.name} `)
+      if (command) changeValue(`${command.name} `)
       return
     }
     if ((menuVisible || resourceMenuVisible) && key.escape) {
       setDismissedValue(value)
       return
     }
-    if (!value && contextItems.length && key.leftArrow) {
+    if (alternateScroll && key.eventType === undefined && (key.upArrow || key.downArrow)) return
+    if (inputMode === 'chat' && !value && contextItems.length && key.leftArrow) {
       setSelectedContext((current) => (current - 1 + contextItems.length) % contextItems.length)
       return
     }
-    if (!value && contextItems.length && key.rightArrow) {
+    if (inputMode === 'chat' && !value && contextItems.length && key.rightArrow) {
       setSelectedContext((current) => (current + 1) % contextItems.length)
       return
     }
-    if (key.backspace && !value && contextItems[selectedContext]) {
+    if (inputMode === 'chat' && key.backspace && !value && contextItems[selectedContext]) {
       onRemoveContext(contextItems[selectedContext])
       return
     }
-    if (!(key.ctrl && input === 'e')) return
+    if (key.upArrow && history.length) {
+      const current = historyIndexRef.current
+      const next = current === undefined ? history.length - 1 : Math.max(0, current - 1)
+      if (current === undefined) historyDraftRef.current = value
+      historyIndexRef.current = next; setHistoryIndex(next); onChange(history[next] ?? '')
+      return
+    }
+    if (key.downArrow && historyIndexRef.current !== undefined) {
+      const next = historyIndexRef.current + 1
+      if (next < history.length) { historyIndexRef.current = next; setHistoryIndex(next); onChange(history[next] ?? ''); return }
+      historyIndexRef.current = undefined; setHistoryIndex(undefined); onChange(historyDraftRef.current)
+      return
+    }
+    if (inputMode !== 'chat' || !(key.ctrl && input === 'e')) return
     const file = join(tmpdir(), `provenact-prompt-${process.pid}.md`)
     setEditing(true)
     void suspendTerminal(async () => {
       await writeFile(file, value, 'utf8')
       try {
         await runEditor(process.env.VISUAL ?? process.env.EDITOR ?? 'notepad.exe', file)
-        onChange(await readFile(file, 'utf8'))
+        changeValue(await readFile(file, 'utf8'))
       } finally {
         await rm(file, {force: true})
       }
     }).finally(() => setEditing(false))
-  }, {isActive: active && inputMode === 'chat'})
+  }, {isActive: active && focused})
   const submit = () => {
     if (resourceMenuVisible) return
     if (menuVisible) {
       const command = commands[selectedCommand]
       if (!command) return
-      if (command.argumentRequired) onChange(`${command.name} `)
+      if (command.argumentRequired) changeValue(`${command.name} `)
       else onSubmit(command.name)
       return
     }
-    if (value.trim() || allowEmpty) onSubmit(value)
+    if (value.trim() || allowEmpty) {
+      historyIndexRef.current = undefined; historyDraftRef.current = ''
+      setHistoryIndex(undefined); onSubmit(value)
+    }
   }
   return (
-    <Box flexDirection="column" marginTop={1}>
+    <Box flexDirection="column">
       {menuVisible && <CommandMenu commands={commands} selected={selectedCommand} theme={theme} />}
       {resourceMenuVisible && <ResourceMenu resources={matchingResources} selected={selectedResource} theme={theme} />}
       <Box
-        flexDirection="column" backgroundColor={theme.inputBackground} paddingX={1} paddingY={1} borderStyle="single"
-        borderLeft borderRight={false} borderTop={false} borderBottom={false} borderLeftColor={modeColor}
+        flexDirection="column" borderStyle="single" borderLeft={false} borderRight={false}
+        borderTop borderBottom borderColor={modeColor}
       >
-        {inputMode === 'chat' && contextItems.length > 0 && <Box flexWrap="wrap" marginBottom={1}>
+        {inputMode === 'chat' && contextItems.length > 0 && <Box flexWrap="wrap">
           {contextItems.map((item, index) => <Text bold={index === selectedContext} key={item.id} {...inkColor(item.kind === 'skill' ? theme.mode : item.kind === 'file' ? theme.info : theme.secondary)}>
             [{item.kind === 'skill' ? '✦' : '@'} {item.label} ×]{' '}
           </Text>)}
           <Text dimColor>←→ 选择 · Backspace 删除</Text>
         </Box>}
-        <Box>{active
-          ? <TextInput value={value} onChange={onChange} onSubmit={submit} placeholder={inputMode === 'shell' ? '输入 PowerShell 命令，Backspace/Esc 返回对话' : '输入消息，@ 添加上下文，/ 使用命令'} />
-          : <Text dimColor>Ctrl+P 选择项目、对话和模型</Text>}</Box>
+        <Box>
+          <Text bold {...inkColor(modeColor)}>› </Text>
+          {active
+            ? focused
+              ? <ComposerTextInput key={`history-${historyIndex ?? 'draft'}`} active value={value} onChange={changeValue} onSubmit={submit} placeholder={inputMode === 'shell' ? '输入 PowerShell 命令，Backspace/Esc 返回对话' : queueing ? '输入消息，回车加入队列，/ 使用命令' : '输入消息，@ 添加上下文，/ 使用命令'} />
+              : <Text dimColor>{value || 'Tab 切换到排队输入'}</Text>
+            : <Text dimColor>Ctrl+P 选择项目、对话和模型</Text>}
+        </Box>
       </Box>
       <StatusBar status={{...status, inputMode: displayInputMode}} theme={theme} />
     </Box>

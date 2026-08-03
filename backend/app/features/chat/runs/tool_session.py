@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -34,7 +34,7 @@ from app.features.skills.runtime import (
 from app.features.skills.storage import load_skill_content
 from app.features.skills.policy import skill_tool_allowlist
 from app.features.skills.tools import skill_tools
-from app.features.chat.runs.models import ConversationRun
+from app.features.chat.runs.models import ConversationRun, RunEvent
 from app.features.projects.instructions import (
     ProjectInstructionsSnapshot,
     project_instructions_message,
@@ -44,7 +44,7 @@ from .context_epoch import advance_context_epoch, persist_active_context
 
 
 class _Checkpoint(BaseModel):
-    version: Literal[5] = 5
+    version: Literal[6] = 6
     state: dict[str, Any]
     tool_names: tuple[str, ...]
     tool_policy: Literal["disabled", "auto", "required"]
@@ -276,7 +276,6 @@ def prepare_chat_tool_session(
     tool_allowlist = frozenset(
         skill_tool_allowlist(
             {spec.name for spec in candidates},
-            active_skill,
             catalog,
         )
     )
@@ -319,7 +318,15 @@ def prepare_chat_tool_session(
         ),
         active_skill=(active_skill.model_dump(mode="json") if active_skill else None),
         tool_allowlist=list(tool_allowlist),
-        skill_invocation_attempted=active_skill is not None,
+        skill_load_count=session.scalar(
+            select(func.count())
+            .select_from(RunEvent)
+            .where(
+                RunEvent.run_id == run.id,
+                RunEvent.event_type == "skill_activated",
+            )
+        )
+        or 0,
         input_limit=prepared.limits.input_tokens,
         tool_schema_tokens=prepared.tool_schema_tokens,
         tool_schema_hash=run.tool_schema_hash,
