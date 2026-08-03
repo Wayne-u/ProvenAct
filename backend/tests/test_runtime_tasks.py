@@ -17,7 +17,6 @@ from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
 from app.features.projects.models import Project
 from app.features.tasks.models import RuntimeTask
 from app.features.tasks.registry import TaskCompletion, TaskRegistry, task_registry
-from app.features.tasks.model_updates import shell_task_boundary_inputs
 from app.features.tools.shell_tasks import start_join_shell_task, start_shell_task
 from app.features.tools.shell import shell_tool
 from app.persistence.database import SessionLocal, init_database
@@ -83,30 +82,6 @@ def test_active_join_reader_only_rejects_writes(tmp_path):
             path_write_profile(tmp_path, tmp_path / "source.py"),
         )
     assert failure.value.code == "WORKSPACE_BUSY"
-
-
-@pytest.mark.asyncio
-async def test_shell_terminal_state_is_delivered_once_to_the_model():
-    run_id = _conversation_runs()[0]
-    with SessionLocal.begin() as session:
-        session.add(
-            RuntimeTask(
-                run_id=run_id,
-                call_id="completed-shell",
-                kind="shell_join",
-                status="succeeded",
-                execution_plan_json="{}",
-                result_json=json.dumps({"exit_code": 0, "stdout_tail": "done"}),
-            )
-        )
-    state = ToolLoopState([{"role": "user", "content": "继续"}])
-
-    first = await shell_task_boundary_inputs(run_id, state)
-    second = await shell_task_boundary_inputs(run_id, state)
-
-    assert len(first) == 1
-    assert "done" in first[0]["content"]
-    assert second == []
 
 
 def _conversation_runs(

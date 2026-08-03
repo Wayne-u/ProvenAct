@@ -18,6 +18,7 @@ from .context_runtime import (
 )
 from .cutovers import cancel_runs
 from .tool_runtime import (
+    migrate_runtime_task_notifications,
     migrate_tool_checkpoints_v5,
     migrate_tool_protocol_v4,
     migrate_waiting_task_index,
@@ -304,6 +305,8 @@ def migrate_database() -> None:
         },
         "runtime_tasks": {
             "execution_plan_json": "TEXT NOT NULL DEFAULT '{}'",
+            "notification_run_id": "VARCHAR(36)",
+            "notification_consumed_at": "DATETIME",
         },
         "run_checkpoints": {
             "context_digest": "VARCHAR(64) NOT NULL DEFAULT ''",
@@ -390,6 +393,7 @@ def migrate_database() -> None:
         migrate_tool_checkpoints_v5(connection)
         migrate_workspace_patch_receipts(connection)
         migrate_waiting_task_index(connection)
+        migrate_runtime_task_notifications(connection)
         migrate_context_generations(connection)
         migrate_followup_composer(connection)
         migrate_context_runtime(connection)

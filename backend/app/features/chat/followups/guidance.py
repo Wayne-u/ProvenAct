@@ -10,7 +10,10 @@ from app.features.chat.followups.models import ConversationFollowUp
 from app.features.chat.followups.service import followup_attachments
 from app.features.chat.runs.events import add_event
 from app.features.chat.runs.models import ConversationRun
-from app.features.tasks.model_updates import shell_task_boundary_inputs
+from app.features.tasks.model_updates import (
+    acknowledge_task_notifications,
+    task_boundary_inputs,
+)
 from app.persistence.database import SessionLocal
 from app.persistence.models import ModelProfile, utcnow
 from app.runtime.tools.state import BoundaryUpdate, ToolLoopState
@@ -79,40 +82,42 @@ async def run_boundary_inputs(
         if messages:
             state.round_index = 0
         pending_ids = [item.id for item in items]
-    messages.extend(await shell_task_boundary_inputs(run_id, state))
+    task_batch = await task_boundary_inputs(run_id, state)
+    messages.extend(task_batch.messages)
 
     async def acknowledge() -> None:
-        if not pending_ids:
-            return
-        with SessionLocal() as session:
-            consumed = list(
-                session.scalars(
-                    select(ConversationFollowUp).where(
+        if pending_ids:
+            with SessionLocal() as session:
+                consumed = list(
+                    session.scalars(
+                        select(ConversationFollowUp).where(
+                            ConversationFollowUp.id.in_(pending_ids),
+                            ConversationFollowUp.status == "pending",
+                        )
+                    )
+                )
+                now = utcnow()
+                session.execute(
+                    update(ConversationFollowUp)
+                    .where(
                         ConversationFollowUp.id.in_(pending_ids),
                         ConversationFollowUp.status == "pending",
                     )
+                    .values(status="consumed", consumed_at=now, updated_at=now)
                 )
-            )
-            now = utcnow()
-            session.execute(
-                update(ConversationFollowUp)
-                .where(
-                    ConversationFollowUp.id.in_(pending_ids),
-                    ConversationFollowUp.status == "pending",
-                )
-                .values(status="consumed", consumed_at=now, updated_at=now)
-            )
-            for item in consumed:
-                add_event(
-                    session,
-                    run_id,
-                    "guidance_applied",
-                    "已应用用户引导",
-                    detail=item.content[:500],
-                )
-            session.commit()
+                for item in consumed:
+                    add_event(
+                        session,
+                        run_id,
+                        "guidance_applied",
+                        "已应用用户引导",
+                        detail=item.content[:500],
+                    )
+                session.commit()
+        await acknowledge_task_notifications(run_id, task_batch.task_ids)
 
-    return BoundaryUpdate(messages, acknowledge if pending_ids else None)
+    has_ack = bool(pending_ids or task_batch.task_ids)
+    return BoundaryUpdate(messages, acknowledge if has_ack else None)
 
 
 def guidance_history_messages(

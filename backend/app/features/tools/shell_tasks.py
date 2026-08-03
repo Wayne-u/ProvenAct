@@ -135,14 +135,14 @@ async def start_shell_task(
                 execution.cancel()
                 await asyncio.gather(execution, return_exceptions=True)
             raise
-        failed = result.timed_out
+        failed = result.timed_out or result.exit_code != 0
         return TaskCompletion(
             "failed" if failed else "succeeded",
             shell_result_data(result, persisted_plan, artifact_path),
             (
                 "Shell 命令执行超时"
                 if result.timed_out
-                else ""
+                else (f"Shell 命令退出码为 {result.exit_code}" if failed else "")
             ),
         )
 
@@ -199,14 +199,14 @@ async def start_join_shell_task(
                     result, artifact_path = await execute()
             else:
                 result, artifact_path = await execute()
-        failed = result.timed_out
+        failed = result.timed_out or result.exit_code != 0
         return TaskCompletion(
             "failed" if failed else "succeeded",
             shell_result_data(result, plan, artifact_path),
             (
                 "Shell 命令执行超时"
                 if result.timed_out
-                else ""
+                else (f"Shell 命令退出码为 {result.exit_code}" if failed else "")
             ),
         )
 
@@ -269,13 +269,7 @@ async def task_status(context: ToolContext, value: BaseModel) -> ToolResult:
         model_payload=data,
         context_key=f"runtime:task:{data['task_id']}:{data['status']}",
         artifact_path=str(result.get("artifact_path") or ""),
-        is_error=(
-            terminal
-            and (
-                data["status"] == "interrupted"
-                or bool(result.get("timed_out"))
-            )
-        ),
+        is_error=terminal and data["status"] != "succeeded",
     )
 
 

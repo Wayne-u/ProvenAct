@@ -11,6 +11,7 @@ MIGRATION_ID = "20260728_tool_protocol_v4"
 WORKSPACE_RECEIPT_MIGRATION_ID = "20260728_workspace_patch_receipts_v1"
 WAITING_TASK_INDEX_MIGRATION_ID = "20260729_active_run_includes_waiting_task"
 CHECKPOINT_V5_MIGRATION_ID = "20260729_tool_checkpoint_v5"
+TASK_NOTIFICATION_MIGRATION_ID = "20260803_runtime_task_notifications_v1"
 
 
 def migrate_tool_protocol_v4(connection) -> None:
@@ -126,6 +127,26 @@ def migrate_waiting_task_index(connection) -> None:
     connection.exec_driver_sql(
         "INSERT INTO schema_migrations (version) VALUES (?)",
         (WAITING_TASK_INDEX_MIGRATION_ID,),
+    )
+
+
+def migrate_runtime_task_notifications(connection) -> None:
+    migrated = connection.exec_driver_sql(
+        "SELECT 1 FROM schema_migrations WHERE version = ?",
+        (TASK_NOTIFICATION_MIGRATION_ID,),
+    ).first()
+    if migrated:
+        return
+    if "runtime_tasks" in inspect(connection).get_table_names():
+        connection.exec_driver_sql(
+            "UPDATE runtime_tasks SET notification_consumed_at = "
+            "COALESCE(finished_at, created_at, CURRENT_TIMESTAMP) "
+            "WHERE status IN ('succeeded', 'failed', 'canceled', 'interrupted') "
+            "AND notification_consumed_at IS NULL"
+        )
+    connection.exec_driver_sql(
+        "INSERT INTO schema_migrations (version) VALUES (?)",
+        (TASK_NOTIFICATION_MIGRATION_ID,),
     )
 
 

@@ -1,0 +1,143 @@
+import json
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from app.features.chat.runs.models import ConversationRun, RunEvent
+from app.features.projects.models import Project
+from app.features.tasks.model_updates import (
+    acknowledge_task_notifications,
+    task_boundary_inputs,
+)
+from app.features.tasks.models import RuntimeTask
+from app.persistence.database import SessionLocal, init_database
+from app.persistence.models import Conversation, ModelProfile
+from app.runtime.context import stable_prefix_hash
+from app.runtime.tools.state import ToolLoopState
+from tests.context_test_utils import activate_conversation, message_pair
+
+
+def _runs(count: int) -> list[str]:
+    init_database()
+    token = uuid4().hex
+    with SessionLocal.begin() as session:
+        profile = ModelProfile(
+            name=f"task-notification-{token}",
+            kind="chat",
+            provider="openai_compatible",
+            base_url="https://example.test/v1",
+            model="test-model",
+        )
+        project = Project(
+            name=f"task-notification-{token}",
+            root_path=f"C:/task-notification-{token}",
+            root_key=f"c:/task-notification-{token}",
+        )
+        session.add_all([profile, project])
+        session.flush()
+        conversation = Conversation(
+            project_id=project.id,
+            chat_profile_id=profile.id,
+        )
+        activate_conversation(session, conversation)
+        run_ids = []
+        for index in range(count):
+            user, assistant = message_pair(
+                conversation,
+                f"task {index}",
+                assistant_content="done",
+                start_seq=index * 2 + 1,
+            )
+            session.add_all([user, assistant])
+            session.flush()
+            run = ConversationRun(
+                conversation_id=conversation.id,
+                branch_id=conversation.current_branch_id,
+                generation_id=conversation.current_generation_id,
+                user_message_id=user.id,
+                assistant_message_id=assistant.id,
+                model_profile_id=profile.id,
+                scope_json="{}",
+                workspace_root=project.root_path,
+                status="succeeded",
+            )
+            session.add(run)
+            session.flush()
+            run_ids.append(run.id)
+        return run_ids
+
+
+def _terminal_task(run_id: str) -> str:
+    with SessionLocal.begin() as session:
+        task = RuntimeTask(
+            run_id=run_id,
+            call_id=f"task-{uuid4().hex}",
+            kind="shell_join",
+            status="failed",
+            execution_plan_json=json.dumps(
+                {"shell_plan": {"display_command": "pytest -q", "cwd": "C:/work"}}
+            ),
+            result_json=json.dumps(
+                {"exit_code": 1, "stderr_tail": "one test failed", "elapsed_ms": 42}
+            ),
+            error="Shell 命令退出码为 1",
+        )
+        session.add(task)
+        session.flush()
+        return task.id
+
+
+@pytest.mark.asyncio
+async def test_terminal_task_crosses_run_boundary_without_changing_static_prefix():
+    owner_run, current_run = _runs(2)
+    task_id = _terminal_task(owner_run)
+    with SessionLocal.begin() as session:
+        session.get(ConversationRun, current_run).status = "running"
+    initial = [
+        {"role": "system", "content": "stable instructions"},
+        {"role": "user", "content": "continue"},
+    ]
+    state = ToolLoopState(initial)
+    prefix_hash = stable_prefix_hash(initial, [])
+
+    batch = await task_boundary_inputs(current_run, state)
+
+    assert len(batch.messages) == 1
+    assert "pytest -q" in batch.messages[0]["content"]
+    assert "one test failed" in batch.messages[0]["content"]
+    assert stable_prefix_hash(state.initial_messages, []) == prefix_hash
+    await acknowledge_task_notifications(current_run, batch.task_ids)
+    with SessionLocal() as session:
+        task = session.get(RuntimeTask, task_id)
+        event = session.scalar(
+            select(RunEvent).where(
+                RunEvent.run_id == current_run,
+                RunEvent.event_type == "runtime_task_delivered",
+            )
+        )
+        assert task.notification_run_id == current_run
+        assert task.notification_consumed_at is not None
+        assert event is not None
+    assert (await task_boundary_inputs(current_run, state)).messages == []
+
+
+@pytest.mark.asyncio
+async def test_terminal_task_is_not_consumed_when_target_run_ends_before_ack():
+    owner_run, raced_run, next_run = _runs(3)
+    task_id = _terminal_task(owner_run)
+    with SessionLocal.begin() as session:
+        session.get(ConversationRun, raced_run).status = "running"
+    batch = await task_boundary_inputs(raced_run, ToolLoopState([]))
+    with SessionLocal.begin() as session:
+        session.get(ConversationRun, raced_run).status = "canceled"
+    await acknowledge_task_notifications(raced_run, batch.task_ids)
+    with SessionLocal() as session:
+        assert session.get(RuntimeTask, task_id).notification_consumed_at is None
+    with SessionLocal.begin() as session:
+        session.get(ConversationRun, next_run).status = "running"
+
+    retry = await task_boundary_inputs(next_run, ToolLoopState([]))
+
+    assert retry.task_ids == (task_id,)
+    assert len(retry.messages) == 1

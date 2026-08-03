@@ -4,10 +4,12 @@ from sqlalchemy import inspect
 
 from app.features.chat.runs.models import ConversationRun
 from app.features.projects.models import Project
+from app.features.tasks.models import RuntimeTask
 from app.persistence.migrations import runner as migrations
 from app.persistence.migrations.tool_runtime import (
     CHECKPOINT_V5_MIGRATION_ID,
     MIGRATION_ID,
+    TASK_NOTIFICATION_MIGRATION_ID,
     WAITING_TASK_INDEX_MIGRATION_ID,
     WORKSPACE_RECEIPT_MIGRATION_ID,
 )
@@ -176,6 +178,73 @@ def test_active_run_index_includes_waiting_task(isolated_migration_database):
         ).scalar_one()
     assert "'waiting_task'" in definition
     assert migrated == 1
+
+
+def test_existing_terminal_tasks_are_not_replayed_after_notification_migration(
+    isolated_migration_database,
+):
+    test_db = isolated_migration_database
+    migrations.migrate_database()
+    with test_db.session_factory() as session:
+        profile = ModelProfile(
+            name="task-notification",
+            kind="chat",
+            provider="openai_compatible",
+            base_url="https://example.test/v1",
+            model="test-model",
+        )
+        project = Project(
+            name="task-notification",
+            root_path=str(test_db.root),
+            root_key=f"{str(test_db.root).casefold()}-task-notification",
+        )
+        session.add_all([profile, project])
+        session.flush()
+        conversation = Conversation(
+            project_id=project.id,
+            chat_profile_id=profile.id,
+        )
+        activate_conversation(session, conversation)
+        user, assistant = message_pair(
+            conversation,
+            "historical task",
+            assistant_content="done",
+        )
+        session.add_all([user, assistant])
+        session.flush()
+        run = ConversationRun(
+            conversation_id=conversation.id,
+            branch_id=conversation.current_branch_id,
+            generation_id=conversation.current_generation_id,
+            user_message_id=user.id,
+            assistant_message_id=assistant.id,
+            model_profile_id=profile.id,
+            scope_json="{}",
+            workspace_root=str(test_db.root),
+            status="succeeded",
+        )
+        session.add(run)
+        session.flush()
+        task = RuntimeTask(
+            run_id=run.id,
+            call_id="historical-task",
+            kind="shell_join",
+            status="succeeded",
+        )
+        session.add(task)
+        session.commit()
+        task_id = task.id
+    with test_db.engine.begin() as connection:
+        connection.exec_driver_sql(
+            "DELETE FROM schema_migrations WHERE version = ?",
+            (TASK_NOTIFICATION_MIGRATION_ID,),
+        )
+
+    migrations.migrate_database()
+
+    with test_db.session_factory() as session:
+        task = session.get(RuntimeTask, task_id)
+        assert task.notification_consumed_at is not None
 
 
 def test_tool_checkpoint_v5_removes_retired_state_fields(
