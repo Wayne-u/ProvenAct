@@ -96,7 +96,7 @@ describe('RunDisclosure', () => {
 
   it('groups the tools below each process note so they can be collapsed together', () => {
     const note: RunEvent = { id: 2, event_type: 'assistant_note', status: 'succeeded', title: '过程说明', detail: '先检查项目。', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:00Z' }
-    render(<RunDisclosure run={run} events={[note, toolEvent]} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<RunDisclosure run={run} events={[note, { ...toolEvent, id: 3 }]} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
     const group = screen.getByText('工具详情').closest('details')!
     expect(screen.getByText('先检查项目。').closest('summary')).toBeNull()
@@ -115,7 +115,7 @@ describe('RunDisclosure', () => {
     expect(screen.getByText(/正在压缩上下文 · 工具/)).not.toHaveClass('run-progress-streaming')
     expect(screen.getByText('正在压缩上下文')).toBeInTheDocument()
     expect(screen.getByText('正在更新语义快照。').closest('.context-compaction-event')).not.toBeNull()
-    expect(document.querySelector('.run-live-tools')).not.toContainElement(screen.getByText('正在更新语义快照。'))
+    expect(document.querySelector('.run-live-tools')).toBeNull()
   })
 
   it('shows automatic and explicit Skill activation without exposing metadata', () => {
@@ -220,7 +220,7 @@ describe('MessageCard', () => {
     expect(onFork).toHaveBeenCalledOnce()
   })
 
-  it('shows applied guidance in the chat and deduplicates its live event', () => {
+  it('inserts applied guidance between the surrounding tool groups and deduplicates history', () => {
     const message: Message = {
       id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [],
       guidance: [{ id: 8, content: '还要加 transformer', created_at: '2026-07-14T00:00:01Z' }],
@@ -229,10 +229,17 @@ describe('MessageCard', () => {
       id: 8, event_type: 'guidance_applied', status: 'succeeded', title: '已应用用户引导',
       detail: '还要加 transformer', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:01Z',
     }
-    render(<MessageCard message={message} run={{ ...run, status: 'running', finished_at: null, workspace_change_count: 0, can_revert: false }} events={[guidanceEvent]} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    const before = { ...toolEvent, id: 7, tool: { ...toolEvent.tool!, id: 'before', call_id: 'before', display_name: '引导前工具' } }
+    const after = { ...toolEvent, id: 9, tool: { ...toolEvent.tool!, id: 'after', call_id: 'after', display_name: '引导后工具' } }
+    render(<MessageCard message={message} run={{ ...run, status: 'running', finished_at: null, workspace_change_count: 0, can_revert: false }} events={[before, guidanceEvent, after]} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
-    expect(screen.getByLabelText('已应用用户引导')).toHaveTextContent('引导还要加 transformer')
+    const guidance = screen.getByLabelText('已应用用户引导')
+    const beforeTool = screen.getByText('引导前工具').closest('.tool-execution')!
+    const afterTool = screen.getByText('引导后工具').closest('.tool-execution')!
+    expect(guidance).toHaveTextContent('引导还要加 transformer')
     expect(screen.getAllByText('还要加 transformer')).toHaveLength(1)
+    expect(beforeTool.compareDocumentPosition(guidance) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(guidance.compareDocumentPosition(afterTool) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('renders web evidence as a direct safe link', () => {

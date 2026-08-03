@@ -190,3 +190,39 @@ their ancestor was itself a Backdrop Root, so the filter could not sample the in
 - Real-stack responsive browser E2E passed. Add/Skills-over-text, permission-over-input, and full-screen modal
   screenshots were reviewed in `output/playwright/guidance-glass-fixed`.
 - CLI files were not changed.
+
+## Step 7 — Consistent composer glass and chronological guidance turns
+
+### Why
+
+Composer surfaces still used three visual recipes: the input used the shared 18px glass filter, popovers used
+24px with a denser fill, and the queued-guidance strip used 14px with a darker 70% fill. Applied guidance was
+also rendered before the entire assistant Run, although its RunEvent ID records the exact point at which it
+entered the running conversation.
+
+### Changes
+
+- Input, Add/Skills, model, thinking, permission, context, approval, and queued-guidance surfaces now consume
+  the same `--glass-surface` and `--glass-filter` values. Borders and shadows remain intentionally distinct to
+  communicate elevation without changing blur density.
+- Browser regression compares each popover's computed background and filter directly with the input surface;
+  it no longer duplicates a hard-coded blur number.
+- Historical guidance and live `guidance_applied` events are merged by event ID and sorted with the Run trace.
+  Guidance cuts the surrounding tool groups and renders as a new right-aligned bubble at that boundary.
+- Live tool projection now takes only the trailing tools after the latest non-tool boundary and renders them
+  after the chronological timeline. Earlier tools cannot jump across a guidance or compaction event.
+
+### Review
+
+- No backend schema, event bus, Run type, static-prefix input, or CLI code changed. The existing persisted
+  guidance event is sufficient to reconstruct placement after refresh.
+- Removed the old message-header guidance projection instead of maintaining two render paths. Multiple live
+  and historical copies of the same event are deduplicated by ID.
+
+### Verification
+
+- Frontend: 30 files / 132 tests passed; ESLint, Knip, and production build passed.
+- Real-stack responsive E2E passed with exact glass-style equality checks and refreshed screenshots in
+  `output/playwright/glass-consistency`.
+- A timeline test verifies `tool before → guidance bubble → tool after` document order and history/SSE
+  deduplication.

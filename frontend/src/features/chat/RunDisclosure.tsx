@@ -1,7 +1,7 @@
-import { Archive, ChevronRight, CircleAlert, LoaderCircle, Sparkles } from 'lucide-react'
+import { Archive, ChevronRight, CircleAlert, CornerDownRight, LoaderCircle, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
-import type { ConversationRun, RunEvent } from '../../shared/types'
+import type { ConversationRun, Message, RunEvent } from '../../shared/types'
 import { ToolExecutionDetails } from './ToolExecutionDetails'
 import { citationKey } from './citations'
 
@@ -45,6 +45,26 @@ function visibleEvents(events: RunEvent[]) {
   })
 }
 
+function mergeGuidanceEvents(events: RunEvent[], guidance: NonNullable<Message['guidance']>) {
+  const merged = new Map(events.map((event) => [event.id, event]))
+  for (const item of guidance) {
+    if (!merged.has(item.id)) {
+      merged.set(item.id, {
+        id: item.id,
+        event_type: 'guidance_applied',
+        status: 'succeeded',
+        title: '已应用用户引导',
+        detail: item.content,
+        fields: [],
+        citations: [],
+        tool: null,
+        created_at: item.created_at,
+      })
+    }
+  }
+  return [...merged.values()].sort((left, right) => left.id - right.id)
+}
+
 function EventRow({ event, startedAt = '' }: { event: RunEvent; startedAt?: string }) {
   if (event.tool) return <ToolExecutionDetails tool={event.tool} progress={event.event_type === 'tool_progress' ? event.detail : ''} startedAt={startedAt} />
   if (event.event_type === 'assistant_note') {
@@ -70,16 +90,31 @@ function EventRow({ event, startedAt = '' }: { event: RunEvent; startedAt?: stri
   )
 }
 
-function groupedEvents(events: RunEvent[]) {
-  const groups: { note: RunEvent | null; tools: RunEvent[] }[] = []
+type TimelineItem =
+  | { kind: 'process'; note: RunEvent | null; tools: RunEvent[] }
+  | { kind: 'guidance'; event: RunEvent }
+
+function timelineItems(events: RunEvent[]): TimelineItem[] {
+  const items: TimelineItem[] = []
+  let process: { note: RunEvent | null; tools: RunEvent[] } | null = null
+  const flush = () => {
+    if (process && (process.note || process.tools.length)) items.push({ kind: 'process', ...process })
+    process = null
+  }
   for (const event of events) {
-    if (event.event_type === 'assistant_note') groups.push({ note: event, tools: [] })
-    else {
-      if (!groups.length) groups.push({ note: null, tools: [] })
-      groups.at(-1)!.tools.push(event)
+    if (event.event_type === 'guidance_applied') {
+      flush()
+      items.push({ kind: 'guidance', event })
+    } else if (event.event_type === 'assistant_note') {
+      flush()
+      process = { note: event, tools: [] }
+    } else {
+      process ||= { note: null, tools: [] }
+      process.tools.push(event)
     }
   }
-  return groups
+  flush()
+  return items
 }
 
 function ProcessGroup({ note, tools }: { note: RunEvent | null; tools: RunEvent[] }) {
@@ -103,13 +138,27 @@ function ProcessGroup({ note, tools }: { note: RunEvent | null; tools: RunEvent[
   )
 }
 
+function GuidanceTurn({ event }: { event: RunEvent }) {
+  return (
+    <div className="run-guidance-turn" aria-label="已应用用户引导">
+      <div className="message-guidance">
+        <span><CornerDownRight size={13} />引导</span>
+        <MarkdownContent enabled={false} text={event.detail} />
+      </div>
+    </div>
+  )
+}
+
 function Timeline({ events }: { events: RunEvent[] }) {
-  return <>{groupedEvents(events).map((group) => <ProcessGroup key={group.note?.id ?? group.tools[0].id} {...group} />)}</>
+  return <>{timelineItems(events).map((item) => item.kind === 'guidance'
+    ? <GuidanceTurn key={item.event.id} event={item.event} />
+    : <ProcessGroup key={item.note?.id ?? item.tools[0].id} note={item.note} tools={item.tools} />)}</>
 }
 
 export function RunDisclosure({
   run,
   events,
+  guidance = [],
   progressStreaming = false,
   onRestart,
   onLoadEvents,
@@ -118,29 +167,33 @@ export function RunDisclosure({
 }: {
   run: ConversationRun
   events: RunEvent[]
+  guidance?: Message['guidance']
   progressStreaming?: boolean
   onRestart: () => void
   onLoadEvents: () => void
   citationCount: number
   actionBusy?: boolean
 }) {
+  const allEvents = mergeGuidanceEvents(events, guidance)
   const active = !terminal.has(run.status)
   const [open, setOpen] = useState(active)
   useEffect(() => {
     if (!active) setOpen(false)
   }, [active])
-  const displayedEvents = visibleEvents(events).filter((event) => (
+  const displayedEvents = visibleEvents(allEvents).filter((event) => (
     Boolean(event.tool)
     || event.event_type === 'assistant_note'
+    || event.event_type === 'guidance_applied'
     || event.event_type === 'skill_activated'
     || event.event_type.startsWith('context_compaction')
   ))
+  const lastBoundaryId = Math.max(0, ...displayedEvents.filter((event) => !event.tool).map((event) => event.id))
   const liveTools = active
-    ? displayedEvents.filter((event) => event.tool).slice(-3)
+    ? displayedEvents.filter((event) => event.tool && event.id > lastBoundaryId).slice(-3)
     : []
   const liveToolIds = new Set(liveTools.map((event) => event.tool!.id))
   const startedAt = new Map(
-    events
+    allEvents
       .filter((event) => event.event_type === 'tool_started' && event.tool)
       .map((event) => [event.tool!.id, event.created_at]),
   )
@@ -148,7 +201,7 @@ export function RunDisclosure({
     ? displayedEvents.filter((event) => !event.tool || !liveToolIds.has(event.tool.id))
     : displayedEvents
   const explicitStatus = run.status !== 'running' || run.current_activity === '正在压缩上下文'
-  const liveLabel = compactStatus(run, events, citationCount)
+  const liveLabel = compactStatus(run, allEvents, citationCount)
   return (
     <details
       className={`run-disclosure ${run.status}`}
@@ -162,12 +215,12 @@ export function RunDisclosure({
       <summary>
         <ChevronRight size={14} />
         <em className={`run-mode-badge ${run.agent_mode}`}>{run.agent_mode === 'plan' ? 'Plan' : 'Default'}</em>
-        <span className={progressStreaming && !explicitStatus ? 'run-progress-streaming' : undefined}>{active ? liveLabel : compactStatus(run, events, citationCount)}{run.scope.warnings.length ? ` · 范围警告 ${run.scope.warnings.length}` : ''}</span>
+        <span className={progressStreaming && !explicitStatus ? 'run-progress-streaming' : undefined}>{active ? liveLabel : compactStatus(run, allEvents, citationCount)}{run.scope.warnings.length ? ` · 范围警告 ${run.scope.warnings.length}` : ''}</span>
       </summary>
       <div className="run-disclosure-body">
         {run.scope.warnings.length > 0 && <div className="scope-warning" role="alert">{run.scope.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
-        {liveTools.length > 0 && <div className="run-live-tools">{liveTools.map((event) => <EventRow key={event.tool!.id} event={event} startedAt={startedAt.get(event.tool!.id)} />)}</div>}
         <Timeline events={timelineEvents} />
+        {liveTools.length > 0 && <div className="run-live-tools">{liveTools.map((event) => <EventRow key={event.tool!.id} event={event} startedAt={startedAt.get(event.tool!.id)} />)}</div>}
         {!active && <div className="run-actions"><button type="button" disabled={actionBusy} onClick={onRestart}>重新回答</button></div>}
       </div>
     </details>

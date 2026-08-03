@@ -51,9 +51,9 @@
 .chat-composer .suggestion-menu,
 .chat-composer .context-popover,
 .approval-popover-panel {
-  background: rgba(247, 244, 239, .62);
-  -webkit-backdrop-filter: blur(24px) saturate(118%);
-  backdrop-filter: blur(24px) saturate(118%);
+  background: var(--glass-surface);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
 }
 
 .chat-composer:focus-within > .composer-surface {

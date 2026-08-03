@@ -1,4 +1,4 @@
-import { CornerDownRight, GitFork, RotateCcw, Sparkles } from 'lucide-react'
+import { GitFork, RotateCcw, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, Message, MessageReference, RunEvent } from '../../shared/types'
@@ -59,14 +59,6 @@ export function MessageCard({
   const text = stream
     ? stream.text || (run && ['failed', 'canceled'].includes(run.status) ? messageText(message, run) : '')
     : messageText(message, run)
-  const guidance = message.role === 'assistant' && run
-    ? [
-        ...(message.guidance || []),
-        ...events
-          .filter((event) => event.event_type === 'guidance_applied')
-          .map((event) => ({ id: event.id, content: event.detail, created_at: event.created_at })),
-      ].filter((item, index, items) => items.findIndex((entry) => entry.id === item.id) === index)
-    : []
   const citations = message.citations.length > 0 && (
     <div className="citation-chips">{message.citations.map((citation) => (
       citationHref(citation)
@@ -77,16 +69,11 @@ export function MessageCard({
   return (
     <article className={`message ${message.role}`}>
       <div className="message-body">
-        {guidance.length > 0 && <div className="message-guidance-list" aria-label="已应用用户引导">{guidance.map((item) => (
-          <div className="message-guidance" key={item.id}>
-            <span><CornerDownRight size={13} />引导</span>
-            <MarkdownContent enabled={false} text={item.content} />
-          </div>
-        ))}</div>}
         {message.role === 'assistant' && run && (
           <RunDisclosure
             run={run}
             events={events}
+            guidance={message.guidance}
             progressStreaming={stream?.progressStreaming || false}
             citationCount={message.citations.length}
             onRestart={onRestart}

@@ -37,12 +37,18 @@ test('verifies the responsive project-first shell', async ({ page }) => {
     expect(await page.locator('.chat-composer').evaluate((element) => getComputedStyle(element).isolation)).toBe('auto')
     const composerSurface = page.locator('.composer-surface')
     expect(await composerSurface.evaluate((element) => getComputedStyle(element).backdropFilter)).toBe('none')
-    expect(await composerSurface.evaluate((element) => getComputedStyle(element, '::before').backdropFilter)).toContain('blur(18px)')
+    const composerGlass = await composerSurface.evaluate((element) => {
+      const style = getComputedStyle(element, '::before')
+      return { background: style.backgroundColor, filter: style.backdropFilter }
+    })
     await composer.fill('BLUR_BACKGROUND_SENTINEL_12345')
     await page.getByRole('button', { name: '添加', exact: true }).click()
     const addMenu = page.locator('.composer-add-popover')
     await expect(addMenu).toBeVisible()
-    expect(await addMenu.evaluate((element) => getComputedStyle(element).backdropFilter)).toContain('blur(24px)')
+    expect(await addMenu.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { background: style.backgroundColor, filter: style.backdropFilter }
+    })).toEqual(composerGlass)
     await saveScreenshot(page, 'desktop-add-glass-over-text-1600x1000.png')
     await page.keyboard.press('Escape')
     await composer.fill('')
@@ -50,7 +56,10 @@ test('verifies the responsive project-first shell', async ({ page }) => {
     await page.getByRole('button', { name: '权限模式' }).click()
     const permissionMenu = page.getByRole('listbox', { name: '权限模式选项' })
     await expect(permissionMenu).toBeVisible()
-    expect(await permissionMenu.evaluate((element) => getComputedStyle(element).backdropFilter)).toContain('blur(24px)')
+    expect(await permissionMenu.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { background: style.backgroundColor, filter: style.backdropFilter }
+    })).toEqual(composerGlass)
     await saveScreenshot(page, 'desktop-permission-glass-1600x1000.png')
     await page.keyboard.press('Escape')
 
