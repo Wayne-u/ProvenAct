@@ -464,3 +464,5 @@ could not hide every Shell row.
   post-review 29 backend and 22 frontend checks; Ruff and targeted ESLint passed.
 - Full regression passed: 581 backend/benchmark tests and 139 frontend tests. Knip and the production build
   also passed.
+- A minimal real OpenCode DeepSeek V4 Flash xhigh probe produced seven streamed snapshots, all routed as
+  `answer`; the stored/returned text contained no internal marker and the model requested no tools.
