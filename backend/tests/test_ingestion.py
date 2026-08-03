@@ -24,7 +24,7 @@ from app.persistence.models import (
     utcnow,
 )
 from app.persistence.vector_store import VectorStore
-from app.runtime.worker import JobWorker
+from app.background.worker import JobWorker
 
 
 def test_trashing_queued_document_cancels_ingestion() -> None:
@@ -127,7 +127,7 @@ async def test_storage_cleanup_precedes_queued_ingestion(monkeypatch) -> None:
         processed.append(queued_operation.id)
         runner.stopping = True
 
-    monkeypatch.setattr("app.runtime.worker.process_storage_operation", process_once)
+    monkeypatch.setattr("app.background.worker.process_storage_operation", process_once)
     await runner.run()
     assert processed[0] == operation_id
 

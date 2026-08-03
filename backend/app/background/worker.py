@@ -34,7 +34,7 @@ from ..persistence.models import (
     StorageOperation,
 )
 from ..core.config import get_settings
-from app.features.rag.runtime import rag_runtime
+from ..features.rag.runtime import rag_runtime
 
 logger = logging.getLogger(__name__)
 

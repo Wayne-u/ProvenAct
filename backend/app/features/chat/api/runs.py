@@ -267,7 +267,7 @@ async def cancel_run(run_id: str, session: Session = Depends(get_session)):
         session.expire_all()
         run = active_project_run(session, run_id)
     if run.status == "canceling":
-        from app.runtime.worker import worker
+        from app.background.worker import worker
 
         if not worker.cancel_conversation_run(run.id):
             mark_run_canceled(session, run, session.get(Message, run.assistant_message_id))

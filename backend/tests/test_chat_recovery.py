@@ -21,7 +21,7 @@ from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.execution.command_executor import CommandExecutor, CommandRequest
 from app.runtime.tools.state import ToolLoopState
-from app.runtime.worker import JobWorker
+from app.background.worker import JobWorker
 from app.runtime.workspace.paths import Workspace
 
 
@@ -393,7 +393,7 @@ async def test_worker_cancellation_reaches_command_process_tree(tmp_path: Path, 
             CommandRequest((sys.executable, "-c", parent), tmp_path)
         )
 
-    monkeypatch.setattr("app.runtime.worker.process_conversation_run", command_run)
+    monkeypatch.setattr("app.background.worker.process_conversation_run", command_run)
     worker = JobWorker()
     await worker.run_supervisor.start()
     assert worker.run_supervisor.launch("cancel-command") is True

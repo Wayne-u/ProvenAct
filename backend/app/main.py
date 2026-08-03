@@ -8,10 +8,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 
-from .core.config import PROJECT_ROOT, get_settings
+from .background.worker import worker
+from .core.config import get_settings
 from .features.auth.service import (
     CSRF_COOKIE,
     authenticate_request,
@@ -22,17 +22,19 @@ from .features.auth.service import (
 )
 from .features.chat.api.router import router as chat_router
 from .features.files.router import router as files_router
+from .features.models.router import router as model_router
 from .features.network.router import router as network_router
 from .features.projects.router import router as project_router
-from .features.projects.workspace_routes import router as workspace_router
 from .features.rag.router import router as rag_router
 from .features.rag.runtime import rag_runtime
 from .features.skills.router import router as skill_router
 from .features.skills.loader import load_bundled_skills
 from .features.tasks.registry import task_registry
 from .features.tasks.router import router as task_router
+from .features.system.router import router as system_router
+from .features.workspaces.router import router as workspace_router
+from .frontend import mount_frontend
 from .persistence.database import init_database
-from .runtime.worker import worker
 from .version import APP_VERSION
 
 settings = get_settings()
@@ -149,6 +151,8 @@ async def security_middleware(request, call_next):
 
 
 app.include_router(auth_router, prefix=settings.api_prefix)
+app.include_router(system_router, prefix=settings.api_prefix)
+app.include_router(model_router, prefix=settings.api_prefix)
 app.include_router(rag_router, prefix=settings.api_prefix)
 app.include_router(chat_router, prefix=settings.api_prefix)
 app.include_router(files_router, prefix=settings.api_prefix)
@@ -157,20 +161,4 @@ app.include_router(workspace_router, prefix=settings.api_prefix)
 app.include_router(project_router, prefix=settings.api_prefix)
 app.include_router(skill_router, prefix=settings.api_prefix)
 app.include_router(task_router, prefix=settings.api_prefix)
-
-
-frontend_dist = PROJECT_ROOT / "frontend" / "dist"
-if frontend_dist.exists():
-    assets = frontend_dist / "assets"
-    if assets.exists():
-        app.mount("/assets", StaticFiles(directory=assets), name="assets")
-
-    @app.get("/{path:path}")
-    def serve_frontend(path: str):
-        if path.startswith(f"{settings.api_prefix.strip('/')}/"):
-            raise HTTPException(404, "接口不存在")
-        root = frontend_dist.resolve()
-        requested = (root / path).resolve()
-        if requested != root and root not in requested.parents:
-            raise HTTPException(404, "页面不存在")
-        return FileResponse(requested if requested.is_file() else frontend_dist / "index.html")
+mount_frontend(app)

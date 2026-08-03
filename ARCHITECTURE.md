@@ -18,18 +18,22 @@ Every knowledge base owns a `children` table for Vector/FTS candidates and a `pa
 - `backend/app/ingestion/`: document parsing, chunking and ingestion pipeline.
 - `backend/app/features/auth/`: administrator authentication and persistent login throttling.
 - `backend/app/features/files/`: folders, tags, versions, directory imports and trash.
+- `backend/app/features/models/`: model profiles, credentials and provider adapters.
 - `backend/app/features/rag/`: deterministic retrieval and evaluation.
 - `backend/app/features/chat/`: persistent conversations, runs, events, and intelligent chat.
+- `backend/app/features/system/`: public application health reporting.
+- `backend/app/features/workspaces/`: local workspace discovery HTTP API.
 - `backend/app/features/tasks/`: project-owned background task records and lifecycle.
 - `backend/app/features/tools/`: concrete Agent tool adapters.
+- `backend/app/background/`: durable ingestion, cleanup and conversation-run consumers.
 - `backend/app/runtime/`: reusable tool execution, process, inference, and workspace primitives;
   it does not own product HTTP routes or RAG lifecycle.
+- `backend/app/frontend.py`: optional packaged frontend mounting and SPA fallback.
 - `backend/app/persistence/schema.py`: current SQLite schema baseline and startup validation.
 
 Product capabilities belong under `backend/app/features/<feature>/` and expose a focused router. Knowledge tools receive immutable scope identifiers and cannot read documents outside the selected scope.
 Cross-feature operating-system integration belongs in `backend/app/core/`; HTTP workspace browsing
-belongs to the project feature, while path validation and filesystem operations remain runtime
-primitives.
+is an independent feature, while path validation and filesystem operations remain runtime primitives.
 
 ## Configuration namespaces
 
