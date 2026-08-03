@@ -30,7 +30,7 @@ def get_session() -> Generator[Session, None, None]:
         yield session
 
 
-def init_database() -> None:
+def register_models() -> None:
     from ..features.chat.context import models as context_models  # noqa: F401
     from ..features.chat.followups import models as followup_models  # noqa: F401
     from ..features.chat.runs import models as chat_models  # noqa: F401
@@ -39,9 +39,12 @@ def init_database() -> None:
     from ..features.skills import storage as skill_storage  # noqa: F401
     from ..features.tasks import models as task_models  # noqa: F401
     from . import models  # noqa: F401
-    from .bootstrap import initialize_application_data
-    from .migrations.runner import migrate_database
 
-    Base.metadata.create_all(engine)
-    migrate_database()
+
+def init_database() -> None:
+    register_models()
+    from .bootstrap import initialize_application_data
+    from .schema import ensure_database_schema
+
+    ensure_database_schema(engine, Base.metadata)
     initialize_application_data()

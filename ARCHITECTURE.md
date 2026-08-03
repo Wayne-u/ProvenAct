@@ -24,7 +24,7 @@ Every knowledge base owns a `children` table for Vector/FTS candidates and a `pa
 - `backend/app/features/tools/`: concrete Agent tool adapters.
 - `backend/app/runtime/`: reusable tool execution, process, inference, and workspace primitives;
   it does not own product HTTP routes or RAG lifecycle.
-- `backend/app/migrations/file_management.py`: offline, idempotent file-management migration.
+- `backend/app/persistence/schema.py`: current SQLite schema baseline and startup validation.
 
 Product capabilities belong under `backend/app/features/<feature>/` and expose a focused router. Knowledge tools receive immutable scope identifiers and cannot read documents outside the selected scope.
 Cross-feature operating-system integration belongs in `backend/app/core/`; HTTP workspace browsing

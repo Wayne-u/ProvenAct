@@ -1,8 +1,7 @@
 import json
 from pathlib import Path
 from uuid import uuid4
-
-from sqlalchemy import create_engine, inspect, select
+from sqlalchemy import select
 
 from app.features.chat.context.budget import prepare_chat_context
 from app.features.chat.context.models import ContextGeneration, ConversationBranch
@@ -11,7 +10,6 @@ from app.features.chat.runs.models import ConversationRun
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
-from app.persistence.context_generation_migration import MIGRATION, migrate_context_generations
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.workspace.paths import Workspace
 
@@ -109,65 +107,3 @@ def test_context_builder_has_no_fixed_recent_turn_limit(tmp_path: Path):
         assert session.scalar(
             select(ContextGeneration).where(ContextGeneration.id == generation.id)
         )
-
-
-def test_legacy_memory_migration_preserves_raw_messages(tmp_path: Path):
-    migration_engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
-    with migration_engine.begin() as connection:
-        connection.exec_driver_sql(
-            "CREATE TABLE schema_migrations (version VARCHAR(120) PRIMARY KEY)"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE conversations (id VARCHAR(36) PRIMARY KEY, created_at DATETIME, "
-            "memory_json TEXT, memory_until_message_id VARCHAR(36), memory_revision INTEGER)"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE messages (id VARCHAR(36) PRIMARY KEY, conversation_id VARCHAR(36), "
-            "created_at DATETIME)"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE conversation_runs (id VARCHAR(36) PRIMARY KEY, "
-            "conversation_id VARCHAR(36))"
-        )
-        ConversationBranch.__table__.create(connection)
-        ContextGeneration.__table__.create(connection)
-        connection.exec_driver_sql(
-            "INSERT INTO conversations VALUES ('conversation', CURRENT_TIMESTAMP, '{}', NULL, 4)"
-        )
-        connection.exec_driver_sql(
-            "INSERT INTO messages VALUES ('first', 'conversation', '2026-01-01')"
-        )
-        connection.exec_driver_sql(
-            "INSERT INTO messages VALUES ('second', 'conversation', '2026-01-02')"
-        )
-        connection.exec_driver_sql(
-            "INSERT INTO conversation_runs VALUES ('run', 'conversation')"
-        )
-
-        migrate_context_generations(connection)
-
-        columns = {
-            item["name"] for item in inspect(connection).get_columns("conversations")
-        }
-        conversation = connection.exec_driver_sql(
-            "SELECT current_branch_id, current_generation_id, next_message_seq "
-            "FROM conversations WHERE id = 'conversation'"
-        ).one()
-        messages = connection.exec_driver_sql(
-            "SELECT id, branch_id, seq FROM messages ORDER BY seq"
-        ).all()
-        generation = connection.exec_driver_sql(
-            "SELECT raw_tail_message_ids_json FROM context_generations"
-        ).scalar_one()
-
-        assert not {"memory_json", "memory_until_message_id", "memory_revision"} & columns
-        assert conversation[0] and conversation[1]
-        assert conversation[2] == 3
-        assert messages == [
-            ("first", conversation[0], 1),
-            ("second", conversation[0], 2),
-        ]
-        assert json.loads(generation) == ["first", "second"]
-        assert connection.exec_driver_sql(
-            "SELECT 1 FROM schema_migrations WHERE version = ?", (MIGRATION,)
-        ).one()

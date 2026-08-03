@@ -4,7 +4,6 @@ import pytest
 
 from app.features.models.providers import provider_adapter
 from app.ingestion.parsing import _html_blocks
-from app.persistence.migrations import runner as migrations
 from app.persistence.models import ModelProfile
 from app.runtime.context import context_limits
 
@@ -69,60 +68,6 @@ def test_opencode_go_stream_projection_never_exposes_partial_dsml():
     assert adapter.visible_stream_text("普通回答包含 a < b，不是工具协议。") == (
         "普通回答包含 a < b，不是工具协议。"
     )
-
-
-def test_global_output_migration_normalizes_every_chat_profile(
-    isolated_migration_database,
-):
-    test_db = isolated_migration_database
-    with test_db.session_factory() as session:
-        legacy = ModelProfile(
-            name="Legacy DeepSeek",
-            kind="chat",
-            provider="opencode_go",
-            base_url="https://opencode.ai/zen/go/v1",
-            model="deepseek-v4-flash",
-            context_window=200_000,
-            max_output_tokens=16_000,
-        )
-        previous_large_default = ModelProfile(
-            name="Previous DeepSeek Default",
-            kind="chat",
-            provider="deepseek",
-            base_url="https://api.deepseek.com",
-            model="deepseek-v4-pro",
-            context_window=200_000,
-            max_output_tokens=64_000,
-        )
-        other_model = ModelProfile(
-            name="MiMo",
-            kind="chat",
-            provider="opencode_go",
-            base_url="https://opencode.ai/zen/go/v1",
-            model="mimo-v2.5",
-            context_window=200_000,
-            max_output_tokens=16_000,
-        )
-        customized = ModelProfile(
-            name="Customized",
-            kind="chat",
-            provider="openai_compatible",
-            base_url="https://example.test/v1",
-            model="custom-model",
-            context_window=200_000,
-            max_output_tokens=9_000,
-        )
-        session.add_all([legacy, previous_large_default, other_model, customized])
-        session.commit()
-        ids = legacy.id, previous_large_default.id, other_model.id, customized.id
-
-    migrations.migrate_database()
-
-    with test_db.session_factory() as session:
-        assert session.get(ModelProfile, ids[0]).max_output_tokens == 32_000
-        assert session.get(ModelProfile, ids[1]).max_output_tokens == 32_000
-        assert session.get(ModelProfile, ids[2]).max_output_tokens == 32_000
-        assert session.get(ModelProfile, ids[3]).max_output_tokens == 32_000
 
 
 def test_opencode_go_normalizes_deepseek_dsml_tool_calls():

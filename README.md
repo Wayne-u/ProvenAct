@@ -158,13 +158,7 @@ https://opencode.ai/zen/go/v1
 - `uploads/`：原始资料
 - `artifacts/`：Docling 结构化解析结果
 
-执行文件管理迁移前先停止服务并备份 `metadata.db`，然后运行：
-
-```powershell
-.\scripts\migrate-file-management.ps1
-```
-
-迁移会建立主文件夹、标签、版本和回收站结构，并统一 LanceDB 父子索引表名，因此不要在服务运行时执行。失败时保持停服并恢复迁移前备份。
+应用启动时会校验 `metadata.db` 是否符合当前结构；全新数据库直接建立当前结构，已处于上一受支持版本的数据库只追加当前基线标记，不再重复执行历史迁移。升级前仍应备份 `metadata.db`，过旧或结构不完整的数据库会明确拒绝启动。
 
 `data/` 已加入 `.gitignore`。资料和文件夹删除后进入回收站，保留 30 天后由后台任务清理文件和索引。
 
