@@ -43,4 +43,22 @@ describe('FollowUpQueue', () => {
     expect(onEdit).toHaveBeenCalledWith(item.id)
     expect(onDelete).toHaveBeenCalledWith(item.id)
   })
+
+  it('shows steered content as pending without queue actions', () => {
+    render(
+      <FollowUpQueue
+        items={[{ ...item, mode: 'steer' }]}
+        busyId={null}
+        canEdit
+        canSteer
+        onSteer={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByLabelText('排队消息')).toHaveTextContent('等待引导生效 · 检查发布前状态')
+    expect(screen.getByText('等待生效')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /引导：|编辑：|删除：/ })).not.toBeInTheDocument()
+  })
 })

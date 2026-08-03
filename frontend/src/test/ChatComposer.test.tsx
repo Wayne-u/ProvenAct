@@ -50,6 +50,7 @@ function renderComposer(overrides: Partial<ComponentProps<typeof ChatComposer>> 
     onSubmit: vi.fn(),
     onStop: vi.fn(),
     disabled: false,
+    followUpBlocked: false,
     agentDisabled: false,
     running: false,
     stopDisabled: false,

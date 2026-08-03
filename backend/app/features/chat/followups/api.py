@@ -61,7 +61,6 @@ def list_followups(conversation_id: str, session: Session = Depends(get_session)
             select(ConversationFollowUp)
             .where(
                 ConversationFollowUp.conversation_id == conversation_id,
-                ConversationFollowUp.mode == "queue",
                 ConversationFollowUp.status.in_({"pending", "editing"}),
             )
             .order_by(ConversationFollowUp.queue_position)

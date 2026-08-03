@@ -113,8 +113,8 @@ export function useFollowUps(
 
   const steer = useCallback(async (id: string, runId: string, generationId: string) => {
     return Boolean(await run(id, async () => {
-      await steerRun(runId, id, generationId)
-      setItems((current) => current.filter((item) => item.id !== id))
+      const updated = await steerRun(runId, id, generationId)
+      setItems((current) => current.map((item) => item.id === id ? updated : item))
       return true
     }))
   }, [run])

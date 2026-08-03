@@ -15,6 +15,7 @@ export function useActiveRunStream({
   setEvents,
   setContextRefreshVersion,
   setFeedback,
+  reloadFollowUps,
 }: {
   activeRunId?: string
   loadMessages: (conversationId: string) => Promise<void>
@@ -26,6 +27,7 @@ export function useActiveRunStream({
   setEvents: Dispatch<SetStateAction<Record<string, RunEvent[]>>>
   setContextRefreshVersion: Dispatch<SetStateAction<number>>
   setFeedback: Dispatch<SetStateAction<string>>
+  reloadFollowUps: () => Promise<unknown>
 }) {
   useEffect(() => {
     if (!activeRunId) return
@@ -61,6 +63,11 @@ export function useActiveRunStream({
       lastId = Math.max(lastId, event.id)
       eventCursor.current[activeRunId] = lastId
       setEvents((current) => mergeRunEvent(current, activeRunId, event))
+      if (event.event_type === 'guidance_applied') {
+        void reloadFollowUps().catch((error) => {
+          if (!controller.signal.aborted) setFeedback(`刷新引导状态失败：${(error as Error).message}`)
+        })
+      }
       if (event.event_type.includes('context_compaction')) {
         setContextRefreshVersion((value) => value + 1)
         setRuns((current) => {
@@ -116,6 +123,7 @@ export function useActiveRunStream({
     eventCursor,
     loadMessages,
     refreshConversations,
+    reloadFollowUps,
     refreshedTerminalRuns,
     refreshingTerminalRuns,
     setContextRefreshVersion,

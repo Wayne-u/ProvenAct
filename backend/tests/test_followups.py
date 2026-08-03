@@ -11,7 +11,7 @@ from app.features.chat.attachments import StagedAttachment
 from app.features.chat.context.store import initialize_conversation_context
 from app.features.chat.context.history import run_history_turn
 from app.features.chat.followups.guidance import run_boundary_inputs
-from app.features.chat.followups.api import steer_run
+from app.features.chat.followups.api import list_followups, steer_run
 from app.features.chat.followups.models import ConversationFollowUp
 from app.features.chat.followups.promotion import _pending_candidates, _promote_conversation
 from app.features.chat.followups.schemas import (
@@ -124,29 +124,24 @@ def _staged(tmp_path, ordinal: int, value: bytes) -> StagedAttachment:
     )
 
 
-def test_followup_queue_caps_at_three_and_keeps_config_snapshots(tmp_path):
+def test_followup_slot_keeps_config_snapshot_and_rejects_a_second_message(tmp_path):
     conversation_id, _run_id, profile_id = _active_conversation(tmp_path)
     with SessionLocal() as session:
-        items = [
-            create_followup(session, conversation_id, _body(profile_id, str(index)), [])
-            for index in range(3)
-        ]
+        item = create_followup(session, conversation_id, _body(profile_id, "first"), [])
         session.commit()
-        assert [item.content for item in items] == ["0", "1", "2"]
-        assert all(item.thinking_effort == "low" for item in items)
-        assert all(item.permission_mode == "full_access" for item in items)
+        assert item.thinking_effort == "low"
+        assert item.permission_mode == "full_access"
         with pytest.raises(FollowUpConflict) as raised:
-            create_followup(session, conversation_id, _body(profile_id, "four"), [])
-        assert raised.value.code == "FOLLOWUP_QUEUE_FULL"
+            create_followup(session, conversation_id, _body(profile_id, "second"), [])
+        assert raised.value.code == "FOLLOWUP_SLOT_OCCUPIED"
 
 
-def test_editing_pauses_promotion_and_preserves_fifo_position(tmp_path):
+def test_editing_pauses_promotion_and_preserves_slot_position(tmp_path):
     conversation_id, run_id, profile_id = _active_conversation(tmp_path)
     with SessionLocal() as session:
         first = create_followup(session, conversation_id, _body(profile_id, "first"), [])
-        second = create_followup(session, conversation_id, _body(profile_id, "second"), [])
         session.commit()
-        first_id, second_id = first.id, second.id
+        first_id = first.id
         begin_edit(session, conversation_id, first_id)
         run = session.get(ConversationRun, run_id)
         run.status = "succeeded"
@@ -166,7 +161,7 @@ def test_editing_pauses_promotion_and_preserves_fifo_position(tmp_path):
             .filter_by(conversation_id=conversation_id, mode="queue", status="pending")
             .order_by(ConversationFollowUp.queue_position)
         )
-        assert [entry.id for entry in ordered] == [first_id, second_id]
+        assert [entry.id for entry in ordered] == [first_id]
         assert item.thinking_effort == "high"
 
 
@@ -296,25 +291,22 @@ def test_consumed_guidance_keeps_future_history_as_one_complete_turn(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_fifo_promotion_creates_one_normal_run_at_a_time(tmp_path):
+async def test_followup_promotion_creates_one_normal_run(tmp_path):
     conversation_id, run_id, profile_id = _active_conversation(tmp_path)
     with SessionLocal() as session:
         first = create_followup(session, conversation_id, _body(profile_id, "first"), [])
-        second = create_followup(session, conversation_id, _body(profile_id, "second"), [])
         old_run = session.get(ConversationRun, run_id)
         old_run.status = "succeeded"
         old_run.stage = "done"
         session.get(Message, old_run.assistant_message_id).content = "done"
         session.get(Message, old_run.assistant_message_id).status = "succeeded"
         session.commit()
-        first_id, second_id = first.id, second.id
+        first_id = first.id
     assert await _promote_conversation(conversation_id)
     with SessionLocal() as session:
         first = session.get(ConversationFollowUp, first_id)
-        second = session.get(ConversationFollowUp, second_id)
         promoted = session.get(ConversationRun, first.promoted_run_id)
         assert first.status == "consumed"
-        assert second.status == "pending"
         assert promoted.status == "queued"
         assert promoted.thinking_effort == "low"
         assert session.get(Message, promoted.user_message_id).content == "first"
@@ -348,11 +340,23 @@ async def test_steer_resumes_waiting_run_and_uses_current_run_config(tmp_path):
         assert steered.mode == "steer"
         assert run.status == "queued"
         assert run.thinking_effort == "low"
+        listed = list_followups(conversation_id, session)
+        assert [item.id for item in listed] == [item_id]
+        assert listed[0].mode == "steer"
+        with pytest.raises(FollowUpConflict) as raised:
+            create_followup(session, conversation_id, _body(profile_id, "too soon"), [])
+        assert raised.value.code == "FOLLOWUP_SLOT_OCCUPIED"
     state = ToolLoopState([{"role": "user", "content": "start"}])
     update = await run_boundary_inputs(run_id, state)
     assert "guide" in str(update.messages)
     assert update.ack
     await update.ack()
+    with SessionLocal() as session:
+        next_item = create_followup(
+            session, conversation_id, _body(profile_id, "after guidance"), []
+        )
+        session.commit()
+        assert next_item.status == "pending"
 
 
 def test_edit_reuses_uploaded_attachment_and_only_stores_new_file(tmp_path):

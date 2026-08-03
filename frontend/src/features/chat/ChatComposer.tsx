@@ -22,6 +22,7 @@ export function ChatComposer({
   onSubmit,
   onStop,
   disabled,
+  followUpBlocked,
   agentDisabled,
   running,
   stopDisabled,
@@ -55,6 +56,7 @@ export function ChatComposer({
   onSubmit: (event: FormEvent) => void
   onStop: () => void
   disabled: boolean
+  followUpBlocked: boolean
   agentDisabled: boolean
   running: boolean
   stopDisabled: boolean
@@ -203,7 +205,7 @@ export function ChatComposer({
                 onFiles(files)
               }
             }}
-            placeholder={running ? '输入消息，回车加入队列' : disabled ? '当前暂时无法输入' : '随心输入'}
+            placeholder={followUpBlocked ? '已有一条待处理消息，可继续编辑下一条' : running ? '输入消息，回车加入队列' : disabled ? '当前暂时无法输入' : '随心输入'}
             disabled={disabled}
             rows={2}
           />
@@ -231,7 +233,7 @@ export function ChatComposer({
                 <Square size={14} fill="currentColor" />
               </button>
             )}
-            <button className="send-button" type="submit" aria-label={running ? '加入队列' : '发送'} disabled={disabled || !profileId || (!input.trim() && !attachments.length)}>
+            <button className="send-button" type="submit" aria-label={running ? '加入队列' : '发送'} disabled={disabled || followUpBlocked || !profileId || (!input.trim() && !attachments.length)}>
               <Send size={17} />
             </button>
           </div>

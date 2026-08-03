@@ -40,19 +40,19 @@ def score_case(workspace: Path, _rounds: list[dict], _messages: list[dict]) -> d
         for item in hidden
     ]
     run_ids = evidence.get("run_ids", [])
-    fifo = evidence.get("fifo", [])
+    promotions = evidence.get("sequential_promotions", [])
     terminal = {"succeeded", "failed", "canceled"}
     protocol = [
-        ("queue_limit", evidence.get("overflow_status") == 409 and evidence.get("overflow_code") == "FOLLOWUP_QUEUE_FULL"),
+        ("single_slot", evidence.get("slot_status") == 409 and evidence.get("slot_code") == "FOLLOWUP_SLOT_OCCUPIED"),
         ("steering", evidence.get("steer_mode") == "steer" and evidence.get("guidance_applied") is True),
         ("editing_pause", evidence.get("editing_status") == "editing" and evidence.get("editing_paused_queue") is True),
         ("attachments", evidence.get("saved_attachment_count") == 2 and evidence.get("new_attachment_name") == "mapping-note.txt"),
         ("model_snapshot", evidence.get("one_model_profile") is True),
         ("config_snapshots", evidence.get("second_config") == ["high", "ask"] and evidence.get("third_config") == ["low", "full_access"]),
         (
-            "fifo_continuation",
+            "sequential_continuation",
             len(run_ids) == 3
-            and fifo == run_ids[1:]
+            and promotions == run_ids[1:]
             and all(status in terminal for status in evidence.get("run_statuses", [])),
         ),
         (

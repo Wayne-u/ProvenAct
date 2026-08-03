@@ -32,6 +32,10 @@
   background: rgba(217, 119, 87, .08);
 }
 
+.followup-row.steering {
+  background: rgba(217, 119, 87, .06);
+}
+
 .followup-index {
   display: grid;
   place-items: center;
@@ -52,6 +56,12 @@
   display: flex;
   align-items: center;
   gap: 2px;
+}
+
+.followup-pending {
+  color: #9d4d34;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .followup-actions button {

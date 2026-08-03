@@ -5,10 +5,10 @@ This document records the implementation and verification of queued messages and
 ## Backend
 
 - Background `shell_join` completion is delivered at model decision boundaries. Compatible work can continue; conflicting workspace tools fail immediately with `WORKSPACE_BUSY`.
-- `conversation_followups` stores a strict FIFO position, branch, model-facing content, the original Composer text, positioned `@` tokens, structured references, model/thinking/permission snapshot, selected skill, and lifecycle state.
-- References are resolved when a row is queued or saved, so a permanently invalid scope cannot stall FIFO promotion.
+- `conversation_followups` stores the branch, model-facing content, original Composer text, positioned `@` tokens, structured references, model/thinking/permission snapshot, selected skill, and lifecycle state.
+- References are resolved when a row is queued or saved, so a permanently invalid scope cannot stall promotion.
 - `followup_attachments` owns queued attachment metadata while sharing the content-addressed message blob store.
-- A conversation accepts at most three pending/editing queue entries and at most one editing entry. Editing pauses promotion without changing the server copy until save.
+- A conversation has one shared pending/editing slot across queue and steer modes. Converting a queued message to guidance keeps the slot occupied until the Run boundary durably applies it. Editing pauses promotion without changing the server copy until save.
 - The worker promotes the oldest pending entry into a normal `ConversationRun` only when the conversation is idle. Creation and consumption commit together.
 - Steering converts an existing queue entry into guidance for the current Run. Waiting runs resume, pending approvals are superseded, and the Run's original configuration remains unchanged.
 - Guidance is appended only to dynamic context. A checkpoint-before-ack protocol prevents both loss and duplicate application across restart windows.
@@ -19,11 +19,11 @@ This document records the implementation and verification of queued messages and
 - Task-blocking stage: 83 focused tests passed; committed as `1610d0c`.
 - Queue/guidance stage: 534 backend tests passed, including eight dedicated follow-up tests.
 - Web queue/edit stage: frontend lint, production build, and 127 tests passed; committed as `668dfd1`.
-- Final backend regression: 537 tests passed. A live MiMo/Shell flow verified the three-row cap, 409 overflow, guidance, editing pause, mixed stored/new attachments, FIFO promotion, configuration snapshots, and test-project cleanup.
+- The live Harness flow now verifies single-slot rejection, durable guidance release, editing pause, mixed stored/new attachments, sequential promotion, configuration snapshots, and static-prefix stability.
 
 ## Web
 
-- Queue rows connect directly above the Composer with steer, recall-edit, and delete actions.
+- The single queue row connects directly above the Composer with steer, recall-edit, and delete actions. After steering it remains visible as “waiting to apply”; the next submission unlocks on the durable `guidance_applied` event.
 - Editing restores positioned mentions and stored attachments; saving reuses retained blobs and uploads only new files.
 - Model, thinking, and permission controls remain live during a Run and queue entries capture the visible values.
 

@@ -156,7 +156,6 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   const currentConversationId = conversation?.id
   const activeRun = Object.values(runs).find((run) => run.conversation_id === currentConversationId && isActiveRunStatus(run.status))
   const activeRunId = activeRun?.id
-  useActiveRunStream({ activeRunId, loadMessages, refreshConversations, eventCursor, refreshedTerminalRuns, refreshingTerminalRuns, setRuns, setEvents, setContextRefreshVersion, setFeedback: setCommandFeedback })
   const followUpError = useCallback((message: string) => {
     setCommandFeedback(`排队操作失败：${message}`)
   }, [])
@@ -172,6 +171,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     followUpError,
     refreshPromotedRun,
   )
+  useActiveRunStream({ activeRunId, loadMessages, refreshConversations, eventCursor, refreshedTerminalRuns, refreshingTerminalRuns, setRuns, setEvents, setContextRefreshVersion, setFeedback: setCommandFeedback, reloadFollowUps: followUps.reload })
   useEffect(() => {
     const editing = followUps.editing
     if (!editing || editing.conversation_id !== currentConversationId) {
@@ -298,6 +298,10 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     const references = draftReferences({ text: input, tokens: mentionTokens })
     const value = stripStructuredMentions({ text: input, tokens: mentionTokens })
     if ((!value && !attachments.length) || submitting || isActionBusy()) return
+    if (followUps.items.length && !followUps.editing) {
+      setCommandFeedback('当前已有一条排队或引导消息，请等待处理完成。')
+      return
+    }
     if (followUps.editing || activeRun) { await queueOrSaveEdit(); return }
     if (attachments.length || selectedSkill) { await startRun(value, references); return }
     const slash = parseSlashCommand(value)
@@ -494,6 +498,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
           onSubmit={(event) => void submit(event)}
           onStop={() => activeRun && void cancelRun(activeRun)}
           disabled={historyLoading || historyFailed || submitting || Boolean(actionBusy)}
+          followUpBlocked={Boolean(followUps.items.length && !followUps.editing)}
           agentDisabled={Boolean(activeRun) || historyLoading || historyFailed || submitting || Boolean(actionBusy)}
           running={Boolean(activeRun)}
           stopDisabled={Boolean(actionBusy) || activeRun?.status === 'canceling'}

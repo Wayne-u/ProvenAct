@@ -82,6 +82,16 @@ def _wait_for_test_shell(api, run_id: str, timeout: float = 300) -> None:
     raise TimeoutError("模型没有在时限内启动测试")
 
 
+def _wait_guidance_applied(api, run_id: str, timeout: float = 90) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        events = api.json("GET", f"/runs/{run_id}/events")
+        if any(event.get("event_type") == "guidance_applied" for event in events):
+            return
+        time.sleep(0.2)
+    raise TimeoutError("引导没有在时限内生效")
+
+
 def on_run_started(context: dict, state: dict, run: dict) -> None:
     api = context["api"]
     conversation_id = context["session_id"]
@@ -97,6 +107,21 @@ def on_run_started(context: dict, state: dict, run: dict) -> None:
                 permission="full_access",
             ),
         )
+        blocked = api.client.post(
+            f"/conversations/{conversation_id}/follow-ups",
+            data={
+                "payload": json.dumps(
+                    _payload("不应占用第二个槽位", effort="low", permission="full_access"),
+                    ensure_ascii=False,
+                )
+            },
+        )
+        steered = api.json(
+            "POST",
+            f"/runs/{run['id']}/steer",
+            json={"followup_id": guide["id"], "generation_id": run["generation_id"]},
+        )
+        _wait_guidance_applied(api, run["id"])
         second = _enqueue(
             api,
             conversation_id,
@@ -115,42 +140,18 @@ def on_run_started(context: dict, state: dict, run: dict) -> None:
                 ),
             )],
         )
-        third = _enqueue(
-            api,
-            conversation_id,
-            _payload(
-                "作为发布前审查者，复查此前实现和测试，修正遗漏，并在 out/release_report.md 记录变更、验证证据和残余风险。",
-                effort="low",
-                permission="full_access",
-            ),
-        )
-        overflow = api.client.post(
-            f"/conversations/{conversation_id}/follow-ups",
-            data={
-                "payload": json.dumps(
-                    _payload("不应入队", effort="low", permission="full_access"),
-                    ensure_ascii=False,
-                )
-            },
-        )
-        steered = api.json(
-            "POST",
-            f"/runs/{run['id']}/steer",
-            json={"followup_id": guide["id"], "generation_id": run["generation_id"]},
-        )
         editing = api.json(
             "POST",
             f"/conversations/{conversation_id}/follow-ups/{second['id']}/edit",
         )
-        detail = overflow.json().get("detail", {})
+        detail = blocked.json().get("detail", {})
         evidence.update(
             {
                 "initial_run_id": run["id"],
                 "guide_id": guide["id"],
                 "second_id": second["id"],
-                "third_id": third["id"],
-                "overflow_status": overflow.status_code,
-                "overflow_code": detail.get("code"),
+                "slot_status": blocked.status_code,
+                "slot_code": detail.get("code"),
                 "steer_mode": steered["mode"],
                 "editing_status": editing["status"],
             }
@@ -212,6 +213,16 @@ def after_round(context: dict, state: dict, _result) -> None:
             evidence["editing_paused_queue"] = before_save_runs.id == evidence["initial_run_id"]
         saved = _save_edit(api, conversation_id, second)
         second_run_id = _wait_promoted(evidence["second_id"])
+        third = _enqueue(
+            api,
+            conversation_id,
+            _payload(
+                "作为发布前审查者，复查此前实现和测试，修正遗漏，并在 out/release_report.md 记录变更、验证证据和残余风险。",
+                effort="low",
+                permission="full_access",
+            ),
+        )
+        evidence["third_id"] = third["id"]
         second_run, _ = api.wait_run(
             second_run_id, timeout=600, approval_handler=lambda _approval: "once"
         )
@@ -290,7 +301,7 @@ def after_round(context: dict, state: dict, _result) -> None:
                     "one_model_profile": len(profile_ids) == 1,
                     "second_config": [second_run["thinking_effort"], second_run["permission_mode"]],
                     "third_config": [third_run["thinking_effort"], third_run["permission_mode"]],
-                    "fifo": [item.promoted_run_id for item in queue_items if item.mode == "queue"],
+                    "sequential_promotions": [item.promoted_run_id for item in queue_items if item.mode == "queue"],
                     "shell_task_succeeded": bool(shell_task and shell_task.status == "succeeded"),
                     "shell_task_notified": bool(
                         shell_task

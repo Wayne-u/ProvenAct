@@ -16,8 +16,8 @@ TASK_ROOT = (
 
 def _evidence() -> dict:
     return {
-        "overflow_status": 409,
-        "overflow_code": "FOLLOWUP_QUEUE_FULL",
+        "slot_status": 409,
+        "slot_code": "FOLLOWUP_SLOT_OCCUPIED",
         "steer_mode": "steer",
         "guidance_applied": True,
         "editing_status": "editing",
@@ -28,7 +28,7 @@ def _evidence() -> dict:
         "second_config": ["high", "ask"],
         "third_config": ["low", "full_access"],
         "run_ids": ["run-1", "run-2", "run-3"],
-        "fifo": ["run-2", "run-3"],
+        "sequential_promotions": ["run-2", "run-3"],
         "run_statuses": ["succeeded", "succeeded", "succeeded"],
         "shell_task_succeeded": True,
         "shell_task_notified": True,

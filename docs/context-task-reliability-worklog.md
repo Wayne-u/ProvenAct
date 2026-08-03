@@ -255,3 +255,44 @@ hours in the Asia/Shanghai UI. The trailing live-tool wrapper had introduced an 
 - Only completed model phases update the progress line. Stream start and delta events cannot flash transient
   prose or a typing marker.
 - CLI files were not changed.
+
+## Step 9 — One durable follow-up slot across queue and guidance
+
+### Why
+
+The previous three-row FIFO allowed multiple future intents to accumulate while the current Run was still
+changing. The revised interaction requires exactly one outstanding message: it may remain queued or be
+converted into guidance, but a second submission must wait until that slot is durably released.
+
+### Changes
+
+- Queue and steer now share one backend slot. A second create returns `409 FOLLOWUP_SLOT_OCCUPIED` while any
+  row is pending or editing, including guidance that has been accepted but not yet applied.
+- Steering no longer disappears optimistically in the Web UI. The connected row changes to “waiting to
+  apply”, loses unsafe edit/delete actions, and survives refresh through the existing follow-up API.
+- The slot is released by the existing boundary acknowledgement that inserts guidance into the dynamic tail
+  and records `guidance_applied`. The live event triggers an immediate queue refresh; no polling or new event
+  transport was added.
+- The Composer remains editable while the slot is occupied, but submit is disabled across the brief idle-to-
+  promotion handoff as well as during an active Run. The draft is preserved until the prior item is handled.
+- The real Harness task now exercises the new sequence: single-slot rejection, guidance application, a queued
+  item recalled for attachment/reference editing, promotion, then the next item. Its oracle no longer expects
+  three simultaneously cached rows.
+
+### Plan review
+
+- The first UI guard was scoped only to an active Run. Review found a race after the Run ended but before the
+  worker promoted its queued item; the guard now follows the durable row itself and prevents a parallel manual
+  Run in that interval.
+- Guidance continues to enter only the dynamic context tail. Static prefix construction, tool schemas, Run
+  types, and checkpoint format are unchanged.
+- Existing consumed rows remain audit history. No migration silently deletes older user messages.
+- CLI files and CLI-specific documentation were not changed.
+
+### Verification
+
+- Backend plus benchmark regression: 577 tests passed; Ruff passed. The suite includes guidance exactly-once,
+  restart safety, static-prefix hash stability, waiting-task/approval steering, and the updated Harness oracle.
+- Frontend regression: 30 files / 135 tests passed; ESLint, Knip, and production build passed.
+- The isolated real-stack Playwright layout scenario passed. The user's running instance was inspected only up
+  to its login screen; its changed administrator password and data were not reset for testing.

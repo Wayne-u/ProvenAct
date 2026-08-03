@@ -13,9 +13,6 @@ from app.features.chat.scope import resolve_run_scope
 from app.persistence.models import Conversation, ModelProfile, utcnow
 
 
-MAX_PENDING_FOLLOWUPS = 3
-
-
 class FollowUpConflict(RuntimeError):
     def __init__(self, code: str, message: str):
         super().__init__(message)
@@ -158,15 +155,17 @@ def create_followup(
     if not _active_run(session, conversation.id):
         raise FollowUpConflict("RUN_NOT_ACTIVE", "当前对话没有运行中的任务")
     _validate_references(session, conversation, body)
-    pending = session.scalar(
-        select(func.count(ConversationFollowUp.id)).where(
+    occupied = session.scalar(
+        select(ConversationFollowUp.id).where(
             ConversationFollowUp.conversation_id == conversation.id,
-            ConversationFollowUp.mode == "queue",
             ConversationFollowUp.status.in_({"pending", "editing"}),
-        )
+        ).limit(1)
     )
-    if int(pending or 0) >= MAX_PENDING_FOLLOWUPS:
-        raise FollowUpConflict("FOLLOWUP_QUEUE_FULL", "每个对话最多排队 3 条消息")
+    if occupied:
+        raise FollowUpConflict(
+            "FOLLOWUP_SLOT_OCCUPIED",
+            "当前已有一条排队或引导消息，请等待处理完成",
+        )
     _validate_attachments(body, staged)
     if not body.content.strip() and not staged:
         raise ValueError("消息正文和附件不能同时为空")

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatPanel } from '../features/chat/ChatPanel'
 import {
   api, cancelFollowUpEdit, createRun, enqueueFollowUp, getFollowUps, getRun,
-  getRunEvents, streamRun, updateFollowUp,
+  getRunEvents, steerRun, streamRun, updateFollowUp,
 } from '../shared/api'
 import type {
   Conversation, ConversationRun, FollowUp, KnowledgeBase, Message, ModelProfile,
@@ -110,6 +110,7 @@ describe('ChatPanel model selection', () => {
     vi.mocked(enqueueFollowUp).mockReset()
     vi.mocked(updateFollowUp).mockReset()
     vi.mocked(cancelFollowUpEdit).mockReset()
+    vi.mocked(steerRun).mockReset()
   })
 
   it('requires reselection for a disabled current model without silently switching', async () => {
@@ -400,20 +401,50 @@ describe('ChatPanel model selection', () => {
     expect(screen.getByLabelText('排队消息')).toHaveTextContent('下一步')
   })
 
+  it('holds the single follow-up slot until guidance is applied', async () => {
+    const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
+    const steering = { ...queuedFollowUp, mode: 'steer' as const }
+    let emitGuidance!: () => void
+    vi.mocked(api).mockImplementation((path) => Promise.resolve(path.includes('/messages') ? [message] : []) as never)
+    vi.mocked(getRun).mockResolvedValue(activeRun)
+    vi.mocked(getFollowUps).mockResolvedValueOnce([steering]).mockResolvedValue([])
+    vi.mocked(streamRun).mockImplementation((_runId, _afterId, onEvent) => {
+      emitGuidance = () => onEvent({
+        id: 1, event_type: 'guidance_applied', status: 'succeeded', title: '已应用用户引导',
+        detail: '改为检查部署流程', fields: [], citations: [], tool: null,
+        created_at: '2026-07-14T00:00:01Z',
+      })
+      return new Promise(() => undefined)
+    })
+
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+
+    const composer = await screen.findByRole('textbox')
+    await waitFor(() => expect(screen.getByLabelText('排队消息')).toHaveTextContent('等待引导生效'))
+    fireEvent.change(composer, { target: { value: '下一条' } })
+    expect(screen.getByRole('button', { name: '加入队列' })).toBeDisabled()
+    expect(composer).toHaveAttribute('placeholder', '已有一条待处理消息，可继续编辑下一条')
+
+    act(() => emitGuidance())
+    await waitFor(() => expect(getFollowUps).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('button', { name: '加入队列' })).toBeEnabled()
+    expect(composer).toHaveValue('下一条')
+  })
+
   it('keeps a draft intact when enqueueing fails', async () => {
     const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
     vi.mocked(api).mockImplementation((path) => Promise.resolve(path.includes('/messages') ? [message] : []) as never)
     vi.mocked(getRun).mockResolvedValue(activeRun)
     vi.mocked(streamRun).mockImplementation(() => new Promise(() => undefined))
-    vi.mocked(enqueueFollowUp).mockRejectedValue(new Error('每个对话最多排队 3 条消息'))
+    vi.mocked(enqueueFollowUp).mockRejectedValue(new Error('当前已有一条排队或引导消息，请等待处理完成'))
     render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
 
     const composer = await screen.findByRole('textbox')
-    fireEvent.change(composer, { target: { value: '第四条' } })
+    fireEvent.change(composer, { target: { value: '第二条' } })
     fireEvent.click(screen.getByRole('button', { name: '加入队列' }))
 
-    expect(await screen.findByText('排队操作失败：每个对话最多排队 3 条消息')).toBeInTheDocument()
-    expect(composer).toHaveValue('第四条')
+    expect(await screen.findByText('排队操作失败：当前已有一条排队或引导消息，请等待处理完成')).toBeInTheDocument()
+    expect(composer).toHaveValue('第二条')
   })
 
   it('restores an editing item with stored attachments and saves it using current settings', async () => {
