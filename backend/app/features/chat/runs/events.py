@@ -265,7 +265,7 @@ def narrative_observer(run_id: str):
                 session,
                 run_id,
                 "assistant_note",
-                "引导已生效" if forced_event == "guidance_applied" else "阶段进展",
+                "",
                 detail=narrative[:_NARRATIVE_MAX_CHARS],
             )
             session.commit()

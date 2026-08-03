@@ -29,12 +29,19 @@ export function projectAssistantStream(
   let text = terminal ? message.content : ''
   let progressText = ''
   for (const event of events) {
-    if (event.event_type === 'assistant_stream_finished') {
+    if (event.event_type === 'assistant_stream_started') {
+      text = ''
+    } else if (event.event_type === 'assistant_stream_delta') {
+      text = event.detail
+    } else if (event.event_type === 'assistant_stream_finished') {
       if (event.status === 'answer') {
         text = event.detail
         progressText = ''
       } else if (event.status === 'continued') {
+        text = ''
         progressText = event.detail
+      } else {
+        text = ''
       }
     }
   }

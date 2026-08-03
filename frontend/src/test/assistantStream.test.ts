@@ -24,7 +24,7 @@ describe('projectAssistantStream', () => {
     expect(mergeRunEvent(current, 'run-1', second)).toBe(current)
   })
 
-  it('replaces full snapshots instead of appending them', () => {
+  it('streams the latest full answer snapshot instead of appending chunks', () => {
     const projection = projectAssistantStream(message, run, [
       event(1, 'assistant_stream_started'),
       event(2, 'assistant_stream_delta', '你'),
@@ -32,7 +32,7 @@ describe('projectAssistantStream', () => {
     ])
 
     expect(projection).toEqual({
-      text: '',
+      text: '你好',
       progressText: '',
     })
   })
@@ -50,7 +50,17 @@ describe('projectAssistantStream', () => {
     })
   })
 
-  it('reveals a formal answer only after the stream is classified as an answer', () => {
+  it('does not add a synthetic cursor marker to streamed answer text', () => {
+    const projection = projectAssistantStream(message, run, [
+      event(1, 'assistant_stream_started'),
+      event(2, 'assistant_stream_delta', '正在实时回答'),
+    ])
+
+    expect(projection.text).toBe('正在实时回答')
+    expect(projection.text).not.toMatch(/[▍▊▋█]$/)
+  })
+
+  it('replaces the streamed preview with the authoritative completed answer', () => {
     const projection = projectAssistantStream(message, run, [
       event(1, 'assistant_stream_started'),
       event(2, 'assistant_stream_delta', '最终'),

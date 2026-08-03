@@ -53,7 +53,7 @@ function mergeGuidanceEvents(events: RunEvent[], guidance: NonNullable<Message['
         id: item.id,
         event_type: 'guidance_applied',
         status: 'succeeded',
-        title: '已应用用户引导',
+        title: '',
         detail: item.content,
         fields: [],
         citations: [],
@@ -140,7 +140,7 @@ function ProcessGroup({ note, tools }: { note: RunEvent | null; tools: RunEvent[
 
 function GuidanceTurn({ event }: { event: RunEvent }) {
   return (
-    <div className="run-guidance-turn" aria-label="已应用用户引导">
+    <div className="run-guidance-turn" aria-label="用户引导">
       <div className="message-guidance">
         <span><CornerDownRight size={13} />引导</span>
         <MarkdownContent enabled={false} text={event.detail} />

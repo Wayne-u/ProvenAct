@@ -252,11 +252,12 @@ describe('MessageCard', () => {
     const after = { ...toolEvent, id: 9, tool: { ...toolEvent.tool!, id: 'after', call_id: 'after', display_name: '引导后工具' } }
     render(<MessageCard message={message} run={{ ...run, status: 'running', finished_at: null, workspace_change_count: 0, can_revert: false }} events={[before, guidanceEvent, after]} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
-    const guidance = screen.getByLabelText('已应用用户引导')
+    const guidance = screen.getByLabelText('用户引导')
     const beforeTool = screen.getByText('引导前工具').closest('.tool-execution')!
     const afterTool = screen.getByText('引导后工具').closest('.tool-execution')!
     expect(guidance).toHaveTextContent('引导还要加 transformer')
     expect(screen.getAllByText('还要加 transformer')).toHaveLength(1)
+    expect(screen.queryByText('已应用用户引导')).not.toBeInTheDocument()
     expect(beforeTool.compareDocumentPosition(guidance) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(guidance.compareDocumentPosition(afterTool) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })

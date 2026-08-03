@@ -232,7 +232,7 @@ async def test_guidance_is_consumed_once_without_changing_prefix(tmp_path):
     second = await run_boundary_inputs(run_id, state)
     assert len(first.messages) == 1
     assert "change course" in str(first.messages[0]["content"])
-    assert "下一次响应必须先用一句话明确确认引导已经生效" in str(
+    assert "下一次响应必须自然说明调整后的工作范围或方向" in str(
         first.messages[0]["content"]
     )
     assert second.messages == []
@@ -247,19 +247,19 @@ async def test_first_narrative_after_guidance_is_visible_in_message_history(tmp_
             session,
             run_id,
             "guidance_applied",
-            "已应用用户引导",
+            "",
             detail="还要加 transformer",
         )
         session.commit()
 
-    await narrative_observer(run_id)("引导已生效，接下来把实现扩展到 Transformer。")
+    await narrative_observer(run_id)("范围已经调整，接下来把实现扩展到 Transformer。")
 
     with SessionLocal() as session:
         note = session.query(RunEvent).filter_by(
             run_id=run_id,
             event_type="assistant_note",
         ).one()
-        assert note.title == "引导已生效"
+        assert note.title == ""
         messages = list_messages(conversation_id, session)
         assistant = next(message for message in messages if message.role == "assistant")
         assert [item.content for item in assistant.guidance] == ["还要加 transformer"]

@@ -51,8 +51,9 @@ def has_pending_guidance(session: Session, run: ConversationRun) -> bool:
 
 def _label_content(content: str | list[dict[str, object]]) -> str | list[dict[str, object]]:
     label = (
-        "已应用用户引导：请根据下列新要求调整当前运行。下一次响应必须先用一句话"
-        "明确确认引导已经生效，并说明工作方向如何调整；不得留空或直接跳到工具调用。"
+        "请把下列新要求立即纳入当前工作。下一次响应必须自然说明调整后的工作范围"
+        "或方向，使用户能看出要求已被采纳；不要输出独立的状态标题，也不得留空或"
+        "直接跳到工具调用。"
     )
     if isinstance(content, str):
         return f"{label}\n\n{content}"
@@ -113,7 +114,7 @@ async def run_boundary_inputs(
                         session,
                         run_id,
                         "guidance_applied",
-                        "已应用用户引导",
+                        "",
                         detail=item.content[:500],
                     )
                 session.commit()

@@ -252,8 +252,8 @@ hours in the Asia/Shanghai UI. The trailing live-tool wrapper had introduced an 
 
 - The progress implementation reuses durable assistant stream events; it adds no polling, fallback state,
   backend event, or static-prefix content.
-- Only completed model phases update the progress line. Stream start and delta events cannot flash transient
-  prose or a typing marker.
+- Only completed model phases update the progress line. Formal answers still use the ordinary stream snapshots;
+  no synthetic typing marker is rendered.
 - CLI files were not changed.
 
 ## Step 9 — One durable follow-up slot across queue and guidance
@@ -372,3 +372,27 @@ because it counted only the initial Run.
 - Full backend and benchmark regression: 580 tests passed. After clarifying the fixed ToolSpec wording, Ruff and
   31 focused tests passed, including the refreshed canonical-prefix snapshot, unchanged cross-Run edit,
   stale-file rejection, promoted-Run error aggregation, and multi-Run token accounting.
+
+## Step 12 — Natural guidance turns and answer-stream restoration
+
+### Why
+
+Internal event labels leaked into chat as literal headings such as “引导已生效” and “阶段进展”. A prior
+progress-line change also suppressed every answer delta, although only interim stage summaries were meant to
+wait for completion.
+
+### Changes
+
+- Guidance and progress keep their existing internal event types but no longer persist or render artificial
+  status titles. The first response after guidance must naturally state the adjusted scope or direction.
+- Formal assistant answers once again project each persisted full stream snapshot immediately. A completed
+  `continued` phase is still removed from the answer area and shown as one stable progress summary.
+- No cursor glyph or typing animation is appended to streamed text.
+
+### Review
+
+- The SSE event schema, Run type, dynamic-tail guidance insertion, and static-prefix construction are unchanged.
+- “Static-prefix stability” is a within-Run caching guarantee: a Run keeps one fixed prompt/tool snapshot and
+  Prefix Hash. A release may intentionally revise fixed prompt or ToolSpec wording and refresh its canonical
+  regression snapshot; it does not have to preserve old wording forever.
+- No CLI file, fallback projection, or second streaming path was added.

@@ -837,7 +837,7 @@ async def test_chat_run_keeps_pre_milestone_narrative_ephemeral(monkeypatch, tmp
             )
         ).all()
         assert len(notes) == 1
-        assert notes[0].title == "阶段进展"
+        assert notes[0].title == ""
         assert notes[0].detail == "项目结构已经确认，接下来核对文件分布。"
         stream_finishes = session.scalars(
             select(RunEvent)
