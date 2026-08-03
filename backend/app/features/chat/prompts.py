@@ -40,6 +40,17 @@ def agent_mode_message(mode: AgentMode) -> dict[str, str]:
     return {"role": "system", "content": content}
 
 
+def workspace_message(workspace_root: str) -> dict[str, str]:
+    return {
+        "role": "system",
+        "content": (
+            f"当前 Run 的权威工作区根目录是：{workspace_root}。所有相对文件路径和 Shell "
+            "cwd 都以此目录为基准；不得根据项目名猜测盘符或改用其他同名目录。"
+            "查看 Git 状态、差异或历史时使用 Shell 中的只读 git 命令。"
+        ),
+    }
+
+
 def semantic_context_messages(
     current_state: str,
     rollup: str,

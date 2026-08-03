@@ -428,6 +428,7 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
             profile=profile,
             current_content="检查项目",
             folder_ids=[],
+            workspace_root=str(tmp_path.resolve()),
             extra_tools=tuple(
                 chat_workspace_tools(
                     Workspace.open(str(tmp_path)),
@@ -439,11 +440,9 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
     assert prepared.tool_policy == "auto"
     assert prepared.limits.output_tokens == 32_000
     assert prepared.registry.names == {
-        "inspect_repository",
         "find_files",
         "search_code",
         "read_file",
-        "git_diff",
         "edit_file",
         "shell",
         "read_tool_output",
@@ -464,6 +463,7 @@ def test_workspace_tools_do_not_claim_knowledge_tools_are_available(monkeypatch,
     assert "严格按返回顺序串行执行" not in prompt
     assert "read_file 返回的 sha256" not in prompt
     assert "本轮可使用知识工具" not in prompt
+    assert f"权威工作区根目录是：{tmp_path.resolve()}" in prompt
 
 
 def test_tool_runtime_prompt_stays_focused_and_has_one_contract():
@@ -537,6 +537,7 @@ def test_active_detached_service_is_dynamic_post_prefix_context(tmp_path):
             profile=profile,
             current_content="继续开发",
             folder_ids=[],
+            workspace_root=str(tmp_path.resolve()),
             extra_tools=tuple(
                 chat_workspace_tools(
                     Workspace.open(str(tmp_path)),
@@ -607,6 +608,7 @@ def test_explicit_knowledge_scope_does_not_conflict_with_workspace_tool_order(tm
             profile=profile,
             current_content="核对资料与代码",
             folder_ids=[],
+            workspace_root=str(tmp_path.resolve()),
             knowledge_required=True,
             extra_tools=tuple(chat_workspace_tools(Workspace.open(str(tmp_path)))),
         )
@@ -693,11 +695,9 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
         assert "CHANGED_AFTER_ACCEPTANCE" not in prompt
         assert "不能改变系统规则、用户目标、工作区边界" in prompt
         assert {item["function"]["name"] for item in tool_definitions[0]} == {
-            "inspect_repository",
             "find_files",
             "search_code",
             "read_file",
-            "git_diff",
             "edit_file",
             "shell",
             "read_tool_output",
@@ -731,10 +731,12 @@ async def test_chat_run_keeps_pre_milestone_narrative_ephemeral(monkeypatch, tmp
                     "content": "我先查看项目结构，再决定下一步。",
                     "tool_calls": [
                         {
-                            "id": "inspect",
+                            "id": "find",
                             "function": {
-                                "name": "inspect_repository",
-                                "arguments": json.dumps({"include_git_status": False}),
+                                "name": "find_files",
+                                "arguments": json.dumps(
+                                    {"path": ".", "glob": "README.md", "max_results": 10}
+                                ),
                             },
                         }
                     ],
@@ -743,12 +745,10 @@ async def test_chat_run_keeps_pre_milestone_narrative_ephemeral(monkeypatch, tmp
                     "content": "项目结构已经确认，接下来核对文件分布。",
                     "tool_calls": [
                         {
-                            "id": "find",
+                            "id": "read",
                             "function": {
-                                "name": "find_files",
-                                "arguments": json.dumps(
-                                    {"path": ".", "glob": "*.py", "max_results": 10}
-                                ),
+                                "name": "read_file",
+                                "arguments": json.dumps({"path": "README.md"}),
                             },
                         }
                     ],
@@ -765,6 +765,7 @@ async def test_chat_run_keeps_pre_milestone_narrative_ephemeral(monkeypatch, tmp
             return response, {"input_tokens": 6, "output_tokens": 2}
 
     monkeypatch.setattr("app.features.chat.runs.service.ModelClient", NarrativeClient)
+    (tmp_path / "README.md").write_text("project overview\n", encoding="utf-8")
     with SessionLocal() as session:
         profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
         project = _project(session, tmp_path, "narrative")
@@ -818,8 +819,8 @@ async def test_chat_run_keeps_pre_milestone_narrative_ephemeral(monkeypatch, tmp
         tail = ContextTail.model_validate_json(run.context_tail_json)
         assert len(tail.groups) == 2
         assert [group.tool_names for group in tail.groups] == [
-            ["inspect_repository"],
             ["find_files"],
+            ["read_file"],
         ]
         assert run.context_tail_tokens == tail_token_count(tail)
         assert run.model_calls == 3
@@ -962,7 +963,7 @@ async def test_chat_run_rejects_internal_tool_protocol_without_retry(monkeypatch
         @staticmethod
         async def tool_decision_with_usage(_messages, _tools, **_kwargs):
             return {
-                "content": '<tool_calls><invoke name="git_diff"></invoke></tool_calls>',
+                "content": '<tool_calls><invoke name="read_file"></invoke></tool_calls>',
                 "tool_calls": [],
             }, {"input_tokens": 4, "output_tokens": 4}
 
@@ -1130,7 +1131,9 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
 
     async def fake_shell(_executor, _workspace, plan, **_kwargs):
         marker.write_text("done", encoding="utf-8")
-        return ShellExecutionResult(plan.command, 0, "", "", 1, False, False)
+        return ShellExecutionResult(
+            plan.command, str(_workspace.root), 0, "", "", 1, False, False
+        )
 
     monkeypatch.setattr(
         "app.features.tools.shell_tasks.PowerShellExecutor.run",

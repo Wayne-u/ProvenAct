@@ -302,6 +302,7 @@ def prepare_chat_tool_session(
         ),
         current_message_id=user_message.id,
         folder_ids=folder_ids,
+        workspace_root=run.workspace_root,
         knowledge_required=knowledge_required,
         agent_mode=run.agent_mode,
         workspace_paths=workspace_paths,

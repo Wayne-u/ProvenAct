@@ -54,6 +54,7 @@ async def shell_process_slot(*, detached: bool = False):
 @dataclass(frozen=True)
 class ShellExecutionResult:
     command: str
+    cwd: str
     exit_code: int
     stdout_tail: str
     stderr_tail: str
@@ -212,6 +213,7 @@ class PowerShellExecutor:
         stdout, stderr, line_truncated = _bounded_lines(result.stdout, result.stderr)
         return ShellExecutionResult(
             display_command,
+            str(cwd),
             result.exit_code,
             stdout,
             stderr,

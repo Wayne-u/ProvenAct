@@ -907,3 +907,37 @@ Cache、已经删除的 Tool Result memo、工具协议版本和内部 checkpoin
 
 - Actual Budget harness：35 passed，1.58 秒。
 - Ruff 与 `git diff --check`：通过。
+
+## 27. `refactor(agent): remove redundant repository tools and expose authoritative cwd`
+
+### 做了什么
+
+- 从模型工具注册表删除 `inspect_repository` 和 `git_diff`，同时删除对应输入模型、处理器及
+  `WorkspaceReader.inspect()` 的清单扫描死代码；底层 `GitReader` 继续供工作区变更、检查点
+  和回滚链路使用。
+- 每个新 Run、恢复 Run、上下文预览和压缩预算使用同一权威绝对工作区根目录，并把它作为
+  独立系统消息交给模型；相对文件路径和 Shell cwd 明确以该根目录为基准。
+- Shell 执行结果直接记录执行器实际使用的绝对 cwd；即时完成、长任务终态和主动任务通知
+  不再向模型返回 `.`。执行器在命令启动时确定 cwd，避免完成后重新猜测或解析路径。
+- 全链路验收提示和评分从专用 diff 工具改为真实 Shell `git diff --`，仍要求模型在交付前
+  完成代码审查。
+
+### 为什么
+
+这两个工具与现有 Shell 能力重复，增加工具 Schema 和选择分支；其中仓库检查只返回目录名，
+无法告诉模型真实盘符，已经导致模型把 `D:\\ttt` 猜成 `C:\\ttt`。工作区身份属于 Harness
+已知事实，应在 Run 初始上下文一次性提供，而不是让模型调用工具或通过项目名推断。
+
+### 静态前缀
+
+- 基础首条系统消息保持不变；工作区消息位于其后，现有 `stable_prefix_hash` 仍只由首条系统
+  消息和工具定义计算。
+- 删除工具会使新版本的新 Run 使用新的规范化工具 Schema Hash；同一版本内的 Run、恢复、
+  压缩和预览使用一致工具集合与工作区消息，不在运行中修改静态前缀。
+
+### 验证
+
+- 工具注册、Plan 模式、聊天恢复、真实 PowerShell 与工作流定向测试：75 passed。
+- 回滚、上下文生成和 Shell 长任务回归：64 passed。
+- 后端全量测试：553 passed，1 条既有 Starlette/httpx 弃用警告。
+- 全仓 Ruff、Python compileall 与 `git diff --check`：通过。

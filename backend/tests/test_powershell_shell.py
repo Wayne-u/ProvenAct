@@ -375,7 +375,9 @@ async def test_shell_runtime_parallelizes_reads_and_serializes_writes(
         peak = max(peak, active)
         await asyncio.sleep(0.05)
         active -= 1
-        return ShellExecutionResult(plan.command, 0, "", "", 50, False, False)
+        return ShellExecutionResult(
+            plan.command, str(_workspace.root), 0, "", "", 50, False, False
+        )
 
     monkeypatch.setattr(PowerShellExecutor, "run", controlled_run)
 
@@ -439,7 +441,9 @@ async def test_foreground_shell_reports_detected_powershell_version(
     plan = await PowerShellAnalyzer().analyze(workspace, "Get-ChildItem")
 
     async def completed(*_args, **_kwargs):
-        return ShellExecutionResult(plan.command, 0, "", "", 1, False, False)
+        return ShellExecutionResult(
+            plan.command, str(workspace.root), 0, "", "", 1, False, False
+        )
 
     monkeypatch.setattr(PowerShellExecutor, "run", completed)
     try:
@@ -455,6 +459,8 @@ async def test_foreground_shell_reports_detected_powershell_version(
 
         assert result.fields[0].label == "Shell"
         assert result.fields[0].value == f"PowerShell {plan.shell_version}"
+        assert result.data["cwd"] == str(tmp_path.resolve())
+        assert result.fields[2].value == str(tmp_path.resolve())
     finally:
         delete_run_artifacts(["shell-version"])
 

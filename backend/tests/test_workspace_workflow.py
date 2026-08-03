@@ -38,7 +38,6 @@ def _tool_call(call_id: str, name: str, arguments: dict) -> dict:
 class WorkflowClient:
     def __init__(self) -> None:
         self.responses = [
-            _tool_call("inspect", "inspect_repository", {"include_git_status": False}),
             _tool_call(
                 "search",
                 "search_code",
@@ -54,7 +53,7 @@ class WorkflowClient:
                     "new_text": "return left + right",
                 },
             ),
-            _tool_call("diff", "git_diff", {"scope": "working"}),
+            _tool_call("diff", "shell", {"command": "git diff -- calculator.py"}),
             _tool_call("tests", "shell", {"command": "python -m pytest -q"}),
             {"content": "已修正加法并通过测试 [E1]", "tool_calls": []},
         ]
@@ -79,7 +78,6 @@ class RunCodeClient:
             "print(json.dumps(quicksort(values)))\n"
         )
         self.responses = [
-            _tool_call("inspect", "inspect_repository", {"include_git_status": False}),
             _tool_call(
                 "patch",
                 "edit_file",
@@ -172,16 +170,16 @@ async def test_chat_workspace_tools_complete_reviewed_and_tested_change(tmp_path
     )
     finished = [name for phase, name in activities if phase == "finished"]
     assert finished == [
-        "inspect_repository",
         "search_code",
         "read_file",
         "edit_file",
-        "git_diff",
+        "shell",
         "shell",
     ]
     diff_payload = json.loads(outcome.state.groups[-2]["results"][0]["content"])
     test_payload = json.loads(outcome.state.groups[-1]["results"][0]["content"])
-    assert "return left + right" in diff_payload["diff"]
+    assert "return left + right" in diff_payload["stdout_tail"]
+    assert diff_payload["cwd"] == str(tmp_path.resolve())
     assert test_payload["exit_code"] == 0
     assert "1 passed" in test_payload["stdout_tail"]
 
@@ -226,7 +224,6 @@ async def test_chat_workspace_runs_new_python_code_without_test_configuration(
     assert run_payload["stdout_tail"].strip() == "[1, 2, 3, 4, 5]"
     assert not (tmp_path / "pytest.ini").exists()
     assert [name for phase, name in activities if phase == "finished"] == [
-        "inspect_repository",
         "edit_file",
         "shell",
     ]

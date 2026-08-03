@@ -123,6 +123,7 @@ async def test_yielded_writer_shell_does_not_hold_the_workspace_lock(
         await release.wait()
         return ShellExecutionResult(
             current_plan.command,
+            str(_workspace.root),
             0,
             "done",
             "",
@@ -183,6 +184,7 @@ async def test_concurrent_writer_shell_rechecks_after_start_gate(monkeypatch, tm
         await release.wait()
         return ShellExecutionResult(
             current_plan.command,
+            str(_workspace.root),
             0,
             "done",
             "",

@@ -280,8 +280,6 @@ def test_protocol_v4_workspace_and_web_prefix_is_a_canonical_snapshot(tmp_path):
     assert [item["function"]["name"] for item in definitions] == [
         "edit_file",
         "find_files",
-        "git_diff",
-        "inspect_repository",
         "read_file",
         "read_tool_output",
         "search_code",
@@ -296,5 +294,5 @@ def test_protocol_v4_workspace_and_web_prefix_is_a_canonical_snapshot(tmp_path):
             [{"role": "system", "content": f"{BASE_PROMPT}\n\n{EVIDENCE_PROMPT}"}],
             definitions,
         )
-        == "aef2f43b9d050f0ed3eae691645ed151ea6880d6ff55beec8efd6580a5f6a468"
+        == "a513bdd5ce99fa07c45a2753304b7d0706a9567720cb4bcc17e4e9cc865dee14"
     )

@@ -21,7 +21,7 @@ from ...runtime.tools.execution_profile import (
 )
 from ...runtime.workspace.paths import Workspace
 from ..tasks.registry import task_registry
-from .shell_tasks import start_join_shell_task, start_shell_task
+from .shell_tasks import resolve_shell_cwd, start_join_shell_task, start_shell_task
 
 if TYPE_CHECKING:
     from ...runtime.tools.mutations import MutationRecorder
@@ -65,6 +65,7 @@ async def run_shell(
             "workspace_lock": "released_after_spawn",
             "run_rollback": "excluded",
             "shell_version": plan.shell_version,
+            "cwd": resolve_shell_cwd(workspace, plan),
         }
         return ToolResult(
             data,
@@ -92,6 +93,7 @@ async def run_shell(
             "join_required": True,
             "completion_delivery": "event",
             "shell_version": plan.shell_version,
+            "cwd": resolve_shell_cwd(workspace, plan),
         }
         return ToolResult(
             data,
@@ -112,7 +114,7 @@ async def run_shell(
         [
             DisplayField("Shell", f"PowerShell {plan.shell_version}"),
             DisplayField("命令", plan.display_command or plan.command),
-            DisplayField("工作目录", plan.cwd),
+            DisplayField("工作目录", str(data.get("cwd") or "")),
             DisplayField("退出码", str(data.get("exit_code", -1))),
             DisplayField("耗时", f"{int(data.get('elapsed_ms', 0)) / 1000:.1f} 秒"),
         ],

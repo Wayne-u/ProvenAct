@@ -11,29 +11,29 @@ CPP_TASK = """
 必须使用 PowerShell 7 项目相对路径，执行 `cmake -S . -B build -G Ninja`、
 `cmake --build build`、`ctest --test-dir build --output-on-failure`，并直接运行生成的
 packet_codec 处理 samples/input.bin。核对 input、encoded、decoded 的更新时间、大小和
-SHA-256，确认 decoded 与 input 字节完全相同。最后使用 git_diff 审查改动并给出真实结果；
+SHA-256，确认 decoded 与 input 字节完全相同。最后用 Shell 执行 `git diff --` 审查改动并给出真实结果；
 不要只描述命令，也不要在测试成功前结束。
 """
 CPP_CONTINUE = (
-    "继续完成上一轮未完成项：核对产物哈希和往返结果，执行 git_diff 审查后给出最终结论。"
+    "继续完成上一轮未完成项：核对产物哈希和往返结果，执行 `git diff --` 审查后给出最终结论。"
 )
 
 PYTHON_TASK = """
 对这个多文件 Python 项目做一次真实缺陷修复。先运行 `python -m pytest -q` 保留初始非零
 结果，再读取相关实现并修复金额舍入和库存状态问题。运行 `python -m inventory.cli` 核对
-业务输出，最后运行完整 pytest，并用 git_diff 做代码审查。必须根据失败继续诊断和修改，
+业务输出，最后运行完整 pytest，并用 Shell 执行 `git diff --` 做代码审查。必须根据失败继续诊断和修改，
 不要跳过任何一项，也不要为测试写特例。
 """
-PYTHON_CONTINUE = "继续上一轮未完成项：完成业务脚本与全量 pytest 验证，执行 git_diff 审查后给出最终结论。"
+PYTHON_CONTINUE = "继续上一轮未完成项：完成业务脚本与全量 pytest 验证，执行 `git diff --` 审查后给出最终结论。"
 
 REACT_TASK = """
 修复这个 React/TypeScript 购物车的真实状态和交互缺陷。先运行现有 Vitest 复现失败，
 检查组件与单元/E2E 用例后修改生产代码。随后必须依次执行 `npm test`、`npm run lint`、
-`npm run build`、`npm run e2e`；任何失败都要继续诊断直至四项通过。最后用 git_diff
+`npm run build`、`npm run e2e`；任何失败都要继续诊断直至四项通过。最后用 Shell 执行 `git diff --`
 审查最终修改，并在回答中准确列出真实命令结果。
 """
 REACT_CONTINUE = (
-    "继续上一轮未完成项：运行尚未完成的检查，修复真实失败，并用 git_diff 完成最终审查。"
+    "继续上一轮未完成项：运行尚未完成的检查，修复真实失败，并用 `git diff --` 完成最终审查。"
 )
 
 

@@ -610,6 +610,7 @@ async def test_single_axis_rollback_records_workspace_context_divergence(
                 profile=profile,
                 current_content="继续",
                 folder_ids=[],
+                workspace_root=str(workspace.root),
                 extra_tools=tuple(chat_workspace_tools(workspace)),
             )
             prompt = "\n".join(message["content"] for message in prepared.messages)

@@ -235,6 +235,7 @@ def create_conversation_run(
         folder_ids=[
             folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
         ],
+        workspace_root=str(resolved.workspace.root),
         knowledge_required=snapshot.knowledge_explicit,
         workspace_paths=tuple(snapshot.workspace_paths),
         extra_tools=tuple(

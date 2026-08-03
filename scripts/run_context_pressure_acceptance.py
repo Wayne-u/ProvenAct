@@ -133,8 +133,7 @@ def _prompt() -> str:
     return (
         f"这是一次完整的产品设计研究交付。请逐一使用 read_file 读取以下 {BRIEF_COUNT} "
         "份研究简报，每批最多并行读取 6 份，start_line=1、line_count=200；"
-        "不得用 shell、search_code、"
-        "inspect_repository 或其他方式绕过逐文件阅读。文件列表："
+        "不得用 shell、search_code 或其他方式绕过逐文件阅读。文件列表："
         f"{paths}。\n\n"
         "全部阅读完成后，使用 frontend-design Skill 的方法完成 delivery/index.html："
         "做成单文件、响应式、可键盘操作的运营控制台设计研究页，包含明确的主题、审计摘要、"
@@ -299,7 +298,7 @@ def _score(record: dict, workspace: Path) -> dict:
     expected_paths = {
         f"briefs/brief-{index:02d}.txt" for index in range(1, BRIEF_COUNT + 1)
     }
-    forbidden_attempts = {"shell", "search_code", "inspect_repository"} & {
+    forbidden_attempts = {"shell", "search_code"} & {
         item["name"] for item in tools
     }
     completed_reads = set()
@@ -308,7 +307,7 @@ def _score(record: dict, workspace: Path) -> dict:
         if item["name"] == "read_file" and item["status"] == "completed":
             completed_reads.add(item["arguments"].get("path"))
         elif (
-            item["name"] in {"shell", "search_code", "inspect_repository"}
+            item["name"] in {"shell", "search_code"}
             and item["status"] == "completed"
             and not expected_paths <= completed_reads
         ):

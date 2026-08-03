@@ -274,6 +274,9 @@ def get_context_preview(
             conversation=conversation,
             profile=profile,
             folder_ids=folder_ids,
+            workspace_root=(
+                active_run.workspace_root if active_run else str(resolved.workspace.root)
+            ),
             knowledge_required=resolved.snapshot.knowledge_explicit,
             agent_mode=(
                 active_run.agent_mode

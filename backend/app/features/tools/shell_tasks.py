@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -22,6 +23,11 @@ from app.runtime.workspace.locks import workspace_access_lock
 from app.runtime.workspace.paths import Workspace
 
 
+def resolve_shell_cwd(workspace: Workspace, plan: ShellPlan) -> str:
+    cwd = Path(plan.cwd).expanduser()
+    return str(cwd.resolve(strict=True) if cwd.is_absolute() else workspace.resolve(plan.cwd))
+
+
 def shell_result_data(
     result: ShellExecutionResult,
     plan: ShellPlan,
@@ -29,7 +35,7 @@ def shell_result_data(
 ) -> dict:
     return {
         "command": result.command,
-        "cwd": plan.cwd,
+        "cwd": result.cwd,
         "shell_version": plan.shell_version,
         "exit_code": result.exit_code,
         "stdout_tail": result.stdout_tail,

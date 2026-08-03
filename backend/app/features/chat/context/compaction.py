@@ -111,6 +111,7 @@ def _request_context(
         folder_ids=[
             folder_id for scope in knowledge_scopes for folder_id in scope.retrieval_folder_ids
         ],
+        workspace_root=str(resolved.workspace.root),
         knowledge_required=resolved.snapshot.knowledge_explicit,
         workspace_paths=tuple(resolved.snapshot.workspace_paths),
         extra_tools=(*workspace_specs, *network_specs, *skill_specs),

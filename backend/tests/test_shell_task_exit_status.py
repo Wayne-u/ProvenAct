@@ -14,6 +14,7 @@ async def _nonzero_result(_executor, _workspace, plan, **kwargs):
         observer(12345)
     return ShellExecutionResult(
         plan.command,
+        str(_workspace.root),
         7,
         "",
         "command failed",

@@ -362,6 +362,7 @@ async def test_detached_shell_releases_workspace_lock_after_spawn(
         await release.wait()
         return ShellExecutionResult(
             current_plan.command,
+            str(_workspace.root),
             0,
             "",
             "",
@@ -412,6 +413,7 @@ async def test_canceling_background_shell_releases_workspace_lock(
         await asyncio.Event().wait()
         return ShellExecutionResult(
             current_plan.command,
+            str(_workspace.root),
             0,
             "",
             "",
@@ -457,6 +459,7 @@ async def test_foreground_shell_yields_without_restarting_and_keeps_its_lock(
         await release.wait()
         return ShellExecutionResult(
             current_plan.command,
+            str(_workspace.root),
             0,
             "same-process",
             "",
@@ -532,6 +535,7 @@ async def test_yielded_mutating_shell_has_one_handler_owned_audit(
         (current_workspace.root / "result.txt").write_text("done", encoding="utf-8")
         return ShellExecutionResult(
             current_plan.command,
+            str(current_workspace.root),
             0,
             "",
             "",

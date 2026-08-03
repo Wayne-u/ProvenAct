@@ -3,7 +3,6 @@ from __future__ import annotations
 import difflib
 from functools import partial
 from pathlib import Path
-from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -19,7 +18,6 @@ from ...runtime.tools.execution_profile import (
     workspace_read_profile,
 )
 from ...runtime.workspace.authorized_paths import bind_file_path, bind_search_path
-from ...runtime.workspace.git_reader import GitReader
 from ...runtime.workspace.paths import Workspace, WorkspacePathError
 from ...runtime.workspace.reader import WorkspaceReader
 from ...runtime.workspace.resources import resource_key
@@ -68,10 +66,6 @@ def _read_receipt(
     )
 
 
-class InspectRepositoryInput(BaseModel):
-    include_git_status: bool = True
-
-
 class ReadFileInput(BaseModel):
     path: str = Field(
         min_length=1,
@@ -115,11 +109,6 @@ class FindFilesInput(BaseModel):
     max_results: int = Field(default=100, ge=1, le=300)
 
 
-class GitDiffInput(BaseModel):
-    scope: Literal["working", "staged", "all"] = "all"
-    max_files: int = Field(default=30, ge=1, le=50)
-
-
 def _read_file_execution(
     workspace: Workspace,
     value: BaseModel,
@@ -133,25 +122,6 @@ def _read_file_execution(
         else (workspace.root / workspace.validate_relative(params.path)).resolve(strict=False)
     )
     return path_read_profile(workspace.root, target)
-
-
-async def inspect_repository(
-    workspace: Workspace, _context: ToolContext, value: BaseModel
-) -> ToolResult:
-    params = InspectRepositoryInput.model_validate(value)
-    data = WorkspaceReader(workspace).inspect()
-    if params.include_git_status and data["git_repository"]:
-        data["git_status"] = await GitReader(workspace).status()
-    return ToolResult(
-        data,
-        f"识别到 {len(data['projects'])} 个项目入口",
-        [
-            DisplayField("工作区", data["workspace"]),
-            DisplayField("项目入口", str(len(data["projects"]))),
-        ],
-        model_payload=data,
-        context_key="workspace:inspection",
-    )
 
 
 async def read_file(
@@ -275,28 +245,6 @@ async def find_files(workspace: Workspace, context: ToolContext, value: BaseMode
     )
 
 
-async def git_diff(workspace: Workspace, _context: ToolContext, value: BaseModel) -> ToolResult:
-    params = GitDiffInput.model_validate(value)
-    try:
-        result = await GitReader(workspace).diff(params.scope, params.max_files)
-    except ValueError as exc:
-        raise ToolFailure(str(exc)) from exc
-    data = {
-        "scope": params.scope,
-        "files": result.files,
-        "diff": result.text,
-        "truncated": result.truncated,
-    }
-    return ToolResult(
-        data,
-        f"读取 {len(result.files)} 个文件的 Git diff",
-        [DisplayField("变更文件", result.files or "无")],
-        result.citations,
-        model_payload=data,
-        context_key=f"workspace:git_diff:{params.scope}",
-    )
-
-
 def _fields(value: BaseModel) -> list[DisplayField]:
     fields = []
     for name, label in (
@@ -305,7 +253,6 @@ def _fields(value: BaseModel) -> list[DisplayField]:
         ("line_count", "行数"),
         ("query", "搜索词"),
         ("glob", "文件模式"),
-        ("scope", "范围"),
     ):
         current = getattr(value, name, None)
         if current:
@@ -318,16 +265,6 @@ def code_read_tools(
 ) -> list[ToolSpec]:
     capability = frozenset({"workspace_read"})
     return [
-        ToolSpec(
-            "inspect_repository",
-            "检查代码仓库",
-            "开始代码任务时使用，识别目录、项目类型、清单文件和 Git 状态；不读取正文。",
-            InspectRepositoryInput,
-            partial(inspect_repository, workspace),
-            _fields,
-            capabilities=capability,
-            execution=workspace_read_profile(workspace.root),
-        ),
         ToolSpec(
             "find_files",
             "查找文件",
@@ -372,16 +309,5 @@ def code_read_tools(
             result_kind="evidence",
             capabilities=capability,
             execution_resolver=partial(_read_file_execution, workspace),
-        ),
-        ToolSpec(
-            "git_diff",
-            "查看 Git 差异",
-            "查看非敏感文件的工作区或暂存区差异；不用于修改、提交或重写历史。",
-            GitDiffInput,
-            partial(git_diff, workspace),
-            _fields,
-            result_kind="evidence",
-            capabilities=capability,
-            execution=workspace_read_profile(workspace.root),
         ),
     ]

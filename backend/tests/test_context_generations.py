@@ -98,6 +98,7 @@ def test_context_builder_has_no_fixed_recent_turn_limit(tmp_path: Path):
             profile=profile,
             current_content="继续",
             folder_ids=[],
+            workspace_root=project.root_path,
         )
 
         dialogue = [message for message in prepared.messages if message["role"] != "system"]

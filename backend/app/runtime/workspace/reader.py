@@ -16,15 +16,6 @@ from .paths import (
 )
 
 
-MANIFESTS = {
-    "pyproject.toml": "python",
-    "pytest.ini": "python",
-    "package.json": "node",
-    "CMakeLists.txt": "cmake",
-}
-MANIFEST_PRIORITY = {name: index for index, name in enumerate(MANIFESTS)}
-
-
 def _safe_directories(root: str, names: list[str]) -> list[str]:
     result = []
     for name in names:
@@ -63,45 +54,6 @@ def _code_citation(
 class WorkspaceReader:
     def __init__(self, workspace: Workspace) -> None:
         self.workspace = workspace
-
-    def inspect(self) -> dict[str, Any]:
-        top_level: list[dict[str, str]] = []
-        for item in sorted(self.workspace.root.iterdir(), key=lambda value: value.name.casefold()):
-            if Workspace.is_sensitive(item.name) or item.is_symlink() or item.is_junction():
-                continue
-            top_level.append({"name": item.name, "kind": "directory" if item.is_dir() else "file"})
-            if len(top_level) >= 120:
-                break
-        projects: dict[tuple[str, str], dict[str, str]] = {}
-        for root, directories, files in os.walk(self.workspace.root, followlinks=False):
-            relative_root = Path(root).relative_to(self.workspace.root)
-            if len(relative_root.parts) >= 4:
-                directories[:] = []
-            else:
-                directories[:] = _safe_directories(root, directories)
-            for filename in sorted(files, key=str.casefold):
-                project_type = MANIFESTS.get(filename)
-                if not project_type:
-                    continue
-                relative = relative_root.as_posix() if relative_root.parts else "."
-                candidate = {
-                    "path": relative,
-                    "type": project_type,
-                    "manifest": (relative_root / filename).as_posix(),
-                }
-                key = (relative, project_type)
-                current = projects.get(key)
-                if not current or MANIFEST_PRIORITY[filename] < MANIFEST_PRIORITY[
-                    Path(current["manifest"]).name
-                ]:
-                    projects[key] = candidate
-        return {
-            "workspace": self.workspace.root.name,
-            "workspace_id": self.workspace.workspace_id,
-            "git_repository": (self.workspace.root / ".git").is_dir(),
-            "top_level": top_level,
-            "projects": sorted(projects.values(), key=lambda item: (item["path"], item["type"])),
-        }
 
     def find_files(self, relative: str, glob: str, max_results: int) -> dict[str, Any]:
         if Workspace.is_traversal_excluded(relative):

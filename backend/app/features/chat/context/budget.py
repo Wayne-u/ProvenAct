@@ -24,6 +24,7 @@ from app.features.chat.prompts import (
     agent_mode_message,
     build_chat_system_messages,
     tool_runtime_message,
+    workspace_message,
 )
 from app.features.chat.context.history import history_token_breakdown, run_history_turns
 from app.features.chat.attachments import (
@@ -135,6 +136,7 @@ def _context_parts(
     folder_ids: list[str],
     *,
     knowledge_required: bool,
+    workspace_root: str,
     agent_mode: AgentMode = "default",
     workspace_paths: tuple[str, ...] = (),
     extra_tools: tuple[ToolSpec, ...] = (),
@@ -235,6 +237,7 @@ def _context_parts(
             )
         )
     system_messages.append(agent_mode_message(agent_mode))
+    system_messages.append(workspace_message(workspace_root))
     if conversation:
         active_services = active_service_system_message(
             session,
@@ -327,6 +330,7 @@ def preview_chat_context(
     knowledge_scopes: tuple[KnowledgeScope, ...],
     profile: ModelProfile,
     folder_ids: list[str],
+    workspace_root: str,
     knowledge_required: bool = False,
     agent_mode: AgentMode = "default",
     workspace_paths: tuple[str, ...] = (),
@@ -345,6 +349,7 @@ def preview_chat_context(
         conversation,
         folder_ids,
         knowledge_required=knowledge_required,
+        workspace_root=workspace_root,
         agent_mode=agent_mode,
         workspace_paths=workspace_paths,
         extra_tools=extra_tools,
@@ -464,6 +469,7 @@ def prepare_chat_context(
     profile: ModelProfile,
     current_content: str | list[dict[str, object]],
     folder_ids: list[str],
+    workspace_root: str,
     knowledge_required: bool = False,
     agent_mode: AgentMode = "default",
     workspace_paths: tuple[str, ...] = (),
@@ -481,6 +487,7 @@ def prepare_chat_context(
         conversation,
         folder_ids,
         knowledge_required=knowledge_required,
+        workspace_root=workspace_root,
         agent_mode=agent_mode,
         workspace_paths=workspace_paths,
         extra_tools=extra_tools,

@@ -543,7 +543,7 @@ async def test_required_first_tool_names_reject_an_unrelated_tool():
 
         @staticmethod
         def definitions(**_kwargs):
-            return [{"type": "function", "function": {"name": "inspect_repository"}}]
+            return [{"type": "function", "function": {"name": "find_files"}}]
 
         @staticmethod
         def get(_name):
@@ -561,7 +561,7 @@ async def test_required_first_tool_names_reject_an_unrelated_tool():
                     {
                         "id": "call-1",
                         "function": {
-                            "name": "inspect_repository",
+                            "name": "find_files",
                             "arguments": "{}",
                         },
                     }
@@ -611,8 +611,8 @@ def _required_registry() -> ToolRegistry:
                 lambda _value: [],
             ),
             ToolSpec(
-                "inspect_repository",
-                "检查仓库",
+                "find_files",
+                "查找文件",
                 "",
                 RequiredKnowledgeInput,
                 _unused_tool,
@@ -659,7 +659,7 @@ async def test_required_first_tool_rejects_invalid_parameters_with_stable_schema
             required_first_tool_names=frozenset({"search_knowledge"}),
         )
 
-    assert offered_names == ["inspect_repository", "search_knowledge"]
+    assert offered_names == ["find_files", "search_knowledge"]
 
 
 @pytest.mark.asyncio
@@ -673,7 +673,7 @@ async def test_required_first_tool_keeps_valid_knowledge_call_from_a_mixed_batch
                     {
                         "id": "workspace-first",
                         "function": {
-                            "name": "inspect_repository",
+                            "name": "find_files",
                             "arguments": arguments,
                         },
                     },
@@ -710,7 +710,7 @@ async def test_required_first_tool_keeps_valid_knowledge_call_from_a_mixed_batch
 
     assert result.stop_reason == "round_limit"
     assert any(
-        item.phase == "failed" and item.tool_name == "inspect_repository" for item in activities
+        item.phase == "failed" and item.tool_name == "find_files" for item in activities
     )
     assert any(
         item.phase == "finished" and item.tool_name == "search_knowledge" for item in activities

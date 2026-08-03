@@ -168,11 +168,9 @@ def test_tool_context_contains_only_orchestration_identity():
 def test_code_registry_is_read_only_and_has_expected_tools(tmp_path: Path):
     specs = code_read_tools(Workspace.open(str(tmp_path)))
     assert {spec.name for spec in specs} == {
-        "inspect_repository",
         "find_files",
         "search_code",
         "read_file",
-        "git_diff",
     }
     assert all(spec.declared_effect == "read_only" for spec in specs)
     assert all(spec.capabilities == frozenset({"workspace_read"}) for spec in specs)
@@ -187,11 +185,9 @@ def test_chat_workspace_registry_adds_edit_and_shell_tools(tmp_path: Path):
     }
 
     assert set(specs) == {
-        "inspect_repository",
         "find_files",
         "search_code",
         "read_file",
-        "git_diff",
         "read_tool_output",
         "edit_file",
         "shell",

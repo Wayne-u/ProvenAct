@@ -35,6 +35,17 @@ from acceptance.projects import (  # noqa: E402
 )
 
 
+def used_shell_git_diff(events: list[dict]) -> bool:
+    for event in tool_events(events):
+        tool = event["tool"]
+        if tool["tool_name"] != "shell":
+            continue
+        parameters = {item["label"]: item["value"] for item in tool["parameters"]}
+        if "git diff" in str(parameters.get("命令") or "").casefold():
+            return True
+    return False
+
+
 class FullChainAcceptance(ApprovalScenario):
     def __init__(self) -> None:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -207,7 +218,7 @@ class FullChainAcceptance(ApprovalScenario):
             "模型实际修改并执行项目",
             record,
         )
-        self.require("git_diff" in names, "模型在结束前执行 diff 审查", record)
+        self.require(used_shell_git_diff(events), "模型在结束前执行 git diff 审查", record)
         changes = self.api.json("GET", f"/runs/{source_run['id']}/workspace-changes")
         self.require(source_run["can_revert"], "终态运行可回退源码", record)
         self.require(
@@ -307,7 +318,7 @@ class FullChainAcceptance(ApprovalScenario):
             )
         names = [item["tool"]["tool_name"] for item in tool_events(events)]
         self.require(
-            "edit_file" in names and "git_diff" in names,
+            "edit_file" in names and used_shell_git_diff(events),
             "前端修改经过 diff 审查",
             record,
         )
