@@ -1,3 +1,5 @@
+"""Process-tree execution and cancellation integration."""
+
 import asyncio
 import json
 import os

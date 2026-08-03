@@ -1,3 +1,5 @@
+"""Windows shell permission policy integration."""
+
 import os
 import shutil
 from pathlib import Path

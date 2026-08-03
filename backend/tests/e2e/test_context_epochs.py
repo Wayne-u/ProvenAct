@@ -1,3 +1,5 @@
+"""Long-running context epoch integration scenarios."""
+
 import json
 from collections import defaultdict
 from pathlib import Path
@@ -9,6 +11,7 @@ from sqlalchemy import delete, select
 from app.core.config import get_settings
 from app.features.chat.api.schemas import RunCreate
 from app.features.chat.context.models import ContextGeneration, ModelCallUsage
+from app.features.chat.context.compaction import compaction_watermarks
 from app.features.chat.context.store import initialize_conversation_context
 from app.features.chat.runs.lifecycle import create_conversation_run
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
@@ -18,7 +21,7 @@ from app.ingestion.chunking import token_count, truncate_tokens
 from app.persistence.database import SessionLocal
 from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
-from app.runtime.context import serialized_tokens
+from app.runtime.context import context_limits, serialized_tokens
 from app.runtime.tools.prompt_lineage import tool_schema_hash
 from app.runtime.workspace.paths import Workspace
 
@@ -29,20 +32,23 @@ MILESTONE_ONE = "MILESTONE-ONE-VERIFIED"
 MILESTONE_TWO = "MILESTONE-TWO-VERIFIED"
 FACT_ONLY = "FACT-ONLY-EXACT-VALUE-7C91"
 FINAL_ANSWER = "两次自动 L3 后，ALPHA 约束和两个业务里程碑仍完整保留。"
+BUSINESS_FILE_COUNT = 12
+TEST_CONTEXT_WINDOW = 80_000
 
 
-def _long_business_files(root: Path, count: int = 40) -> None:
+def _long_business_files(root: Path) -> None:
     target_tokens = get_settings().agent_tool_result_max_tokens - 800
     assert target_tokens >= 4_000
-    for file_index in range(count):
+    payload = truncate_tokens(
+        " ".join(f"requirement-{item:05d}" for item in range(3_000)),
+        target_tokens,
+    )
+    for file_index in range(BUSINESS_FILE_COUNT):
         marker = f"business-part-{file_index:02d}"
-        content = truncate_tokens(
-            " ".join(
-                f"{marker}-requirement-{item:05d}" for item in range(1_500)
-            ),
-            target_tokens,
+        (root / f"{marker}.txt").write_text(
+            f"{marker} {payload}",
+            encoding="utf-8",
         )
-        (root / f"{marker}.txt").write_text(content, encoding="utf-8")
 
 
 def _compact_decision(index: int) -> dict:
@@ -132,9 +138,9 @@ class _LongBusinessClient:
                 "output_tokens": 30,
                 "cached_input_tokens": visible_tokens // 2,
             }
-        if self.file_index >= 40:
+        if self.file_index >= BUSINESS_FILE_COUNT:
             raise AssertionError(
-                "40 个业务分片内没有完成两次自动 L3："
+                f"{BUSINESS_FILE_COUNT} 个业务分片内没有完成两次自动 L3："
                 f"compactions={self.compactions}, "
                 f"epoch_peaks={ {key: values[-1] for key, values in self.epoch_inputs.items()} }"
             )
@@ -172,6 +178,10 @@ async def test_same_run_survives_two_automatic_l3_epochs(monkeypatch, tmp_path):
     )
     with SessionLocal() as session:
         profile = session.scalar(select(ModelProfile).where(ModelProfile.kind == "chat"))
+        profile.context_window = TEST_CONTEXT_WINDOW
+        expected_target_tokens = compaction_watermarks(
+            context_limits(profile).input_tokens
+        )[1]
         workspace = Workspace.open(str(tmp_path))
         project = Project(
             name=f"double-l3-{uuid4()}",
@@ -232,7 +242,7 @@ async def test_same_run_survives_two_automatic_l3_epochs(monkeypatch, tmp_path):
         assert all(item.source_run_id == run.id for item in generations)
         assert all(item.before_tokens >= item.trigger_tokens for item in generations)
         assert all(item.after_tokens <= item.target_tokens for item in generations)
-        assert all(item.target_tokens == 48_000 for item in generations)
+        assert all(item.target_tokens == expected_target_tokens for item in generations)
         assert all(item.target_ratio == 30 for item in generations)
         assert all(item.tool_schema_hash == run.tool_schema_hash for item in generations)
         assert generations[0].source_group_seq < generations[1].source_group_seq

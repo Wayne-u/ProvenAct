@@ -29,27 +29,16 @@ def _markers(engine) -> set[str]:
         }
 
 
-def test_fresh_database_creates_only_the_current_schema(tmp_path: Path):
+def test_current_schema_is_created_and_latest_legacy_schema_is_adopted(tmp_path: Path):
     register_models()
-    target = _engine(tmp_path / "fresh.db")
+    target = _engine(tmp_path / "current.db")
     try:
         ensure_database_schema(target, Base.metadata)
 
         assert set(Base.metadata.tables) <= set(inspect(target).get_table_names())
         assert _markers(target) == {CURRENT_SCHEMA}
-    finally:
-        target.dispose()
-
-
-def test_latest_legacy_schema_is_adopted_without_transforming_data(tmp_path: Path):
-    register_models()
-    target = _engine(tmp_path / "current.db")
-    try:
-        Base.metadata.create_all(target)
         with target.begin() as connection:
-            connection.exec_driver_sql(
-                "CREATE TABLE schema_migrations (version VARCHAR(120) PRIMARY KEY)"
-            )
+            connection.exec_driver_sql("DELETE FROM schema_migrations")
             connection.exec_driver_sql(
                 "INSERT INTO schema_migrations (version) VALUES (?)",
                 (LATEST_LEGACY_SCHEMA,),

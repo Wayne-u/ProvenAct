@@ -1,3 +1,5 @@
+"""PowerShell analysis, execution and policy integration."""
+
 import asyncio
 import os
 import shutil

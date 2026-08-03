@@ -1,3 +1,5 @@
+"""Workspace change workflows exercised through the complete tool stack."""
+
 import json
 import os
 import shutil

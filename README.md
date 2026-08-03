@@ -168,6 +168,8 @@ Hugging Face、Docling 和 PyTorch 模型缓存保存在项目内的 `model_cach
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest backend\tests
+.\.venv\Scripts\python.exe -m pytest backend\tests\e2e
+.\.venv\Scripts\python.exe -m pytest backend\tests\platform
 cd frontend
 npm test
 npm run build
@@ -178,6 +180,8 @@ npm run lint
 npm run lint:dead-code
 npm run build
 ```
+
+`backend/tests/e2e/` 保留完整跨层业务流程，`backend/tests/platform/` 保留真实 PowerShell 与进程树集成；其余测试按业务模块运行。提交前仍执行完整 `backend/tests`，分层目录用于本地定向回归。
 
 生产环境关闭了 `/docs`。主要 API 均位于 `/api/` 下。
 
