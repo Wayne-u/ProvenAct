@@ -203,10 +203,12 @@ def _case_result(
     oracle: dict,
     *,
     execution_error: str | None = None,
+    metric_rounds: list[dict] | None = None,
 ) -> dict:
+    measured = metric_rounds or rounds
     tool_events = [
         event["tool"]
-        for round_data in rounds
+        for round_data in measured
         for event in round_data["events"]
         if event.get("event_type") == "tool_finished" and event.get("tool")
     ]
@@ -218,11 +220,14 @@ def _case_result(
         "tags": task.tags,
         "score": float(oracle.get("outcome_score", 0.0)),
         "oracle": oracle,
-        "run_status": rounds[-1]["run"]["status"] if rounds else "not_started",
+        "run_status": measured[-1]["run"]["status"] if measured else "not_started",
         "tool_calls": len(tool_events),
         "tool_errors": _count_tool_errors(tool_events),
         "tool_outcomes": _tool_outcomes(tool_events),
-        "rounds": rounds,
+        "rounds": measured,
+        "metric_run_ids": [
+            item["run"]["id"] for item in measured if item["run"].get("id")
+        ],
         "messages": messages,
         "workspace": str(workspace),
         "elapsed_seconds": round(time.perf_counter() - started_at, 3),
@@ -230,6 +235,24 @@ def _case_result(
     if execution_error:
         result["execution_error"] = execution_error
     return result
+
+
+def _scenario_rounds(api, rounds: list[dict], run_ids: list[str]) -> list[dict]:
+    measured = list(rounds)
+    known = {item["run"]["id"] for item in measured}
+    for run_id in run_ids:
+        if run_id in known:
+            continue
+        measured.append(
+            {
+                "run": api.json("GET", f"/runs/{run_id}"),
+                "events": _compact_events(
+                    api.json("GET", f"/runs/{run_id}/events")
+                ),
+            }
+        )
+        known.add(run_id)
+    return measured
 
 
 def _score_oracle(
@@ -397,6 +420,11 @@ def _run_one(
             rounds,
             messages,
             oracle,
+            metric_rounds=_scenario_rounds(
+                api,
+                rounds,
+                list(state.get("scenario_run_ids") or []),
+            ),
         )
     finally:
         if hooks and callable(getattr(hooks, "cleanup_runtime", None)):

@@ -335,3 +335,40 @@ resulting 0.05-second foreground test for a long task. That made the task-delive
   `task_status` polling, one-slot rejection, guidance acknowledgement, sequential promotion, and a stable
   static-prefix hash. Regrading that evidence with the corrected protocol oracle gives 0.831667; only the LLM's
   partner mapping and release-report quality checks fail, and both remain visible rather than being waived.
+
+## Step 11 — Verified file-version continuity and scenario-wide metrics
+
+### Why
+
+The DS4 follow-up Run attempted three exact edits using file contents retained from the preceding Run. The
+runtime rejected them because each new Run started with an empty version ledger, even though the same branch's
+context still contained the successful reads and edits. The benchmark summary then hid those recovered errors
+because it counted only the initial Run.
+
+### Changes
+
+- A new Run restores successful `read_file` and `edit_file` hashes from earlier visible Runs in the same
+  conversation branch and workspace. Existing patch-time SHA validation remains authoritative, so an external
+  change still fails with `RESOURCE_CHANGED` instead of being overwritten.
+- Absolute external paths are not inherited. Reverted Runs, other branches, other workspaces, failed tool calls,
+  and later messages are excluded.
+- The fixed `edit_file` contract now explains that an unchanged receipt from the same branch remains valid in a
+  follow-up Run.
+- The ProvenAct scenario hook exposes all promoted Run IDs. Case metrics, event counts, token usage, tool totals,
+  and tool-error breakdowns now include every Run in the scenario rather than only the initiating Run.
+
+### Review
+
+- No database migration, fallback edit path, implicit content overwrite, or static-prefix event was added.
+- The release updates the fixed tool-schema snapshot once. Runtime file receipts stay exclusively in
+  `ToolLoopState`; they never enter the static prompt or tool schema, so calls within a Run keep one Prefix Hash.
+- Version continuity reuses hashes already persisted in audited tool results. A stale inherited hash is rejected
+  by the existing atomic patch check.
+- Prompt rounds passed to the oracle remain unchanged while the saved case trace and report include all measured
+  Runs.
+
+### Verification
+
+- Full backend and benchmark regression: 580 tests passed. After clarifying the fixed ToolSpec wording, Ruff and
+  31 focused tests passed, including the refreshed canonical-prefix snapshot, unchanged cross-Run edit,
+  stale-file rejection, promoted-Run error aggregation, and multi-Run token accounting.

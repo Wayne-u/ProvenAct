@@ -173,7 +173,8 @@ def edit_file_tool(workspace: Workspace) -> ToolSpec:
         "编辑文件",
         (
             "创建或精确替换一个 UTF-8 文本文件，只传 path、old_text、new_text。"
-            "修改现有文件前必须先 read_file；old_text 必须直接复制自最新读取结果，"
+            "修改现有文件前必须持有当前分支有效的 read_file 版本凭证；同一分支上一 Run"
+            "的凭证仅在文件未变化时继续有效。old_text 必须直接复制自最新读取结果，"
             "统一 CRLF/LF 后恰好匹配一次。新文件或已读取的空文件使用空 old_text。"
             "不支持完整覆盖或模糊匹配，文件版本由运行时校验。项目外绝对路径会"
             "暂停等待用户按路径批准，同一次调用不能混合项目内与外部路径。"

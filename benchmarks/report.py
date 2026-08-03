@@ -77,14 +77,16 @@ def _event_count(results: list[dict], event_type: str) -> int:
     return sum(
         event.get("event_type") == event_type
         for result in results
-        for event in ((result.get("rounds") or [{}])[-1].get("events") or [])
+        for round_data in result.get("rounds") or []
+        for event in round_data.get("events") or []
     )
 
 
 def _token_usage(results: list[dict]) -> dict[str, int | float | None]:
     runs = [
-        (result.get("rounds") or [{}])[-1].get("run") or {}
+        round_data.get("run") or {}
         for result in results
+        for round_data in result.get("rounds") or []
     ]
     input_tokens = sum(int(run.get("input_tokens", 0) or 0) for run in runs)
     cached_input_tokens = sum(

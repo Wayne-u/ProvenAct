@@ -324,6 +324,7 @@ def after_round(context: dict, state: dict, _result) -> None:
                     ),
                 }
             )
+            state["scenario_run_ids"] = evidence["run_ids"]
     except Exception as error:
         evidence["completion_error"] = f"{type(error).__name__}: {error}"
     output.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")

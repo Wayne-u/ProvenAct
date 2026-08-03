@@ -294,5 +294,5 @@ def test_protocol_v4_workspace_and_web_prefix_is_a_canonical_snapshot(tmp_path):
             [{"role": "system", "content": f"{BASE_PROMPT}\n\n{EVIDENCE_PROMPT}"}],
             definitions,
         )
-        == "a513bdd5ce99fa07c45a2753304b7d0706a9567720cb4bcc17e4e9cc865dee14"
+        == "5a9d4b80c05c654042b31abcb0c743a90fe61dee1c3bb866fce27fcfa9533855"
     )

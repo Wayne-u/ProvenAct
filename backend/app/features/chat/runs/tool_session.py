@@ -22,6 +22,7 @@ from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.tools.web_search import network_tools
 from app.features.network.runtime import parse_run_network_snapshot
 from app.features.chat.context.budget import prepare_chat_context
+from app.features.chat.context.working_set import inherited_resource_versions
 from app.features.chat.attachments import message_attachments, prompt_content
 from app.features.chat.context.models import ModelCallUsage
 from app.features.models.client import ModelClient
@@ -342,6 +343,7 @@ def prepare_chat_tool_session(
         input_limit=prepared.limits.input_tokens,
         tool_schema_tokens=prepared.tool_schema_tokens,
         tool_schema_hash=run.tool_schema_hash,
+        resource_versions=inherited_resource_versions(session, run, workspace),
         context_epoch=run.context_epoch,
         lineage_epoch=run.context_epoch,
     )

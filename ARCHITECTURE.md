@@ -95,15 +95,22 @@ it receives the same sorted tool Schema as Default, while `ToolRuntime` rejects 
 resolved mutating execution profile before handler invocation. Switching back to Default only
 updates the Conversation preference and never sends a message or creates a Run.
 
-The first system message and sorted tool definitions form the stable prompt prefix. Mode, network
-availability, permission state, workspace state, and the dynamically detected PowerShell version
-are injected after that prefix. Web tool Schemas remain exposed when a provider is unavailable, so
-these runtime changes do not invalidate the prefix or provider cache lineage. Shell and its task
-controls likewise remain exposed when the project permission file is invalid; execution policy
-returns `CAPABILITY_UNAVAILABLE` rather than deleting Schema. Protocol v4 is the deliberate
-cutover for these contracts. Its workspace-plus-Web baseline prefix hash is
-`1c235f89a6f85a6859d87ca9258ba3700debdf77df7d1bd50ca79429cff2404e`; Skill
-activation is the only supported tool-Schema epoch transition after this cutover.
+The first system message and sorted tool definitions form the stable prompt prefix. Here “stable”
+is a runtime guarantee: after a Run is created, checkpoints, resumptions, compaction, guidance,
+task notifications, permissions, workspace state, and other dynamic events cannot rewrite that
+Run's prefix. It is not a source-code freeze across releases. A release may intentionally update a
+fixed prompt or ToolSpec and refresh its canonical snapshot; new Runs then use the new fixed prefix,
+while every call inside one Run still shares that prefix. Protocol versions track wire compatibility,
+not every wording-only ToolSpec revision.
+
+Mode, network availability, permission state, workspace state, and the dynamically detected
+PowerShell version are injected after that prefix. Web tool Schemas remain exposed when a provider
+is unavailable, so these runtime changes do not invalidate the prefix or provider cache lineage.
+Shell and its task controls likewise remain exposed when the project permission file is invalid;
+execution policy returns `CAPABILITY_UNAVAILABLE` rather than deleting Schema. Protocol v4 is the
+deliberate cutover for these contracts. The workspace-plus-Web canonical snapshot is enforced by
+the protocol regression test and intentionally refreshed when a release changes fixed contracts;
+Skill activation is the only supported in-Run tool-Schema epoch transition after this cutover.
 
 At Run creation, active project-owned detached services are appended as a bounded dynamic system
 snapshot after the stable prefix. The snapshot exposes only real task identifiers, status, PID, and

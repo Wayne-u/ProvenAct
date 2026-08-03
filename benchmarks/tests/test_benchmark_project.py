@@ -16,6 +16,7 @@ from benchmarks.harness_bench import (
     _load_module,
     _prepare_public_mock,
     _require_succeeded,
+    _scenario_rounds,
     _score_oracle,
     _tool_outcomes,
 )
@@ -138,6 +139,42 @@ def test_failed_case_result_is_checkpointable_with_usage(tmp_path):
     assert result["score"] == 0.0
     assert result["execution_error"] == "timed out"
     assert result["rounds"][0]["run"]["input_tokens"] == 100
+
+
+def test_scenario_metrics_include_promoted_runs(tmp_path):
+    class Api:
+        def json(self, _method, path):
+            if path == "/runs/run-2":
+                return {"id": "run-2", "status": "succeeded", "input_tokens": 20}
+            assert path == "/runs/run-2/events"
+            return [
+                {
+                    "event_type": "tool_finished",
+                    "tool": {
+                        "tool_name": "edit_file",
+                        "status": "error",
+                        "error_code": "RESOURCE_NOT_READ",
+                    },
+                }
+            ]
+
+    initial = [{"run": {"id": "run-1", "status": "succeeded"}, "events": []}]
+    measured = _scenario_rounds(Api(), initial, ["run-1", "run-2"])
+    result = _case_result(
+        Namespace(task_id="scenario", title="Scenario", tags=[]),
+        "harness_bench",
+        tmp_path,
+        0.0,
+        initial,
+        [],
+        {"outcome_score": 1.0},
+        metric_rounds=measured,
+    )
+
+    assert result["metric_run_ids"] == ["run-1", "run-2"]
+    assert result["tool_calls"] == 1
+    assert result["tool_errors"] == 1
+    assert len(result["rounds"]) == 2
 
 
 def test_oracle_exception_scores_only_that_case_as_zero(tmp_path):
@@ -476,7 +513,16 @@ def test_report_aggregates_harness_cases(tmp_path):
                             "reasoning_tokens": 5,
                             "model_calls": 2,
                         }
-                    }
+                    },
+                    {
+                        "run": {
+                            "input_tokens": 100,
+                            "cached_input_tokens": 60,
+                            "output_tokens": 20,
+                            "reasoning_tokens": 5,
+                            "model_calls": 2,
+                        }
+                    },
                 ],
             },
         )
@@ -498,13 +544,13 @@ def test_report_aggregates_harness_cases(tmp_path):
     assert report["scores"]["outcome_score"] == 0.75
     assert report["scores"]["tool_error_rate"] == 0.25
     assert report["token_usage"]["all"] == {
-        "input_tokens": 200,
-        "cached_input_tokens": 120,
-        "uncached_input_tokens": 80,
-        "output_tokens": 40,
-        "reasoning_tokens": 10,
-        "total_tokens": 240,
-        "model_calls": 4,
+        "input_tokens": 400,
+        "cached_input_tokens": 240,
+        "uncached_input_tokens": 160,
+        "output_tokens": 80,
+        "reasoning_tokens": 20,
+        "total_tokens": 480,
+        "model_calls": 8,
         "cache_hit_rate": 0.6,
     }
     assert "缓存命中率：**60.00%**" in (tmp_path / "summary.md").read_text("utf-8")
