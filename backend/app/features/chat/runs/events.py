@@ -128,6 +128,7 @@ _STREAM_FLUSH_SECONDS = 0.1
 
 def assistant_stream_observer(run_id: str):
     latest = ""
+    latest_disposition = "streaming"
     persisted = ""
     last_flush = 0.0
     flush_task: asyncio.Task[None] | None = None
@@ -142,9 +143,10 @@ def assistant_stream_observer(run_id: str):
             assistant = session.get(Message, run.assistant_message_id) if run else None
             if not run or not assistant or run.status in {"canceled", "failed"}:
                 return
-            if event_type == "assistant_stream_started":
-                assistant.content = ""
-            elif status == "continued":
+            if event_type == "assistant_stream_started" or status in {
+                "streaming",
+                "continued",
+            }:
                 assistant.content = ""
             else:
                 assistant.content = text
@@ -152,7 +154,7 @@ def assistant_stream_observer(run_id: str):
                 session,
                 run_id,
                 event_type,
-                "正在生成回答" if status == "running" else "回答片段生成结束",
+                "正在生成回答" if event_type != "assistant_stream_finished" else "回答片段生成结束",
                 status=status,
                 detail=text,
             )
@@ -166,7 +168,7 @@ def assistant_stream_observer(run_id: str):
         try:
             await asyncio.sleep(delay)
             if latest != persisted:
-                write_snapshot(latest, "assistant_stream_delta", "running")
+                write_snapshot(latest, "assistant_stream_delta", latest_disposition)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -188,7 +190,7 @@ def assistant_stream_observer(run_id: str):
             pass
 
     async def observe(update: AssistantStreamUpdate) -> None:
-        nonlocal latest, flush_error, flush_task
+        nonlocal latest, latest_disposition, flush_error, flush_task
         if flush_error:
             error = flush_error
             flush_error = None
@@ -196,17 +198,19 @@ def assistant_stream_observer(run_id: str):
         if update.phase == "started":
             await cancel_pending()
             latest = ""
-            write_snapshot("", "assistant_stream_started", "running")
+            latest_disposition = update.disposition
+            write_snapshot("", "assistant_stream_started", update.disposition)
             return
         if update.phase == "delta":
             if contains_internal_tool_protocol(update.text):
                 return
             latest = update.text
+            latest_disposition = update.disposition
             if latest == persisted or flush_task:
                 return
             delay = _STREAM_FLUSH_SECONDS - (time.perf_counter() - last_flush)
             if delay <= 0:
-                write_snapshot(latest, "assistant_stream_delta", "running")
+                write_snapshot(latest, "assistant_stream_delta", latest_disposition)
             else:
                 flush_task = asyncio.create_task(flush_pending(delay))
             return

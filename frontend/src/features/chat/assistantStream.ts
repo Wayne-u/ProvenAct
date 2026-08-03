@@ -32,7 +32,13 @@ export function projectAssistantStream(
     if (event.event_type === 'assistant_stream_started') {
       text = ''
     } else if (event.event_type === 'assistant_stream_delta') {
-      text = event.detail
+      if (event.status === 'answer') {
+        text = event.detail
+        progressText = ''
+      } else {
+        text = ''
+        progressText = event.detail
+      }
     } else if (event.event_type === 'assistant_stream_finished') {
       if (event.status === 'answer') {
         text = event.detail

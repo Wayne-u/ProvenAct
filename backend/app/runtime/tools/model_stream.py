@@ -1,14 +1,27 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Literal
 
 from app.runtime.tools.contracts import ToolDecisionClient
 from app.runtime.tools.state import (
+    FINAL_ANSWER_STREAM_MARKER,
     AssistantStreamObserver,
     AssistantStreamUpdate,
     observe_assistant_stream_durably,
 )
+
+
+def _stream_content(text: str) -> tuple[Literal["pending", "progress", "answer"], str]:
+    candidate = text.lstrip()
+    if not candidate or (
+        FINAL_ANSWER_STREAM_MARKER.startswith(candidate)
+        and candidate != FINAL_ANSWER_STREAM_MARKER
+    ):
+        return "pending", ""
+    if candidate.startswith(FINAL_ANSWER_STREAM_MARKER):
+        return "answer", candidate.removeprefix(FINAL_ANSWER_STREAM_MARKER).lstrip()
+    return "progress", text
 
 
 async def request_tool_decision(
@@ -23,19 +36,32 @@ async def request_tool_decision(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if observer:
         await observer(AssistantStreamUpdate("started"))
+
+    async def observe_snapshot(text: str) -> None:
+        if not observer:
+            return
+        route, visible = _stream_content(text)
+        if route == "pending":
+            return
+        await observer(
+            AssistantStreamUpdate(
+                "delta",
+                visible,
+                "answer" if route == "answer" else "streaming",
+            )
+        )
+
     try:
-        return await client.tool_decision_with_usage(
+        decision, usage = await client.tool_decision_with_usage(
             messages,
             definitions,
             thinking_effort=thinking_effort,
             tool_choice=tool_choice,
             max_tokens=max_tokens,
-            on_text_snapshot=(
-                (lambda text: observer(AssistantStreamUpdate("delta", text)))
-                if observer
-                else None
-            ),
+            on_text_snapshot=observe_snapshot if observer else None,
         )
+        _route, content = _stream_content(str(decision.get("content") or ""))
+        return {**decision, "content": content}, usage
     except asyncio.CancelledError:
         if observer:
             await observe_assistant_stream_durably(

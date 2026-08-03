@@ -17,6 +17,7 @@ from app.runtime.tools.contracts import (
     ToolSpec,
 )
 from app.runtime.tools.loop import run_tool_loop
+from app.runtime.tools.model_stream import request_tool_decision
 from app.runtime.tools.execution_profile import (
     serial_profile,
     workspace_read_profile,
@@ -24,7 +25,12 @@ from app.runtime.tools.execution_profile import (
 )
 from app.runtime.tools.prompt_lineage import record_prompt_request
 from app.runtime.tools.runtime import ToolRuntime
-from app.runtime.tools.state import AssistantStreamUpdate, BoundaryUpdate, ToolLoopState
+from app.runtime.tools.state import (
+    FINAL_ANSWER_STREAM_MARKER,
+    AssistantStreamUpdate,
+    BoundaryUpdate,
+    ToolLoopState,
+)
 from tests.tool_runtime_support import FakeRuntime, fake_spec, tool_context
 
 
@@ -82,9 +88,13 @@ async def test_tool_loop_projects_model_snapshots_and_final_disposition():
     class Client:
         async def tool_decision_with_usage(self, *_args, **kwargs):
             observe = kwargs["on_text_snapshot"]
-            await observe("正在")
-            await observe("正在回答")
-            return {"content": "正在回答", "tool_calls": []}, {"finish_reason": "stop"}
+            await observe("<provenact-final")
+            await observe(f"{FINAL_ANSWER_STREAM_MARKER}正在")
+            await observe(f"{FINAL_ANSWER_STREAM_MARKER}正在回答")
+            return {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}正在回答",
+                "tool_calls": [],
+            }, {"finish_reason": "stop"}
 
     updates = []
 
@@ -112,9 +122,40 @@ async def test_tool_loop_projects_model_snapshots_and_final_disposition():
     assert outcome.content == "正在回答"
     assert updates == [
         AssistantStreamUpdate("started"),
-        AssistantStreamUpdate("delta", "正在"),
-        AssistantStreamUpdate("delta", "正在回答"),
+        AssistantStreamUpdate("delta", "正在", "answer"),
+        AssistantStreamUpdate("delta", "正在回答", "answer"),
         AssistantStreamUpdate("finished", "正在回答", "answer"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_tool_decision_routes_unmarked_snapshots_as_progress():
+    class Client:
+        async def tool_decision_with_usage(self, *_args, **kwargs):
+            await kwargs["on_text_snapshot"]("正在检查工作区")
+            return {"content": "正在检查工作区", "tool_calls": []}, {
+                "finish_reason": "stop"
+            }
+
+    updates = []
+
+    async def observe(update: AssistantStreamUpdate):
+        updates.append(update)
+
+    decision, _usage = await request_tool_decision(
+        Client(),
+        [{"role": "user", "content": "检查"}],
+        [],
+        thinking_effort="off",
+        tool_choice="auto",
+        max_tokens=100,
+        observer=observe,
+    )
+
+    assert decision["content"] == "正在检查工作区"
+    assert updates == [
+        AssistantStreamUpdate("started"),
+        AssistantStreamUpdate("delta", "正在检查工作区", "streaming"),
     ]
 
 

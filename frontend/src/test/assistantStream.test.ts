@@ -27,8 +27,8 @@ describe('projectAssistantStream', () => {
   it('streams the latest full answer snapshot instead of appending chunks', () => {
     const projection = projectAssistantStream(message, run, [
       event(1, 'assistant_stream_started'),
-      event(2, 'assistant_stream_delta', '你'),
-      event(3, 'assistant_stream_delta', '你好'),
+      event(2, 'assistant_stream_delta', '你', 'answer'),
+      event(3, 'assistant_stream_delta', '你好', 'answer'),
     ])
 
     expect(projection).toEqual({
@@ -37,10 +37,22 @@ describe('projectAssistantStream', () => {
     })
   })
 
+  it('routes live tool-stage prose only to the progress line', () => {
+    const projection = projectAssistantStream(message, run, [
+      event(1, 'assistant_stream_started'),
+      event(2, 'assistant_stream_delta', '正在检查工作区', 'streaming'),
+    ])
+
+    expect(projection).toEqual({
+      text: '',
+      progressText: '正在检查工作区',
+    })
+  })
+
   it('keeps completed continued narrative as stable progress without showing it as chat', () => {
     const projection = projectAssistantStream(message, run, [
       event(1, 'assistant_stream_started'),
-      event(2, 'assistant_stream_delta', '我先读取文件'),
+      event(2, 'assistant_stream_delta', '我先读取文件', 'streaming'),
       event(3, 'assistant_stream_finished', '我先读取文件', 'continued'),
     ])
 
@@ -53,7 +65,7 @@ describe('projectAssistantStream', () => {
   it('does not add a synthetic cursor marker to streamed answer text', () => {
     const projection = projectAssistantStream(message, run, [
       event(1, 'assistant_stream_started'),
-      event(2, 'assistant_stream_delta', '正在实时回答'),
+      event(2, 'assistant_stream_delta', '正在实时回答', 'answer'),
     ])
 
     expect(projection.text).toBe('正在实时回答')
@@ -63,7 +75,7 @@ describe('projectAssistantStream', () => {
   it('replaces the streamed preview with the authoritative completed answer', () => {
     const projection = projectAssistantStream(message, run, [
       event(1, 'assistant_stream_started'),
-      event(2, 'assistant_stream_delta', '最终'),
+      event(2, 'assistant_stream_delta', '最终', 'answer'),
       event(3, 'assistant_stream_finished', '最终答案', 'answer'),
     ])
 

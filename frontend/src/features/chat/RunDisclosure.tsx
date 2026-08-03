@@ -117,7 +117,7 @@ function timelineItems(events: RunEvent[]): TimelineItem[] {
   return items
 }
 
-function ProcessGroup({ note, tools }: { note: RunEvent | null; tools: RunEvent[] }) {
+function ProcessGroup({ note, tools, startedAt }: { note: RunEvent | null; tools: RunEvent[]; startedAt: Map<string, string> }) {
   const [open, setOpen] = useState(false)
   const runEvents = tools.filter((event) => !event.tool)
   const toolEvents = tools.filter((event) => event.tool)
@@ -132,7 +132,7 @@ function ProcessGroup({ note, tools }: { note: RunEvent | null; tools: RunEvent[
           <span>工具详情</span>
           <small>{toolEvents.length} 个工具</small>
         </summary>
-        <div className="run-step-tools">{toolEvents.map((event) => <EventRow key={event.tool!.id} event={event} />)}</div>
+        <div className="run-step-tools">{toolEvents.map((event) => <EventRow key={event.tool!.id} event={event} startedAt={startedAt.get(event.tool!.id)} />)}</div>
       </details>}
     </section>
   )
@@ -149,10 +149,10 @@ function GuidanceTurn({ event }: { event: RunEvent }) {
   )
 }
 
-function Timeline({ events }: { events: RunEvent[] }) {
+function Timeline({ events, startedAt }: { events: RunEvent[]; startedAt: Map<string, string> }) {
   return <>{timelineItems(events).map((item) => item.kind === 'guidance'
     ? <GuidanceTurn key={item.event.id} event={item.event} />
-    : <ProcessGroup key={item.note?.id ?? item.tools[0].id} note={item.note} tools={item.tools} />)}</>
+    : <ProcessGroup key={item.note?.id ?? item.tools[0].id} note={item.note} tools={item.tools} startedAt={startedAt} />)}</>
 }
 
 export function RunDisclosure({
@@ -187,19 +187,11 @@ export function RunDisclosure({
     || event.event_type === 'skill_activated'
     || event.event_type.startsWith('context_compaction')
   ))
-  const lastBoundaryId = Math.max(0, ...displayedEvents.filter((event) => !event.tool).map((event) => event.id))
-  const liveTools = active
-    ? displayedEvents.filter((event) => event.tool && event.id > lastBoundaryId).slice(-3)
-    : []
-  const liveToolIds = new Set(liveTools.map((event) => event.tool!.id))
   const startedAt = new Map(
     allEvents
       .filter((event) => event.event_type === 'tool_started' && event.tool)
       .map((event) => [event.tool!.id, event.created_at]),
   )
-  const timelineEvents = liveTools.length
-    ? displayedEvents.filter((event) => !event.tool || !liveToolIds.has(event.tool.id))
-    : displayedEvents
   const explicitStatus = run.status !== 'running' || run.current_activity === '正在压缩上下文'
   const liveLabel = explicitStatus
     ? compactStatus(run, allEvents, citationCount)
@@ -221,8 +213,7 @@ export function RunDisclosure({
       </summary>
       <div className="run-disclosure-body">
         {run.scope.warnings.length > 0 && <div className="scope-warning" role="alert">{run.scope.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
-        <Timeline events={timelineEvents} />
-        {liveTools.length > 0 && <div className="run-live-tools">{liveTools.map((event) => <EventRow key={event.tool!.id} event={event} startedAt={startedAt.get(event.tool!.id)} />)}</div>}
+        <Timeline events={displayedEvents} startedAt={startedAt} />
         {!active && <div className="run-actions"><button type="button" disabled={actionBusy} onClick={onRestart}>重新回答</button></div>}
       </div>
     </details>

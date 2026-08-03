@@ -192,9 +192,26 @@ async def test_assistant_stream_events_keep_increasing_cursor(monkeypatch, tmp_p
 
     observe = assistant_stream_observer(ids[0])
     await observe(AssistantStreamUpdate("started"))
-    await observe(AssistantStreamUpdate("delta", "你"))
+    await observe(AssistantStreamUpdate("delta", "先检查工作区"))
     await asyncio.sleep(0.02)
-    await observe(AssistantStreamUpdate("delta", "你好"))
+
+    with SessionLocal() as session:
+        progress = session.scalars(
+            select(RunEvent).where(
+                RunEvent.run_id == ids[0],
+                RunEvent.event_type == "assistant_stream_delta",
+            )
+        ).all()
+        assert [(item.detail, item.status) for item in progress] == [
+            ("先检查工作区", "streaming")
+        ]
+        assert session.get(Message, ids[1]).content == ""
+
+    await observe(AssistantStreamUpdate("finished", "先检查工作区", "continued"))
+    await observe(AssistantStreamUpdate("started", disposition="answer"))
+    await observe(AssistantStreamUpdate("delta", "你", "answer"))
+    await asyncio.sleep(0.02)
+    await observe(AssistantStreamUpdate("delta", "你好", "answer"))
     await asyncio.sleep(0.02)
 
     with SessionLocal() as session:
@@ -204,14 +221,15 @@ async def test_assistant_stream_events_keep_increasing_cursor(monkeypatch, tmp_p
                 RunEvent.event_type == "assistant_stream_delta",
             )
         ).all()
-        assert [item.detail for item in snapshots] == ["你", "你好"]
-        assert snapshots[0].id < snapshots[1].id
+        assert [item.detail for item in snapshots] == ["先检查工作区", "你", "你好"]
+        assert [item.status for item in snapshots] == ["streaming", "answer", "answer"]
+        assert snapshots[0].id < snapshots[1].id < snapshots[2].id
         assert session.get(Message, ids[1]).content == "你好"
 
-    await observe(AssistantStreamUpdate("finished", "你好", "continued"))
+    await observe(AssistantStreamUpdate("finished", "你好", "answer"))
 
     with SessionLocal() as session:
-        assert session.get(Message, ids[1]).content == ""
+        assert session.get(Message, ids[1]).content == "你好"
         stream_events = session.scalars(
             select(RunEvent).where(
                 RunEvent.run_id == ids[0],
@@ -219,6 +237,9 @@ async def test_assistant_stream_events_keep_increasing_cursor(monkeypatch, tmp_p
             ).order_by(RunEvent.id)
         ).all()
         assert [item.event_type for item in stream_events] == [
+            "assistant_stream_started",
+            "assistant_stream_delta",
+            "assistant_stream_finished",
             "assistant_stream_started",
             "assistant_stream_delta",
             "assistant_stream_delta",

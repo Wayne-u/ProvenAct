@@ -99,7 +99,7 @@ async def write_ledger_answer(
     completed: bool,
     assistant_stream: AssistantStreamObserver,
 ) -> ToolLoopOutcome:
-    await assistant_stream(AssistantStreamUpdate("started"))
+    await assistant_stream(AssistantStreamUpdate("started", disposition="answer"))
     try:
         content, usage = await client.complete_with_usage(
             _ledger_answer_messages(ledger, completed=completed),
@@ -107,7 +107,7 @@ async def write_ledger_answer(
             thinking_enabled=False,
             thinking_effort="off",
             on_text_snapshot=lambda text: assistant_stream(
-                AssistantStreamUpdate("delta", text)
+                AssistantStreamUpdate("delta", text, "answer")
             ),
         )
         purpose = "final_answer" if completed else "incomplete_answer"

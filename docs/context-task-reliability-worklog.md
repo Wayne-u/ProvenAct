@@ -430,3 +430,37 @@ and remain visible at the follow threshold.
 
 - Scroll and ChatPanel regression: 18 tests passed; targeted ESLint passed.
 - The user completed the real-page check and confirmed the corrected streaming and interaction behavior.
+
+## Step 14 — Explicit progress/final stream routing and foldable live tools
+
+### Why
+
+The model API exposes text snapshots before its eventual tool-call decision. Without an explicit channel, the
+Web UI briefly projected tool-stage prose as an answer and could only retract it after the response finished as
+`continued`. Running tools were also removed from their disclosure group and pinned below it, so the group
+could not hide every Shell row.
+
+### Changes
+
+- The dynamic runtime progress instruction now reserves an internal final-answer marker. Marked text snapshots
+  are stripped and streamed as formal answer text; unmarked tool-stage snapshots update only the Run summary.
+  Neither the marker nor tool-stage prose is persisted as assistant message content.
+- Known ledger-answer generation declares the answer channel directly and retains normal streaming.
+- Running tools stay in the same nested `details` group as completed tools, including their live elapsed time and
+  output. Collapsing “工具详情” therefore hides the entire tool block.
+- Removed the now-unused pinned-live-tool CSS.
+
+### Review
+
+- The marker instruction is a dynamic Run head input, not part of the static prefix. Prefix Hash construction,
+  tool schemas, SSE event names, and stored conversation history are unchanged.
+- The latest observed `find_files(path=".", glob="*")` was a real model call used to verify that the workspace
+  was empty before CUDA environment checks. It was not injected by the Harness, so the useful tool remains.
+- No replay animation, timing heuristic, fallback stream, new Run type, event bus, or CLI change was added.
+
+### Verification
+
+- Focused routing and disclosure regression passed: 55 backend tests and 38 frontend tests, followed by the
+  post-review 29 backend and 22 frontend checks; Ruff and targeted ESLint passed.
+- Full regression passed: 581 backend/benchmark tests and 139 frontend tests. Knip and the production build
+  also passed.

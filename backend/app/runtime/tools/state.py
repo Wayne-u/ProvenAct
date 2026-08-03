@@ -8,6 +8,9 @@ from typing import Any, Literal
 from app.runtime.tools.contracts import InvokedTool, ToolStopReason
 
 
+FINAL_ANSWER_STREAM_MARKER = "<provenact-final-answer>"
+
+
 @dataclass(frozen=True)
 class ToolActivity:
     phase: Literal["planned", "started", "progress", "finished", "deferred", "failed"]

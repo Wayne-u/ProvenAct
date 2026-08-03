@@ -48,7 +48,7 @@ describe('RunDisclosure', () => {
     expect(screen.queryByRole('button', { name: '回退本次源码改动' })).not.toBeInTheDocument()
   })
 
-  it('shows one live progress title and the three most recent tools', () => {
+  it('keeps running tools inside the collapsible tool group', () => {
     const tools = [1, 2, 3, 4].map((id) => ({
       ...toolEvent,
       id,
@@ -71,10 +71,12 @@ describe('RunDisclosure', () => {
     )
 
     expect(screen.getByText('已完成环境检查，正在验证 CUDA 训练结果')).toBeInTheDocument()
-    const liveTools = document.querySelector('.run-live-tools')!
-    expect(liveTools.querySelectorAll('.tool-execution')).toHaveLength(3)
-    expect(liveTools).not.toHaveTextContent('工具 1')
-    expect(liveTools).toHaveTextContent('工具 4')
+    const group = screen.getByText('工具详情').closest('details')!
+    expect(group.open).toBe(false)
+    expect(group.querySelectorAll('.tool-execution')).toHaveLength(4)
+    expect(group).toHaveTextContent('工具 1')
+    expect(group).toHaveTextContent('工具 4')
+    expect(document.querySelector('.run-live-tools')).toBeNull()
   })
 
   it('treats naive backend timestamps as UTC and strips terminal control sequences', async () => {

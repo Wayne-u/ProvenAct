@@ -14,7 +14,7 @@ from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.runtime.tools.context import TOOL_CONTEXT_RESERVE_TOKENS
 from app.runtime.tools.contracts import ToolRegistry, ToolSpec
-from app.runtime.tools.state import ToolLoopState
+from app.runtime.tools.state import FINAL_ANSWER_STREAM_MARKER, ToolLoopState
 from app.runtime.tools.mutations import MutationRecorder
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.knowledge import KnowledgeScope, knowledge_tools
@@ -50,7 +50,9 @@ _PROGRESS_POLICY = (
     "<runtime_progress_policy>普通读取、局部操作和失败重试只调用工具，assistant content "
     "留空；只有已有工具结果证明一个阶段取得实质成果，或需要转入新的主要阶段时，才用"
     "一句话概括已验证成果和下一阶段。不得把计划、尝试或尚未完成的动作报告成进展。"
-    "最终成功、明确阻塞或失败时再完整总结。</runtime_progress_policy>"
+    "最终成功、明确阻塞或失败时再完整总结。如果当前响应将不调用工具并作为"
+    f"正式最终回答，必须以 {FINAL_ANSWER_STREAM_MARKER} 开头；工具前说明不得包含该标记。"
+    "标记只用于运行时路由，不是回答正文。</runtime_progress_policy>"
 )
 
 
