@@ -50,7 +50,10 @@ def has_pending_guidance(session: Session, run: ConversationRun) -> bool:
 
 
 def _label_content(content: str | list[dict[str, object]]) -> str | list[dict[str, object]]:
-    label = "已应用用户引导：请根据下列新要求调整当前运行。"
+    label = (
+        "已应用用户引导：请根据下列新要求调整当前运行。下一次响应必须先用一句话"
+        "明确确认引导已经生效，并说明工作方向如何调整；不得留空或直接跳到工具调用。"
+    )
     if isinstance(content, str):
         return f"{label}\n\n{content}"
     blocks = [dict(block) for block in content]

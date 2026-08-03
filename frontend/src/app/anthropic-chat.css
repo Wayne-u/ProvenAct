@@ -97,6 +97,44 @@
   line-height: 1.62;
 }
 
+.message-guidance-list {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.message-guidance {
+  width: fit-content;
+  max-width: min(72%, 620px);
+  padding: 9px 13px;
+  color: #3b3632;
+  background: #eeeae3;
+  border: 1px solid #e5e0d8;
+  border-radius: 16px 16px 5px 16px;
+}
+
+.message-guidance > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 3px;
+  color: #9a4d37;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.message-guidance .answer-text {
+  font-size: 13px;
+  line-height: 1.58;
+}
+
+@media (max-width: 720px) {
+  .message-guidance {
+    max-width: 88%;
+  }
+}
+
 .message-user-prompt {
   display: flex;
   align-items: baseline;

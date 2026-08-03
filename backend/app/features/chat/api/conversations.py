@@ -18,6 +18,7 @@ from app.features.chat.runs.models import (
     ACTIVE_RUN_STATUSES,
     ConversationPermissionGrant,
     ConversationRun,
+    RunEvent,
 )
 from app.features.chat.context.store import (
     current_generation,
@@ -62,6 +63,7 @@ from app.features.chat.api.schemas import (
     ContextPreviewCreate,
     ConversationRead,
     ConversationUpdate,
+    AppliedGuidanceRead,
     MessageRead,
 )
 from app.features.chat.scope import (
@@ -520,14 +522,33 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
     )
     message_ids = [item.id for item in messages]
     runs_by_message = {}
-    for run in session.scalars(
+    runs = list(session.scalars(
         select(ConversationRun).where(
             (ConversationRun.assistant_message_id.in_(message_ids))
             | (ConversationRun.user_message_id.in_(message_ids))
         )
-    ):
+    ))
+    runs_by_id = {run.id: run for run in runs}
+    for run in runs:
         runs_by_message[run.user_message_id] = run
         runs_by_message[run.assistant_message_id] = run
+    guidance_by_run: dict[str, list[AppliedGuidanceRead]] = {}
+    if runs_by_id:
+        for event in session.scalars(
+            select(RunEvent)
+            .where(
+                RunEvent.run_id.in_(runs_by_id),
+                RunEvent.event_type == "guidance_applied",
+            )
+            .order_by(RunEvent.id)
+        ):
+            guidance_by_run.setdefault(event.run_id, []).append(
+                AppliedGuidanceRead(
+                    id=event.id,
+                    content=event.detail,
+                    created_at=event.created_at,
+                )
+            )
     raw_references = {item.id: json.loads(item.references_json or "[]") for item in messages}
     marked_references = iter(
         mark_deleted_references(
@@ -550,6 +571,11 @@ def list_messages(conversation_id: str, session: Session = Depends(get_session))
                 error=item.error,
                 references=[next(marked_references) for _ in raw_references[item.id]],
                 attachments=item.attachments,
+                guidance=(
+                    guidance_by_run.get(run.id, [])
+                    if run and item.id == run.assistant_message_id
+                    else []
+                ),
                 run_id=run.id if run else None,
                 run_status=run.status if run else None,
                 run_kind=run.run_kind if run else None,

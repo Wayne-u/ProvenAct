@@ -247,22 +247,25 @@ def narrative_observer(run_id: str):
                     RunEvent.id > last_note_id,
                 )
             ) or 0
-            task_delivered = session.scalar(
-                select(RunEvent.id)
+            forced_event = session.scalar(
+                select(RunEvent.event_type)
                 .where(
                     RunEvent.run_id == run_id,
-                    RunEvent.event_type == "runtime_task_delivered",
+                    RunEvent.event_type.in_(
+                        {"runtime_task_delivered", "guidance_applied"}
+                    ),
                     RunEvent.id > last_note_id,
                 )
+                .order_by(RunEvent.id.desc())
                 .limit(1)
             )
-            if successful_tools < _NARRATIVE_SUCCESS_INTERVAL and not task_delivered:
+            if successful_tools < _NARRATIVE_SUCCESS_INTERVAL and not forced_event:
                 return
             add_event(
                 session,
                 run_id,
                 "assistant_note",
-                "阶段进展",
+                "引导已生效" if forced_event == "guidance_applied" else "阶段进展",
                 detail=narrative[:_NARRATIVE_MAX_CHARS],
             )
             session.commit()

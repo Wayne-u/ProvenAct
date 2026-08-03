@@ -57,6 +57,12 @@ class MessageAttachmentRead(ORMModel):
     is_image: bool
 
 
+class AppliedGuidanceRead(BaseModel):
+    id: int
+    content: str
+    created_at: datetime
+
+
 class MessageRead(ORMModel):
     id: str
     role: str
@@ -67,6 +73,7 @@ class MessageRead(ORMModel):
     error: str | None = None
     references: list[dict[str, Any]] = Field(default_factory=list)
     attachments: list[MessageAttachmentRead] = Field(default_factory=list)
+    guidance: list[AppliedGuidanceRead] = Field(default_factory=list)
     run_id: str | None = None
     run_status: str | None = None
     run_kind: str | None = None

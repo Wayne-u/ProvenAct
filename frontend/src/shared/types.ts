@@ -169,6 +169,7 @@ export interface Message {
   error?: string | null
   references: MessageReference[]
   attachments: MessageAttachment[]
+  guidance?: Array<{ id: number; content: string; created_at: string }>
   run_id?: string | null
   run_status?: RunStatus | null
   created_at?: string

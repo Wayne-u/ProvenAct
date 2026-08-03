@@ -110,7 +110,6 @@ function Timeline({ events }: { events: RunEvent[] }) {
 export function RunDisclosure({
   run,
   events,
-  progressText = '',
   progressStreaming = false,
   onRestart,
   onLoadEvents,
@@ -119,7 +118,6 @@ export function RunDisclosure({
 }: {
   run: ConversationRun
   events: RunEvent[]
-  progressText?: string
   progressStreaming?: boolean
   onRestart: () => void
   onLoadEvents: () => void
@@ -150,9 +148,7 @@ export function RunDisclosure({
     ? displayedEvents.filter((event) => !event.tool || !liveToolIds.has(event.tool.id))
     : displayedEvents
   const explicitStatus = run.status !== 'running' || run.current_activity === '正在压缩上下文'
-  const liveLabel = explicitStatus
-    ? compactStatus(run, events, citationCount)
-    : progressText.trim() || compactStatus(run, events, citationCount)
+  const liveLabel = compactStatus(run, events, citationCount)
   return (
     <details
       className={`run-disclosure ${run.status}`}

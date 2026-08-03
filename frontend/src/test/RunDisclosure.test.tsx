@@ -57,9 +57,8 @@ describe('RunDisclosure', () => {
     }))
     render(
       <RunDisclosure
-        run={{ ...run, status: 'running', finished_at: null }}
+        run={{ ...run, status: 'running', finished_at: null, current_activity: '正在验证 CUDA 训练结果' }}
         events={tools}
-        progressText="正在验证 CUDA 训练结果"
         progressStreaming
         citationCount={0}
         onRestart={vi.fn()}
@@ -67,7 +66,7 @@ describe('RunDisclosure', () => {
       />,
     )
 
-    expect(screen.getByText('正在验证 CUDA 训练结果')).toHaveClass('run-progress-streaming')
+    expect(screen.getByText(/正在验证 CUDA 训练结果 · 工具/)).toHaveClass('run-progress-streaming')
     const liveTools = document.querySelector('.run-live-tools')!
     expect(liveTools.querySelectorAll('.tool-execution')).toHaveLength(3)
     expect(liveTools).not.toHaveTextContent('工具 1')
@@ -219,6 +218,21 @@ describe('MessageCard', () => {
     expect(screen.queryByRole('button', { name: '仅代码' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '从此处 Fork' }))
     expect(onFork).toHaveBeenCalledOnce()
+  })
+
+  it('shows applied guidance in the chat and deduplicates its live event', () => {
+    const message: Message = {
+      id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [],
+      guidance: [{ id: 8, content: '还要加 transformer', created_at: '2026-07-14T00:00:01Z' }],
+    }
+    const guidanceEvent: RunEvent = {
+      id: 8, event_type: 'guidance_applied', status: 'succeeded', title: '已应用用户引导',
+      detail: '还要加 transformer', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:01Z',
+    }
+    render(<MessageCard message={message} run={{ ...run, status: 'running', finished_at: null, workspace_change_count: 0, can_revert: false }} events={[guidanceEvent]} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    expect(screen.getByLabelText('已应用用户引导')).toHaveTextContent('引导还要加 transformer')
+    expect(screen.getAllByText('还要加 transformer')).toHaveLength(1)
   })
 
   it('renders web evidence as a direct safe link', () => {

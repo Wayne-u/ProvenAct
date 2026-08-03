@@ -33,12 +33,11 @@ describe('projectAssistantStream', () => {
 
     expect(projection).toEqual({
       text: '',
-      progressText: '你好',
       progressStreaming: true,
     })
   })
 
-  it('keeps continued tool narrative in the single progress slot', () => {
+  it('does not flash continued tool narrative into the chat', () => {
     const projection = projectAssistantStream(message, run, [
       event(1, 'assistant_stream_started'),
       event(2, 'assistant_stream_delta', '我先读取文件'),
@@ -47,9 +46,18 @@ describe('projectAssistantStream', () => {
 
     expect(projection).toEqual({
       text: '',
-      progressText: '我先读取文件',
       progressStreaming: false,
     })
+  })
+
+  it('reveals a formal answer only after the stream is classified as an answer', () => {
+    const projection = projectAssistantStream(message, run, [
+      event(1, 'assistant_stream_started'),
+      event(2, 'assistant_stream_delta', '最终'),
+      event(3, 'assistant_stream_finished', '最终答案', 'answer'),
+    ])
+
+    expect(projection).toEqual({ text: '最终答案', progressStreaming: false })
   })
 
   it('lets the authoritative terminal message replace the preview', () => {
@@ -61,7 +69,6 @@ describe('projectAssistantStream', () => {
 
     expect(projection).toEqual({
       text: '最终答案',
-      progressText: '',
       progressStreaming: false,
     })
   })

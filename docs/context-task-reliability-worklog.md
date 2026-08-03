@@ -147,3 +147,46 @@ The prior CUDA session ran for about 73 minutes and produced 91 persisted assist
 - Frontend: 30 files / 130 tests passed; ESLint and the production build passed.
 - Real-stack responsive browser E2E passed at desktop, tablet, and mobile widths with no horizontal overflow. Final screenshots were reviewed from `output/playwright/progress-ui-final`.
 - Ruff and `git diff --check` passed. CLI files were not changed.
+
+## Step 6 — Durable guidance, stable milestones, and real glass layers
+
+### Why
+
+The latest CUDA Run did consume its guidance and the next model request acknowledged it, but the Web UI
+discarded both: `guidance_applied` was filtered from the visible timeline and short continued streams were
+briefly rendered as progress before being replaced. Composer popovers also declared `backdrop-filter` while
+their ancestor was itself a Backdrop Root, so the filter could not sample the input or chat behind it.
+
+### Changes
+
+- Applied guidance is returned with the assistant message history and merged with live Run events by event ID.
+  It is rendered as a compact user-side guidance block and therefore survives refresh and SSE reconnects.
+- The first model response after guidance must explicitly confirm that the new direction took effect. That
+  response bypasses the ordinary ten-success milestone interval and is persisted as `引导已生效`.
+- Unclassified continued model prose is no longer projected into the visible conversation. The compact live
+  row uses the persisted Run activity; only verified milestone notes and the classified final answer enter the
+  chat, eliminating transient micro-updates.
+- The composer glass surface now lives on a background-only pseudo-element. Removing the ancestor isolation
+  lets Add/Skills, model, thinking, permission, context, approval, and queued-guidance glass sample the content
+  behind them. Their translucent surface and blur are defined once instead of through competing overrides.
+- Full-screen modals use the shared blurred backdrop again. The task-detail backdrop keeps a dedicated stable
+  compositor layer so streaming task/chat updates do not recreate or blank the blur.
+
+### Plan review
+
+- The first blur check was invalid: it asserted the computed CSS property and captured a panel over mostly
+  empty space. A user screenshot proved that no visual blur existed. The corrected browser scenario places a
+  named sentinel directly behind the Add/Skills panel and screenshots the overlap; the sentinel is no longer
+  legible through the panel. Permission and full-screen modal screenshots were reviewed separately.
+- Guidance remains a dynamic-tail input and a Run event. No event bus, new Run type, ToolSpec change, system
+  prompt mutation, fallback path, or CLI change was introduced.
+- Message history loads all guidance events for the returned Runs in one query; it does not add per-message
+  database reads.
+
+### Verification
+
+- Backend and benchmark full regression: 577 tests passed, including the canonical static-prefix guards.
+- Frontend full regression: 30 files / 132 tests passed; Knip passed.
+- Real-stack responsive browser E2E passed. Add/Skills-over-text, permission-over-input, and full-screen modal
+  screenshots were reviewed in `output/playwright/guidance-glass-fixed`.
+- CLI files were not changed.

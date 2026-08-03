@@ -2,6 +2,7 @@
   border: 0;
   border-radius: 0;
   box-shadow: none;
+  isolation: auto;
 }
 
 .chat-composer::before {
@@ -21,11 +22,38 @@
   padding: 0;
   border: 1px solid var(--glass-border);
   border-radius: 20px;
-  background: var(--glass-surface);
+  background: transparent;
   box-shadow: 0 8px 24px rgba(51, 43, 37, .09), var(--glass-highlight);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+
+.chat-composer > .composer-surface::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--glass-surface);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
-  transition: border-color .18s ease, box-shadow .18s ease;
+  pointer-events: none;
+}
+
+.composer-surface > .composer-editor,
+.composer-surface > .composer-footer {
+  position: relative;
+  z-index: 1;
+}
+
+.composer-add-popover,
+.composer-model-popover,
+.chat-composer .select-menu-popover,
+.chat-composer .suggestion-menu,
+.chat-composer .context-popover,
+.approval-popover-panel {
+  background: rgba(247, 244, 239, .62);
+  -webkit-backdrop-filter: blur(24px) saturate(118%);
+  backdrop-filter: blur(24px) saturate(118%);
 }
 
 .chat-composer:focus-within > .composer-surface {
