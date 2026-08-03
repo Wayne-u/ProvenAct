@@ -14,9 +14,7 @@ def _markers(engine: Engine) -> set[str]:
     with engine.connect() as connection:
         return {
             str(row[0])
-            for row in connection.exec_driver_sql(
-                f"SELECT version FROM {SCHEMA_TABLE}"
-            )
+            for row in connection.exec_driver_sql("SELECT version FROM schema_migrations")
         }
 
 
@@ -53,11 +51,11 @@ def ensure_database_schema(engine: Engine, metadata: MetaData) -> None:
         metadata.create_all(engine)
         with engine.begin() as connection:
             connection.exec_driver_sql(
-                f"CREATE TABLE IF NOT EXISTS {SCHEMA_TABLE} "
+                "CREATE TABLE IF NOT EXISTS schema_migrations "
                 "(version VARCHAR(120) PRIMARY KEY)"
             )
             connection.exec_driver_sql(
-                f"INSERT OR IGNORE INTO {SCHEMA_TABLE} (version) VALUES (?)",
+                "INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)",
                 (CURRENT_SCHEMA,),
             )
         return
@@ -71,6 +69,6 @@ def ensure_database_schema(engine: Engine, metadata: MetaData) -> None:
     if CURRENT_SCHEMA not in markers:
         with engine.begin() as connection:
             connection.exec_driver_sql(
-                f"INSERT INTO {SCHEMA_TABLE} (version) VALUES (?)",
+                "INSERT INTO schema_migrations (version) VALUES (?)",
                 (CURRENT_SCHEMA,),
             )

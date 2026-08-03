@@ -56,7 +56,8 @@ tool Schema hash, or cache lineage.
 `ToolLoop` only orchestrates model decisions and serializable state. `ToolRuntime` validates and
 invokes registered tools, while `ToolPolicy` performs a side-effect-free preflight for the complete
 batch before execution. Prepared calls are neutral contracts shared by policy and runtime, so neither
-layer imports the other. Each prepared call resolves one `ToolExecutionProfile`: path reads conflict
+layer imports the other. Preflight evaluation and round execution live in dedicated modules instead
+of expanding the loop orchestration. Each prepared call resolves one `ToolExecutionProfile`: path reads conflict
 only with writes to that path, workspace reads receive a consistent tree view, independent path
 writes can overlap, and workspace writes are exclusive. The fair workspace lock prevents queued
 writers from starving; multi-path keys are canonicalized and sorted before acquisition.

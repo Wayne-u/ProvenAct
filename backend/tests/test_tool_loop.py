@@ -4,7 +4,7 @@ import json
 import pytest
 from pydantic import BaseModel, Field
 
-import app.runtime.tools.loop as tool_loop_module
+import app.runtime.tools.round_execution as tool_execution_module
 from app.runtime.tools.artifacts import render_tool_payload
 from app.runtime.tools.audit import tool_execution_id
 from app.runtime.tools.context import ToolContextBuffer
@@ -900,13 +900,13 @@ async def test_chat_result_limit_does_not_divide_the_first_read_by_all_future_ca
 @pytest.mark.asyncio
 async def test_context_epoch_uses_expanded_buffer_for_new_tool_result(monkeypatch):
     budgets = []
-    original_project = tool_loop_module.project_tool_result
+    original_project = tool_execution_module.project_tool_result
 
     def capture_budget(*args, **kwargs):
         budgets.append(kwargs["max_tokens"])
         return original_project(*args, **kwargs)
 
-    monkeypatch.setattr(tool_loop_module, "project_tool_result", capture_budget)
+    monkeypatch.setattr(tool_execution_module, "project_tool_result", capture_budget)
 
     async def read(_context, value):
         return ToolResult({"query": value.query}, "读取完成")
@@ -1061,13 +1061,17 @@ async def test_one_model_round_executes_parallel_batch_in_original_result_order(
     active = 0
     max_active = 0
     result_budgets = []
-    original_project = tool_loop_module.project_tool_result
+    original_project = tool_execution_module.project_tool_result
 
     def capture_result_budget(*args, **kwargs):
         result_budgets.append(kwargs["max_tokens"])
         return original_project(*args, **kwargs)
 
-    monkeypatch.setattr(tool_loop_module, "project_tool_result", capture_result_budget)
+    monkeypatch.setattr(
+        tool_execution_module,
+        "project_tool_result",
+        capture_result_budget,
+    )
 
     async def read(_context, value):
         nonlocal active, max_active
