@@ -14,7 +14,8 @@ from app.features.files.active_operations import (
 from app.features.files.schemas import ZoteroSyncRequest
 from app.features.rag.source_routes import cancel_zotero_sync, import_zotero_library
 from app.features.rag.knowledge_routes import delete_knowledge_base
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import (
     DocumentFolder,
     DocumentImportSession,

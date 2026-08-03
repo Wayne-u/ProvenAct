@@ -26,7 +26,7 @@ from app.features.chat.followups.service import (
 from app.persistence.database import get_session
 from app.persistence.models import Conversation, utcnow
 from app.features.chat.runs.events import add_event
-from app.features.chat.runs.lifecycle import claim_run_project_write
+from app.features.chat.runs.locking import claim_run_project_write
 from app.features.chat.runs.models import ConversationRun, ToolApproval
 from app.features.chat.runs.tool_session import supersede_pending_tool_batch
 from app.features.chat.scope import ScopeError

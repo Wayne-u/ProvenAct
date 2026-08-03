@@ -20,7 +20,8 @@ from app.runtime.workspace.paths import Workspace
 
 from ..scope import ScopeError, resolve_run_scope
 from .events import add_event
-from .lifecycle import append_run_messages, claim_run_project_write
+from .lifecycle import append_run_messages
+from .locking import claim_run_project_write
 from .models import ConversationRun, ToolExecution
 
 

@@ -11,7 +11,8 @@ from app.features.chat.api.runs import restart_run
 from app.features.chat.api.schemas import RunCreate
 from app.features.projects.models import Project
 from app.features.projects.service import ProjectError, archive_project
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.workspace.paths import Workspace
 from tests.context_test_utils import activate_conversation

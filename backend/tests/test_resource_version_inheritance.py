@@ -8,7 +8,8 @@ from app.features.chat.runs.audit import tool_argument_audit_json
 from app.features.chat.runs.models import ConversationRun, ToolExecution
 from app.features.projects.models import Project
 from app.features.tools.workspace_tools import chat_workspace_tools
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.tools.contracts import ToolContext, ToolRegistry
 from app.runtime.tools.errors import ToolFailure

@@ -9,7 +9,8 @@ from app.features.chat.context.store import initialize_conversation_context
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.workspace.paths import Workspace
 

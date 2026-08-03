@@ -30,6 +30,8 @@ Every knowledge base owns a `children` table for Vector/FTS candidates and a `pa
   it does not own product HTTP routes or RAG lifecycle.
 - `backend/app/frontend.py`: optional packaged frontend mounting and SPA fallback.
 - `backend/app/persistence/schema.py`: current SQLite schema baseline and startup validation.
+- `backend/app/persistence/base.py`: dependency-free SQLAlchemy declarative root;
+  `startup.py` owns model registration, schema validation and application-data initialization.
 
 Product capabilities belong under `backend/app/features/<feature>/` and expose a focused router. Knowledge tools receive immutable scope identifiers and cannot read documents outside the selected scope.
 Cross-feature operating-system integration belongs in `backend/app/core/`; HTTP workspace browsing
@@ -53,7 +55,8 @@ tool Schema hash, or cache lineage.
 
 `ToolLoop` only orchestrates model decisions and serializable state. `ToolRuntime` validates and
 invokes registered tools, while `ToolPolicy` performs a side-effect-free preflight for the complete
-batch before execution. Each prepared call resolves one `ToolExecutionProfile`: path reads conflict
+batch before execution. Prepared calls are neutral contracts shared by policy and runtime, so neither
+layer imports the other. Each prepared call resolves one `ToolExecutionProfile`: path reads conflict
 only with writes to that path, workspace reads receive a consistent tree view, independent path
 writes can overlap, and workspace writes are exclusive. The fair workspace lock prevents queued
 writers from starving; multi-path keys are canonicalized and sorted before acquisition.

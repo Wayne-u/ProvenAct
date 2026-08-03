@@ -1,5 +1,4 @@
 from __future__ import annotations
-
 import json
 
 from sqlalchemy import delete, select, update
@@ -25,7 +24,6 @@ from app.features.chat.scope import (
 )
 from app.features.projects.locking import claim_project_write
 from app.features.projects.instructions import project_instructions_message
-from app.features.projects.models import Project
 from app.features.projects.shell_policy import (
     ShellPolicyFileError,
     canonical_policy_json,
@@ -46,31 +44,16 @@ from app.features.skills.tools import skill_tools
 from app.features.skills.storage import load_skill_content
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile, uid, utcnow
-from app.runtime.tools.artifacts import delete_run_artifacts
 from app.runtime.tools.prompt_lineage import tool_schema_hash
 from app.runtime.tools.contracts import TOOL_PROTOCOL_VERSION
 
-from .models import ConversationRun, RunEvent, ToolApproval, ToolExecution, WorkspacePatch
+from .models import ConversationRun, RunEvent, ToolApproval, ToolExecution
 
 
 INTERRUPTED_MUTATION_ERROR = (
     "服务在修改型工具运行期间中断，工具结果无法确认；为避免重复副作用，未自动重试"
 )
 INVALID_CHECKPOINT_ERROR = "服务重启时检测到损坏的工具检查点，未自动恢复"
-
-
-def claim_run_project_write(session: Session, run_id: str) -> bool:
-    project_ids = (
-        select(Conversation.project_id)
-        .join(ConversationRun, ConversationRun.conversation_id == Conversation.id)
-        .where(ConversationRun.id == run_id)
-    )
-    claimed = session.execute(
-        update(Project)
-        .where(Project.id.in_(project_ids), Project.archived_at.is_(None))
-        .values(updated_at=Project.updated_at)
-    )
-    return claimed.rowcount == 1
 
 
 def _profile(session: Session, conversation: Conversation, profile_id: str | None) -> ModelProfile:
@@ -562,19 +545,3 @@ def recover_canceling_runs(session: Session) -> None:
     for run in runs:
         assistant = session.get(Message, run.assistant_message_id)
         mark_run_canceled(session, run, assistant)
-
-
-def delete_conversation_runs(session: Session, conversation_ids: list[str]) -> None:
-    run_ids = list(
-        session.scalars(
-            select(ConversationRun.id).where(ConversationRun.conversation_id.in_(conversation_ids))
-        )
-    )
-    if not run_ids:
-        return
-    delete_run_artifacts(run_ids)
-    session.execute(delete(RunEvent).where(RunEvent.run_id.in_(run_ids)))
-    session.execute(delete(WorkspacePatch).where(WorkspacePatch.run_id.in_(run_ids)))
-    session.execute(delete(ToolExecution).where(ToolExecution.run_id.in_(run_ids)))
-    session.execute(delete(ToolApproval).where(ToolApproval.run_id.in_(run_ids)))
-    session.execute(delete(ConversationRun).where(ConversationRun.id.in_(run_ids)))

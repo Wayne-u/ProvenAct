@@ -13,7 +13,8 @@ from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
 from app.features.tools.code_change import edit_file_tool
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.tools.contracts import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from app.runtime.tools.execution_profile import workspace_write_profile

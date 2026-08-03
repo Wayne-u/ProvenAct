@@ -11,7 +11,8 @@ from app.features.tasks.model_updates import (
     task_boundary_inputs,
 )
 from app.features.tasks.models import RuntimeTask
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.context import stable_prefix_hash
 from app.runtime.tools.state import ToolLoopState

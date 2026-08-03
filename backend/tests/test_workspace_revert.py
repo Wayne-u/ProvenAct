@@ -42,7 +42,7 @@ from app.features.chat.context.rollback import apply_context_rollback
 from app.features.chat.context.reconciliation import complete_workspace_reread
 from app.features.chat.context.budget import prepare_chat_context
 from app.features.chat.api.conversations import list_messages
-from app.features.chat.runs.lifecycle import delete_conversation_runs
+from app.features.chat.runs.cleanup import delete_conversation_runs
 from app.features.chat.api.schemas import RunRollbackCreate
 from tests.context_test_utils import activate_conversation, message_pair
 from app.features.chat.scope import RunScopeSnapshot
@@ -54,7 +54,8 @@ from app.features.chat.workspace.revert import (
     prepare_workspace_reversion,
 )
 from app.features.projects.models import Project
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import serialized_tokens
 from app.runtime.tools.artifacts import (

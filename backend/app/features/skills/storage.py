@@ -6,7 +6,7 @@ from sqlalchemy import DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.ingestion.chunking import token_count
-from app.persistence.database import Base
+from app.persistence.base import Base
 from app.persistence.models import utcnow
 
 from .models import SkillRecord

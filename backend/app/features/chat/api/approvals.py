@@ -9,7 +9,7 @@ from app.persistence.models import Conversation, utcnow
 from app.features.projects.models import Project
 from app.features.chat.runs.models import ConversationPermissionGrant, ConversationRun, ToolApproval
 from app.features.chat.api.presenters import run_read
-from app.features.chat.runs.lifecycle import claim_run_project_write
+from app.features.chat.runs.locking import claim_run_project_write
 from app.features.chat.api.schemas import ConversationRunRead, ToolApprovalDecision
 from app.features.chat.runs.events import add_event
 

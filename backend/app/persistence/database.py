@@ -1,13 +1,9 @@
 from collections.abc import Generator
 
 from sqlalchemy import create_engine, event
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from ..core.config import get_settings
-
-
-class Base(DeclarativeBase):
-    pass
 
 
 settings = get_settings()
@@ -39,12 +35,3 @@ def register_models() -> None:
     from ..features.skills import storage as skill_storage  # noqa: F401
     from ..features.tasks import models as task_models  # noqa: F401
     from . import models  # noqa: F401
-
-
-def init_database() -> None:
-    register_models()
-    from .bootstrap import initialize_application_data
-    from .schema import ensure_database_schema
-
-    ensure_database_schema(engine, Base.metadata)
-    initialize_application_data()

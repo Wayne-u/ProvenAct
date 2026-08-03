@@ -37,7 +37,7 @@ from app.features.chat.api.presenters import (
     run_read,
 )
 from app.features.chat.runs.events import add_event
-from app.features.chat.runs.lifecycle import claim_run_project_write
+from app.features.chat.runs.locking import claim_run_project_write
 from app.features.chat.attachments import cleanup_unreferenced_blobs
 from app.features.chat.followups.service import clear_unconsumed_followups
 from app.features.chat.api.schemas import (

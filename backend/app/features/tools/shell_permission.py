@@ -16,7 +16,7 @@ from ...runtime.execution.shell_models import ShellPathAccess
 from ...runtime.tools.contracts import ToolContext
 from ...runtime.tools.policy import PermissionRequest, PolicyEvaluation
 from ...runtime.tools.permission_mode import DEFAULT_PERMISSION_MODE, PermissionMode
-from ...runtime.tools.runtime import PreparedToolCall
+from ...runtime.tools.prepared import PreparedToolCall
 from ...runtime.workspace.paths import Workspace
 from ..projects.shell_policy import ShellPolicyDocument, matching_action
 

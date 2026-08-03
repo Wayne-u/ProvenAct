@@ -13,7 +13,8 @@ from app.features.projects.shell_policy import (
     matching_action,
 )
 from app.main import app
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.workspace.paths import Workspace
 from tests.context_test_utils import activate_conversation

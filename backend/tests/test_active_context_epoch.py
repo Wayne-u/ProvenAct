@@ -18,7 +18,8 @@ from app.features.chat.runs.audit import tool_argument_audit_json
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
 from app.features.chat.runs.tool_session import loop_state_observer
 from app.features.projects.models import Project
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.ingestion.chunking import token_count
 from app.runtime.context import stable_prefix_hash

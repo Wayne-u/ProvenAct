@@ -2,7 +2,8 @@ import pytest
 from sqlalchemy import select
 
 from app.features.files.zotero import sync_zotero_library
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import (
     Document,
     DocumentFolder,

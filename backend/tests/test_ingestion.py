@@ -10,7 +10,8 @@ from app.features.files.service import trash_documents
 from app.features.files.storage_operations import delete_document_records
 from app.features.models.client import ModelClient
 from app.ingestion.service import process_ingestion_job
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import (
     Document,
     DocumentFolder,

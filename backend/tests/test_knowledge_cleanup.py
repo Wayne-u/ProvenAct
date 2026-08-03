@@ -9,7 +9,8 @@ from app.core.config import get_settings
 from app.features.rag.knowledge_cleanup import requeue_knowledge_base_cleanups
 from app.features.rag.knowledge_routes import delete_knowledge_base
 from app.main import app
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Document, KnowledgeBase, KnowledgeBaseCleanup
 from tests.api_client import authenticate
 

@@ -17,7 +17,8 @@ from app.features.chat.scope import (
     validate_persisted_scope,
 )
 from app.features.projects.models import Project, ProjectKnowledgeBase
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import DocumentFolder, KnowledgeBase, ModelProfile
 from app.features.rag.runtime import rag_runtime
 from app.runtime.workspace.paths import Workspace

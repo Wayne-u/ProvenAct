@@ -8,7 +8,8 @@ from app.features.chat.context.tail import ContextTail, TailGroup
 from app.features.chat.runs.models import ConversationRun, ToolExecution
 from app.features.chat.scope import RunScopeSnapshot
 from app.features.projects.models import Project
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import serialized_tokens
 from app.runtime.workspace.paths import Workspace

@@ -9,7 +9,8 @@ from sqlalchemy import select, update
 from app.features.chat.runs.models import ConversationRun
 from app.features.chat.runs.supervisor import ConversationRunSupervisor
 from app.features.projects.models import Project
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.inference import local_inference_slot
 from tests.context_test_utils import activate_conversation, message_pair

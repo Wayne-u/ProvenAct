@@ -7,7 +7,8 @@ from typing import Any
 from app.runtime.tools.contracts import InvokedTool, ToolContext
 from app.runtime.tools.execution_profile import ToolExecutionProfile
 from app.runtime.tools.errors import ToolFailure
-from app.runtime.tools.runtime import PreparedToolCall, ToolRuntime
+from app.runtime.tools.prepared import PreparedToolCall
+from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolActivity, ToolObserver
 
 

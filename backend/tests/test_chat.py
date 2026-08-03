@@ -39,7 +39,8 @@ from app.features.projects.shell_policy import (
 from app.features.tools.knowledge import KnowledgeScope
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.tasks.models import RuntimeTask
-from app.persistence.database import SessionLocal, engine, init_database
+from app.persistence.database import SessionLocal, engine
+from app.persistence.startup import init_database
 from app.persistence.models import (
     Conversation,
     Document,

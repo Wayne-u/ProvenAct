@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.persistence.database import Base
+from app.persistence.base import Base
 from app.persistence.models import uid, utcnow
 from app.features.chat.context.state import EMPTY_CONTEXT_STATE
 

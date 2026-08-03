@@ -51,7 +51,7 @@ from app.features.chat.scope import (
     validate_persisted_scope,
 )
 from app.features.chat.runs.events import add_event
-from app.features.chat.runs.lifecycle import claim_run_project_write
+from app.features.chat.runs.locking import claim_run_project_write
 from app.features.skills.runtime import SkillActivation
 from app.features.chat.attachments import (
     cleanup_unreferenced_blobs,

@@ -7,7 +7,8 @@ from typing import Any
 from app.runtime.tools.contracts import ToolResultKind, ToolSpec, ToolStopReason
 from app.runtime.tools.errors import ToolErrorCode, ToolFailure
 from app.runtime.tools.failures import render_failure_payload
-from app.runtime.tools.runtime import PreparedToolCall, ToolRuntime
+from app.runtime.tools.prepared import PreparedToolCall
+from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.state import ToolActivity, ToolObserver
 
 

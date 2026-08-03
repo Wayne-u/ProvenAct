@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, inspect
 
-from app.persistence.database import Base, register_models
+from app.persistence.base import Base
+from app.persistence.database import register_models
 from app.persistence.schema import (
     CURRENT_SCHEMA,
     LATEST_LEGACY_SCHEMA,

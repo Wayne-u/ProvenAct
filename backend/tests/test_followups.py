@@ -35,7 +35,8 @@ from app.features.chat.runs.models import ConversationRun, RunEvent, ToolApprova
 from app.features.chat.runs.tool_session import _Checkpoint
 from app.features.chat.scope import ScopeError
 from app.features.projects.models import Project
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.tools.state import ToolLoopState
 from app.runtime.tools.context import ToolContextBuffer

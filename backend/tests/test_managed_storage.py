@@ -15,7 +15,8 @@ from app.features.files.storage_operations import (
     delete_document_records,
     process_storage_operation,
 )
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import (
     Document,
     DocumentFolder,

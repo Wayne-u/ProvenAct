@@ -34,7 +34,7 @@ from .features.tasks.router import router as task_router
 from .features.system.router import router as system_router
 from .features.workspaces.router import router as workspace_router
 from .frontend import mount_frontend
-from .persistence.database import init_database
+from .persistence.startup import init_database
 from .version import APP_VERSION
 
 settings = get_settings()

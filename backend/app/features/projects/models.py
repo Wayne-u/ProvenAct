@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ...persistence.database import Base
+from ...persistence.base import Base
 from ...persistence.models import TimestampMixin, uid
 
 

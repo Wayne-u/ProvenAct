@@ -8,7 +8,7 @@ from typing import Any, Literal, Protocol
 
 from app.runtime.tools.contracts import ToolContext
 from app.runtime.tools.errors import ToolErrorCode
-from app.runtime.tools.runtime import PreparedToolCall
+from app.runtime.tools.prepared import PreparedToolCall
 
 
 PolicyAction = Literal["allow", "deny", "approval"]

@@ -3,7 +3,7 @@ import asyncio
 import pytest
 
 from app.features.models.client import ModelClient
-from app.persistence.database import init_database
+from app.persistence.startup import init_database
 from app.features.rag.runtime import RagRuntime, RagUnavailable
 
 

@@ -17,7 +17,8 @@ from app.features.chat.api.runs import cancel_run
 from app.features.chat.runs.dispatcher import process_conversation_run
 from tests.context_test_utils import activate_conversation, message_pair
 from app.features.projects.models import Project
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.execution.command_executor import CommandExecutor, CommandRequest
 from app.runtime.tools.state import ToolLoopState

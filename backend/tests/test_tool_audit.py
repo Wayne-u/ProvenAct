@@ -10,7 +10,8 @@ from app.features.chat.runs.events import tool_observer
 from app.features.chat.runs.audit import parse_tool_argument_audit
 from app.features.projects.models import Project
 from app.features.tools.shell import shell_tool
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.tools.contracts import InvokedTool, ToolRegistry, ToolResult
 from app.runtime.tools.artifacts import persist_large_tool_output

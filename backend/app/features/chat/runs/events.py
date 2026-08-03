@@ -18,7 +18,7 @@ from app.runtime.tools.contracts import DisplayField, ToolRegistry
 from app.runtime.tools.state import AssistantStreamUpdate, ToolActivity
 from app.features.chat.context.models import ContextArtifact
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
-from app.features.chat.runs.lifecycle import claim_run_project_write
+from app.features.chat.runs.locking import claim_run_project_write
 from app.features.chat.runs.audit import tool_argument_audit_json
 
 

@@ -7,7 +7,8 @@ from app.features.chat.workspace.ledger import build_execution_ledger
 from app.features.chat.runs.models import ConversationRun, ToolExecution
 from app.features.chat.runs.audit import tool_argument_audit_json
 from app.features.projects.models import Project
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
 from app.runtime.workspace.paths import Workspace

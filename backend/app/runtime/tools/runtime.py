@@ -3,14 +3,13 @@ from __future__ import annotations
 import asyncio
 import inspect
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel
-
 from app.runtime.async_utils import finish_shielded
-from app.runtime.tools.contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
+from app.runtime.tools.contracts import InvokedTool, ToolContext, ToolRegistry
 from app.runtime.tools.execution_profile import ToolExecutionProfile
+from app.runtime.tools.prepared import PreparedToolCall
 from app.runtime.tools.state import ToolActivity, ToolObserver
 from app.runtime.workspace.locks import (
     workspace_access_lock,
@@ -24,16 +23,6 @@ if TYPE_CHECKING:
 
 ArtifactWriter = Callable[[str, str, dict[str, Any], int | None], str]
 AccessGuard = Callable[[ToolContext, ToolExecutionProfile], None]
-
-
-@dataclass(frozen=True)
-class PreparedToolCall:
-    spec: ToolSpec
-    parameters: BaseModel
-
-    @property
-    def arguments(self) -> dict[str, Any]:
-        return self.parameters.model_dump(mode="json")
 
 
 class ToolRuntime:

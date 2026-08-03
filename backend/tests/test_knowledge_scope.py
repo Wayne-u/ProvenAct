@@ -3,7 +3,8 @@ from uuid import uuid4
 import pytest
 
 from app.features.tools.knowledge import KnowledgeScope, _document, knowledge_tools
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Document, DocumentFolder, KnowledgeBase
 from app.runtime.tools.errors import ToolFailure
 

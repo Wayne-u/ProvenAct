@@ -10,7 +10,8 @@ from app.features.chat.runs.lifecycle import create_conversation_run
 from app.features.chat.api.schemas import RunCreate
 from app.features.chat.scope import ScopeError
 from app.features.projects.models import Project
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.workspace.paths import Workspace
 

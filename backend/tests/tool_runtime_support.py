@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.runtime.tools.contracts import ToolContext
 from app.runtime.tools.execution_profile import parallel_profile
-from app.runtime.tools.runtime import PreparedToolCall
+from app.runtime.tools.prepared import PreparedToolCall
 from app.runtime.tools.policy import PolicyEvaluation
 
 

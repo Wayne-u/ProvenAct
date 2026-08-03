@@ -19,7 +19,8 @@ from app.features.tasks.models import RuntimeTask
 from app.features.tasks.registry import TaskCompletion, TaskRegistry, task_registry
 from app.features.tools.shell_tasks import start_join_shell_task, start_shell_task
 from app.features.tools.shell import shell_tool
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.execution.powershell_analyzer import PowerShellAnalyzer
 from app.runtime.execution.shell_executor import ShellExecutionResult

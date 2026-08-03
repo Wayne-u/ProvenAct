@@ -30,7 +30,8 @@ from app.features.chat.prompts import (
     EVIDENCE_PROMPT,
     agent_mode_message,
 )
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 
 

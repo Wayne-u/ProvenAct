@@ -73,7 +73,7 @@ from app.features.chat.scope import (
     public_scope_snapshot,
     resolve_run_scope,
 )
-from app.features.chat.runs.lifecycle import delete_conversation_runs
+from app.features.chat.runs.cleanup import delete_conversation_runs
 
 router = APIRouter(tags=["conversations"])
 

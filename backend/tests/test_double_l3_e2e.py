@@ -15,7 +15,8 @@ from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecuti
 from app.features.chat.runs.service import process_chat_run
 from app.features.projects.models import Project
 from app.ingestion.chunking import token_count, truncate_tokens
-from app.persistence.database import SessionLocal, init_database
+from app.persistence.database import SessionLocal
+from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import serialized_tokens
 from app.runtime.tools.prompt_lineage import tool_schema_hash
