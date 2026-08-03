@@ -57,3 +57,32 @@ Terminal Shell tasks were remembered only inside one in-memory tool-loop state a
 - Ruff passed for all touched task, Run-boundary, migration, and test modules.
 - 36 focused tests passed, covering cross-Run delivery, command/output payloads, persistence, terminal races, restart migration, non-zero exits, guidance coexistence, and the canonical static Prefix Hash snapshot.
 - The complete backend regression passed all 549 tests with one existing Starlette deprecation warning.
+
+## Step 3 — Continue safe work during yielded Shell tasks
+
+### Why
+
+A mutating Shell command that exceeded the foreground window kept a workspace-wide lock until process exit. The tool guard also rejected every subsequent workspace operation. This made harmless reads and a version-checked README edit wait behind a long compiler or training process even when the files did not overlap.
+
+### Changes
+
+- A yielded mutating `shell_join` now holds the workspace lock only while its before/after audit snapshots are captured, not for the full process lifetime.
+- Writer Shell startup remains serialized through the foreground window. The gate is released only after the command finishes or its durable `shell_join` row exists, closing the pre-registration race between two Runs.
+- While that writer is active, path reads, repository reads, and `edit_file` path writes may continue. A second workspace-writing Shell still fails immediately with `WORKSPACE_BUSY` and the blocking task ID.
+- Conflict lookup is workspace-scoped rather than Run-scoped, so another conversation using the same project cannot bypass the Shell writer check.
+- Read-only yielded Shell tasks retain their shared workspace lock and continue to block writes, preserving the consistency of long read operations.
+- Explicit `background=true` services retain their existing non-blocking behavior; this step does not turn a long-running development server into a permanent command barrier.
+- Existing `edit_file` resource hashes and atomic patch staging remain the conflict detector. A stale model read is rejected as `RESOURCE_CHANGED` during patch preparation.
+
+### Plan review
+
+- The initial implementation also guarded explicit detached services. Review rejected that expansion because it would let a development server block later builds indefinitely and was not required to fix yielded task parking.
+- Full regression exposed a startup race after removing the broad lock: two short writer Shell calls could begin before either had a task row. A narrow startup gate now preserves serialization without reintroducing the long process lock.
+- Background mutation auditing remains intact: the recorder captures a stable snapshot under the lock immediately before process execution and another after exit. Only the process interval is unlocked.
+- No prompt, tool description, context serializer, or CLI code changed, so this step cannot alter the static prefix.
+
+### Verification
+
+- 29 focused runtime-task, lock, mutation-recorder, Shell serialization, and canonical prefix tests passed.
+- New coverage verifies that reads and a README path-write lock can proceed during a yielded writer Shell, while a second writer Shell is rejected immediately.
+- The complete backend regression passed all 550 tests with one existing Starlette deprecation warning.

@@ -247,13 +247,28 @@ class WorkspaceMutationRecorder:
         call_id: str,
         tool_name: str,
     ):
-        async with self._record(
+        execution_id = await _durable_thread_call(
+            self._execution_id,
             run_id,
             call_id,
             tool_name,
             frozenset({"running", "completed"}),
-        ) as changed_paths:
+        )
+        async with workspace_lock(self.workspace.root):
+            before = await _durable_thread_call(self.store.capture)
+        changed_paths: set[str] = set()
+        try:
             yield changed_paths
+        finally:
+            async with workspace_lock(self.workspace.root):
+                changed_paths.update(
+                    await _durable_thread_call(
+                        self._capture_after,
+                        run_id,
+                        execution_id,
+                        before,
+                    )
+                )
 
     @asynccontextmanager
     async def _record(
@@ -275,17 +290,7 @@ class WorkspaceMutationRecorder:
             changed_paths: set[str] = set()
             try:
                 yield changed_paths
-            except BaseException:
-                changed_paths.update(
-                    await _durable_thread_call(
-                        self._capture_after,
-                        run_id,
-                        execution_id,
-                        before,
-                    )
-                )
-                raise
-            else:
+            finally:
                 changed_paths.update(
                     await _durable_thread_call(
                         self._capture_after,

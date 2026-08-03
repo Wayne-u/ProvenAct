@@ -37,6 +37,8 @@ class _LockState:
     path_writers: dict[str, _PathWriter] = field(default_factory=dict)
     waiting_workspace_writers: int = 0
     waiting_path_writers: Counter[str] = field(default_factory=Counter)
+    shell_starter: asyncio.Task[object] | None = None
+    shell_starter_depth: int = 0
     users: int = 0
 
 
@@ -330,6 +332,30 @@ async def workspace_access_lock(
             async with state.condition:
                 _release_access(state, task, profile.access, paths)
                 state.condition.notify_all()
+    finally:
+        _release(key, state)
+
+
+@asynccontextmanager
+async def workspace_shell_start_lock(root: Path) -> AsyncIterator[None]:
+    key, state, task = _retain(root)
+    try:
+        async with state.condition:
+            await state.condition.wait_for(
+                lambda: state.shell_starter in {None, task}
+            )
+            state.shell_starter = task
+            state.shell_starter_depth += 1
+        try:
+            yield
+        finally:
+            async with state.condition:
+                if state.shell_starter is not task:
+                    raise RuntimeError("Shell 启动锁所有者不匹配")
+                state.shell_starter_depth -= 1
+                if not state.shell_starter_depth:
+                    state.shell_starter = None
+                    state.condition.notify_all()
     finally:
         _release(key, state)
 

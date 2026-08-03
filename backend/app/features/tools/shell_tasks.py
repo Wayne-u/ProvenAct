@@ -189,8 +189,8 @@ async def start_join_shell_task(
                 )
                 return result, capture.artifact_path
 
-        async with workspace_access_lock(profile):
-            if profile.access == "workspace_write" and mutation_recorder:
+        if profile.access == "workspace_write":
+            if mutation_recorder:
                 async with mutation_recorder.record_background_task(
                     context.run_id,
                     context.call_id,
@@ -198,6 +198,9 @@ async def start_join_shell_task(
                 ):
                     result, artifact_path = await execute()
             else:
+                result, artifact_path = await execute()
+        else:
+            async with workspace_access_lock(profile):
                 result, artifact_path = await execute()
         failed = result.timed_out or result.exit_code != 0
         return TaskCompletion(

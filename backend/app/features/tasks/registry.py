@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from sqlalchemy import select, update
@@ -14,7 +15,10 @@ from app.persistence.database import SessionLocal
 from app.persistence.models import utcnow
 from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.contracts import ToolContext
-from app.runtime.tools.execution_profile import ToolExecutionProfile
+from app.runtime.tools.execution_profile import (
+    ToolExecutionProfile,
+    workspace_write_profile,
+)
 
 
 TaskStatus = Literal[
@@ -194,26 +198,36 @@ class TaskRegistry:
 
     @staticmethod
     def guard_workspace_access(
-        context: ToolContext,
+        _context: ToolContext,
         profile: ToolExecutionProfile,
     ) -> None:
         if profile.access == "none":
             return
         with SessionLocal() as session:
             tasks = list(
-                session.scalars(
-                    select(RuntimeTask).where(
-                        RuntimeTask.run_id == context.run_id,
+                session.execute(
+                    select(RuntimeTask, ConversationRun.workspace_root)
+                    .join(ConversationRun, RuntimeTask.run_id == ConversationRun.id)
+                    .where(
                         RuntimeTask.kind == "shell_join",
                         RuntimeTask.status.in_({"queued", "running", "canceling"}),
                     )
                 )
             )
         blockers = []
-        for task in tasks:
+        for task, workspace_root in tasks:
+            if (
+                not workspace_root
+                or profile.normalized_root
+                != workspace_write_profile(Path(workspace_root)).normalized_root
+            ):
+                continue
             plan = json.loads(task.execution_plan_json or "{}")
             active_access = str(plan.get("access") or "")
-            conflict = active_access == "workspace_write" or (
+            conflict = (
+                active_access == "workspace_write"
+                and profile.access == "workspace_write"
+            ) or (
                 active_access == "workspace_read"
                 and profile.access in {"path_write", "workspace_write"}
             )

@@ -11,7 +11,10 @@ from pydantic import BaseModel
 from app.runtime.tools.contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
 from app.runtime.tools.execution_profile import ToolExecutionProfile
 from app.runtime.tools.state import ToolActivity, ToolObserver
-from app.runtime.workspace.locks import workspace_access_lock
+from app.runtime.workspace.locks import (
+    workspace_access_lock,
+    workspace_shell_start_lock,
+)
 
 if TYPE_CHECKING:
     from app.runtime.tools.mutations import MutationRecorder
@@ -201,7 +204,12 @@ class ToolRuntime:
             prepared.parameters,
             preflight_context,
         )
-        if self.access_guard:
+        guarded_shell_start = (
+            prepared.spec.name == "shell"
+            and profile.access == "workspace_write"
+            and profile.access_lock == "handler"
+        )
+        if self.access_guard and not guarded_shell_start:
             self.access_guard(context, profile)
 
         async def execute_handler():
@@ -248,6 +256,13 @@ class ToolRuntime:
             return result
 
         async def execute_with_access():
+            if guarded_shell_start:
+                if profile.workspace_root is None:
+                    raise RuntimeError("Shell 执行计划缺少工作区")
+                async with workspace_shell_start_lock(profile.workspace_root):
+                    if self.access_guard:
+                        self.access_guard(context, profile)
+                    return await execute_handler()
             if profile.acquires_runtime_access:
                 async with workspace_access_lock(profile):
                     return await execute_handler()
