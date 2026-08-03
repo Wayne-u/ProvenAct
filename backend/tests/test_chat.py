@@ -719,10 +719,12 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
 
 
 @pytest.mark.asyncio
-async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_path):
+async def test_chat_run_keeps_pre_milestone_narrative_ephemeral(monkeypatch, tmp_path):
     init_database()
 
     class NarrativeClient:
+        prompts = []
+
         def __init__(self, _profile):
             self.responses = [
                 {
@@ -737,10 +739,25 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
                         }
                     ],
                 },
+                {
+                    "content": "项目结构已经确认，接下来核对文件分布。",
+                    "tool_calls": [
+                        {
+                            "id": "find",
+                            "function": {
+                                "name": "find_files",
+                                "arguments": json.dumps(
+                                    {"path": ".", "glob": "*.py", "max_results": 10}
+                                ),
+                            },
+                        }
+                    ],
+                },
                 {"content": "项目结构已确认，回答完毕。", "tool_calls": []},
             ]
 
         async def tool_decision_with_usage(self, _messages, tools, **kwargs):
+            self.prompts.append(_messages)
             response = self.responses.pop(0)
             observe = kwargs["on_text_snapshot"]
             await observe(response["content"][:5])
@@ -767,6 +784,27 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
             max_tool_calls=8,
         )
         session.add(run)
+        session.flush()
+        session.add_all(
+            [
+                RunEvent(
+                    run_id=run.id,
+                    event_type="tool_finished",
+                    status="succeeded",
+                    title="既有成功工具",
+                )
+                for _ in range(9)
+            ]
+            + [
+                RunEvent(
+                    run_id=run.id,
+                    event_type="tool_finished",
+                    status="failed",
+                    title="既有失败工具",
+                )
+                for _ in range(12)
+            ]
+        )
         session.commit()
         ids = run.id, assistant.id, conversation.id, project.id
 
@@ -778,11 +816,19 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
         assert run.status == "succeeded"
         assert assistant.content == "项目结构已确认，回答完毕。"
         tail = ContextTail.model_validate_json(run.context_tail_json)
-        assert len(tail.groups) == 1
-        assert tail.groups[0].tool_names == ["inspect_repository"]
+        assert len(tail.groups) == 2
+        assert [group.tool_names for group in tail.groups] == [
+            ["inspect_repository"],
+            ["find_files"],
+        ]
         assert run.context_tail_tokens == tail_token_count(tail)
-        assert run.model_calls == 2
-        assert run.tool_calls_used == 1
+        assert run.model_calls == 3
+        assert run.tool_calls_used == 2
+        assert "runtime_progress_policy" not in NarrativeClient.prompts[0][0]["content"]
+        assert any(
+            "runtime_progress_policy" in str(message.get("content") or "")
+            for message in NarrativeClient.prompts[0][1:]
+        )
         notes = session.scalars(
             select(RunEvent).where(
                 RunEvent.run_id == ids[0],
@@ -790,7 +836,8 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
             )
         ).all()
         assert len(notes) == 1
-        assert notes[0].detail == "我先查看项目结构，再决定下一步。"
+        assert notes[0].title == "阶段进展"
+        assert notes[0].detail == "项目结构已经确认，接下来核对文件分布。"
         stream_finishes = session.scalars(
             select(RunEvent)
             .where(
@@ -801,6 +848,7 @@ async def test_chat_run_persists_intermediate_narrative_events(monkeypatch, tmp_
         ).all()
         assert [(item.status, item.detail) for item in stream_finishes] == [
             ("continued", "我先查看项目结构，再决定下一步。"),
+            ("continued", "项目结构已经确认，接下来核对文件分布。"),
             ("answer", "项目结构已确认，回答完毕。"),
         ]
         session.execute(delete(RunEvent).where(RunEvent.run_id == ids[0]))

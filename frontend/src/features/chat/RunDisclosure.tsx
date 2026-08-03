@@ -45,8 +45,8 @@ function visibleEvents(events: RunEvent[]) {
   })
 }
 
-function EventRow({ event }: { event: RunEvent }) {
-  if (event.tool) return <ToolExecutionDetails tool={event.tool} progress={event.event_type === 'tool_progress' ? event.detail : ''} />
+function EventRow({ event, startedAt = '' }: { event: RunEvent; startedAt?: string }) {
+  if (event.tool) return <ToolExecutionDetails tool={event.tool} progress={event.event_type === 'tool_progress' ? event.detail : ''} startedAt={startedAt} />
   if (event.event_type === 'assistant_note') {
     return <div className="run-note"><MarkdownContent enabled text={event.detail} /></div>
   }
@@ -110,6 +110,8 @@ function Timeline({ events }: { events: RunEvent[] }) {
 export function RunDisclosure({
   run,
   events,
+  progressText = '',
+  progressStreaming = false,
   onRestart,
   onLoadEvents,
   citationCount,
@@ -117,6 +119,8 @@ export function RunDisclosure({
 }: {
   run: ConversationRun
   events: RunEvent[]
+  progressText?: string
+  progressStreaming?: boolean
   onRestart: () => void
   onLoadEvents: () => void
   citationCount: number
@@ -133,6 +137,22 @@ export function RunDisclosure({
     || event.event_type === 'skill_activated'
     || event.event_type.startsWith('context_compaction')
   ))
+  const liveTools = active
+    ? displayedEvents.filter((event) => event.tool).slice(-3)
+    : []
+  const liveToolIds = new Set(liveTools.map((event) => event.tool!.id))
+  const startedAt = new Map(
+    events
+      .filter((event) => event.event_type === 'tool_started' && event.tool)
+      .map((event) => [event.tool!.id, event.created_at]),
+  )
+  const timelineEvents = liveTools.length
+    ? displayedEvents.filter((event) => !event.tool || !liveToolIds.has(event.tool.id))
+    : displayedEvents
+  const explicitStatus = run.status !== 'running' || run.current_activity === '正在压缩上下文'
+  const liveLabel = explicitStatus
+    ? compactStatus(run, events, citationCount)
+    : progressText.trim() || compactStatus(run, events, citationCount)
   return (
     <details
       className={`run-disclosure ${run.status}`}
@@ -146,11 +166,12 @@ export function RunDisclosure({
       <summary>
         <ChevronRight size={14} />
         <em className={`run-mode-badge ${run.agent_mode}`}>{run.agent_mode === 'plan' ? 'Plan' : 'Default'}</em>
-        <span>{compactStatus(run, events, citationCount)}{run.scope.warnings.length ? ` · 范围警告 ${run.scope.warnings.length}` : ''}</span>
+        <span className={progressStreaming && !explicitStatus ? 'run-progress-streaming' : undefined}>{active ? liveLabel : compactStatus(run, events, citationCount)}{run.scope.warnings.length ? ` · 范围警告 ${run.scope.warnings.length}` : ''}</span>
       </summary>
       <div className="run-disclosure-body">
         {run.scope.warnings.length > 0 && <div className="scope-warning" role="alert">{run.scope.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
-        <Timeline events={displayedEvents} />
+        {liveTools.length > 0 && <div className="run-live-tools">{liveTools.map((event) => <EventRow key={event.tool!.id} event={event} startedAt={startedAt.get(event.tool!.id)} />)}</div>}
+        <Timeline events={timelineEvents} />
         {!active && <div className="run-actions"><button type="button" disabled={actionBusy} onClick={onRestart}>重新回答</button></div>}
       </div>
     </details>

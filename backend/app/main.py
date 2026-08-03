@@ -137,6 +137,7 @@ async def security_middleware(request, call_next):
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "font-src 'self' data:; "
         "connect-src 'self'; object-src 'self'; frame-ancestors 'none'; form-action 'self'; "
         "base-uri 'self'"
     )

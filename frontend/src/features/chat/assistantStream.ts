@@ -4,8 +4,8 @@ const terminalStatuses = new Set(['succeeded', 'failed', 'canceled'])
 
 export interface AssistantStreamProjection {
   text: string
-  streaming: boolean
-  hasEvents: boolean
+  progressText: string
+  progressStreaming: boolean
 }
 
 export function mergeRunEvent(
@@ -26,26 +26,31 @@ export function projectAssistantStream(
   run: ConversationRun,
   events: RunEvent[],
 ): AssistantStreamProjection {
-  let text = message.content
-  let streaming = false
-  let hasEvents = false
+  const terminal = terminalStatuses.has(run.status)
+  let text = terminal ? message.content : ''
+  let progressText = terminal ? '' : message.content
+  let progressStreaming = false
   for (const event of events) {
     if (event.event_type === 'assistant_stream_started') {
-      hasEvents = true
-      text = ''
-      streaming = true
+      progressText = ''
+      progressStreaming = true
     } else if (event.event_type === 'assistant_stream_delta') {
-      hasEvents = true
-      text = event.detail
-      streaming = true
+      progressText = event.detail
+      progressStreaming = true
     } else if (event.event_type === 'assistant_stream_finished') {
-      hasEvents = true
-      streaming = false
-      text = event.status === 'continued' ? '' : event.detail
+      progressStreaming = false
+      if (event.status === 'answer') {
+        text = event.detail
+        progressText = ''
+      } else if (event.status === 'continued') {
+        progressText = event.detail
+      } else {
+        progressText = ''
+      }
     }
   }
-  if (terminalStatuses.has(run.status) && message.content) {
-    return { text: message.content, streaming: false, hasEvents }
+  if (terminal && message.content) {
+    return { text: message.content, progressText: '', progressStreaming: false }
   }
-  return { text, streaming, hasEvents }
+  return { text, progressText, progressStreaming }
 }

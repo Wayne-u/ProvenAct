@@ -56,7 +56,7 @@ export function MessageCard({
   const stream = message.role === 'assistant' && run
     ? projectAssistantStream(message, run, events)
     : null
-  const text = stream?.hasEvents
+  const text = stream
     ? stream.text || (run && ['failed', 'canceled'].includes(run.status) ? messageText(message, run) : '')
     : messageText(message, run)
   const citations = message.citations.length > 0 && (
@@ -70,12 +70,21 @@ export function MessageCard({
     <article className={`message ${message.role}`}>
       <div className="message-body">
         {message.role === 'assistant' && run && (
-          <RunDisclosure run={run} events={events} citationCount={message.citations.length} onRestart={onRestart} onLoadEvents={onLoadEvents} actionBusy={actionBusy} />
+          <RunDisclosure
+            run={run}
+            events={events}
+            progressText={stream?.progressText || ''}
+            progressStreaming={stream?.progressStreaming || false}
+            citationCount={message.citations.length}
+            onRestart={onRestart}
+            onLoadEvents={onLoadEvents}
+            actionBusy={actionBusy}
+          />
         )}
         {message.role === 'user' && <MessageAttachments attachments={message.attachments || []} />}
         {message.role === 'user' && run?.active_skill?.invocation === 'manual' ? (
           <div className="message-user-prompt"><span className="message-user-skill"><Sparkles size={14} /><strong>{run.active_skill.name}</strong></span>{text && <MarkdownContent enabled={false} text={text} />}</div>
-        ) : text && <div className={stream?.streaming ? 'assistant-streaming' : undefined}><MarkdownContent enabled={message.role === 'assistant'} text={text} /></div>}
+        ) : text && <div><MarkdownContent enabled={message.role === 'assistant'} text={text} /></div>}
         {message.role === 'user' && message.references.length ? (
           <small className="message-scope">
             {message.references.map(referenceLabel).join('、')}

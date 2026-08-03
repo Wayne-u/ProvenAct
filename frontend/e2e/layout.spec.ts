@@ -27,6 +27,7 @@ test('verifies the responsive project-first shell', async ({ page }) => {
     await page.reload()
 
     await expect(page.locator('.chat-main')).toBeVisible()
+    await expect(page.getByTitle('ProvenAct')).toBeVisible()
     await expect(page.getByText('未挂载知识库')).toBeVisible()
     await expect(page.getByText('后端已连接')).toBeVisible()
     await assertNoHorizontalOverflow(page)

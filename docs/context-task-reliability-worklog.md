@@ -118,3 +118,32 @@ The Web task panel showed process state but not whether a terminal result had re
 - Backend: 552 tests passed; the focused `edit_file` suite passed 20 tests, including zero-byte, newline-only, and whitespace-only files.
 - Frontend: 30 files / 129 tests passed; ESLint and the production build passed.
 - Benchmark tests: 24 passed. Ruff passed across `backend` and `benchmarks`.
+
+## Step 5 — Quiet milestones and live progress
+
+### Why
+
+The prior CUDA session ran for about 73 minutes and produced 91 persisted assistant notes across 204 model calls and 230 tool calls. Routine reads, retries, and individual tool completions therefore competed with useful results in the conversation, while the Web UI had no stable place for concise live progress.
+
+### Changes
+
+- A short runtime progress policy is appended through `ToolLoopState.head_inputs`. It asks the model to keep routine tool turns silent and report only verified milestones, transitions, blockers, and final results.
+- Intermediate assistant notes are persisted only after ten successful tools since the previous note, or immediately after a runtime task result is delivered. Failed retries do not advance the milestone counter.
+- Streaming text is projected into one compact progress slot while a Run is active. A completed answer moves into the normal assistant message instead of leaving duplicate partial text behind.
+- An expanded active Run shows the three most recent tool records directly below the progress line. Older records remain in the existing timeline, and terminal Runs return all records to that timeline.
+- Running tools update elapsed time once per second; completed tools use whole seconds and sub-second work uses `<1 秒`.
+- Browser QA exposed two presentation leftovers: the production CSP blocked bundled data-fonts, and the sidebar still displayed the old `Local Agent` name. The CSP now permits only same-origin/data fonts, and the visible brand is `ProvenAct`.
+
+### Plan review
+
+- No event bus, new Run type, polling path, or additional persisted progress model was added. The implementation reuses the existing stream and Run events.
+- The progress policy is dynamic tail input. The first system message, ToolSpec definitions, and static Prefix Hash inputs are unchanged.
+- Explicit states such as approval, task waiting, compaction, failure, and cancellation override stale streamed prose in the summary.
+- A long pre-existing Skill E2E scenario still has an internal hard 120-second timeout whose `finally` cleanup masks the original action. Increasing the command-line timeout cannot override that test-local value, so it was recorded rather than hidden by a product fallback. The responsive real-stack E2E and the focused Run/backend suites pass.
+
+### Verification
+
+- Backend and Harness full regression: 576 tests passed; the static-prefix, task-delivery, compaction, follow-up, and chat suites are included.
+- Frontend: 30 files / 130 tests passed; ESLint and the production build passed.
+- Real-stack responsive browser E2E passed at desktop, tablet, and mobile widths with no horizontal overflow. Final screenshots were reviewed from `output/playwright/progress-ui-final`.
+- Ruff and `git diff --check` passed. CLI files were not changed.

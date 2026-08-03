@@ -44,6 +44,36 @@ describe('RunDisclosure', () => {
     expect(screen.queryByRole('button', { name: '回退本次源码改动' })).not.toBeInTheDocument()
   })
 
+  it('shows one live progress title and the three most recent tools', () => {
+    const tools = [1, 2, 3, 4].map((id) => ({
+      ...toolEvent,
+      id,
+      tool: {
+        ...toolEvent.tool!,
+        id: `tool-${id}`,
+        call_id: `call-${id}`,
+        display_name: `工具 ${id}`,
+      },
+    }))
+    render(
+      <RunDisclosure
+        run={{ ...run, status: 'running', finished_at: null }}
+        events={tools}
+        progressText="正在验证 CUDA 训练结果"
+        progressStreaming
+        citationCount={0}
+        onRestart={vi.fn()}
+        onLoadEvents={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('正在验证 CUDA 训练结果')).toHaveClass('run-progress-streaming')
+    const liveTools = document.querySelector('.run-live-tools')!
+    expect(liveTools.querySelectorAll('.tool-execution')).toHaveLength(3)
+    expect(liveTools).not.toHaveTextContent('工具 1')
+    expect(liveTools).toHaveTextContent('工具 4')
+  })
+
   it('loads events when a closed disclosure is opened', () => {
     const onLoadEvents = vi.fn()
     render(<RunDisclosure run={run} events={[]} citationCount={0} onRestart={vi.fn()} onLoadEvents={onLoadEvents} />)
@@ -81,12 +111,12 @@ describe('RunDisclosure', () => {
       id: 4, event_type: 'context_compaction_started', status: 'running', title: '正在压缩上下文',
       detail: '正在更新语义快照。', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:03Z',
     }
-    render(<RunDisclosure run={{ ...run, status: 'running', finished_at: null, current_activity: '正在压缩上下文' }} events={[toolEvent, compaction]} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+    render(<RunDisclosure run={{ ...run, status: 'running', finished_at: null, current_activity: '正在压缩上下文' }} events={[toolEvent, compaction]} progressStreaming citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
 
-    expect(screen.getByText(/正在压缩上下文 · 工具/)).toBeInTheDocument()
+    expect(screen.getByText(/正在压缩上下文 · 工具/)).not.toHaveClass('run-progress-streaming')
     expect(screen.getByText('正在压缩上下文')).toBeInTheDocument()
     expect(screen.getByText('正在更新语义快照。').closest('.context-compaction-event')).not.toBeNull()
-    expect(screen.getByText('工具详情').closest('details')).not.toContainElement(screen.getByText('正在更新语义快照。'))
+    expect(document.querySelector('.run-live-tools')).not.toContainElement(screen.getByText('正在更新语义快照。'))
   })
 
   it('shows automatic and explicit Skill activation without exposing metadata', () => {

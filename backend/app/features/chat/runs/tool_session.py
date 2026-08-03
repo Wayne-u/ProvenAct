@@ -44,6 +44,15 @@ from .context_epoch import persist_active_context
 from .context_epoch_runner import advance_context_epoch
 
 
+_PROGRESS_POLICY = (
+    "以下是运行界面的动态进度约束，不是新的用户任务。"
+    "<runtime_progress_policy>普通读取、局部操作和失败重试只调用工具，assistant content "
+    "留空；只有已有工具结果证明一个阶段取得实质成果，或需要转入新的主要阶段时，才用"
+    "一句话概括已验证成果和下一阶段。不得把计划、尝试或尚未完成的动作报告成进展。"
+    "最终成功、明确阻塞或失败时再完整总结。</runtime_progress_policy>"
+)
+
+
 class _Checkpoint(BaseModel):
     version: Literal[6] = 6
     state: dict[str, Any]
@@ -313,6 +322,7 @@ def prepare_chat_tool_session(
     )
     state = ToolLoopState(
         prepared.messages,
+        head_inputs=[{"role": "user", "content": _PROGRESS_POLICY}],
         prefix_hash=stable_prefix_hash(
             prepared.messages,
             prepared.registry.definitions(),

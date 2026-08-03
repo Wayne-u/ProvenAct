@@ -176,7 +176,7 @@ export function ProjectSidebar({ collapsed, onCollapsed }: {
   return (
     <aside className="sidebar" aria-label="全局导航">
       <div className="sidebar-header">
-        <Link className="brand" to="/knowledge-bases" title="Local Agent"><span className="brand-mark"><Sparkles size={18} /></span><span><strong>Local Agent</strong><small>Workspace first</small></span></Link>
+        <Link className="brand" to="/knowledge-bases" title="ProvenAct"><span className="brand-mark"><Sparkles size={18} /></span><span><strong>ProvenAct</strong><small>Workspace first</small></span></Link>
         <button className="sidebar-icon-button sidebar-collapse" aria-label={collapsed ? '展开侧栏' : '折叠侧栏'} onClick={() => onCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
       </div>
       <button className="sidebar-search-button" aria-label="搜索项目和对话" onClick={() => { if (collapsed) onCollapsed(false); setSearching(true) }}><Search size={18} /><span>搜索</span></button>

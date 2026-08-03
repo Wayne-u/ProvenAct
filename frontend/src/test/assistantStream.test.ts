@@ -31,17 +31,25 @@ describe('projectAssistantStream', () => {
       event(3, 'assistant_stream_delta', '你好'),
     ])
 
-    expect(projection).toEqual({ text: '你好', streaming: true, hasEvents: true })
+    expect(projection).toEqual({
+      text: '',
+      progressText: '你好',
+      progressStreaming: true,
+    })
   })
 
-  it('clears a streamed narrative when the model continues with tools', () => {
+  it('keeps continued tool narrative in the single progress slot', () => {
     const projection = projectAssistantStream(message, run, [
       event(1, 'assistant_stream_started'),
       event(2, 'assistant_stream_delta', '我先读取文件'),
       event(3, 'assistant_stream_finished', '我先读取文件', 'continued'),
     ])
 
-    expect(projection).toEqual({ text: '', streaming: false, hasEvents: true })
+    expect(projection).toEqual({
+      text: '',
+      progressText: '我先读取文件',
+      progressStreaming: false,
+    })
   })
 
   it('lets the authoritative terminal message replace the preview', () => {
@@ -51,6 +59,10 @@ describe('projectAssistantStream', () => {
       [event(1, 'assistant_stream_delta', '临时答案')],
     )
 
-    expect(projection).toEqual({ text: '最终答案', streaming: false, hasEvents: true })
+    expect(projection).toEqual({
+      text: '最终答案',
+      progressText: '',
+      progressStreaming: false,
+    })
   })
 })

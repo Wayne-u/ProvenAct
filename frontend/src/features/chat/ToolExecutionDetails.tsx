@@ -1,5 +1,5 @@
 import { CircleAlert, Download, FilePenLine, FileSearch, Globe2, LoaderCircle, Search, SquareTerminal, Wrench } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getToolOutput } from '../../shared/api'
 import type { DisplayField, ToolExecution } from '../../shared/types'
 import { citationGroupKey, citationHref, citationKey, citationLabel } from './citations'
@@ -43,7 +43,15 @@ function toolPresentation(toolName: string) {
   return { kind: 'other', Icon: Wrench }
 }
 
-export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecution; progress?: string }) {
+function elapsedLabel(tool: ToolExecution, startedAt: string, now: number) {
+  if (tool.status === 'running' && startedAt) {
+    return `已运行 ${Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000))} 秒`
+  }
+  if (!tool.elapsed_ms) return ''
+  return tool.elapsed_ms < 1000 ? '<1 秒' : `${Math.round(tool.elapsed_ms / 1000)} 秒`
+}
+
+export function ToolExecutionDetails({ tool, progress = '', startedAt = '' }: { tool: ToolExecution; progress?: string; startedAt?: string }) {
   const running = tool.status === 'running'
   const planned = tool.status === 'planned'
   const deferred = tool.status === 'deferred'
@@ -56,6 +64,13 @@ export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecut
   const [output, setOutput] = useState('')
   const [outputLoading, setOutputLoading] = useState(false)
   const [outputError, setOutputError] = useState('')
+  const [now, setNow] = useState(0)
+  useEffect(() => {
+    if (!running || !startedAt) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [running, startedAt])
+  const elapsed = elapsedLabel(tool, startedAt, now)
 
   const loadOutput = () => {
     if (!shell || running || planned || output || outputLoading || outputError) return
@@ -71,7 +86,7 @@ export function ToolExecutionDetails({ tool, progress = '' }: { tool: ToolExecut
       <summary>
         <ToolIcon size={14} />
         <div className="tool-execution-title"><strong>{tool.display_name}</strong>{tool.summary && <small>{tool.summary}</small>}</div>
-        <span className="tool-execution-state">{failed ? <CircleAlert size={12} /> : (running || planned) ? <LoaderCircle className={running ? 'spin' : ''} size={12} /> : null}{stateLabel}{tool.elapsed_ms ? ` · ${(tool.elapsed_ms / 1000).toFixed(1)} 秒` : ''}</span>
+        <span className="tool-execution-state">{failed ? <CircleAlert size={12} /> : (running || planned) ? <LoaderCircle className={running ? 'spin' : ''} size={12} /> : null}{running && elapsed ? elapsed : `${stateLabel}${elapsed ? ` · ${elapsed}` : ''}`}</span>
       </summary>
       <div className="tool-execution-body">
         {shell ? <section className="shell-output">

@@ -6,7 +6,7 @@ import re
 import time
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.persistence.database import SessionLocal
@@ -122,6 +122,7 @@ def add_event(
 
 
 _NARRATIVE_MAX_CHARS = 4_000
+_NARRATIVE_SUCCESS_INTERVAL = 10
 _STREAM_FLUSH_SECONDS = 0.1
 
 
@@ -230,11 +231,38 @@ def narrative_observer(run_id: str):
             run = session.get(ConversationRun, run_id)
             if not run or run.status in {"canceling", "canceled", "failed"}:
                 return
+            last_note_id = session.scalar(
+                select(func.max(RunEvent.id)).where(
+                    RunEvent.run_id == run_id,
+                    RunEvent.event_type == "assistant_note",
+                )
+            ) or 0
+            successful_tools = session.scalar(
+                select(func.count())
+                .select_from(RunEvent)
+                .where(
+                    RunEvent.run_id == run_id,
+                    RunEvent.event_type == "tool_finished",
+                    RunEvent.status == "succeeded",
+                    RunEvent.id > last_note_id,
+                )
+            ) or 0
+            task_delivered = session.scalar(
+                select(RunEvent.id)
+                .where(
+                    RunEvent.run_id == run_id,
+                    RunEvent.event_type == "runtime_task_delivered",
+                    RunEvent.id > last_note_id,
+                )
+                .limit(1)
+            )
+            if successful_tools < _NARRATIVE_SUCCESS_INTERVAL and not task_delivered:
+                return
             add_event(
                 session,
                 run_id,
                 "assistant_note",
-                "过程说明",
+                "阶段进展",
                 detail=narrative[:_NARRATIVE_MAX_CHARS],
             )
             session.commit()
