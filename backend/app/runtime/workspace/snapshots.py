@@ -40,7 +40,7 @@ def delete_workspace_snapshot_store(canonical_root: str, store_root: Path) -> No
         shutil.rmtree(target)
 
 
-def _sha256_file(path: Path) -> str:
+def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         while chunk := stream.read(1024 * 1024):
@@ -163,7 +163,7 @@ class WorkspaceSnapshotStore:
                     metadata_only = b"\x00" in content
             if metadata_only or content is None:
                 digest = (
-                    _sha256_file(path)
+                    sha256_file(path)
                     if info.st_size <= _MAX_METADATA_HASH_BYTES
                     else ""
                 )

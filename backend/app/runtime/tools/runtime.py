@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
+from app.runtime.async_utils import finish_shielded
 from app.runtime.tools.contracts import InvokedTool, ToolContext, ToolRegistry, ToolSpec
 from app.runtime.tools.execution_profile import ToolExecutionProfile
 from app.runtime.tools.state import ToolActivity, ToolObserver
@@ -23,15 +24,6 @@ if TYPE_CHECKING:
 
 ArtifactWriter = Callable[[str, str, dict[str, Any], int | None], str]
 AccessGuard = Callable[[ToolContext, ToolExecutionProfile], None]
-
-
-async def _finish_shielded(task: asyncio.Task):
-    while True:
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError:
-            if task.done():
-                return task.result()
 
 
 @dataclass(frozen=True)
@@ -273,7 +265,7 @@ class ToolRuntime:
             try:
                 result = await asyncio.shield(execution_task)
             except asyncio.CancelledError as canceled:
-                await _finish_shielded(execution_task)
+                await finish_shielded(execution_task)
                 raise canceled
         else:
             result = await execute_with_access()

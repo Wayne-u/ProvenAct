@@ -94,7 +94,7 @@ def _is_empty_model_stream(streamed) -> bool:
 class ModelClient:
     def __init__(self, profile: ModelProfile):
         self.profile = profile
-        self.provider = provider_adapter(profile.provider, profile.base_url)
+        self.provider = provider_adapter(profile.provider)
         self._client_options = {
             "base_url": self.provider.normalize_base_url(profile.base_url) + "/",
             "api_key": read_api_key(profile.api_key_ref),

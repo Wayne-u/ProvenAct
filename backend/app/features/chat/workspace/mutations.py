@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.persistence.database import SessionLocal
+from app.runtime.async_utils import finish_shielded
 from app.runtime.workspace.locks import workspace_lock
 from app.runtime.workspace.mutations import WorkspaceMutationReceipt
 from app.runtime.workspace.paths import Workspace
@@ -20,21 +21,12 @@ from app.runtime.workspace.snapshots import (
 from app.features.chat.runs.models import ToolExecution, WorkspacePatch
 
 
-async def _finish_shielded(task: asyncio.Task):
-    while True:
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError:
-            if task.done():
-                return task.result()
-
-
 async def _durable_thread_call(function, *args):
     task = asyncio.create_task(asyncio.to_thread(function, *args))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError as canceled:
-        await _finish_shielded(task)
+        await finish_shielded(task)
         raise canceled
 
 

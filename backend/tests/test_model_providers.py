@@ -10,7 +10,7 @@ from app.runtime.context import context_limits
 
 
 def test_deepseek_adapter_uses_official_api_and_thinking_contract():
-    adapter = provider_adapter("deepseek", "https://api.deepseek.com/v1")
+    adapter = provider_adapter("deepseek")
     assert adapter.normalize_base_url("https://api.deepseek.com/v1") == "https://api.deepseek.com"
     assert adapter.thinking_options(False, "off") == {
         "extra_body": {"thinking": {"type": "disabled"}}
@@ -22,8 +22,15 @@ def test_deepseek_adapter_uses_official_api_and_thinking_contract():
     assert adapter.rejects_tool_choice_with_thinking is True
 
 
+def test_provider_selection_is_explicit():
+    assert provider_adapter("ollama").is_local is True
+    assert provider_adapter("openai_compatible").is_local is False
+    with pytest.raises(ValueError, match="不支持的模型供应商"):
+        provider_adapter("unknown")
+
+
 def test_opencode_go_adapter_uses_go_openai_endpoint():
-    adapter = provider_adapter("opencode_go", "https://example.com")
+    adapter = provider_adapter("opencode_go")
     assert adapter.normalize_base_url("https://example.com") == "https://opencode.ai/zen/go/v1"
     assert adapter.supports_tool_choice is True
     assert adapter.rejects_tool_choice_with_thinking is True
@@ -50,7 +57,7 @@ def test_opencode_go_adapter_uses_go_openai_endpoint():
 
 
 def test_opencode_go_stream_projection_never_exposes_partial_dsml():
-    adapter = provider_adapter("opencode_go", "https://example.com")
+    adapter = provider_adapter("opencode_go")
 
     assert adapter.visible_stream_text("我先读取文件。\n<｜") == "我先读取文件。"
     assert (
@@ -119,7 +126,7 @@ def test_global_output_migration_normalizes_every_chat_profile(
 
 
 def test_opencode_go_normalizes_deepseek_dsml_tool_calls():
-    adapter = provider_adapter("opencode_go", "https://example.com")
+    adapter = provider_adapter("opencode_go")
     decision = adapter.normalize_tool_decision(
         {
             "role": "assistant",
@@ -147,7 +154,7 @@ def test_opencode_go_normalizes_deepseek_dsml_tool_calls():
 
 
 def test_opencode_go_normalizes_spaced_dsml_tool_calls():
-    adapter = provider_adapter("opencode_go", "https://example.com")
+    adapter = provider_adapter("opencode_go")
     decision = adapter.normalize_tool_decision(
         {
             "content": (
@@ -166,7 +173,7 @@ def test_opencode_go_normalizes_spaced_dsml_tool_calls():
 
 
 def test_opencode_go_extracts_one_dsml_block_without_leaking_surrounding_text():
-    adapter = provider_adapter("opencode_go", "https://example.com")
+    adapter = provider_adapter("opencode_go")
     decision = adapter.normalize_tool_decision(
         {
             "content": (
@@ -188,7 +195,7 @@ def test_opencode_go_extracts_one_dsml_block_without_leaking_surrounding_text():
 
 
 def test_opencode_go_rejects_partially_parsed_dsml():
-    adapter = provider_adapter("opencode_go", "https://example.com")
+    adapter = provider_adapter("opencode_go")
 
     with pytest.raises(ValueError, match="无效的 DSML 工具参数"):
         adapter.normalize_tool_decision(

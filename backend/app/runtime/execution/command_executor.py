@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..async_utils import finish_shielded
 from ..workspace.locks import workspace_lock
 from .process_tree import ProcessTree
 from .trusted_programs import resolved_argv
@@ -295,16 +296,6 @@ async def _claim_process(
         raise
 
 
-async def _finish_shielded(task: asyncio.Task):
-    """Wait for a cleanup-critical task even if cancellation is requested again."""
-    while True:
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError:
-            if task.done():
-                return task.result()
-
-
 async def _terminate_and_close(process_tree: ProcessTree) -> None:
     try:
         await process_tree.terminate()
@@ -346,9 +337,9 @@ class CommandExecutor:
         try:
             process, process_tree = await asyncio.shield(spawn_task)
         except asyncio.CancelledError as canceled:
-            process, process_tree = await _finish_shielded(spawn_task)
+            process, process_tree = await finish_shielded(spawn_task)
             cleanup_task = asyncio.create_task(_terminate_and_close(process_tree))
-            await _finish_shielded(cleanup_task)
+            await finish_shielded(cleanup_task)
             raise canceled
         if request.spawn_observer:
             request.spawn_observer(process.pid)

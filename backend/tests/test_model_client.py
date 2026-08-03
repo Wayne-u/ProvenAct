@@ -13,6 +13,14 @@ from app.features.models.client import (
 from app.persistence.models import ModelProfile
 
 
+class EmptyAsyncStream:
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        raise StopAsyncIteration
+
+
 def test_model_usage_normalizes_cache_details_and_provider_aliases():
     openai_usage = SimpleNamespace(
         prompt_tokens=100,
@@ -358,10 +366,6 @@ async def test_tool_decision_reconnects_only_on_strictly_empty_stream(monkeypatc
         model="stream-model",
     )
 
-    async def empty_chunks():
-        if False:
-            yield None
-
     async def answer_chunks():
         yield SimpleNamespace(
             usage=SimpleNamespace(prompt_tokens=5, completion_tokens=2),
@@ -379,7 +383,7 @@ async def test_tool_decision_reconnects_only_on_strictly_empty_stream(monkeypatc
 
     openai_client = AsyncMock()
     openai_client.chat.completions.create.side_effect = [
-        empty_chunks(),
+        EmptyAsyncStream(),
         answer_chunks(),
     ]
     context = AsyncMock()
@@ -408,13 +412,9 @@ async def test_tool_decision_stops_after_five_empty_stream_reconnects(monkeypatc
         model="stream-model",
     )
 
-    async def empty_chunks():
-        if False:
-            yield None
-
     openai_client = AsyncMock()
     openai_client.chat.completions.create.side_effect = [
-        empty_chunks() for _ in range(MODEL_MAX_RECONNECTS + 1)
+        EmptyAsyncStream() for _ in range(MODEL_MAX_RECONNECTS + 1)
     ]
     context = AsyncMock()
     context.__aenter__.return_value = openai_client

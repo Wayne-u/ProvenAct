@@ -122,7 +122,7 @@ async def create_profile(body: ModelProfileCreate, session: Session = Depends(ge
         values["context_window"] = 200000
     if body.kind == "chat":
         values["max_output_tokens"] = AGENT_MAX_OUTPUT_TOKENS
-    adapter = provider_adapter(body.provider, body.base_url)
+    adapter = provider_adapter(body.provider)
     values["base_url"] = adapter.normalize_base_url(body.base_url)
     if "is_enabled" not in body.model_fields_set and adapter.is_local:
         values["is_enabled"] = (
@@ -163,7 +163,7 @@ async def update_profile(
         raise HTTPException(422, "Chat 模型必须配置上下文窗口")
     provider = changes.get("provider", profile.provider)
     base_url = changes.get("base_url", profile.base_url)
-    changes["base_url"] = provider_adapter(provider, base_url).normalize_base_url(base_url)
+    changes["base_url"] = provider_adapter(provider).normalize_base_url(base_url)
     for key, value in changes.items():
         setattr(profile, key, value)
     if not profile.is_enabled:

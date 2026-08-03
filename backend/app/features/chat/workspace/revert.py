@@ -8,7 +8,7 @@ from pathlib import Path
 
 from app.core.config import get_settings
 from app.runtime.workspace.paths import Workspace, is_link_or_junction
-from app.runtime.workspace.snapshots import WorkspaceSnapshotStore
+from app.runtime.workspace.snapshots import WorkspaceSnapshotStore, sha256_file
 from app.features.chat.runs.models import WorkspacePatch
 
 
@@ -133,14 +133,6 @@ def _target(workspace: Workspace, relative: str) -> Path:
     return target
 
 
-def _hash(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 @dataclass
 class _RestoreOperation:
     path: str
@@ -253,7 +245,7 @@ def prepare_workspace_reversion(
             if (
                 not target.is_file()
                 or is_link_or_junction(target)
-                or _hash(target) != final.after_sha256
+                or sha256_file(target) != final.after_sha256
             ):
                 conflicts.append(change.path)
                 continue

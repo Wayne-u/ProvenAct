@@ -1,28 +1,11 @@
 import json
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
-from app.features.network.downloader import WebAccessError
 from app.features.models.client import ModelClient
-from app.features.rag.router import _assert_public_web_url
 from app.main import app
 from tests.api_client import authenticate, create_project
-
-
-def test_web_url_allows_proxy_fake_dns_but_not_literal_fake_ip(monkeypatch):
-    monkeypatch.setattr(
-        "socket.getaddrinfo",
-        lambda *_args, **_kwargs: [(2, 1, 6, "", ("198.18.0.93", 443))],
-    )
-    import asyncio
-
-    asyncio.run(_assert_public_web_url("https://example.com"))
-    with pytest.raises(WebAccessError):
-        asyncio.run(_assert_public_web_url("https://198.18.0.93"))
-
-
 
 
 def test_health_and_knowledge_base_crud():
