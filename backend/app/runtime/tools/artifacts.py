@@ -285,7 +285,7 @@ def _bounded_json(
     max_preview_chars: int | None = None,
 ) -> str:
     if max_tokens <= 0:
-        return ""
+        raise ValueError("工具结果投影预算必须大于 0")
     content = json.dumps(payload, ensure_ascii=False, default=str, separators=(",", ":"))
     if token_count(content) <= max_tokens and (
         max_preview_chars is None
@@ -492,8 +492,22 @@ def _bounded_json(
     }
     minimal["context_projection"] = projected["context_projection"]
     minimal["truncated"] = True
-    content = json.dumps(minimal, ensure_ascii=False, separators=(",", ":"))
-    return content if token_count(content) <= max_tokens else ""
+    candidates = [
+        minimal,
+        {
+            key: minimal[key]
+            for key in ("artifact_path", "execution_id", "status", "code")
+            if key in minimal
+        }
+        | {"truncated": True},
+        {"summary": str(minimal.get("summary") or "")[:80], "truncated": True},
+        {"truncated": True},
+    ]
+    for candidate in candidates:
+        content = json.dumps(candidate, ensure_ascii=False, separators=(",", ":"))
+        if token_count(content) <= max_tokens:
+            return content
+    raise ValueError("工具结果投影预算无法容纳最小结果")
 
 
 def render_tool_payload(

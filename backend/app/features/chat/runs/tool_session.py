@@ -40,7 +40,8 @@ from app.features.projects.instructions import (
     project_instructions_message,
 )
 
-from .context_epoch import advance_context_epoch, persist_active_context
+from .context_epoch import persist_active_context
+from .context_epoch_runner import advance_context_epoch
 
 
 class _Checkpoint(BaseModel):

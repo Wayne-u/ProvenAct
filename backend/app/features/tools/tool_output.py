@@ -51,29 +51,35 @@ async def read_tool_output(context: ToolContext, value: BaseModel) -> ToolResult
                 ContextArtifact.storage_key == storage_key,
             )
         ) if storage_key else None
-        if not artifact:
+        if storage_key and not artifact:
             raise ToolFailure(
-                "该工具调用没有可读取的完整 Artifact",
+                "工具输出 Artifact 记录不存在",
                 code="ARTIFACT_NOT_FOUND",
                 retryable=False,
             )
-        if not (
+        if artifact and not (
             artifact.media_type.startswith("text/")
             or artifact.media_type == "application/json"
         ):
             raise ToolFailure(
                 f"工具输出 Artifact 是 {artifact.media_type} 二进制文件，不能分页读取文本"
             )
-        expected_sha = artifact.sha256
+        expected_sha = artifact.sha256 if artifact else hashlib.sha256(
+            execution.result_json.encode("utf-8")
+        ).hexdigest()
+        stored_result = execution.result_json
 
-    path = resolve_artifact(storage_key)
-    if not path.is_file():
-        raise ToolFailure(
-            "工具输出 Artifact 不存在",
-            code="ARTIFACT_NOT_FOUND",
-            retryable=False,
-        )
-    raw = path.read_bytes()
+    if artifact:
+        path = resolve_artifact(storage_key)
+        if not path.is_file():
+            raise ToolFailure(
+                "工具输出 Artifact 不存在",
+                code="ARTIFACT_NOT_FOUND",
+                retryable=False,
+            )
+        raw = path.read_bytes()
+    else:
+        raw = stored_result.encode("utf-8")
     actual_sha = hashlib.sha256(raw).hexdigest()
     if actual_sha != expected_sha:
         raise ToolFailure("工具输出 Artifact 校验失败", retryable=False)
@@ -96,7 +102,7 @@ async def read_tool_output(context: ToolContext, value: BaseModel) -> ToolResult
     }
     return ToolResult(
         data,
-        f"读取工具输出字符 {params.offset}-{end} / {total}",
+        f"读取持久化工具输出字符 {params.offset}-{end} / {total}",
         [
             DisplayField("工具执行", params.execution_id),
             DisplayField("字符范围", f"{params.offset}-{end} / {total}"),

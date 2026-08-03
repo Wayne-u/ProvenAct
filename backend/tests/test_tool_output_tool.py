@@ -130,6 +130,26 @@ async def test_read_tool_output_pages_and_verifies_artifact(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_read_tool_output_pages_persisted_inline_result(tmp_path: Path):
+    current_run_id, execution_id, _artifact_path, _conversation_id = _runs(tmp_path)
+    with SessionLocal() as session:
+        execution = session.get(ToolExecution, execution_id)
+        execution.result_json = json.dumps(
+            {"summary": "完整工具结果"}, ensure_ascii=False
+        )
+        session.commit()
+
+    result = await read_tool_output(
+        ToolContext(current_run_id),
+        ReadToolOutputInput(execution_id=execution_id, max_chars=64),
+    )
+
+    assert result.data["content"]
+    assert json.loads(result.data["content"])["summary"] == "完整工具结果"
+    assert result.data["complete"] is True
+
+
+@pytest.mark.asyncio
 async def test_read_tool_output_rejects_other_conversation(tmp_path: Path):
     _current_id, execution_id, _storage_key, _conversation_id = _runs(tmp_path)
     with SessionLocal() as session:

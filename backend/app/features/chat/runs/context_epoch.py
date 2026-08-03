@@ -18,11 +18,6 @@ from app.features.chat.context.compaction_commit import (
     ContextCompactionError,
     state_source_ids,
 )
-from app.features.chat.context.compaction_prompt import (
-    compaction_messages_from_dialogue,
-    compaction_tool,
-    parse_compaction_decision,
-)
 from app.features.chat.context.history import (
     GenerationHistoryProjection,
 )
@@ -41,13 +36,11 @@ from app.features.chat.prompts import (
     is_semantic_context_message,
     semantic_context_messages,
 )
-from app.features.models.client import ModelClient
 from app.ingestion.chunking import token_count
 from app.persistence.database import SessionLocal
 from app.persistence.models import Conversation, Message, ModelProfile, uid
 from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.runtime.tools.state import ToolLoopState
-from app.runtime.usage import add_model_usage
 
 from .events import add_event
 from .models import ConversationRun, ToolExecution
@@ -179,10 +172,17 @@ def persist_active_context(run_id: str, state: ToolLoopState) -> None:
         session.commit()
 
 
-def _load_plan(run_id: str, state: ToolLoopState) -> _EpochPlan | None:
-    before_tokens = active_context_tokens(state)
+def _load_plan(
+    run_id: str,
+    state: ToolLoopState,
+    *,
+    pressure_reached: bool = False,
+    pressure_tokens: int | None = None,
+) -> _EpochPlan | None:
+    measured_tokens = active_context_tokens(state)
+    before_tokens = max(measured_tokens, pressure_tokens or 0)
     trigger_tokens, target_tokens = compaction_watermarks(state.input_limit)
-    if before_tokens < trigger_tokens:
+    if measured_tokens < trigger_tokens and not pressure_reached:
         return None
     eligible, tail = _split_groups(state.groups)
     fixed, dialogue, current_user = _epoch_messages(state.initial_messages, eligible)
@@ -349,6 +349,10 @@ def _commit_epoch(
         raise ContextCompactionError(
             f"活动 L3 结果超过 {plan.target_tokens} token 目标"
         )
+    before_prefix = stable_prefix_hash(state.initial_messages, [])
+    after_prefix = stable_prefix_hash(next_initial, [])
+    if after_prefix != before_prefix:
+        raise ContextCompactionError("活动 L3 不得修改静态系统前缀")
     referenced = state_source_ids(output.current_state.model_dump())
     referenced.update(output.rollup.source_message_ids)
     referenced.update(fact.source_message_id for fact in output.facts if fact.source_message_id)
@@ -513,7 +517,6 @@ def _commit_epoch(
         for item in output.current_state.active_files
         if item.text not in previously_accessed
     ]
-    state.prefix_hash = ""
     return ContextEpochResult(
         next_generation,
         state.context_epoch,
@@ -523,69 +526,3 @@ def _commit_epoch(
         plan.target_tokens,
         plan.source_group_seq,
     )
-
-
-def _record_failure(run_id: str, error: Exception) -> None:
-    with SessionLocal() as session:
-        run = session.get(ConversationRun, run_id)
-        if not run or run.status != "running":
-            return
-        run.current_activity = "上下文压缩失败"
-        add_event(
-            session,
-            run.id,
-            "context_compaction_failed",
-            "上下文 Epoch 创建失败",
-            status="failed",
-            detail=str(error),
-        )
-        session.commit()
-
-
-async def advance_context_epoch(
-    run_id: str,
-    client: ModelClient,
-    state: ToolLoopState,
-) -> ContextEpochResult | None:
-    try:
-        plan = _load_plan(run_id, state)
-    except Exception as exc:
-        _record_failure(run_id, exc)
-        raise
-    if not plan:
-        return None
-    tool = compaction_tool()
-    messages = compaction_messages_from_dialogue(
-        plan.generation,
-        [
-            {
-                "run_id": plan.run_id,
-                "user_message_id": plan.user_message_id,
-                "assistant_message_id": plan.assistant_message_id,
-                "raw_message_ids": plan.raw_message_ids,
-                "messages": plan.dialogue,
-            }
-        ],
-        plan.facts,
-    )
-    try:
-        decision, usage = await client.tool_decision_with_usage(
-            messages,
-            [tool],
-            max_tokens=plan.target_output_tokens,
-            thinking_effort="off",
-            tool_choice="required",
-        )
-        add_model_usage(state, usage)
-        state.call_usages.append(
-            {
-                **usage,
-                "purpose": "compaction",
-                "prefix_hash": stable_prefix_hash(messages, [tool]),
-            }
-        )
-        output = parse_compaction_decision(decision, plan.working_set_evidence)
-        return _commit_epoch(plan, state, output)
-    except Exception as exc:
-        _record_failure(run_id, exc)
-        raise

@@ -857,6 +857,78 @@ async def test_chat_result_limit_does_not_divide_the_first_read_by_all_future_ca
 
 
 @pytest.mark.asyncio
+async def test_context_epoch_uses_expanded_buffer_for_new_tool_result(monkeypatch):
+    budgets = []
+    original_project = tool_loop_module.project_tool_result
+
+    def capture_budget(*args, **kwargs):
+        budgets.append(kwargs["max_tokens"])
+        return original_project(*args, **kwargs)
+
+    monkeypatch.setattr(tool_loop_module, "project_tool_result", capture_budget)
+
+    async def read(_context, value):
+        return ToolResult({"query": value.query}, "读取完成")
+
+    runtime = ToolRuntime(
+        ToolRegistry(
+            [
+                ToolSpec(
+                    "read",
+                    "读取文件",
+                    "读取数据",
+                    RequiredKnowledgeInput,
+                    read,
+                    lambda _value: [],
+                )
+            ]
+        )
+    )
+
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "content": "读取目标。",
+                    "tool_calls": [
+                        {
+                            "id": "epoch-read",
+                            "function": {
+                                "name": "read",
+                                "arguments": json.dumps({"query": "marker"}),
+                            },
+                        }
+                    ],
+                }, {}
+            return {"content": "完成", "tool_calls": []}, {}
+
+    async def observe(_activity):
+        return None
+
+    await run_tool_loop(
+        Client(),
+        ToolLoopState(
+            [{"role": "user", "content": "继续"}],
+            context_epoch=1,
+        ),
+        runtime,
+        tool_context(),
+        max_rounds=2,
+        max_tool_calls=1,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert budgets and budgets[0] > 1_000
+
+
+@pytest.mark.asyncio
 async def test_tool_loop_can_limit_each_model_round_to_one_call():
     executed = []
 

@@ -1,0 +1,33 @@
+# Context and Task Reliability Worklog
+
+## Baseline
+
+- Scope: backend backbone, necessary Web behavior, and Harness benchmarks. CLI is excluded.
+- Starting commit: `967f56e` with a clean worktree.
+- The first test attempt used the system Python and could not import project dependencies. Re-running through `.venv` established a clean baseline: 43 targeted context and tool-loop tests passed.
+- Static prefix invariant: context maintenance may rewrite only the dynamic tail. The first system message and tool schema hash must remain unchanged.
+
+## Step 1 — Compaction and tool-result budgets
+
+### Why
+
+Active context compaction propagated failures out of the state observer, which could fail an otherwise usable Run. Tool-result projection also used the Run's original tool budget after an epoch had expanded the active buffer, allowing successful tools to become empty projections.
+
+### Changes
+
+- Automatic active compaction now returns `skipped`, `compacted`, or `failed`; failures remain diagnostic and no longer terminate an otherwise usable Run. Three consecutive failures suppress further semantic attempts in that Run.
+- Old tool results are deterministically projected to persisted execution handles before semantic compaction. The newest raw group remains intact. A provider context-length rejection gets one retry with tool arguments replaced by hashes; no tool group is dropped.
+- The first system message and tool schema hash are unchanged across an epoch. The existing prompt prefix hash is preserved instead of being reset.
+- Tool-result budgets now use the active buffer after an epoch. Minimal projections are never empty, and `read_tool_output` can page a small result retained in `ToolExecution` when no separate Artifact was needed.
+
+### Plan review
+
+- Corrected the initial idea of dropping old complete tool groups from the compaction request: that could lose semantics. The implemented retry keeps every group and only projects reproducible result/argument payloads.
+- Corrected a first implementation that allowed micro-compaction to cancel an already-triggered semantic epoch. Pressure is now latched for the current attempt while the recorded `before_tokens` remains the true pre-projection waterline.
+- Full regression caught a static-prefix violation caused only by revising the `read_tool_output` tool description. The description was restored byte-for-byte; the internal capability extension does not alter the schema.
+
+### Verification
+
+- Ruff passed for all touched Python modules.
+- 60 focused context, projection, artifact, and tool-loop tests passed.
+- Full backend run initially reached 543 passes with one canonical Prefix Hash snapshot failure; the offending schema text was restored. The final full run passed all 544 tests with one existing Starlette deprecation warning.

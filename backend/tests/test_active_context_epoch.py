@@ -13,6 +13,7 @@ from app.features.chat.context.working_set import (
     select_working_set,
 )
 from app.features.chat.runs.context_epoch import active_context_tokens
+from app.features.chat.runs.context_epoch_runner import advance_context_epoch
 from app.features.chat.runs.audit import tool_argument_audit_json
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
 from app.features.chat.runs.tool_session import loop_state_observer
@@ -20,6 +21,7 @@ from app.features.projects.models import Project
 from app.persistence.database import SessionLocal, init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.ingestion.chunking import token_count
+from app.runtime.context import stable_prefix_hash
 from app.runtime.tools.prompt_lineage import record_prompt_request, tool_schema_hash
 from app.runtime.tools.state import ToolLoopState
 
@@ -197,6 +199,28 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
                     result_json="{}",
                     status="completed",
                 ),
+                ToolExecution(
+                    run_id=run.id,
+                    call_id="old-result",
+                    tool_name="search_code",
+                    arguments_json=tool_argument_audit_json(
+                        {"query": "old-result"},
+                        [{"label": "查询", "value": "old-result"}],
+                    ),
+                    result_json=json.dumps({"summary": "old-result"}),
+                    status="completed",
+                ),
+                ToolExecution(
+                    run_id=run.id,
+                    call_id="recent-result",
+                    tool_name="search_code",
+                    arguments_json=tool_argument_audit_json(
+                        {"query": "recent-result"},
+                        [{"label": "查询", "value": "recent-result"}],
+                    ),
+                    result_json=json.dumps({"summary": "recent-result"}),
+                    status="completed",
+                ),
             ]
         )
         session.commit()
@@ -208,11 +232,13 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
         assert set(evidence.recent_paths) == {"file-10.txt", "file-11.txt"}
 
     large_result = ",".join(f"item-{index}" for index in range(18_000))
+    initial_messages = [
+        {"role": "system", "content": "固定运行规则"},
+        {"role": "user", "content": "完成长任务"},
+    ]
+    prefix_hash = stable_prefix_hash(initial_messages, [])
     state = ToolLoopState(
-        [
-            {"role": "system", "content": "固定运行规则"},
-            {"role": "user", "content": "完成长任务"},
-        ],
+        initial_messages,
         groups=[
             _tool_group(
                 1,
@@ -228,6 +254,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
         input_limit=100_000,
         tool_schema_tokens=1_000,
         tool_schema_hash=tool_schema_hash([]),
+        prefix_hash=prefix_hash,
         call_usages=[
             {
                 "purpose": "tool_decision",
@@ -241,7 +268,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
     before = active_context_tokens(state)
     monkeypatch.setattr(
         "app.features.chat.runs.context_epoch.compaction_watermarks",
-        lambda _limit: (before - 1, 48_000),
+        lambda _limit: (1, 48_000),
     )
 
     class Client:
@@ -252,7 +279,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
             Client.calls += 1
             assert tools[0]["function"]["name"] == "commit_context"
             assert kwargs["tool_choice"] == "required"
-            assert "old-result" in messages[-1]["content"]
+            assert "context_projection" in messages[-1]["content"]
             assert "recent-result" in messages[-1]["content"]
             assert "完成长任务" in messages[-1]["content"]
             return _compaction_decision(ids[4]), {
@@ -265,6 +292,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
 
     assert Client.calls == 1
     assert state.context_epoch == 1
+    assert state.prefix_hash == prefix_hash
     assert state.group_seq == 2
     assert state.groups == []
     assert active_context_tokens(state) < before
@@ -306,7 +334,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
         assert generation.source_group_seq == 2
         assert generation.before_tokens == before
         assert generation.after_tokens == run.context_used_tokens
-        assert generation.trigger_tokens == before - 1
+        assert generation.trigger_tokens == 1
         assert generation.target_tokens == 48_000
         active_files = json.loads(generation.current_state_json)["active_files"]
         assert len(active_files) == 12
@@ -349,3 +377,35 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
         session.execute(delete(Conversation).where(Conversation.id == ids[1]))
         session.execute(delete(Project).where(Project.id == ids[2]))
         session.commit()
+
+
+@pytest.mark.asyncio
+async def test_active_l3_failure_keeps_context_and_static_prefix(monkeypatch):
+    initial = [
+        {"role": "system", "content": "固定运行规则"},
+        {"role": "user", "content": "继续任务"},
+    ]
+    state = ToolLoopState(
+        initial_messages=[dict(message) for message in initial],
+        input_limit=100_000,
+        tool_schema_tokens=1_000,
+        prefix_hash=stable_prefix_hash(initial, []),
+    )
+    before = state.to_dict()
+
+    def fail_plan(_run_id, _state, **_kwargs):
+        raise RuntimeError("compaction unavailable")
+
+    monkeypatch.setattr(
+        "app.features.chat.runs.context_epoch_runner.context_epoch._load_plan",
+        fail_plan,
+    )
+    attempt = await advance_context_epoch("missing-run", object(), state)
+
+    assert attempt.status == "failed"
+    assert attempt.error == "compaction unavailable"
+    assert state.initial_messages == before["initial_messages"]
+    assert state.groups == before["groups"]
+    assert state.context_epoch == before["context_epoch"]
+    assert state.prefix_hash == before["prefix_hash"]
+    assert state.context_compaction_failures == 1

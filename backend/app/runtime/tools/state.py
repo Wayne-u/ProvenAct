@@ -89,6 +89,7 @@ class ToolLoopState:
     tool_schema_hash: str = ""
     resource_versions: dict[str, str] = field(default_factory=dict)
     context_epoch: int = 0
+    context_compaction_failures: int = 0
     epoch_resume_paths: list[str] = field(default_factory=list)
     lineage_epoch: int = 0
     lineage_message_count: int = 0

@@ -10,6 +10,9 @@ from app.runtime.tools.contracts import InvokedTool, ToolContext
 from app.runtime.tools.runtime import ToolRuntime
 
 
+MIN_TOOL_RESULT_TOKENS = 32
+
+
 def result_token_budget(
     *,
     active_tool_tokens: int,
@@ -36,7 +39,12 @@ def result_token_budget(
         else max(0, batch_max_tokens - pending_tokens)
     )
     budget = min(active_remaining, batch_remaining) // max(1, remaining_slots)
-    return min(budget, single_max_tokens) if single_max_tokens is not None else budget
+    upper = min(
+        active_max_tokens,
+        batch_remaining,
+        single_max_tokens if single_max_tokens is not None else active_max_tokens,
+    )
+    return min(upper, max(MIN_TOOL_RESULT_TOKENS, budget))
 
 
 def project_tool_result(

@@ -484,7 +484,7 @@ async def run_tool_loop(
                 active_tool_tokens=buffer.tool_tokens,
                 assistant_message=assistant_message,
                 pending_messages=tool_messages,
-                active_max_tokens=max_tool_result_tokens,
+                active_max_tokens=buffer.max_tool_tokens,
                 batch_max_tokens=max_batch_tool_result_tokens,
                 single_max_tokens=max_single_tool_result_tokens,
                 remaining_slots=remaining_slots,
