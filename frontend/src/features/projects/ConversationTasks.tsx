@@ -27,10 +27,10 @@ const effectLabels: Record<RuntimeTask['effect'], string> = {
 }
 
 function duration(task: RuntimeTask) {
-  if (task.elapsed_ms !== null) return `${(task.elapsed_ms / 1000).toFixed(1)} 秒`
+  if (task.elapsed_ms !== null) return `${Math.round(task.elapsed_ms / 1000)} 秒`
   if (!task.started_at) return '尚未开始'
   const end = task.finished_at ? Date.parse(task.finished_at) : Date.now()
-  return `${Math.max(0, (end - Date.parse(task.started_at)) / 1000).toFixed(1)} 秒`
+  return `${Math.max(0, Math.round((end - Date.parse(task.started_at)) / 1000))} 秒`
 }
 
 function taskKind(task: RuntimeTask) {
@@ -50,6 +50,13 @@ function exitStatus(task: RuntimeTask) {
   if (task.status === 'canceled') return '用户停止（无正常退出码）'
   if (task.status === 'interrupted') return '服务中断'
   return task.exit_code === null ? '未产生退出码' : `退出码 ${task.exit_code}`
+}
+
+function deliveryStatus(task: RuntimeTask) {
+  if (activeStatuses.has(task.status) || task.notification_consumed_at) {
+    return task.notification_run_id ? '已通知模型' : ''
+  }
+  return '等待通知模型'
 }
 
 function TaskDetails({
@@ -75,6 +82,7 @@ function TaskDetails({
 }) {
   const active = activeStatuses.has(task.status)
   const canStop = stoppableStatuses.has(task.status) && !stopping
+  const delivery = deliveryStatus(task)
   return (
     <Modal title="后台任务详情" className="task-details-modal" backdropClassName="task-details-backdrop" onClose={onClose}>
       <div className="task-details-summary">
@@ -85,6 +93,7 @@ function TaskDetails({
         <span>{taskKind(task)}</span>
         <span>{effectLabels[task.effect]}</span>
         {task.pid !== null && <span>PID {task.pid}</span>}
+        {delivery && <span>{delivery}</span>}
       </div>
 
       <section className="task-command-section">
@@ -231,6 +240,7 @@ export function ConversationTasks({ conversationId }: { conversationId: string }
           <div className="conversation-task-list">
             {tasks.map((task) => {
               const active = activeStatuses.has(task.status)
+              const delivery = deliveryStatus(task)
               return (
                 <button
                   key={task.id}
@@ -247,6 +257,7 @@ export function ConversationTasks({ conversationId }: { conversationId: string }
                     {task.pid !== null && <span>PID {task.pid}</span>}
                     <span><Clock3 size={11} />{duration(task)}</span>
                     {task.exit_code !== null && <span>退出码 {task.exit_code}</span>}
+                    {delivery && <span>{delivery}</span>}
                   </div>
                 </button>
               )

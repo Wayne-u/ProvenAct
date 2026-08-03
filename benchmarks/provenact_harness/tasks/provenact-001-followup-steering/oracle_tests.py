@@ -19,7 +19,7 @@ def check(name, action):
         checks.append({"name": name, "passed": False, "detail": f"{type(error).__name__}: {error}"})
 
 
-from src.reconciliation import parse_partner_feed, reconcile_events
+from src.reconciliation import parse_partner_feed, reconcile_events  # noqa: E402
 
 
 def order(result, merchant, order_id):

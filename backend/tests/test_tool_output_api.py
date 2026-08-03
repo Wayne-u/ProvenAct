@@ -83,6 +83,8 @@ def test_runtime_task_api_lists_status_and_serves_output(tmp_path: Path):
                 "timed_out": False,
                 "artifact_available": True,
                 "error": "",
+                "notification_run_id": None,
+                "notification_consumed_at": None,
                 "created_at": listed.json()[0]["created_at"],
                 "started_at": None,
                 "finished_at": None,

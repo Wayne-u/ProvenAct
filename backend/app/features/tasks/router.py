@@ -38,6 +38,8 @@ class RuntimeTaskRead(BaseModel):
     timed_out: bool = False
     artifact_available: bool = False
     error: str = ""
+    notification_run_id: str | None = None
+    notification_consumed_at: datetime | None = None
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -123,6 +125,8 @@ def _task_read(task: RuntimeTask) -> RuntimeTaskRead:
         timed_out=bool(result.get("timed_out")),
         artifact_available=_output_path(task).is_file(),
         error=task.error or "",
+        notification_run_id=task.notification_run_id,
+        notification_consumed_at=task.notification_consumed_at,
         created_at=task.created_at,
         started_at=task.started_at,
         finished_at=task.finished_at,

@@ -86,3 +86,35 @@ A mutating Shell command that exceeded the foreground window kept a workspace-wi
 - 29 focused runtime-task, lock, mutation-recorder, Shell serialization, and canonical prefix tests passed.
 - New coverage verifies that reads and a README path-write lock can proceed during a yielded writer Shell, while a second writer Shell is rejected immediately.
 - The complete backend regression passed all 550 tests with one existing Starlette deprecation warning.
+
+## Step 4 — Observable delivery and realistic Harness acceptance
+
+### Why
+
+The Web task panel showed process state but not whether a terminal result had reached the model, and durations used fractional seconds. The first Harness draft also let an agent bypass its intended long task by changing a marker file, while the benchmark selection hash did not change when local task content changed.
+
+### Changes
+
+- Runtime task responses now expose the existing notification Run and consumption timestamp. The Web task list and detail modal distinguish `等待通知模型` from `已通知模型`, and durations are rounded to whole seconds.
+- The ProvenAct Harness task now starts an unconditional 35-second integration test. Its hook reacts only to the integration/full-suite Shell, then verifies durable task delivery, the emitted Run event, useful file work while Shell was active, no polling loop, and a stable static Prefix Hash.
+- Runtime protocol scoring is separated into queue, steering, edit pause, attachments, configuration snapshots, FIFO, task delivery, non-blocking work, and static-prefix checks. Hidden business tests and release-quality checks remain independent so the task cannot pass on model self-reporting.
+- Benchmark selection hashes now include the content of each selected task directory, excluding bytecode caches. Editing a prompt, fixture, hook, or oracle therefore invalidates an old preflight instead of silently reusing it.
+- A real LLM run (`20260803-131541-custom`) exercised a long Shell, one guided update, two FIFO runs, mixed attachments/references, editing pause, three configuration snapshots, durable completion delivery, and work during the active Shell. All ten runtime protocol checks passed. The total score was `0.831667`; the only failures were hidden partner-mapping behavior and release-report completeness, which correctly remain model/task-quality failures rather than being leaked into the prompt.
+
+### Tool failure review
+
+- The real run contained four `edit_file` `INVALID_ARGUMENT` results. The model had precisely removed all visible text from a test file without selecting its final newline, leaving a one-character `"\n"` file. It then treated that file as empty, while `edit_file` accepted an empty `old_text` only for zero-byte files, and eventually used Shell to write the content.
+- `edit_file` now treats a previously read, version-matched whitespace-only file as blank. Ordinary non-empty files still require one exact `old_text` match; unread and stale resources remain rejected. This removes the retry trap without adding full-file overwrite behavior or changing the ToolSpec.
+
+### Plan review
+
+- The first real run exposed the marker bypass, so it was retained only as diagnostic evidence and the fixture/hook were corrected before the scored run.
+- The final score was not inflated by adding task-specific instructions after observing business failures. The benchmark's purpose is to test Harness decisions and realistic agent behavior, so hidden business and review misses remain visible.
+- No CLI file, system prompt, ToolSpec description, or tool schema changed. The canonical Prefix Hash test passed after the `edit_file` behavior fix.
+
+### Verification
+
+- Real Harness run: `20260803-131541-custom`, 27 tool calls, three successful FIFO Runs, all ten runtime protocol checks passed, score `0.831667`.
+- Backend: 552 tests passed; the focused `edit_file` suite passed 20 tests, including zero-byte, newline-only, and whitespace-only files.
+- Frontend: 30 files / 129 tests passed; ESLint and the production build passed.
+- Benchmark tests: 24 passed. Ruff passed across `backend` and `benchmarks`.

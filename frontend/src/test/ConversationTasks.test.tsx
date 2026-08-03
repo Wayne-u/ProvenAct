@@ -31,6 +31,8 @@ const task: RuntimeTask = {
   timed_out: false,
   artifact_available: true,
   error: '',
+  notification_run_id: null,
+  notification_consumed_at: null,
   created_at: '2026-07-29T00:00:00Z',
   started_at: '2026-07-29T00:00:00Z',
   finished_at: null,
@@ -81,7 +83,14 @@ describe('ConversationTasks', () => {
   })
 
   it('loads older terminal output inside the modal', async () => {
-    const completed = { ...task, status: 'succeeded' as const, exit_code: 0, elapsed_ms: 1500 }
+    const completed = {
+      ...task,
+      status: 'succeeded' as const,
+      exit_code: 0,
+      elapsed_ms: 1500,
+      notification_run_id: 'run-2',
+      notification_consumed_at: '2026-07-29T00:00:02Z',
+    }
     vi.mocked(getConversationTasks).mockResolvedValue([completed])
     vi.mocked(getConversationTaskOutput)
       .mockResolvedValueOnce({
@@ -99,6 +108,20 @@ describe('ConversationTasks', () => {
     fireEvent.click(await screen.findByRole('button', { name: '加载更早输出' }))
 
     await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('old new'))
+    expect(screen.getAllByText('2 秒').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('已通知模型').length).toBeGreaterThan(0)
     expect(getConversationTaskOutput).toHaveBeenLastCalledWith('chat-2', 'task-1', 128)
+  })
+
+  it('shows when a terminal result is waiting for the next model boundary', async () => {
+    vi.mocked(getConversationTasks).mockResolvedValue([{
+      ...task,
+      status: 'failed',
+      finished_at: '2026-07-29T00:00:02Z',
+    }])
+    render(<ConversationTasks conversationId="chat-3" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: '后台任务' }))
+    expect(screen.getByText('等待通知模型')).toBeInTheDocument()
   })
 })

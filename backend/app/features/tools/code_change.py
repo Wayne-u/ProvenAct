@@ -99,7 +99,7 @@ async def edit_file(workspace: Workspace, context: ToolContext, value: BaseModel
                 operation = "replace"
             else:
                 current_text, _current_hash = read_text_file(target)
-                if current_text:
+                if current_text.strip():
                     raise ToolFailure(
                         "现有非空文件的 old_text 不能为空；请从最新 read_file 结果复制最小唯一片段"
                     )

@@ -54,6 +54,22 @@ def _config(suite: str) -> dict:
     return all_config[suite]
 
 
+def _task_fingerprint(task) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(task.task_dir.rglob("*")):
+        if (
+            not path.is_file()
+            or "__pycache__" in path.parts
+            or path.suffix in {".pyc", ".pyo"}
+        ):
+            continue
+        digest.update(path.relative_to(task.task_dir).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def _prepare(
     args,
     target_profile: dict | None = None,
@@ -100,6 +116,16 @@ def _prepare(
         json.dumps(
             {
                 "selection": selection,
+                "task_fingerprints": {
+                    "harness_bench": {
+                        task_id: _task_fingerprint(harness_tasks[task_id])
+                        for task_id in selection["harness_bench"]
+                    },
+                    "skill_harness": {
+                        task_id: _task_fingerprint(skill_tasks[task_id])
+                        for task_id in selection["skill_harness"]
+                    },
+                },
                 "thinking_effort": config["thinking_effort"],
             },
             ensure_ascii=False,

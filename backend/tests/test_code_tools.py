@@ -377,9 +377,13 @@ async def test_edit_file_requires_current_runtime_version(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_edit_file_allows_empty_old_text_for_a_read_empty_file(tmp_path: Path):
+@pytest.mark.parametrize("existing", ["", "\n", "  \r\n"])
+async def test_edit_file_allows_empty_old_text_for_a_read_blank_file(
+    tmp_path: Path,
+    existing: str,
+):
     target = tmp_path / "empty.txt"
-    target.write_text("", encoding="utf-8")
+    target.write_text(existing, encoding="utf-8")
     runtime = ToolRuntime(
         ToolRegistry(chat_workspace_tools(Workspace.open(str(tmp_path))))
     )

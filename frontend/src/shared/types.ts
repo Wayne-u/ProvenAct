@@ -428,6 +428,8 @@ export interface RuntimeTask {
   timed_out: boolean
   artifact_available: boolean
   error: string
+  notification_run_id: string | null
+  notification_consumed_at: string | null
   created_at: string
   started_at: string | null
   finished_at: string | null

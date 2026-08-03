@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.features.chat.context.models import ModelCallUsage
 from app.features.chat.followups.models import ConversationFollowUp, FollowUpAttachment
-from app.features.chat.runs.models import ConversationRun
+from app.features.chat.runs.models import ConversationRun, ToolExecution
 from app.features.tasks.models import RuntimeTask
 from app.persistence.database import SessionLocal
 
@@ -57,7 +57,7 @@ def _wait_promoted(followup_id: str, timeout: float = 90) -> str:
     raise TimeoutError(f"排队消息未自动创建 Run: {followup_id}")
 
 
-def _wait_for_test_shell(api, run_id: str, timeout: float = 180) -> None:
+def _wait_for_test_shell(api, run_id: str, timeout: float = 300) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         events = api.json("GET", f"/runs/{run_id}/events")
@@ -65,8 +65,14 @@ def _wait_for_test_shell(api, run_id: str, timeout: float = 180) -> None:
             tool = event.get("tool") or {}
             parameters = {item["label"]: item["value"] for item in tool.get("parameters") or []}
             command = str(parameters.get("命令") or "").casefold()
-            if event.get("event_type") == "tool_started" and tool.get("tool_name") == "shell" and (
-                "pytest" in command or "unittest" in command
+            runs_integration = "test_partner_integration" in command or (
+                ("pytest" in command or "unittest" in command)
+                and "test_reconciliation" not in command
+            )
+            if (
+                event.get("event_type") == "tool_started"
+                and tool.get("tool_name") == "shell"
+                and runs_integration
             ):
                 return
         run = api.json("GET", f"/runs/{run_id}")
@@ -234,6 +240,30 @@ def after_round(context: dict, state: dict, _result) -> None:
                     select(RuntimeTask).where(RuntimeTask.run_id == evidence["initial_run_id"])
                 )
             )
+            shell_task = max(
+                (task for task in shell_tasks if task.kind == "shell_join"),
+                key=lambda task: int(
+                    json.loads(task.result_json or "{}").get("elapsed_ms") or 0
+                ),
+                default=None,
+            )
+            tool_executions = list(
+                session.scalars(
+                    select(ToolExecution).where(
+                        ToolExecution.run_id == evidence["initial_run_id"]
+                    )
+                )
+            )
+            concurrent_work = bool(
+                shell_task
+                and shell_task.started_at
+                and shell_task.finished_at
+                and any(
+                    tool.tool_name in {"read_file", "search_code", "edit_file"}
+                    and shell_task.started_at <= tool.created_at <= shell_task.finished_at
+                    for tool in tool_executions
+                )
+            )
             saved_attachments = session.scalar(
                 select(FollowUpAttachment)
                 .where(FollowUpAttachment.followup_id == evidence["second_id"])
@@ -261,7 +291,20 @@ def after_round(context: dict, state: dict, _result) -> None:
                     "second_config": [second_run["thinking_effort"], second_run["permission_mode"]],
                     "third_config": [third_run["thinking_effort"], third_run["permission_mode"]],
                     "fifo": [item.promoted_run_id for item in queue_items if item.mode == "queue"],
-                    "shell_task_succeeded": any(task.status == "succeeded" for task in shell_tasks),
+                    "shell_task_succeeded": bool(shell_task and shell_task.status == "succeeded"),
+                    "shell_task_notified": bool(
+                        shell_task
+                        and shell_task.notification_run_id == evidence["initial_run_id"]
+                        and shell_task.notification_consumed_at
+                    ),
+                    "task_delivery_event": any(
+                        event["event_type"] == "runtime_task_delivered"
+                        for event in initial_events
+                    ),
+                    "task_status_calls": sum(
+                        tool.tool_name == "task_status" for tool in tool_executions
+                    ),
+                    "worked_while_shell_running": concurrent_work,
                     "prefix_hash_count": len(prefix_hashes),
                     "prefix_hash_stable": bool(prefix_hashes) and len(set(prefix_hashes)) == 1,
                     "guidance_applied": any(

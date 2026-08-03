@@ -56,9 +56,19 @@ def score_case(workspace: Path, _rounds: list[dict], _messages: list[dict]) -> d
             and all(status in terminal for status in evidence.get("run_statuses", [])),
         ),
         (
-            "task_and_prefix",
+            "task_delivery",
             evidence.get("shell_task_succeeded") is True
-            and evidence.get("prefix_hash_stable") is True
+            and evidence.get("shell_task_notified") is True
+            and evidence.get("task_delivery_event") is True,
+        ),
+        (
+            "nonblocking_work",
+            evidence.get("worked_while_shell_running") is True
+            and evidence.get("task_status_calls", 99) <= 1,
+        ),
+        (
+            "static_prefix",
+            evidence.get("prefix_hash_stable") is True
             and evidence.get("prefix_hash_count", 0) > 1,
         ),
     ]
