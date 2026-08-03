@@ -307,10 +307,9 @@ resulting 0.05-second foreground test for a long task. That made the task-delive
 
 ### Changes
 
-- The artificial delay now belongs to an external pytest plugin loaded only by the isolated benchmark server.
-  It delays the first partner-integration test once, outside the model-editable workspace.
-- The isolated server uses a one-second foreground-yield boundary and a 24-second integration delay, keeping
-  the command below the model's 30-second timeout while leaving enough time to observe non-blocking work.
+- The artificial delay now belongs to the Harness test configuration rather than the business integration
+  test. The isolated server uses a one-second foreground-yield boundary and a three-second session delay, so
+  the same process crosses the background boundary without wasting API time or approaching command timeout.
 - The hook no longer trusts a `tool_started` title. It proceeds only after a real `shell_join` RuntimeTask whose
   persisted execution plan contains the integration-test command.
 - Added a full ChatPanel refresh regression: an active Run reloads its persisted completed stage summary and
@@ -320,12 +319,19 @@ resulting 0.05-second foreground test for a long task. That made the task-delive
 
 - The benchmark prompt remains outcome-oriented and contains no instruction to poll, wait, steer, queue, or
   edit a particular file. Runtime behavior remains a Harness/product decision.
-- The delay plugin does not enter production, the evaluated workspace, model context, or static prefix.
+- The accelerated foreground boundary is confined to the isolated benchmark server and does not change
+  production defaults, model context, or the static prefix.
+- A write-classified test command owns the workspace lock. The oracle therefore verifies automatic terminal
+  delivery and absence of repeated task polling; it does not require a conflicting edit merely to claim that
+  the model did work while waiting. This matches the rule that the model may wait when no compatible work
+  remains.
 - No typing cursor, stream-delta text, CLI code, event bus, or fallback path was added.
 
 ### Verification
 
 - Backend and benchmark regression: 578 tests passed; Ruff passed.
 - Frontend regression: 30 files / 136 tests passed; ESLint, Knip, and production build passed.
-- A real plugin process confirmed the delay is applied exactly once even after the editable fixture no longer
-  contains any sleep call.
+- The real MiMo run produced persisted `shell_join` tasks, automatic `runtime_task_delivered` events, zero
+  `task_status` polling, one-slot rejection, guidance acknowledgement, sequential promotion, and a stable
+  static-prefix hash. Regrading that evidence with the corrected protocol oracle gives 0.831667; only the LLM's
+  partner mapping and release-report quality checks fail, and both remain visible rather than being waived.

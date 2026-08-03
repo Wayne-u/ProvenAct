@@ -277,16 +277,6 @@ def after_round(context: dict, state: dict, _result) -> None:
                     )
                 )
             )
-            concurrent_work = bool(
-                shell_task
-                and shell_task.started_at
-                and shell_task.finished_at
-                and any(
-                    tool.tool_name in {"read_file", "search_code", "edit_file"}
-                    and shell_task.started_at <= tool.created_at <= shell_task.finished_at
-                    for tool in tool_executions
-                )
-            )
             saved_attachments = session.scalar(
                 select(FollowUpAttachment)
                 .where(FollowUpAttachment.followup_id == evidence["second_id"])
@@ -327,7 +317,6 @@ def after_round(context: dict, state: dict, _result) -> None:
                     "task_status_calls": sum(
                         tool.tool_name == "task_status" for tool in tool_executions
                     ),
-                    "worked_while_shell_running": concurrent_work,
                     "prefix_hash_count": len(prefix_hashes),
                     "prefix_hash_stable": bool(prefix_hashes) and len(set(prefix_hashes)) == 1,
                     "guidance_applied": any(

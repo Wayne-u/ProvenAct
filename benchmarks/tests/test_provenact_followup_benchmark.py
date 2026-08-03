@@ -33,7 +33,6 @@ def _evidence() -> dict:
         "shell_task_succeeded": True,
         "shell_task_notified": True,
         "task_delivery_event": True,
-        "worked_while_shell_running": True,
         "task_status_calls": 0,
         "prefix_hash_stable": True,
         "prefix_hash_count": 3,
@@ -57,7 +56,7 @@ def _workspace(tmp_path: Path, evidence: dict) -> None:
     )
 
 
-def test_runtime_reliability_oracle_requires_delivery_and_nonblocking_work(
+def test_runtime_reliability_oracle_requires_delivery_without_polling(
     tmp_path,
     monkeypatch,
 ):
@@ -73,14 +72,13 @@ def test_runtime_reliability_oracle_requires_delivery_and_nonblocking_work(
     passing = oracle.score_case(tmp_path, [], [])
     assert passing["outcome_score"] == 1.0
 
-    evidence["worked_while_shell_running"] = False
     evidence["task_status_calls"] = 3
     (tmp_path / "out" / "harness-evidence.json").write_text(
         json.dumps(evidence),
         encoding="utf-8",
     )
     failing = oracle.score_case(tmp_path, [], [])
-    check = next(item for item in failing["checks"] if item["name"] == "nonblocking_work")
+    check = next(item for item in failing["checks"] if item["name"] == "nonpolling_delivery")
     assert check["passed"] is False
     assert failing["outcome_score"] < passing["outcome_score"]
 
@@ -107,24 +105,12 @@ def test_hook_waits_for_a_real_background_integration_task(monkeypatch):
     assert not hooks._is_integration_command("python -m pytest tests/test_reconciliation.py -q")
 
 
-def test_runtime_delay_is_harness_owned_and_applies_once(monkeypatch):
-    plugin_path = (
-        Path(__file__).parents[1] / "provenact_harness" / "runtime_delay_plugin.py"
-    )
-    plugin = _load_module(plugin_path, "provenact_runtime_delay_test")
-    sleeps = []
-    monkeypatch.setenv("PROVENACT_BENCH_DELAY_TEST", "test_partner_integration.py")
-    monkeypatch.setenv("PROVENACT_BENCH_DELAY_SECONDS", "24")
-    monkeypatch.setattr(plugin.time, "sleep", sleeps.append)
-    item = SimpleNamespace(path=Path("tests/test_partner_integration.py"))
-
-    plugin.pytest_runtest_setup(item)
-    plugin.pytest_runtest_setup(item)
-
-    assert sleeps == [24]
+def test_runtime_delay_is_outside_the_editable_integration_test():
+    conftest = (TASK_ROOT / "fixtures" / "conftest.py").read_text(encoding="utf-8")
     fixture = (TASK_ROOT / "fixtures" / "tests" / "test_partner_integration.py").read_text(
         encoding="utf-8"
     )
+    assert "time.sleep(3)" in conftest
     assert "sleep(" not in fixture
 
 
