@@ -55,7 +55,7 @@ from app.features.chat.runs.tool_session import (
     set_loop_usage,
     store_call_usages,
 )
-from app.features.chat.runs.skill_transition import skill_after_tool
+from app.features.chat.runs.run_transition import run_after_tool
 from app.features.tasks.registry import task_registry
 from app.features.chat.followups.guidance import has_pending_guidance, run_boundary_inputs
 
@@ -353,7 +353,7 @@ async def process_chat_run(run_id: str) -> None:
             max_single_tool_result_tokens=get_settings().agent_tool_result_max_tokens,
             max_batch_tool_result_tokens=(get_settings().agent_tool_result_batch_max_tokens),
             artifact_preview_chars=get_settings().agent_tool_artifact_preview_chars,
-            after_tool=skill_after_tool(run_id),
+            after_tool=run_after_tool(run_id),
             approved_call_ids=approved_call_ids,
             rejected_call_ids=rejected_call_ids,
             state_observer=loop_state_observer(

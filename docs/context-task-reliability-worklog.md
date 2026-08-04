@@ -553,3 +553,37 @@ row instead of its scrollable row.
 - ESLint, Knip, `git diff --check`, and the production build passed.
 - Automated in-app visual inspection was not claimed because the required browser-control entry point was not
   available in this session; the reported page remains the explicit manual visual check.
+
+## Step 18 — Cursor-based task inspection and explicit terminal wait
+
+### Why
+
+`task_status` previously combined status inspection with a model-selected 0–30 second blocking delay. That
+encouraged repeated polling without giving the model a stable position in the Shell output, while a deliberate
+decision to stop doing unrelated work and wait for completion was not represented explicitly.
+
+### Changes
+
+- `task_status` now has two actions: `inspect` immediately returns output after a byte cursor, while `wait`
+  requests that the existing tool loop park on an active `shell_join` task until its terminal notification.
+- Task output decoding is shared by the model tool and the existing Web output endpoint. Large deltas retain the
+  newest 32 KiB and report omitted bytes; invalid future cursors fail explicitly.
+- Results include the next cursor, elapsed seconds, output age, and observation reason. Terminal elapsed time is
+  fixed at the recorded finish time rather than continuing to grow.
+- The generic after-tool hook now composes Skill activation with task waiting. The Skill transition also returns
+  before opening a database session for every unrelated tool call.
+
+### Review
+
+- Waiting is allowed only for tasks associated with the current answer; detached services remain inspectable and
+  cancelable but cannot suspend a Run.
+- The Web task panel and its real-time output polling retain their existing API contract.
+- No database table, event bus, compatibility fallback, Run type, frontend behavior, or CLI code was added.
+- Milestone and urgent-content observation are intentionally deferred to the next step so this commit does not
+  accept policy fields that it cannot yet honor.
+
+### Verification
+
+- Cursor decoding, UTF-8 boundaries, tail omission, invalid cursors, incremental status output, explicit waiting,
+  and after-tool transition are covered by regression tests.
+- The focused runtime-task and chat suites passed 38 tests. Ruff and `git diff --check` passed.

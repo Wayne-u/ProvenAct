@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -13,9 +12,8 @@ from app.features.chat.runs.models import ConversationRun
 from app.features.projects.models import Project
 from app.persistence.database import get_session
 from app.persistence.models import Conversation
-from app.runtime.tools.artifacts import resolve_artifact, tool_log_artifact_path
-
 from .models import RuntimeTask
+from .output import read_output_window, task_output_path
 from .registry import task_registry
 
 
@@ -102,10 +100,6 @@ def _execution_details(task: RuntimeTask) -> tuple[str, str, str, str]:
     return command, cwd, shell_version, effect
 
 
-def _output_path(task: RuntimeTask) -> Path:
-    return resolve_artifact(tool_log_artifact_path(task.run_id, task.call_id))
-
-
 def _task_read(task: RuntimeTask) -> RuntimeTaskRead:
     result = json.loads(task.result_json or "{}")
     command, cwd, shell_version, effect = _execution_details(task)
@@ -123,7 +117,7 @@ def _task_read(task: RuntimeTask) -> RuntimeTaskRead:
         exit_code=result.get("exit_code"),
         elapsed_ms=result.get("elapsed_ms"),
         timed_out=bool(result.get("timed_out")),
-        artifact_available=_output_path(task).is_file(),
+        artifact_available=task_output_path(task.run_id, task.call_id).is_file(),
         error=task.error or "",
         notification_run_id=task.notification_run_id,
         notification_consumed_at=task.notification_consumed_at,
@@ -131,22 +125,6 @@ def _task_read(task: RuntimeTask) -> RuntimeTaskRead:
         started_at=task.started_at,
         finished_at=task.finished_at,
     )
-
-
-def _read_utf8_window(path: Path, before: int | None, max_bytes: int) -> tuple[str, int, int, int]:
-    total = path.stat().st_size
-    end = min(before if before is not None else total, total)
-    start = max(0, end - max_bytes)
-    with path.open("rb") as stream:
-        stream.seek(start)
-        data = stream.read(end - start)
-    for skipped in range(min(4, len(data) + 1)):
-        try:
-            return data[skipped:].decode("utf-8"), start + skipped, end, total
-        except UnicodeDecodeError as exc:
-            if exc.start != 0:
-                return data[skipped:].decode("utf-8", errors="replace"), start + skipped, end, total
-    raise RuntimeError("后台任务输出不是有效的 UTF-8 文本")
 
 
 @router.get("/conversations/{conversation_id}/tasks", response_model=list[RuntimeTaskRead])
@@ -195,15 +173,15 @@ def get_conversation_task_output(
     session: Session = Depends(get_session),
 ):
     task = _conversation_task(session, conversation_id, task_id)
-    path = _output_path(task)
+    path = task_output_path(task.run_id, task.call_id)
     if not path.is_file():
         raise HTTPException(404, "后台任务尚无输出")
-    content, start, end, total = _read_utf8_window(path, before, max_bytes)
+    output = read_output_window(path, before=before, max_bytes=max_bytes)
     return RuntimeTaskOutputRead(
-        content=content,
-        start=start,
-        end=end,
-        total_bytes=total,
-        has_more_before=start > 0,
+        content=output.content,
+        start=output.start,
+        end=output.end,
+        total_bytes=output.total_bytes,
+        has_more_before=output.start > 0,
         status=task.status,
     )

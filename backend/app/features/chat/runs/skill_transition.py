@@ -46,14 +46,13 @@ def skill_after_tool(run_id: str):
         tool_message: dict,
         max_context_tokens: int,
     ) -> AfterToolTransition | None:
+        if invoked.name != "invoke_skill":
+            return None
         with SessionLocal() as session:
             run = session.get(ConversationRun, run_id)
             if not run or run.status != "running":
                 raise RuntimeError("Skill 转换时运行状态已变化")
             catalog = SkillCatalogSnapshot.model_validate_json(run.skill_catalog_json)
-
-            if invoked.name != "invoke_skill":
-                return
 
             load_count = session.scalar(
                 select(func.count())

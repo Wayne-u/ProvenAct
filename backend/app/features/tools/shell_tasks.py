@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
 from app.core.config import get_settings
+from app.features.tasks.output import read_output_delta, task_output_path
 from app.features.tasks.registry import TaskCompletion, task_registry
 from app.runtime.execution.powershell_analyzer import verify_shell_plan
 from app.runtime.execution.powershell_effects import is_strictly_read_only
@@ -13,6 +16,7 @@ from app.runtime.execution.shell_executor import PowerShellExecutor, ShellExecut
 from app.runtime.execution.shell_models import ShellPlan
 from app.runtime.execution.shell_output import ShellOutputCapture
 from app.runtime.tools.contracts import DisplayField, ToolContext, ToolResult, ToolSpec
+from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.execution_profile import (
     serial_profile,
     workspace_read_profile,
@@ -252,7 +256,8 @@ async def start_join_shell_task(
 
 class TaskStatusInput(BaseModel):
     task_id: str = Field(min_length=36, max_length=36)
-    wait_seconds: int = Field(default=1, ge=0, le=30)
+    action: Literal["inspect", "wait"] = "inspect"
+    cursor: int = Field(default=0, ge=0)
 
 
 class TaskCancelInput(BaseModel):
@@ -261,13 +266,58 @@ class TaskCancelInput(BaseModel):
 
 async def task_status(context: ToolContext, value: BaseModel) -> ToolResult:
     params = TaskStatusInput.model_validate(value)
-    data = await task_registry.read(
-        context.run_id,
-        params.task_id,
-        wait_seconds=params.wait_seconds,
+    data = await task_registry.read(context.run_id, params.task_id)
+    active = data["status"] in {"queued", "running", "canceling"}
+    if params.action == "wait" and active and data["kind"] != "shell_join":
+        raise ToolFailure(
+            "只有与当前回答关联的 Shell 任务可以暂停运行等待",
+            code="TASK_NOT_JOINABLE",
+            retryable=False,
+        )
+    output_path = task_output_path(data["run_id"], data["call_id"])
+    try:
+        output = read_output_delta(
+            output_path,
+            cursor=params.cursor,
+            max_bytes=32 * 1024,
+        )
+    except ValueError as exc:
+        raise ToolFailure(str(exc), code="TASK_CURSOR_INVALID", retryable=False) from exc
+
+    started_at = (
+        datetime.fromisoformat(data["started_at"]) if data["started_at"] else None
+    )
+    now = datetime.now(UTC)
+    elapsed_end = (
+        datetime.fromisoformat(data["finished_at"])
+        if data["finished_at"]
+        else now
+    )
+    data.update(
+        {
+            "output_delta": output.content,
+            "output_cursor": output.end,
+            "omitted_bytes": output.omitted_bytes,
+            "elapsed_seconds": (
+                max(0, int((elapsed_end - started_at).total_seconds()))
+                if started_at
+                else 0
+            ),
+            "last_output_age_seconds": (
+                max(0, int(now.timestamp() - output_path.stat().st_mtime))
+                if output_path.is_file()
+                else None
+            ),
+            "observation_reason": (
+                "terminal"
+                if not active
+                else ("terminal_wait" if params.action == "wait" else "inspection")
+            ),
+            "wait_requested": params.action == "wait" and active,
+        }
     )
     result = data["result"]
-    terminal = data["status"] not in {"queued", "running"}
+    terminal = not active
     return ToolResult(
         data,
         f"后台任务状态：{data['status']}",
@@ -276,8 +326,13 @@ async def task_status(context: ToolContext, value: BaseModel) -> ToolResult:
             DisplayField("状态", data["status"]),
         ],
         model_payload=data,
-        context_key=f"runtime:task:{data['task_id']}:{data['status']}",
-        artifact_path=str(result.get("artifact_path") or ""),
+        context_key=(
+            f"runtime:task:{data['task_id']}:{data['status']}:{output.end}:"
+            f"{data['observation_reason']}"
+        ),
+        artifact_path=str(
+            result.get("artifact_path") or (output_path if output_path.is_file() else "")
+        ),
         is_error=terminal and data["status"] != "succeeded",
     )
 
@@ -302,7 +357,8 @@ def _status_fields(value: BaseModel) -> list[DisplayField]:
     params = TaskStatusInput.model_validate(value)
     return [
         DisplayField("任务", params.task_id),
-        DisplayField("等待", f"{params.wait_seconds} 秒"),
+        DisplayField("动作", "等待任务" if params.action == "wait" else "查看增量"),
+        DisplayField("游标", str(params.cursor)),
     ]
 
 
@@ -315,7 +371,7 @@ def shell_task_tools() -> list[ToolSpec]:
         ToolSpec(
             "task_status",
             "查看后台任务",
-            "读取 shell 返回的 task_id；可等待最多 30 秒。只查询当前项目的真实任务句柄。",
+            "按输出游标立即查看 Shell 任务增量，或明确暂停当前回答等待关联任务终态。",
             TaskStatusInput,
             task_status,
             _status_fields,

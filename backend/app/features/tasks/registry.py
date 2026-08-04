@@ -316,6 +316,8 @@ class TaskRegistry:
                 raise ToolFailure("后台任务不存在", code="TASK_NOT_FOUND")
             return {
                 "task_id": record.id,
+                "run_id": record.run_id,
+                "call_id": record.call_id,
                 "kind": record.kind,
                 "status": record.status,
                 "result": json.loads(record.result_json or "{}"),
