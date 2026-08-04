@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
@@ -423,7 +423,7 @@ async def task_cancel(context: ToolContext, value: BaseModel) -> ToolResult:
     )
 
 
-def _status_fields(value: BaseModel) -> list[DisplayField]:
+def task_status_fields(value: BaseModel | dict[str, Any]) -> list[DisplayField]:
     params = TaskStatusInput.model_validate(value)
     fields = [
         DisplayField("任务", params.task_id),
@@ -454,7 +454,7 @@ def shell_task_tools() -> list[ToolSpec]:
             "按输出游标立即查看 Shell 增量；需要停止当前工作时，可等待终态或一次有价值的输出事件。",
             TaskStatusInput,
             task_status,
-            _status_fields,
+            task_status_fields,
             result_kind="execution",
             capabilities=frozenset({"process_execute"}),
         ),

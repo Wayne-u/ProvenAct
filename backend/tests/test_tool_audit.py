@@ -3,8 +3,9 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
+from app.features.chat.api.presenters import tool_parameter_fields
 from app.features.chat.context.models import ContextArtifact
+from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
 from app.features.chat.runs.events import _audit_fields
 from app.features.chat.runs.events import tool_observer
 from app.features.chat.runs.audit import parse_tool_argument_audit
@@ -19,6 +20,25 @@ from app.runtime.tools.audit import tool_execution_id
 from app.runtime.tools.state import ToolActivity
 from app.runtime.workspace.paths import Workspace
 from tests.context_test_utils import activate_conversation, message_pair
+
+
+def test_historical_task_status_reprojects_watch_policy():
+    execution = ToolExecution(tool_name="task_status", status="completed")
+    audit = parse_tool_argument_audit(
+        '{"version":1,"arguments":{"task_id":"e5ba3d50-ca4a-4ef0-8377-a2621841c130",'
+        '"action":"wait","cursor":0,"watch":{"milestone_terms":["verdict",'
+        '"release_ok","fatal"],"urgent_terms":[],"min_interval_seconds":60,'
+        '"silence_seconds":null}},"display":[{"label":"任务","value":'
+        '"e5ba3d50-ca4a-4ef0-8377-a2621841c130"},{"label":"动作","value":'
+        '"等待任务"},{"label":"游标","value":"0"}]}'
+    )
+
+    fields = tool_parameter_fields(execution, audit)
+
+    assert fields[3].label == "里程碑关键词"
+    assert fields[3].value == ["verdict", "release_ok", "fatal"]
+    assert fields[4].label == "最小观察间隔"
+    assert fields[4].value == "60 秒"
 
 
 def test_shell_audit_fields_redact_credential_arguments(tmp_path):

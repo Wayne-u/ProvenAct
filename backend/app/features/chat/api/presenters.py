@@ -19,8 +19,9 @@ from app.features.chat.runs.models import (
     ToolExecution,
     WorkspacePatch,
 )
-from app.features.chat.runs.audit import parse_tool_argument_audit
+from app.features.chat.runs.audit import ToolArgumentAudit, parse_tool_argument_audit
 from app.features.chat.scope import RunScopeSnapshot, public_scope_snapshot
+from app.features.tools.shell_tasks import task_status_fields
 from app.features.chat.workspace.revert import (
     aggregate_workspace_patches,
     revertable_change_count,
@@ -51,6 +52,21 @@ def active_project_run(session: Session, run_id: str) -> ConversationRun:
     return run
 
 
+def tool_parameter_fields(
+    execution: ToolExecution,
+    argument_audit: ToolArgumentAudit,
+) -> list[DisplayFieldRead]:
+    if execution.tool_name == "task_status" and execution.status == "completed":
+        return [
+            DisplayFieldRead(label=item.label, value=item.value)
+            for item in task_status_fields(argument_audit.arguments)
+        ]
+    return [
+        DisplayFieldRead.model_validate(item)
+        for item in argument_audit.model_dump(mode="json")["display"]
+    ]
+
+
 def tool_read(session: Session, execution: ToolExecution) -> ToolExecutionRead:
     result = json_value(execution.result_json, {})
     argument_audit = parse_tool_argument_audit(execution.arguments_json)
@@ -62,10 +78,7 @@ def tool_read(session: Session, execution: ToolExecution) -> ToolExecutionRead:
         status=execution.status,
         summary=result.get("summary") or execution.error or "",
         elapsed_ms=execution.elapsed_ms,
-        parameters=[
-            DisplayFieldRead.model_validate(item)
-            for item in argument_audit.model_dump(mode="json")["display"]
-        ],
+        parameters=tool_parameter_fields(execution, argument_audit),
         results=[DisplayFieldRead.model_validate(item) for item in result.get("fields", [])],
         citations=mark_deleted_sources(session, json_value(execution.citations_json, [])),
         artifact_available=bool(result.get("artifact_path")),
