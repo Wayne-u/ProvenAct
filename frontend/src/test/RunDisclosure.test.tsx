@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MessageCard } from '../features/chat/MessageCard'
 import { RunDisclosure } from '../features/chat/RunDisclosure'
@@ -38,7 +38,10 @@ const toolEvent: RunEvent = {
 }
 
 describe('RunDisclosure', () => {
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.clearAllMocks()
+  })
 
   it('shows the chat timeline without duplicating the code-change action', () => {
     render(<RunDisclosure run={run} events={[toolEvent]} citationCount={1} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
@@ -92,6 +95,34 @@ describe('RunDisclosure', () => {
     fireEvent.click(screen.getByText('搜索知识库'))
     expect(await screen.findByText('completed')).toBeInTheDocument()
     expect(document.querySelector('.shell-output')).not.toHaveTextContent('[32;1m')
+  })
+
+  it('refreshes an expanded running shell and stops polling when collapsed', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getToolOutput)
+      .mockResolvedValueOnce('step 1')
+      .mockResolvedValueOnce('step 1\nstep 2')
+      .mockResolvedValueOnce('step 1\nstep 2\ndone')
+    const runningTool = { ...toolEvent.tool!, tool_name: 'shell', display_name: '运行 Shell 命令', status: 'running' as const }
+    const view = render(<ToolExecutionDetails tool={runningTool} startedAt="2026-08-03T12:00:00Z" />)
+
+    expect(getToolOutput).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('运行 Shell 命令'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText('step 1')).toBeInTheDocument()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(screen.getByText(/step 2/)).toBeInTheDocument()
+    expect(getToolOutput).toHaveBeenCalledTimes(2)
+
+    view.rerender(<ToolExecutionDetails tool={{ ...runningTool, status: 'completed' }} startedAt="2026-08-03T12:00:00Z" />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText(/done/)).toBeInTheDocument()
+    expect(getToolOutput).toHaveBeenCalledTimes(3)
+
+    fireEvent.click(screen.getByText('运行 Shell 命令'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(getToolOutput).toHaveBeenCalledTimes(3)
   })
 
   it('loads events when a closed disclosure is opened', () => {

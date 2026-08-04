@@ -164,7 +164,7 @@ export async function getToolOutput(executionId: string): Promise<string> {
     credentials: 'same-origin',
     headers: { Accept: 'text/plain' },
   })
-  if (!response.ok) throw new Error('无法读取 Shell 完整输出')
+  if (!response.ok) throw new ApiError('无法读取 Shell 完整输出', response.status)
   return response.text()
 }
 

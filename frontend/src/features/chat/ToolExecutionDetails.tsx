@@ -1,6 +1,6 @@
 import { CircleAlert, Download, FilePenLine, FileSearch, Globe2, LoaderCircle, Search, SquareTerminal, Wrench } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { getToolOutput } from '../../shared/api'
+import { ApiError, getToolOutput } from '../../shared/api'
 import type { DisplayField, ToolExecution } from '../../shared/types'
 import { citationGroupKey, citationHref, citationKey, citationLabel } from './citations'
 
@@ -84,6 +84,7 @@ export function ToolExecutionDetails({ tool, progress = '', startedAt = '' }: { 
   const presentation = toolPresentation(tool.tool_name)
   const ToolIcon = presentation.Icon
   const command = shell ? String(tool.parameters.find((field) => field.label === '命令')?.value || '') : ''
+  const [open, setOpen] = useState(false)
   const [output, setOutput] = useState('')
   const [outputLoading, setOutputLoading] = useState(false)
   const [outputError, setOutputError] = useState('')
@@ -95,17 +96,42 @@ export function ToolExecutionDetails({ tool, progress = '', startedAt = '' }: { 
   }, [running, startedAt])
   const elapsed = elapsedLabel(tool, startedAt, now)
 
-  const loadOutput = () => {
-    if (!shell || running || planned || output || outputLoading || outputError) return
-    setOutputLoading(true)
-    void getToolOutput(tool.id)
-      .then(setOutput)
-      .catch((error: Error) => setOutputError(error.message))
-      .finally(() => setOutputLoading(false))
-  }
+  useEffect(() => {
+    if (!shell || !open || planned || deferred) return
+    let disposed = false
+    let refreshing = false
+    const refresh = async () => {
+      if (refreshing) return
+      refreshing = true
+      if (!running) setOutputLoading(true)
+      try {
+        const value = await getToolOutput(tool.id)
+        if (!disposed) {
+          setOutput(value)
+          setOutputError('')
+        }
+      } catch (error) {
+        if (!disposed && !(running && error instanceof ApiError && error.status === 404)) {
+          setOutputError((error as Error).message)
+        }
+      } finally {
+        refreshing = false
+        if (!disposed) setOutputLoading(false)
+      }
+    }
+    void refresh()
+    if (!running) return () => { disposed = true }
+    const timer = window.setInterval(() => { void refresh() }, 1000)
+    return () => { disposed = true; window.clearInterval(timer) }
+  }, [deferred, open, planned, running, shell, tool.id])
+
+  const visibleOutput = output
+    || progress
+    || outputError
+    || (running ? '等待命令输出…' : outputLoading ? '正在读取完整输出…' : '')
 
   return (
-    <details className={`tool-execution tool-kind-${presentation.kind} ${failed ? 'failed' : tool.status}`} onToggle={(event) => { if (event.currentTarget.open) loadOutput() }}>
+    <details className={`tool-execution tool-kind-${presentation.kind} ${failed ? 'failed' : tool.status}`} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         <ToolIcon size={14} />
         <div className="tool-execution-title"><strong>{tool.display_name}</strong>{tool.summary && <small>{tool.summary}</small>}</div>
@@ -114,7 +140,7 @@ export function ToolExecutionDetails({ tool, progress = '', startedAt = '' }: { 
       <div className="tool-execution-body">
         {shell ? <section className="shell-output">
           <h5>Shell</h5>
-          <pre>{command && <><span className="shell-command">$ {command}</span>{'\n'}</>}{terminalText(running ? progress : outputLoading ? '正在读取完整输出…' : outputError || output)}</pre>
+          <pre>{command && <><span className="shell-command">$ {command}</span>{'\n'}</>}{terminalText(visibleOutput)}</pre>
         </section> : <>
           <FieldList title="调用参数" fields={tool.parameters} />
           <FieldList title="执行结果" fields={tool.results} />
