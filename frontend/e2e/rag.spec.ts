@@ -23,7 +23,7 @@ test('creates a local project and exposes the zero-knowledge agent baseline', as
 
     await expect(page.getByText('未挂载知识库')).toBeVisible()
     await expect(page.getByText('开始处理这个项目')).toBeVisible()
-    const composer = page.getByPlaceholder(/输入问题/)
+    const composer = page.getByRole('textbox', { name: '随心输入' })
     await expect(composer).toBeEnabled()
     await expect(page.getByText(/WorkspacePicker|停用代码工具/)).toHaveCount(0)
 
@@ -40,7 +40,6 @@ test('creates a local project and exposes the zero-knowledge agent baseline', as
     await expect(page.getByRole('button', { name: '深度研究', exact: true })).toHaveCount(0)
     const contextButton = page.getByRole('button', { name: '查看上下文' })
     await expect(contextButton.locator('.context-ring-value')).toBeVisible()
-    await expect(page.locator('.composer-actions > .context-control + .send-button')).toBeVisible()
     await contextButton.click()
     const contextDialog = page.getByRole('dialog', { name: '上下文预算' })
     await expect(contextDialog.getByText('会话上下文')).toBeVisible()
@@ -102,7 +101,7 @@ test('mounts multiple knowledge bases and submits stable structured scope ids', 
     expect(persisted.knowledge_bases.map((item: { id: string }) => item.id).sort())
       .toEqual(knowledgeBases.map((item) => item.id).sort())
 
-    const composer = page.getByPlaceholder(/输入问题/)
+    const composer = page.getByRole('textbox', { name: '随心输入' })
     for (const knowledgeBase of knowledgeBases) {
       await composer.fill(`${await composer.inputValue()}@知识库/`)
       await page.getByRole('option', {
@@ -227,7 +226,7 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
     await dialog.getByRole('switch', { name: '在列表中禁用 review', exact: true }).click()
     await dialog.getByRole('button', { name: '关闭项目设置' }).click()
 
-    const composer = page.getByPlaceholder(/输入问题/)
+    const composer = page.getByRole('textbox', { name: '随心输入' })
     await composer.fill('/')
     const commandOptions = page.locator('.command-menu').getByRole('option')
     await expect(commandOptions.nth(0)).toContainText('/new')
@@ -261,7 +260,7 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
       response.url().includes(`/api/conversations/${automaticConversation.id}/runs`)
       && response.request().method() === 'POST'
     ))
-    await page.getByPlaceholder(/输入问题/).fill('AUTO_SKILL_E2E 请自动使用 review 检查 backend')
+    await page.getByRole('textbox', { name: '随心输入' }).fill('AUTO_SKILL_E2E 请自动使用 review 检查 backend')
     await page.getByRole('button', { name: '发送' }).click()
     const automaticRun = (await (await automaticSubmitted).json()).run
     await expect.poll(async () => {
@@ -334,7 +333,7 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
       response.url().includes(`/api/conversations/${pathConversation.id}/runs`)
       && response.request().method() === 'POST'
     ))
-    await page.getByPlaceholder(/输入问题/).fill('PATH_SKILL_E2E 检查 `reports/candidate.pdf`')
+    await page.getByRole('textbox', { name: '随心输入' }).fill('PATH_SKILL_E2E 检查 `reports/candidate.pdf`')
     await page.getByRole('button', { name: '发送' }).click()
     const pathRun = (await (await pathSubmitted).json()).run
     expect(pathRun).toMatchObject({
@@ -357,7 +356,7 @@ test('views, toggles, and explicitly invokes a project Skill', async ({ page }) 
     expect(manualConversationResponse.status()).toBe(201)
     const manualConversation = await manualConversationResponse.json()
     await page.goto(`/projects/${project.id}/chat/${manualConversation.id}`)
-    const manualComposer = page.getByPlaceholder(/输入问题/)
+    const manualComposer = page.getByRole('textbox', { name: '随心输入' })
     await manualComposer.fill('/')
     await expect(page.locator('.command-menu').getByText('/review [范围]')).toBeVisible()
     const submitted = page.waitForRequest((request) => (
@@ -504,7 +503,7 @@ test('keeps conversations under their owning project', async ({ page }) => {
 
     await page.goto(`/projects/${rightProject.id}/chat/${conversation.id}`)
     await expect(page.getByRole('heading', { name: '对话不属于当前项目' })).toBeVisible()
-    await expect(page.getByPlaceholder(/输入问题/)).toHaveCount(0)
+    await expect(page.getByRole('textbox', { name: '随心输入' })).toHaveCount(0)
   } finally {
     await disposeProject(page.request, csrfToken!, left)
     await disposeProject(page.request, csrfToken!, right)

@@ -121,7 +121,8 @@ def _run_child() -> int:
     from sqlalchemy import select
 
     from acceptance.api import AcceptanceApi
-    from app.persistence.database import SessionLocal, init_database
+    from app.persistence.database import SessionLocal
+    from app.persistence.startup import init_database
     from app.persistence.models import User
 
     output_dir = Path(os.environ["SKILL_ACCEPTANCE_OUTPUT_DIR"]).resolve()

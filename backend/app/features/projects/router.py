@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from ...persistence.database import get_session
 from app.core.os_integration import reveal_in_file_manager
+from app.runtime.workspace.locks import workspace_lock
 from .models import Project
 from .schemas import (
     MountedKnowledgeBaseRead,
@@ -175,15 +176,20 @@ def reveal_project(
 
 
 @router.delete("/{project_id}", status_code=204)
-def delete_project(project_id: str, session: Session = Depends(get_session)) -> Response:
-    conversation_ids = list(
-        session.scalars(select(Conversation.id).where(Conversation.project_id == project_id))
-    )
-    storage_keys = conversation_storage_keys(session, conversation_ids)
+async def delete_project(project_id: str, session: Session = Depends(get_session)) -> Response:
     try:
-        permanently_delete_project(session, project_id)
+        project = require_project(session, project_id)
     except ProjectError as exc:
         _raise_http(exc)
+    async with workspace_lock(Path(project.root_path)):
+        conversation_ids = list(
+            session.scalars(select(Conversation.id).where(Conversation.project_id == project_id))
+        )
+        storage_keys = conversation_storage_keys(session, conversation_ids)
+        try:
+            permanently_delete_project(session, project_id)
+        except ProjectError as exc:
+            _raise_http(exc)
     session.commit()
     cleanup_unreferenced_blobs(session, storage_keys)
     return Response(status_code=204)

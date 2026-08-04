@@ -46,7 +46,8 @@ def main() -> int:
     from app.core.credentials import delete_secret
     from app.features.models.credentials import delete_api_key, save_api_key
     from app.features.network.service import PROVIDERS, credential_reference
-    from app.persistence.database import SessionLocal, engine, init_database
+    from app.persistence.database import SessionLocal, engine
+    from app.persistence.startup import init_database
     from app.persistence.models import ModelProfile, User
 
     init_database()
