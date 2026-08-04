@@ -6,7 +6,8 @@ import httpx
 import pytest
 
 from app.features.models.client import (
-    EmptyModelStreamError,
+    IncompleteModelStreamError,
+    MODEL_INCOMPLETE_STREAM_RECONNECTS,
     MODEL_MAX_RECONNECTS,
     ModelClient,
     normalize_model_usage,
@@ -358,7 +359,7 @@ async def test_tool_decision_stream_accumulates_text_tools_and_usage(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_tool_decision_reconnects_only_on_strictly_empty_stream(monkeypatch):
+async def test_tool_decision_reconnects_an_incomplete_stream_once(monkeypatch):
     profile = ModelProfile(
         name="streaming chat",
         kind="chat",
@@ -366,6 +367,21 @@ async def test_tool_decision_reconnects_only_on_strictly_empty_stream(monkeypatc
         base_url="https://api.example.com/v1",
         model="stream-model",
     )
+
+    async def incomplete_chunks():
+        yield SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=5, completion_tokens=3),
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    delta=SimpleNamespace(
+                        content="",
+                        reasoning_content="只有隐藏推理",
+                        tool_calls=[],
+                    ),
+                )
+            ],
+        )
 
     async def answer_chunks():
         yield SimpleNamespace(
@@ -384,7 +400,7 @@ async def test_tool_decision_reconnects_only_on_strictly_empty_stream(monkeypatc
 
     openai_client = AsyncMock()
     openai_client.chat.completions.create.side_effect = [
-        EmptyAsyncStream(),
+        incomplete_chunks(),
         answer_chunks(),
     ]
     context = AsyncMock()
@@ -399,12 +415,12 @@ async def test_tool_decision_reconnects_only_on_strictly_empty_stream(monkeypatc
     )
 
     assert decision["content"] == "完成"
-    assert usage["empty_stream_reconnects"] == 1
+    assert usage["incomplete_stream_reconnects"] == 1
     assert openai_client.chat.completions.create.await_count == 2
 
 
 @pytest.mark.asyncio
-async def test_tool_decision_stops_after_five_empty_stream_reconnects(monkeypatch):
+async def test_tool_decision_stops_after_one_incomplete_stream_reconnect(monkeypatch):
     profile = ModelProfile(
         name="streaming chat",
         kind="chat",
@@ -415,13 +431,13 @@ async def test_tool_decision_stops_after_five_empty_stream_reconnects(monkeypatc
 
     openai_client = AsyncMock()
     openai_client.chat.completions.create.side_effect = [
-        EmptyAsyncStream() for _ in range(MODEL_MAX_RECONNECTS + 1)
+        EmptyAsyncStream() for _ in range(MODEL_INCOMPLETE_STREAM_RECONNECTS + 1)
     ]
     context = AsyncMock()
     context.__aenter__.return_value = openai_client
     monkeypatch.setattr(ModelClient, "_client", lambda _self: context)
 
-    with pytest.raises(EmptyModelStreamError, match="已重连 5 次"):
+    with pytest.raises(IncompleteModelStreamError, match="没有正文或工具调用"):
         await ModelClient(profile).tool_decision_with_usage(
             [{"role": "user", "content": "执行"}],
             [],
@@ -429,7 +445,7 @@ async def test_tool_decision_stops_after_five_empty_stream_reconnects(monkeypatc
             on_text_snapshot=AsyncMock(),
         )
 
-    assert openai_client.chat.completions.create.await_count == 6
+    assert openai_client.chat.completions.create.await_count == 2
 
 
 @pytest.mark.asyncio
@@ -481,7 +497,7 @@ async def test_tool_decision_reconnects_interrupted_body_before_visible_text(mon
     )
 
     assert decision["content"] == "完成"
-    assert usage["empty_stream_reconnects"] == 0
+    assert usage["incomplete_stream_reconnects"] == 0
     assert usage["transport_stream_reconnects"] == 1
     assert openai_client.chat.completions.create.await_count == 2
 

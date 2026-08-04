@@ -16,9 +16,10 @@ from .streaming import collect_chat_completion
 
 
 MODEL_MAX_RECONNECTS = 5
+MODEL_INCOMPLETE_STREAM_RECONNECTS = 1
 
 
-class EmptyModelStreamError(RuntimeError):
+class IncompleteModelStreamError(RuntimeError):
     pass
 
 
@@ -76,18 +77,17 @@ def normalize_model_usage(usage: Any) -> dict[str, int]:
     }
 
 
-def _is_empty_model_stream(streamed) -> bool:
+def _has_actionable_stream_payload(streamed) -> bool:
     message = streamed.message
-    usage = normalize_model_usage(streamed.usage)
-    return not any(
-        (
-            message.get("content"),
-            message.get("reasoning_content"),
-            message.get("tool_calls"),
-            streamed.finish_reason,
-            usage["input_tokens"],
-            usage["output_tokens"],
-        )
+    return bool(str(message.get("content") or "").strip() or message.get("tool_calls"))
+
+
+def _incomplete_stream_detail(streamed) -> str:
+    message = streamed.message
+    return (
+        f"reasoning_chars={len(message.get('reasoning_content') or '')}, "
+        f"finish_reason={streamed.finish_reason or 'missing'}, "
+        f"usage={'present' if streamed.usage is not None else 'missing'}"
     )
 
 
@@ -111,9 +111,9 @@ class ModelClient:
         kwargs: dict[str, Any],
         on_text_snapshot: Callable[[str], Awaitable[None]],
     ):
-        empty_stream_reconnects = 0
+        incomplete_stream_reconnects = 0
         transport_stream_reconnects = 0
-        for attempt in range(MODEL_MAX_RECONNECTS + 1):
+        while True:
             visible_text_sent = False
 
             async def observe(text: str) -> None:
@@ -134,20 +134,22 @@ class ModelClient:
                         on_text_snapshot=observe,
                     )
             except httpx.RemoteProtocolError:
-                if visible_text_sent or attempt == MODEL_MAX_RECONNECTS:
+                if visible_text_sent or transport_stream_reconnects == MODEL_MAX_RECONNECTS:
                     raise
                 transport_stream_reconnects += 1
                 continue
-            if not _is_empty_model_stream(streamed):
+            if _has_actionable_stream_payload(streamed):
                 return (
                     streamed,
-                    empty_stream_reconnects,
+                    incomplete_stream_reconnects,
                     transport_stream_reconnects,
                 )
-            empty_stream_reconnects += 1
-        raise EmptyModelStreamError(
-            f"模型连续返回空流，已重连 {MODEL_MAX_RECONNECTS} 次"
-        )
+            if incomplete_stream_reconnects == MODEL_INCOMPLETE_STREAM_RECONNECTS:
+                raise IncompleteModelStreamError(
+                    "模型连续返回不完整响应：没有正文或工具调用；"
+                    + _incomplete_stream_detail(streamed)
+                )
+            incomplete_stream_reconnects += 1
 
     async def embeddings(
         self,
@@ -239,7 +241,7 @@ class ModelClient:
                 if on_text_snapshot:
                     (
                         streamed,
-                        empty_stream_reconnects,
+                        incomplete_stream_reconnects,
                         transport_stream_reconnects,
                     ) = await self._stream_with_reconnects(kwargs, on_text_snapshot)
                 else:
@@ -253,7 +255,7 @@ class ModelClient:
             reasoning_content = streamed.reasoning_content
             finish_reason = streamed.finish_reason
         else:
-            empty_stream_reconnects = 0
+            incomplete_stream_reconnects = 0
             transport_stream_reconnects = 0
             usage = response.usage
             message = response.choices[0].message
@@ -268,7 +270,7 @@ class ModelClient:
             "latency_ms": int((time.perf_counter() - started) * 1000),
             "content_chars": len(content),
             "reasoning_chars": len(reasoning_content or ""),
-            "empty_stream_reconnects": empty_stream_reconnects,
+            "incomplete_stream_reconnects": incomplete_stream_reconnects,
             "transport_stream_reconnects": transport_stream_reconnects,
         }
 
@@ -324,7 +326,7 @@ class ModelClient:
                 if on_text_snapshot:
                     (
                         streamed,
-                        empty_stream_reconnects,
+                        incomplete_stream_reconnects,
                         transport_stream_reconnects,
                     ) = await self._stream_with_reconnects(kwargs, on_text_snapshot)
                 else:
@@ -337,7 +339,7 @@ class ModelClient:
             finish_reason = streamed.finish_reason
             raw_decision = streamed.message
         else:
-            empty_stream_reconnects = 0
+            incomplete_stream_reconnects = 0
             transport_stream_reconnects = 0
             usage = response.usage
             finish_reason = response.choices[0].finish_reason or ""
@@ -347,6 +349,6 @@ class ModelClient:
             **normalize_model_usage(usage),
             "finish_reason": finish_reason,
             "latency_ms": int((time.perf_counter() - started) * 1000),
-            "empty_stream_reconnects": empty_stream_reconnects,
+            "incomplete_stream_reconnects": incomplete_stream_reconnects,
             "transport_stream_reconnects": transport_stream_reconnects,
         }
