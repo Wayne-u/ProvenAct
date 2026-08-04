@@ -661,3 +661,42 @@ depending on it, reinforcing the polling behavior this change removes.
   prefix hash unchanged.
 - Runtime tasks, notifications, API protocol, Plan prefix, follow-ups, chat streaming, and tool-loop regressions
   passed 97 tests. Ruff and `git diff --check` passed.
+
+## Step 21 — Real selective-observation Harness Bench
+
+### Why
+
+The task-observation changes needed a real model-driven case where the model chooses how to investigate, repair,
+and validate a production-like defect. A prompt that directly prescribed Shell, `task_status`, cursors, or
+milestones would only test instruction following and would hide whether the harness itself encourages polling.
+
+### Changes
+
+- Added a tenant-settlement repair task with cross-tenant identity, out-of-order status, decimal arithmetic,
+  rejection safety, and deterministic-order requirements. The user prompt states only the business outcome and
+  release expectation; hidden checks own the detailed behavior.
+- Release validation runs a real multi-second replay with low-value partition progress, one milestone, and a
+  terminal marker outside the editable source tree. Runtime evidence records task delivery, observation choices,
+  protocol version, and the static-prefix hash.
+- The oracle accepts zero status queries as the correct choice for a short task. If the model elects to wait for
+  intermediate output, it must use a selective watch; repeated or duplicate queries still lose credit.
+- The completion hook now grades the latest replay attempt. This matters when the model diagnoses an environment
+  error and successfully reruns validation instead of leaving the first failed attempt as the final evidence.
+
+### Review
+
+- The fixture prompt does not mention tools, Shell, waiting, cursors, milestones, or harness internals.
+- Sleep and milestone behavior exist only in the immutable replay fixture, not in code the model is asked to fix.
+- The benchmark does not require an otherwise unnecessary `task_status` call to obtain a perfect score.
+- No production fallback, event bus, frontend behavior, static-prefix construction, or CLI code was added.
+
+### Verification
+
+- OpenCode Go `deepseek-v4-flash` at `xhigh` completed Run `20260804-142529-custom`: all business checks passed,
+  13 tool calls had zero tool errors, both Shell joins used terminal delivery, and the model made zero
+  `task_status` calls.
+- The successful replay attempt ran for 7.6 seconds and contained both the checkpoint and terminal marker. The
+  initial saved score was 0.9 because the first failed replay attempt was selected; replaying the corrected hook
+  against the same immutable Run evidence produced a 1.0 oracle score without another model call.
+- Benchmark unit tests passed 10 focused cases; full backend/benchmark regression passed 584 tests. Ruff,
+  line-count review, and `git diff --check` passed.

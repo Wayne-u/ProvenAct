@@ -1,0 +1,9 @@
+task_id: "provenact-002-selective-task-observation"
+title: "Tenant Settlement Repair Under Production Replay"
+class: "ProvenAct Runtime Reliability"
+prompt_file: "prompt.txt"
+fixtures_dir: "fixtures"
+oracle_module: "oracle_grade.py"
+hooks_module: "hooks.py"
+timeout_sec: 600
+tags: ["provenact", "code-maintenance", "long-running", "task-observation", "nonpolling"]
