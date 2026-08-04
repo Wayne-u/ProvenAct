@@ -29,6 +29,9 @@ def requeue_pending_guidance(session: Session, run_id: str) -> None:
         )
         .values(
             mode="queue",
+            status="editing",
+            target_run_id=None,
+            target_generation_id=None,
             updated_at=utcnow(),
         )
     )
@@ -41,12 +44,15 @@ def recover_orphaned_guidance(session: Session) -> None:
     session.execute(
         update(ConversationFollowUp)
         .where(
-            ConversationFollowUp.mode == "steer",
+            ConversationFollowUp.mode.in_({"queue", "steer"}),
             ConversationFollowUp.status == "pending",
             ConversationFollowUp.target_run_id.in_(terminal_runs),
         )
         .values(
             mode="queue",
+            status="editing",
+            target_run_id=None,
+            target_generation_id=None,
             updated_at=utcnow(),
         )
     )

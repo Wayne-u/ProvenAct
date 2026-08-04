@@ -418,12 +418,11 @@ def test_terminal_run_returns_unapplied_guidance_to_queue(tmp_path):
         session.commit()
         item = session.get(ConversationFollowUp, item_id)
         assert item.mode == "queue"
-        assert item.status == "pending"
-        assert item.target_run_id == run_id
-        assert item.target_generation_id == item.generation_id
+        assert item.status == "editing"
+        assert item.target_run_id is None
+        assert item.target_generation_id is None
     assert conversation_id not in _pending_candidates(10)
     with SessionLocal() as session:
-        begin_edit(session, conversation_id, item_id)
         save_edit(
             session,
             conversation_id,

@@ -260,8 +260,6 @@ def save_edit(
     _add_staged_attachments(session, item.id, staged)
     _write_fields(item, conversation, body, _profile_id(session, conversation, body.chat_profile_id))
     item.status = "pending"
-    item.target_run_id = None
-    item.target_generation_id = None
     session.flush()
     return item, removed_keys
 
