@@ -28,20 +28,36 @@ function compactStatus(run: ConversationRun, events: RunEvent[], citationCount: 
 }
 
 function visibleEvents(events: RunEvent[]) {
-  const lastToolEvent = new Map<string, number>()
-  events.forEach((event) => { if (event.tool) lastToolEvent.set(event.tool.id, event.id) })
+  const toolEvents = new Map<string, { anchor: RunEvent; latest: RunEvent }>()
+  events.forEach((event) => {
+    if (!event.tool) return
+    const current = toolEvents.get(event.tool.id)
+    toolEvents.set(event.tool.id, { anchor: current?.anchor || event, latest: event })
+  })
   let latestCompactionStart = 0
   let latestCompactionEnd = 0
   events.forEach((event) => {
     if (event.event_type === 'context_compaction_started') latestCompactionStart = event.id
     if (event.event_type === 'context_compaction' || event.event_type === 'context_compaction_finished') latestCompactionEnd = event.id
   })
-  return events.filter((event) => {
-    if (event.event_type === 'assistant_note' && event.detail.startsWith(syntheticEmptyNotePrefix)) return false
+  return events.flatMap((event) => {
+    if (event.event_type === 'assistant_note' && event.detail.startsWith(syntheticEmptyNotePrefix)) return []
     if (event.event_type === 'context_compaction_started') {
-      return event.id === latestCompactionStart && event.id > latestCompactionEnd
+      return event.id === latestCompactionStart && event.id > latestCompactionEnd ? [event] : []
     }
-    return !event.tool || lastToolEvent.get(event.tool.id) === event.id
+    if (!event.tool) return [event]
+    const current = toolEvents.get(event.tool.id)!
+    if (current.anchor.id !== event.id) return []
+    return [{
+      ...current.anchor,
+      event_type: current.latest.event_type,
+      status: current.latest.status,
+      title: current.latest.title,
+      detail: current.latest.detail,
+      fields: current.latest.fields,
+      citations: current.latest.citations,
+      tool: current.latest.tool,
+    }]
   })
 }
 

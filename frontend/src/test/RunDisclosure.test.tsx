@@ -157,6 +157,31 @@ describe('RunDisclosure', () => {
     expect(group.open).toBe(true)
   })
 
+  it('updates a background shell at its original timeline position', () => {
+    const before: RunEvent = { id: 1, event_type: 'assistant_note', status: 'succeeded', title: '', detail: '启动训练任务。', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:00Z' }
+    const shell = { ...toolEvent.tool!, id: 'shell-task', call_id: 'shell-call', tool_name: 'shell', display_name: '运行 Shell 命令', status: 'running' as const }
+    const started: RunEvent = { ...toolEvent, id: 2, event_type: 'tool_started', status: 'running', detail: '', tool: shell, created_at: '2026-07-14T00:00:01Z' }
+    const yielded: RunEvent = { ...toolEvent, id: 3, event_type: 'tool_finished', detail: 'Shell 命令仍在运行', tool: shell, created_at: '2026-07-14T00:00:02Z' }
+    const after: RunEvent = { id: 4, event_type: 'assistant_note', status: 'succeeded', title: '', detail: '继续编辑说明文件。', fields: [], citations: [], tool: null, created_at: '2026-07-14T00:00:03Z' }
+    const edit: RunEvent = { ...toolEvent, id: 5, tool: { ...toolEvent.tool!, id: 'edit-after-shell', call_id: 'edit-call', tool_name: 'edit_file', display_name: '编辑文件' }, created_at: '2026-07-14T00:00:04Z' }
+    const completed: RunEvent = {
+      ...toolEvent,
+      id: 6,
+      event_type: 'runtime_task_finished',
+      detail: 'Shell 命令退出码 0',
+      tool: { ...shell, status: 'completed', summary: 'Shell 命令退出码 0', elapsed_ms: 2000 },
+      created_at: '2026-07-14T00:00:05Z',
+    }
+    render(<RunDisclosure run={{ ...run, status: 'running', finished_at: null }} events={[before, started, yielded, after, edit, completed]} citationCount={0} onRestart={vi.fn()} onLoadEvents={vi.fn()} />)
+
+    const shellRow = screen.getByText('运行 Shell 命令').closest('.tool-execution')!
+    const laterNote = screen.getByText('继续编辑说明文件。')
+    expect(shellRow.compareDocumentPosition(laterNote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getAllByText('运行 Shell 命令')).toHaveLength(1)
+    expect(shellRow).toHaveTextContent('Shell 命令退出码 0')
+    expect(shellRow).toHaveTextContent('完成 · 2 秒')
+  })
+
   it('shows active context compaction outside the collapsed tool details', () => {
     const compaction: RunEvent = {
       id: 4, event_type: 'context_compaction_started', status: 'running', title: '正在压缩上下文',
