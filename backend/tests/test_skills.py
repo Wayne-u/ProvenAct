@@ -741,6 +741,19 @@ async def test_skill_context_measurement_is_read_only_until_run_creation(tmp_pat
             skill = material.catalog.get("review")
             assert skill is not None
             assert session.get(SkillContentBlob, skill.sha256) is None
+        with SessionLocal() as writer:
+            writer.add(
+                ProjectDisabledSkill(
+                    project_id=project["id"],
+                    skill_name="unrelated",
+                    disabled_at=utcnow(),
+                )
+            )
+            writer.flush()
+            with SessionLocal() as reader:
+                assert read_project_skill_material(reader, project["id"]).catalog.get(
+                    "review"
+                ) == skill
 
         preview = client.post(
             f"/api/projects/{project['id']}/context-preview",
@@ -771,6 +784,10 @@ async def test_skill_context_measurement_is_read_only_until_run_creation(tmp_pat
         )
         assert accepted.status_code == 202
         with SessionLocal() as session:
+            run = session.get(ConversationRun, accepted.json()["run"]["id"])
+            assert json.loads(run.skill_catalog_json) == json.loads(
+                material.catalog.model_dump_json()
+            )
             blob = session.get(SkillContentBlob, skill.sha256)
             assert blob is not None
             assert blob.content == "按顺序检查当前代码。"

@@ -127,3 +127,26 @@
 - 项目永久删除与终态检查点共用工作区独占锁，等待正在进行的快照写入结束后再清理，不使用 sleep 或重试兜底。
 - 项目 API 回归测试 7 项通过；项目归档、恢复和永久删除的独立浏览器流程通过。
 - RAG 浏览器流程 5 项中 4 项通过。剩余 Skill 用例暴露的是独立的 SQLite Skill 内容快照写锁竞争；本轮没有通过额外 commit 或重试绕过，以免未经设计地改变上下文快照事务边界。
+
+## 2026-08-04：Skill 内容快照 SQLite 写锁竞争
+
+### 现象与归因
+
+- `context-preview` 和压缩压力计算只需要读取 Skill 目录及正文 Token，却调用了持久化版 `snapshot_project_skills`。
+- 创建 Run 会在自己的事务中再次持久化同一批 `skill_content_blobs`。两个请求时序重叠时，SQLite 的单写者约束可能使 Run 创建在自动 flush 阶段报 `database is locked`。
+- 是否触发取决于 Blob 是否已存在及请求重叠时机，因此此前表现为间歇性错误。
+
+### 修复与验证
+
+- 增加纯读取的 Skill 材料构建路径；上下文预览和压缩测量不再写数据库。
+- 只有创建 Run 的 `snapshot_project_skills` 持久化正文 Blob，并继续与 Run、目录 JSON 在同一事务提交。
+- 读取材料与持久化目录使用相同 SHA、排序和 Token 统计；回归测试断言持久化前后的 `skill_catalog_json` 完全一致。
+- 在另一个 SQLite 会话持有写事务时，Skill 材料读取仍可完成；预览和压缩测量结束后 Blob 不存在，创建 Run 后才出现且正文正确。
+- 手动 Skill、模型 `invoke_skill`、多次动态加载、动态上下文追加、工具 Schema/allowlist 和静态 Prefix Hash 的现有行为均保持不变。
+
+### Skill-Harness 真实回归
+
+- 使用 OpenCode Go `deepseek-v4-flash`、`xhigh` 跑完 `benchmarks/skill_harness` 全部 10 题：9 题满分，原始 Outcome score **0.98**，Skill 加载率、`invoke_skill` 调用率、激活屏障、精确编辑和多 Skill 选择均为 **1.00**。
+- 全程 51 次模型调用、43 次工具调用，未出现 `database is locked`、Skill Blob 或 Run 创建错误；唯一工具错误是缺失资源题有意触发的 `PATH_NOT_FOUND`。
+- 唯一扣分来自 `skill-002-reference-path` 的歧义 oracle：模型已读取真实项目相对路径 `.claude/skills/rule-lookup/references/rules.txt`，但 oracle 额外要求工具参数包含绝对工作区前缀。项目工具本就将路径规范化为相对工作区路径，因此删除该非功能性判定；同模型、同思考强度单题复跑（`20260804-165804-skill_harness`）得分 **1.00**，6 次工具调用无错误。
+- 删除旧 RAG E2E 中把 Skill 管理 UI、过时假模型协议、模型动态加载、显式加载、路径路由和滚动布局混成一题的用例；这些行为继续由各自的后端单测、组件测试和 Skill-Harness 独立覆盖，避免旧语义断言误导生产实现。

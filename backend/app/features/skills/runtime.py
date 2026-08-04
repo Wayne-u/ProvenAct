@@ -98,10 +98,12 @@ def read_project_skill_material(session: Session, project_id: str) -> ProjectSki
     records = tuple(
         record
         for record in project_skills(session, project_id).values()
-        if record.enabled and record.valid and record.content is not None
+        if record.enabled and record.valid
     )
     snapshots = []
     for record in records:
+        if record.content is None:
+            raise ValueError(f"Skill {record.name} 没有可快照的正文")
         snapshots.append(
             SkillSnapshot.from_record(
                 record,
