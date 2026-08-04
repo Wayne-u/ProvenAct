@@ -85,6 +85,7 @@ class ToolLoopState:
     tool_allowlist: list[str] | None = None
     skill_load_count: int = 0
     task_statuses: dict[str, str] = field(default_factory=dict)
+    task_observation_ids: list[str] = field(default_factory=list)
     head_inputs: list[dict[str, Any]] = field(default_factory=list)
     guidance_ids: list[str] = field(default_factory=list)
     input_limit: int = 0

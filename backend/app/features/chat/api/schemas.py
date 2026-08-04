@@ -317,7 +317,7 @@ class ConversationRunRead(BaseModel):
     active_skill: dict[str, Any] | None = None
     tool_schema_tokens: int = 0
     tool_schema_hash: str = ""
-    tool_protocol_version: int = 4
+    tool_protocol_version: int = 5
     skill_catalog_tokens: int = 0
     active_skill_tokens: int = 0
     context_tail_tokens: int = 0

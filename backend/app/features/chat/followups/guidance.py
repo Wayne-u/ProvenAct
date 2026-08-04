@@ -118,9 +118,15 @@ async def run_boundary_inputs(
                         detail=item.content[:500],
                     )
                 session.commit()
-        await acknowledge_task_notifications(run_id, task_batch.task_ids)
+        await acknowledge_task_notifications(
+            run_id,
+            task_batch.task_ids,
+            task_batch.observation_ids,
+        )
 
-    has_ack = bool(pending_ids or task_batch.task_ids)
+    has_ack = bool(
+        pending_ids or task_batch.task_ids or task_batch.observation_ids
+    )
     return BoundaryUpdate(messages, acknowledge if has_ack else None)
 
 

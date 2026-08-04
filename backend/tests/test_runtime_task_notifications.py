@@ -1,3 +1,4 @@
+import asyncio
 import json
 from uuid import uuid4
 
@@ -11,6 +12,9 @@ from app.features.tasks.model_updates import (
     task_boundary_inputs,
 )
 from app.features.tasks.models import RuntimeTask
+from app.features.tasks.observations import TaskWatchPolicy
+from app.features.tasks.output import task_output_path
+from app.features.tasks.registry import TaskCompletion, task_registry
 from app.persistence.database import SessionLocal
 from app.persistence.startup import init_database
 from app.persistence.models import Conversation, ModelProfile
@@ -142,3 +146,52 @@ async def test_terminal_task_is_not_consumed_when_target_run_ends_before_ack():
 
     assert retry.task_ids == (task_id,)
     assert len(retry.messages) == 1
+
+
+@pytest.mark.asyncio
+async def test_selected_output_event_crosses_dynamic_boundary_once():
+    run_id = _runs(1)[0]
+    await task_registry.start()
+    release = asyncio.Event()
+
+    async def work(_task_id):
+        await release.wait()
+        return TaskCompletion("succeeded", {})
+
+    call_id = f"observed-{uuid4().hex}"
+    task_id = task_registry.submit(run_id, call_id, "shell_join", {}, work)
+    task_registry.watch(
+        run_id,
+        task_id,
+        TaskWatchPolicy(milestone_terms=("checkpoint saved",)),
+        cursor=0,
+    )
+    path = task_output_path(run_id, call_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"checkpoint saved\nvalidation continues\n")
+    with SessionLocal.begin() as session:
+        session.get(ConversationRun, run_id).status = "running"
+    await task_registry.observe_output(task_id, "stdout", "checkpoint saved")
+
+    initial = [{"role": "system", "content": "stable instructions"}]
+    state = ToolLoopState(initial)
+    prefix_hash = stable_prefix_hash(initial, [])
+    batch = await task_boundary_inputs(run_id, state)
+
+    assert len(batch.messages) == 1
+    assert "runtime_task_observation" in batch.messages[0]["content"]
+    assert "checkpoint saved" in batch.messages[0]["content"]
+    assert "validation continues" in batch.messages[0]["content"]
+    assert stable_prefix_hash(state.initial_messages, []) == prefix_hash
+    assert batch.observation_ids
+
+    await acknowledge_task_notifications(
+        run_id,
+        batch.task_ids,
+        batch.observation_ids,
+    )
+    assert task_registry.pending_observations(run_id) == ()
+    assert (await task_boundary_inputs(run_id, state)).messages == []
+
+    release.set()
+    await task_registry.read(run_id, task_id, wait_seconds=1)

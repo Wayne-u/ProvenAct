@@ -327,10 +327,6 @@ async def task_status(context: ToolContext, value: BaseModel) -> ToolResult:
             code="TASK_NOT_JOINABLE",
             retryable=False,
         )
-    if params.action == "wait" and active and params.watch:
-        if not task_registry.watch(context.run_id, params.task_id, params.watch.policy()):
-            data = await task_registry.read(context.run_id, params.task_id)
-            active = data["status"] in {"queued", "running", "canceling"}
     output_path = task_output_path(data["run_id"], data["call_id"])
     try:
         output = read_output_delta(
@@ -340,6 +336,18 @@ async def task_status(context: ToolContext, value: BaseModel) -> ToolResult:
         )
     except ValueError as exc:
         raise ToolFailure(str(exc), code="TASK_CURSOR_INVALID", retryable=False) from exc
+    if params.action == "wait" and active and params.watch:
+        if not task_registry.watch(
+            context.run_id,
+            params.task_id,
+            params.watch.policy(),
+            cursor=output.end,
+        ):
+            raise ToolFailure(
+                "Shell 任务已经结束，无法注册输出观察",
+                code="TASK_NOT_ACTIVE",
+                retryable=True,
+            )
 
     started_at = (
         datetime.fromisoformat(data["started_at"]) if data["started_at"] else None

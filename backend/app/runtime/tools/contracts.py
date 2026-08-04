@@ -18,7 +18,7 @@ ToolCapability = Literal[
     "process_execute",
     "network_read",
 ]
-TOOL_PROTOCOL_VERSION = 4
+TOOL_PROTOCOL_VERSION = 5
 ToolStopReason = Literal[
     "completed",
     "terminal_tool",

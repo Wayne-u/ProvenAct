@@ -622,3 +622,42 @@ also gives the model no way to ask for a meaningful milestone, an urgent error, 
 - Tests cover urgent one-shot wakeup, milestone cooldown, silence wakeup, invalid watch contracts, pre-park and
   terminal races, and real Shell-capture-to-observer wiring.
 - Runtime task, notification, and observer regressions passed 23 tests; Ruff and `git diff --check` passed.
+
+## Step 20 — Dynamic observation delivery and protocol v5
+
+### Why
+
+Waking a parked Run is insufficient unless the selected Shell fact is injected exactly once and only after the
+tool-loop checkpoint is durable. The fixed prompt also still told the model to query a yielded command before
+depending on it, reinforcing the polling behavior this change removes.
+
+### Changes
+
+- A selected observation now crosses the existing model boundary as a dynamic user message containing its reason,
+  matched term, channel, bounded output delta, next byte cursor, and omitted-byte count.
+- Observation IDs join terminal task IDs in the boundary acknowledgement callback. They are removed from the
+  in-memory registry only after the updated tool-loop state has been persisted while the Run is still active.
+- The tool-loop checkpoint records delivered observation IDs, preventing duplicate injection during the interval
+  before acknowledgement. The observation message is appended after the fixed initial messages, so it cannot alter
+  the Run's static prefix hash.
+- Shell guidance now tells the model to finish non-conflicting work first, rely on automatic terminal delivery,
+  inspect once only for a real decision, and explicitly wait when no other work remains.
+- The finalized `task_status` Schema cuts the public tool protocol to v5; strict tool-loop checkpoints move to v7,
+  and the canonical workspace/Web prefix snapshot is intentionally refreshed.
+
+### Review
+
+- Intermediate output is never copied into conversation history or a database table. It remains an ephemeral
+  runtime fact; terminal outcomes retain the existing durable notification path.
+- Terminal state supersedes an intermediate observation, and acknowledgement cannot consume either update after
+  the target Run has ended.
+- Boundaries with no observation avoid the additional task query.
+- No static-prefix mutation inside a Run, compatibility branch, generic event bus, frontend change, or CLI code
+  was added.
+
+### Verification
+
+- A dynamic-boundary regression proves selected output is injected once, acknowledged once, and leaves the initial
+  prefix hash unchanged.
+- Runtime tasks, notifications, API protocol, Plan prefix, follow-ups, chat streaming, and tool-loop regressions
+  passed 97 tests. Ruff and `git diff --check` passed.

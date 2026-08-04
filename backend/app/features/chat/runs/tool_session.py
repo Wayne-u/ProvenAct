@@ -57,7 +57,7 @@ _PROGRESS_POLICY = (
 
 
 class _Checkpoint(BaseModel):
-    version: Literal[6] = 6
+    version: Literal[7] = 7
     state: dict[str, Any]
     tool_names: tuple[str, ...]
     tool_policy: Literal["disabled", "auto", "required"]

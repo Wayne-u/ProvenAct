@@ -115,7 +115,7 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
         assert accepted["run"]["context_epoch"] == 0
         assert accepted["run"]["context_used_tokens"] == 0
         assert len(accepted["run"]["tool_schema_hash"]) == 64
-        assert accepted["run"]["tool_protocol_version"] == 4
+        assert accepted["run"]["tool_protocol_version"] == 5
         run_id = accepted["run"]["id"]
         listed = {
             item["id"]: item for item in client.get("/api/conversations").json()

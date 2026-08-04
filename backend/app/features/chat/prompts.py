@@ -111,7 +111,9 @@ def tool_runtime_message(
 ) -> dict[str, str]:
     shell = (
         f"普通 Shell 命令前台等待超过 {shell_foreground_yield_seconds} 秒时会以同一进程转为"
-        " join_required 任务，并继续持有原工作区锁与审计边界；查询完成后再依赖其结果。"
+        " join_required 任务，并继续持有原工作区锁与审计边界。先完成不冲突的工作；"
+        "系统会主动送达终态。只有新的决策确实依赖中间输出时才用 task_status 立即查看一次；"
+        "已无其他工作时，用 wait 选择终态、里程碑、紧急词或静默条件后停驻，不得循环查询。"
         "background=true 是显式项目常驻服务：进程成功创建后释放工作区一致性锁，"
         "独立取消，且排除在 Run 修改审计、checkpoint 和 rollback 之外。"
         if shell_foreground_yield_seconds is not None

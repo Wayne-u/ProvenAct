@@ -199,13 +199,15 @@ class TaskRegistry:
         run_id: str,
         task_id: str,
         policy: TaskWatchPolicy,
+        *,
+        cursor: int,
     ) -> bool:
         self._authorize(run_id, task_id)
         active = self._active.get(task_id)
         if not active:
             return False
         self._cancel_watch(active)
-        active.watch = TaskWatch(policy)
+        active.watch = TaskWatch(policy, cursor)
         self._schedule_silence(task_id, active.watch)
         return True
 
@@ -295,6 +297,7 @@ class TaskRegistry:
                 reason,
                 channel=channel,
                 matched_term=matched_term,
+                cursor=active.watch.cursor,
             )
         self._cancel_watch(active)
         self._observations[observation.id] = observation

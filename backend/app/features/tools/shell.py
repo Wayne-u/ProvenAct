@@ -35,7 +35,7 @@ class ShellInput(BaseModel):
         default=False,
         description=(
             "仅用于显式项目常驻服务，立即返回 task_id；不要用于只是执行较久的普通命令。"
-            "必须用 task_status 检查状态或用 task_cancel 终止"
+            "系统会主动送达终态；仅在确有决策需要时用 task_status 查看，或用 task_cancel 终止"
         ),
     )
 

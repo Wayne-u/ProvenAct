@@ -270,7 +270,7 @@ def test_plan_mode_and_runtime_configuration_keep_the_stable_prefix():
     assert "测试验收" in agent_mode_message("plan")["content"]
 
 
-def test_protocol_v4_workspace_and_web_prefix_is_a_canonical_snapshot(tmp_path):
+def test_protocol_v5_workspace_and_web_prefix_is_a_canonical_snapshot(tmp_path):
     definitions = ToolRegistry(
         [
             *chat_workspace_tools(Workspace.open(str(tmp_path))),
@@ -295,5 +295,5 @@ def test_protocol_v4_workspace_and_web_prefix_is_a_canonical_snapshot(tmp_path):
             [{"role": "system", "content": f"{BASE_PROMPT}\n\n{EVIDENCE_PROMPT}"}],
             definitions,
         )
-        == "5a9d4b80c05c654042b31abcb0c743a90fe61dee1c3bb866fce27fcfa9533855"
+        == "3446e0747a8bfb3c7933cfc4c705653e9366d5d327f44a83ea5cf3286ac4d0d5"
     )

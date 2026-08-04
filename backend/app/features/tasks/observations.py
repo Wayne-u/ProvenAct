@@ -22,6 +22,7 @@ class TaskWatchPolicy:
 @dataclass
 class TaskWatch:
     policy: TaskWatchPolicy
+    cursor: int = 0
     last_output_at: float = field(default_factory=time.monotonic)
     overlap: str = ""
     silence_timer: asyncio.TimerHandle | None = None
@@ -48,6 +49,7 @@ class TaskObservation:
     reason: str
     channel: str
     matched_term: str
+    cursor: int
     created_at: float
 
     @classmethod
@@ -59,6 +61,7 @@ class TaskObservation:
         *,
         channel: str = "",
         matched_term: str = "",
+        cursor: int = 0,
     ) -> "TaskObservation":
         return cls(
             uuid4().hex,
@@ -67,5 +70,6 @@ class TaskObservation:
             reason,
             channel,
             matched_term,
+            cursor,
             time.monotonic(),
         )

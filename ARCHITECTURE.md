@@ -115,7 +115,7 @@ Mode, network availability, permission state, workspace state, and the dynamical
 PowerShell version are injected after that prefix. Web tool Schemas remain exposed when a provider
 is unavailable, so these runtime changes do not invalidate the prefix or provider cache lineage.
 Shell and its task controls likewise remain exposed when the project permission file is invalid;
-execution policy returns `CAPABILITY_UNAVAILABLE` rather than deleting Schema. Protocol v4 is the
+execution policy returns `CAPABILITY_UNAVAILABLE` rather than deleting Schema. Protocol v5 is the
 deliberate cutover for these contracts. The workspace-plus-Web canonical snapshot is enforced by
 the protocol regression test and intentionally refreshed when a release changes fixed contracts;
 Skill activation is the only supported in-Run tool-Schema epoch transition after this cutover.
@@ -138,9 +138,8 @@ credential authority.
 Tool results receive one immutable model projection on first exposure; oversized source bytes are
 stored in a checksummed Artifact. Within one Context Epoch, messages are append-only and the full
 tool Schema remains fixed. The prompt-lineage guard rejects message-prefix rewrites, Schema changes,
-or input-token decreases. Serializable tool-loop checkpoints use the strict internal v5 contract;
-the v4-to-v5 database migration removes retired guard and result-memo state before runtime restore,
-so the deserializer does not carry a compatibility branch.
+or input-token decreases. Serializable tool-loop checkpoints use the strict internal v7 contract;
+the deserializer does not carry a compatibility branch.
 
 Generation compaction is the only operation that lowers model-visible input. It triggers with 20K
 tokens remaining in the active profile's input budget and commits only at or below the lower of 30%
@@ -170,7 +169,7 @@ selected design Skill travels as Run metadata; user messages contain only produc
 and acceptance criteria. A manifest-time guard rejects prompts that expose Skill names, tool names,
 Schemas, concurrency instructions, or capability inventories.
 
-The benchmark requires Plan and Default to retain protocol v4 and an identical tool-Schema hash,
+The benchmark requires Plan and Default to retain protocol v5 and an identical tool-Schema hash,
 verifies zero Git or audited workspace changes during Plan, and derives actual tool concurrency from
 persisted start/finish events instead of instructing the model to call tools in parallel. OpenCode Go
 HTTP 500 failures are the only automatically restartable provider outcome: each logical Plan or

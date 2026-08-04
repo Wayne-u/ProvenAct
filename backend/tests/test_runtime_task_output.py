@@ -141,6 +141,7 @@ async def test_urgent_output_requeues_waiting_run_once():
         run_id,
         task_id,
         TaskWatchPolicy(urgent_terms=("fatal",)),
+        cursor=0,
     )
     with SessionLocal.begin() as session:
         run = session.get(ConversationRun, run_id)
@@ -178,6 +179,7 @@ async def test_milestone_respects_cooldown_then_wakes_without_polling():
         run_id,
         task_id,
         TaskWatchPolicy(urgent_terms=("first",)),
+        cursor=0,
     )
     await registry.observe_output(task_id, "stdout", "first")
     first = registry.pending_observations(run_id)
@@ -189,6 +191,7 @@ async def test_milestone_respects_cooldown_then_wakes_without_polling():
             milestone_terms=("epoch complete",),
             min_interval_seconds=0.03,
         ),
+        cursor=0,
     )
 
     await registry.observe_output(task_id, "stdout", "epoch complete")
@@ -215,6 +218,7 @@ async def test_silence_policy_wakes_once_without_output():
         run_id,
         task_id,
         TaskWatchPolicy(silence_seconds=0.03),
+        cursor=0,
     )
     await asyncio.sleep(0.05)
     assert registry.pending_observations(run_id)[0].reason == "silence"

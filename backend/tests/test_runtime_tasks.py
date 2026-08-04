@@ -476,6 +476,7 @@ async def test_foreground_shell_yields_without_restarting_and_keeps_its_lock(
         run_id,
         task_id,
         TaskWatchPolicy(urgent_terms=("milestone",)),
+        cursor=0,
     )
     writer_acquired = asyncio.Event()
 

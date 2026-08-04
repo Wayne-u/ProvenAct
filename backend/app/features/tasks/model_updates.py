@@ -12,6 +12,8 @@ from app.persistence.models import utcnow
 from app.runtime.tools.state import ToolLoopState
 
 from .models import RuntimeTask
+from .output import read_output_delta, task_output_path
+from .registry import task_registry
 
 
 _TERMINAL = {"succeeded", "failed", "canceled", "interrupted"}
@@ -21,6 +23,7 @@ _TERMINAL = {"succeeded", "failed", "canceled", "interrupted"}
 class TaskBoundaryBatch:
     messages: list[dict]
     task_ids: tuple[str, ...]
+    observation_ids: tuple[str, ...]
 
 
 def _command(task: RuntimeTask, result: dict) -> tuple[str, str]:
@@ -45,7 +48,12 @@ async def task_boundary_inputs(
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
         if not run:
-            return TaskBoundaryBatch([], ())
+            return TaskBoundaryBatch([], (), ())
+        observations = tuple(
+            item
+            for item in task_registry.pending_observations(run_id)
+            if item.id not in state.task_observation_ids
+        )
         tasks = list(
             session.scalars(
                 select(RuntimeTask)
@@ -57,6 +65,18 @@ async def task_boundary_inputs(
                 )
                 .order_by(RuntimeTask.finished_at, RuntimeTask.created_at, RuntimeTask.id)
             )
+        )
+        observed_tasks = (
+            {
+                task.id: task
+                for task in session.scalars(
+                    select(RuntimeTask).where(
+                        RuntimeTask.id.in_(item.task_id for item in observations)
+                    )
+                )
+            }
+            if observations
+            else {}
         )
     messages = []
     for task in tasks:
@@ -91,11 +111,55 @@ async def task_boundary_inputs(
                 ),
             }
         )
-    return TaskBoundaryBatch(messages, tuple(task.id for task in tasks))
+    delivered_observation_ids = []
+    for observation in observations:
+        task = observed_tasks.get(observation.task_id)
+        if not task or task.status in _TERMINAL:
+            delivered_observation_ids.append(observation.id)
+            continue
+        output = read_output_delta(
+            task_output_path(task.run_id, task.call_id),
+            cursor=observation.cursor,
+            max_bytes=32 * 1024,
+        )
+        payload = {
+            "task_id": task.id,
+            "kind": task.kind,
+            "status": task.status,
+            "reason": observation.reason,
+            "channel": observation.channel,
+            "matched_term": observation.matched_term,
+            "output_delta": output.content,
+            "output_cursor": output.end,
+            "omitted_bytes": output.omitted_bytes,
+        }
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "以下是系统按你选择的条件送达的 Shell 输出事件，不是新的用户请求。"
+                    "请根据内容决定继续当前工作、检查一次状态或重新等待；不要机械轮询，"
+                    "也不要仅为报告状态而回复用户。\n"
+                    f"<runtime_task_observation>{json.dumps(payload, ensure_ascii=False)}"
+                    "</runtime_task_observation>"
+                ),
+            }
+        )
+        state.task_observation_ids.append(observation.id)
+        delivered_observation_ids.append(observation.id)
+    return TaskBoundaryBatch(
+        messages,
+        tuple(task.id for task in tasks),
+        tuple(delivered_observation_ids),
+    )
 
 
-async def acknowledge_task_notifications(run_id: str, task_ids: tuple[str, ...]) -> None:
-    if not task_ids:
+async def acknowledge_task_notifications(
+    run_id: str,
+    task_ids: tuple[str, ...],
+    observation_ids: tuple[str, ...] = (),
+) -> None:
+    if not task_ids and not observation_ids:
         return
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
@@ -112,8 +176,6 @@ async def acknowledge_task_notifications(run_id: str, task_ids: tuple[str, ...])
                 )
             )
         )
-        if not tasks:
-            return
         for task in tasks:
             claimed = session.execute(
                 update(RuntimeTask)
@@ -136,3 +198,4 @@ async def acknowledge_task_notifications(run_id: str, task_ids: tuple[str, ...])
                     fields=[{"label": "任务", "value": task.id}],
                 )
         session.commit()
+    task_registry.acknowledge_observations(observation_ids)
