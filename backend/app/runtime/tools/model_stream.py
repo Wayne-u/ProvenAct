@@ -12,6 +12,19 @@ from app.runtime.tools.state import (
 )
 
 
+_FINAL_ANSWER_STREAM_END_MARKER = "</provenact-final-answer>"
+
+
+def _without_final_answer_end_marker(text: str) -> str:
+    candidate = text.rstrip()
+    start = candidate.rfind("<")
+    if start < 0 or not _FINAL_ANSWER_STREAM_END_MARKER.startswith(candidate[start:]):
+        return text
+    if candidate[start:] == "<" and start and not candidate[start - 1].isspace():
+        return text
+    return candidate[:start].rstrip()
+
+
 def _stream_content(text: str) -> tuple[Literal["pending", "progress", "answer"], str]:
     candidate = text.lstrip()
     if not candidate or (
@@ -20,7 +33,8 @@ def _stream_content(text: str) -> tuple[Literal["pending", "progress", "answer"]
     ):
         return "pending", ""
     if candidate.startswith(FINAL_ANSWER_STREAM_MARKER):
-        return "answer", candidate.removeprefix(FINAL_ANSWER_STREAM_MARKER).lstrip()
+        answer = candidate.removeprefix(FINAL_ANSWER_STREAM_MARKER).lstrip()
+        return "answer", _without_final_answer_end_marker(answer)
     return "progress", text
 
 

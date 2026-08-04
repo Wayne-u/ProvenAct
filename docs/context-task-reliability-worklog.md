@@ -796,3 +796,37 @@ in 200K+ context profiles.
   tool call, then a marked final answer. It also verifies tool choices `auto -> required -> auto`.
 - Configuration binding, Artifact projection, paged output, tool loop, and chat recovery passed 63 focused tests.
 - The full backend regression passed 557 tests. Ruff and `git diff --check` passed.
+
+## Step 25 — Canonical task watches and hide final-answer closing markers
+
+### Why
+
+Run `0796567c-5e9b-412a-a8ac-7afd5b3c7df7` supplied `error` and `Error` in the same selective task watch.
+The validator correctly compared terms case-insensitively but rejected this harmless duplication, wasting a tool
+round. The same Run also showed that a model can treat the routing marker as XML and append
+`</provenact-final-answer>`; only the opening marker was removed, so the closing text reached streaming events and
+the saved assistant message.
+
+### Changes
+
+- Task-watch terms are stripped, case-folded, and stably deduplicated. If a term appears in both milestone and
+  urgent lists, the urgent classification wins, matching the observation engine's evaluation order.
+- The answer stream removes a complete closing marker and any in-progress suffix of that marker before emitting a
+  snapshot. The finalized decision uses the same parser, so the marker is absent from persisted messages.
+- Runtime guidance now states that the routing marker is not XML and must not receive a closing tag.
+
+### Review
+
+- Empty watch conditions still fail validation; term counts, lengths, observation intervals, and silence bounds
+  are unchanged.
+- Only the exact runtime marker suffix is hidden. Ordinary answer text and the static prefix of an already-running
+  Run are not rewritten.
+- No frontend or CLI code changed.
+
+### Verification
+
+- Focused regressions cover duplicate/cross-category watch terms, partial closing-marker snapshots, finalized
+  output, and complete chat-message persistence.
+- The full backend regression passed 558 tests. Ruff and `git diff --check` passed.
+- The affected completed Run's saved assistant message and two trailing answer snapshots were repaired in place by
+  removing only the runtime closing-marker suffix; its answer text was unchanged.

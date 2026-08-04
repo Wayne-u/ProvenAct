@@ -663,7 +663,10 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
             captured_messages.extend(messages)
             tool_definitions.append(tools)
             return {
-                "content": f"{FINAL_ANSWER_STREAM_MARKER}你好！",
+                "content": (
+                    f"{FINAL_ANSWER_STREAM_MARKER}你好！\n"
+                    "</provenact-final-answer>"
+                ),
                 "tool_calls": [],
             }, {
                 "input_tokens": 12,

@@ -279,16 +279,16 @@ class TaskWatchInput(BaseModel):
         normalized = tuple(term.strip().casefold() for term in terms)
         if any(not term for term in normalized):
             raise ValueError("观察关键词不能为空")
-        if len(set(normalized)) != len(normalized):
-            raise ValueError("观察关键词不能重复")
-        return normalized
+        return tuple(dict.fromkeys(normalized))
 
     @model_validator(mode="after")
     def require_condition(self) -> "TaskWatchInput":
+        urgent = set(self.urgent_terms)
+        self.milestone_terms = tuple(
+            term for term in self.milestone_terms if term not in urgent
+        )
         if not self.milestone_terms and not self.urgent_terms and not self.silence_seconds:
             raise ValueError("选择性观察至少需要一个关键词或静默时间")
-        if set(self.milestone_terms) & set(self.urgent_terms):
-            raise ValueError("同一关键词不能同时作为里程碑和紧急条件")
         return self
 
     def policy(self) -> TaskWatchPolicy:

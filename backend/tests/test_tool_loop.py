@@ -92,8 +92,14 @@ async def test_tool_loop_projects_model_snapshots_and_final_disposition():
             await observe("<provenact-final")
             await observe(f"{FINAL_ANSWER_STREAM_MARKER}正在")
             await observe(f"{FINAL_ANSWER_STREAM_MARKER}正在回答")
+            await observe(
+                f"{FINAL_ANSWER_STREAM_MARKER}正在回答\n\n</provenact-final-"
+            )
             return {
-                "content": f"{FINAL_ANSWER_STREAM_MARKER}正在回答",
+                "content": (
+                    f"{FINAL_ANSWER_STREAM_MARKER}正在回答\n\n"
+                    "</provenact-final-answer>"
+                ),
                 "tool_calls": [],
             }, {"finish_reason": "stop"}
 
@@ -124,6 +130,7 @@ async def test_tool_loop_projects_model_snapshots_and_final_disposition():
     assert updates == [
         AssistantStreamUpdate("started"),
         AssistantStreamUpdate("delta", "正在", "answer"),
+        AssistantStreamUpdate("delta", "正在回答", "answer"),
         AssistantStreamUpdate("delta", "正在回答", "answer"),
         AssistantStreamUpdate("finished", "正在回答", "answer"),
     ]

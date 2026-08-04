@@ -22,6 +22,16 @@ from app.features.tasks.registry import TaskRegistry
 from app.persistence.database import SessionLocal
 
 
+def test_task_watch_canonicalizes_duplicate_terms_and_prefers_urgent():
+    watch = TaskWatchInput(
+        milestone_terms=(" done. ", "error", "Error"),
+        urgent_terms=("ERROR", "fatal", "Fatal"),
+    )
+
+    assert watch.milestone_terms == ("done.",)
+    assert watch.urgent_terms == ("error", "fatal")
+
+
 def test_output_delta_uses_byte_cursor_and_reports_omission(tmp_path: Path):
     path = tmp_path / "task.log"
     path.write_bytes("开始\nalpha\nbeta\n".encode())
