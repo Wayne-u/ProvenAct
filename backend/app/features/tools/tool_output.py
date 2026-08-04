@@ -6,6 +6,7 @@ import json
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from ...core.config import AGENT_TOOL_OUTPUT_PAGE_MAX_CHARS, get_settings
 from ...persistence.database import SessionLocal
 from ...runtime.tools.artifacts import resolve_artifact
 from ...runtime.tools.contracts import (
@@ -22,7 +23,11 @@ from ..chat.runs.models import ConversationRun, ToolExecution
 class ReadToolOutputInput(BaseModel):
     execution_id: str = Field(min_length=1, max_length=36)
     offset: int = Field(default=0, ge=0)
-    max_chars: int = Field(default=8_000, ge=1, le=8_000)
+    max_chars: int = Field(
+        default_factory=lambda: get_settings().agent_tool_output_page_chars,
+        ge=1,
+        le=AGENT_TOOL_OUTPUT_PAGE_MAX_CHARS,
+    )
 
 
 async def read_tool_output(context: ToolContext, value: BaseModel) -> ToolResult:
@@ -130,7 +135,8 @@ def tool_output_tool() -> ToolSpec:
         "读取完整工具输出",
         (
             "使用本次 Run 工具结果真实返回的 execution_id，分页读取当前会话分支中已保存的"
-            "完整工具 Artifact；不得猜测、复用其他 Run 或其他会话分支的句柄。"
+            "完整工具 Artifact；使用返回的 next_offset 连续读取，不得猜测、跳页或复用其他"
+            " Run、会话分支的句柄。"
         ),
         ReadToolOutputInput,
         read_tool_output,

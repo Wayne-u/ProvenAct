@@ -52,7 +52,7 @@ from app.persistence.models import (
 from app.runtime.execution.shell_executor import ShellExecutionResult
 from app.runtime.context import serialized_tokens, stable_prefix_hash
 from app.features.rag.runtime import rag_runtime
-from app.runtime.tools.state import ToolLoopOutcome, ToolLoopState
+from app.runtime.tools.state import FINAL_ANSWER_STREAM_MARKER, ToolLoopOutcome, ToolLoopState
 from app.runtime.tools.state import AssistantStreamUpdate
 from app.runtime.workspace.paths import Workspace
 
@@ -662,7 +662,10 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
         async def tool_decision_with_usage(messages, tools, **_kwargs):
             captured_messages.extend(messages)
             tool_definitions.append(tools)
-            return {"content": "你好！", "tool_calls": []}, {
+            return {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}你好！",
+                "tool_calls": [],
+            }, {
                 "input_tokens": 12,
                 "output_tokens": 3,
                 "reasoning_tokens": 0,
@@ -775,7 +778,10 @@ async def test_chat_run_keeps_pre_milestone_narrative_ephemeral(monkeypatch, tmp
                         }
                     ],
                 },
-                {"content": "项目结构已确认，回答完毕。", "tool_calls": []},
+                    {
+                        "content": f"{FINAL_ANSWER_STREAM_MARKER}项目结构已确认，回答完毕。",
+                        "tool_calls": [],
+                    },
             ]
 
         async def tool_decision_with_usage(self, _messages, tools, **kwargs):
@@ -1187,7 +1193,10 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
                         }
                     ],
                 }, {"input_tokens": 10, "output_tokens": 2}
-            return {"content": "命令已完成", "tool_calls": []}, {
+            return {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}命令已完成",
+                "tool_calls": [],
+            }, {
                 "input_tokens": 4,
                 "output_tokens": 2,
             }

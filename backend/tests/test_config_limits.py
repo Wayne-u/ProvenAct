@@ -29,6 +29,20 @@ def test_domain_environment_names_bind_without_a_global_prefix(monkeypatch):
     assert settings.rag_embedding_model == "embedding-model"
 
 
+def test_tool_output_capacity_environment_names_bind(monkeypatch):
+    monkeypatch.setenv("AGENT_TOOL_RESULT_MAX_TOKENS", "12000")
+    monkeypatch.setenv("AGENT_TOOL_RESULT_BATCH_MAX_TOKENS", "48000")
+    monkeypatch.setenv("AGENT_TOOL_ARTIFACT_PREVIEW_CHARS", "8000")
+    monkeypatch.setenv("AGENT_TOOL_OUTPUT_PAGE_CHARS", "16000")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.agent_tool_result_max_tokens == 12_000
+    assert settings.agent_tool_result_batch_max_tokens == 48_000
+    assert settings.agent_tool_artifact_preview_chars == 8_000
+    assert settings.agent_tool_output_page_chars == 16_000
+
+
 def test_deprecated_global_rag_name_fails_with_the_exact_replacement(monkeypatch):
     monkeypatch.setenv("RAG_CHAT_MODEL", "obsolete")
     get_settings.cache_clear()

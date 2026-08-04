@@ -252,7 +252,7 @@ async def test_first_exposure_overflow_persists_artifact_and_freezes_projection(
         "arguments": {
             "execution_id": projected["execution_id"],
             "offset": 0,
-            "max_chars": 8_000,
+            "max_chars": get_settings().agent_tool_output_page_chars,
         },
     }
     assert len(projected["content"]) <= 2_000

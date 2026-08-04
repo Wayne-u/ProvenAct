@@ -15,7 +15,7 @@ from app.runtime.tools.artifacts import delete_run_artifacts
 from app.runtime.tools.contracts import ToolContext, ToolRegistry
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.runtime import ToolRuntime
-from app.runtime.tools.state import ToolActivity, ToolLoopState
+from app.runtime.tools.state import FINAL_ANSWER_STREAM_MARKER, ToolActivity, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 
 
@@ -57,7 +57,10 @@ class WorkflowClient:
             ),
             _tool_call("diff", "shell", {"command": "git diff -- calculator.py"}),
             _tool_call("tests", "shell", {"command": "python -m pytest -q"}),
-            {"content": "已修正加法并通过测试 [E1]", "tool_calls": []},
+            {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}已修正加法并通过测试 [E1]",
+                "tool_calls": [],
+            },
         ]
 
     async def tool_decision_with_usage(self, *_args, **_kwargs):
@@ -94,7 +97,10 @@ class RunCodeClient:
                 "shell",
                 {"command": "python quicksort.py '[5, 1, 4, 2, 3]'"},
             ),
-            {"content": "运行结果为 [1, 2, 3, 4, 5]", "tool_calls": []},
+            {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}运行结果为 [1, 2, 3, 4, 5]",
+                "tool_calls": [],
+            },
         ]
 
     async def tool_decision_with_usage(self, *_args, **_kwargs):

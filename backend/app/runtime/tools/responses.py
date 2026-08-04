@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.runtime.internal_protocol import contains_internal_tool_protocol
 from app.runtime.tools.context import ToolContextBuffer
 from app.runtime.tools.outcome import tool_loop_outcome
 from app.runtime.tools.state import (
@@ -22,7 +23,7 @@ async def finish_without_tools(
     tool_required: bool,
     resuming_pending_batch: bool,
     assistant_stream: AssistantStreamObserver | None,
-) -> ToolLoopOutcome:
+) -> ToolLoopOutcome | None:
     if tool_required:
         raise RuntimeError("模型未按要求在首轮调用工具")
     content = (decision.get("content") or "").strip()
@@ -46,6 +47,20 @@ async def finish_without_tools(
                 f":reasoning_tokens={reasoning_tokens}"
             ),
         )
+    if contains_internal_tool_protocol(content):
+        if assistant_stream and not resuming_pending_batch:
+            await assistant_stream(AssistantStreamUpdate("finished", content, "failed"))
+        return tool_loop_outcome(
+            state,
+            buffer,
+            content=content,
+            finish_reason=finish_reason,
+            stop_reason="completed",
+        )
+    if decision.get("_content_route") != "answer":
+        if assistant_stream and not resuming_pending_batch:
+            await assistant_stream(AssistantStreamUpdate("finished", content, "continued"))
+        return None
     if assistant_stream and not resuming_pending_batch:
         await assistant_stream(AssistantStreamUpdate("finished", content, "answer"))
     return tool_loop_outcome(

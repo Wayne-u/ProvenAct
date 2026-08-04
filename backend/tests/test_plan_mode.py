@@ -24,6 +24,7 @@ from app.features.tools.workspace_tools import chat_workspace_tools
 from app.runtime.context import stable_prefix_hash
 from app.runtime.tools.contracts import ToolContext, ToolRegistry
 from app.runtime.tools.runtime import ToolRuntime
+from app.runtime.tools.state import FINAL_ANSWER_STREAM_MARKER
 from app.runtime.workspace.paths import Workspace
 from app.features.chat.prompts import (
     BASE_PROMPT,
@@ -149,7 +150,8 @@ async def test_plan_run_rejects_model_write_and_finishes_with_markdown_plan(
                 },
                 {
                     "content": (
-                        "# 实施计划\n\n## 目标与现状\n调查完成。\n\n"
+                        f"{FINAL_ANSWER_STREAM_MARKER}# 实施计划\n\n"
+                        "## 目标与现状\n调查完成。\n\n"
                         "## 影响范围\n后端。\n\n## 实施顺序\n1. 修改。\n\n"
                         "## 接口或迁移\n无。\n\n## 测试验收\n运行测试。\n\n"
                         "## 未决问题\n无。"
@@ -295,5 +297,5 @@ def test_protocol_v5_workspace_and_web_prefix_is_a_canonical_snapshot(tmp_path):
             [{"role": "system", "content": f"{BASE_PROMPT}\n\n{EVIDENCE_PROMPT}"}],
             definitions,
         )
-        == "3446e0747a8bfb3c7933cfc4c705653e9366d5d327f44a83ea5cf3286ac4d0d5"
+        == "8343730c5acd1eb51833c5c504118ff80798a71bd97e3fe3674e9165d07943a0"
     )

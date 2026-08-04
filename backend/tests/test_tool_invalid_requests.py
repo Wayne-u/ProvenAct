@@ -15,7 +15,7 @@ from app.runtime.tools.planning import ToolCallPlan, assistant_tool_message
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.policy import PolicyEvaluation
 from app.runtime.tools.runtime import ToolRuntime
-from app.runtime.tools.state import ToolLoopState
+from app.runtime.tools.state import FINAL_ANSWER_STREAM_MARKER, ToolLoopState
 
 
 class EmptyInput(BaseModel):
@@ -67,7 +67,10 @@ async def test_typed_guard_denial_reaches_model_failure_payload():
         async def tool_decision_with_usage(self, *_args, **_kwargs):
             self.calls += 1
             if self.calls == 2:
-                return {"content": "已停止无关调用。", "tool_calls": []}, {}
+                return {
+                    "content": f"{FINAL_ANSWER_STREAM_MARKER}已停止无关调用。",
+                    "tool_calls": [],
+                }, {}
             return {
                 "content": "",
                 "tool_calls": [
@@ -201,7 +204,10 @@ async def test_duplicate_invalid_calls_in_one_response_get_a_correction_round():
         async def tool_decision_with_usage(self, *_args, **_kwargs):
             self.calls += 1
             if self.calls == 2:
-                return {"content": "已根据错误反馈修正。", "tool_calls": []}, {}
+                return {
+                    "content": f"{FINAL_ANSWER_STREAM_MARKER}已根据错误反馈修正。",
+                    "tool_calls": [],
+                }, {}
             call = {
                 "function": {"name": "edit_file", "arguments": "{"},
             }
@@ -248,7 +254,10 @@ async def test_different_invalid_shapes_do_not_trigger_repeat_stop():
         async def tool_decision_with_usage(self, *_args, **_kwargs):
             self.calls += 1
             if self.calls == 3:
-                return {"content": "已停止错误调用", "tool_calls": []}, {}
+                return {
+                    "content": f"{FINAL_ANSWER_STREAM_MARKER}已停止错误调用",
+                    "tool_calls": [],
+                }, {}
             arguments = {"first": "x"} if self.calls == 1 else {"second": "x"}
             return {
                 "content": "",

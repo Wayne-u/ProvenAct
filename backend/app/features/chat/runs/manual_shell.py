@@ -5,6 +5,7 @@ import re
 
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.features.chat.context.models import ContextArtifact
 from app.features.chat.context.tail import ContextTail, TailGroup, tail_token_count
 from app.features.chat.runs.audit import tool_argument_audit_json
@@ -254,7 +255,11 @@ async def process_manual_shell_run(run_id: str) -> None:
         "execution_id": execution_id,
         "continuation": {
             "tool": "read_tool_output",
-            "arguments": {"execution_id": execution_id, "offset": 0, "max_chars": 8_000},
+            "arguments": {
+                "execution_id": execution_id,
+                "offset": 0,
+                "max_chars": get_settings().agent_tool_output_page_chars,
+            },
         },
     }
     projection = render_tool_payload(

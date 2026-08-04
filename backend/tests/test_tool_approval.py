@@ -8,7 +8,7 @@ from app.runtime.tools.execution_profile import serial_profile
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.policy import PermissionRequest, PolicyEvaluation
 from app.runtime.tools.runtime import ToolRuntime
-from app.runtime.tools.state import ToolLoopState
+from app.runtime.tools.state import FINAL_ANSWER_STREAM_MARKER, ToolLoopState
 
 
 class EmptyInput(BaseModel):
@@ -57,7 +57,10 @@ class Client:
                 },
                 {"input_tokens": 10, "output_tokens": 2},
             )
-        return ({"content": "finished"}, {"input_tokens": 4, "output_tokens": 1})
+        return (
+            {"content": f"{FINAL_ANSWER_STREAM_MARKER}finished"},
+            {"input_tokens": 4, "output_tokens": 1},
+        )
 
 
 async def observe(_activity):

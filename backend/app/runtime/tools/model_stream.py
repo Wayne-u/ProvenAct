@@ -60,8 +60,8 @@ async def request_tool_decision(
             max_tokens=max_tokens,
             on_text_snapshot=observe_snapshot if observer else None,
         )
-        _route, content = _stream_content(str(decision.get("content") or ""))
-        return {**decision, "content": content}, usage
+        route, content = _stream_content(str(decision.get("content") or ""))
+        return {**decision, "content": content, "_content_route": route}, usage
     except asyncio.CancelledError:
         if observer:
             await observe_assistant_stream_durably(

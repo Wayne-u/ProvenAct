@@ -57,7 +57,7 @@ from app.runtime.tools.errors import ToolFailure
 from app.runtime.tools.loop import run_tool_loop
 from app.runtime.tools.runtime import ToolRuntime
 from app.runtime.tools.artifacts import delete_run_artifacts
-from app.runtime.tools.state import ToolLoopState
+from app.runtime.tools.state import FINAL_ANSWER_STREAM_MARKER, ToolLoopState
 from app.runtime.workspace.paths import Workspace
 from app.features.tools.workspace_tools import chat_workspace_tools
 from app.features.tools.shell import shell_tool
@@ -957,7 +957,10 @@ async def test_model_skill_load_appends_context_without_changing_tools(tmp_path:
                         }
                     ],
                 }, {}
-            return {"content": "检查完成", "tool_calls": []}, {}
+            return {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}检查完成",
+                "tool_calls": [],
+            }, {}
 
     async def observe(_activity):
         return None

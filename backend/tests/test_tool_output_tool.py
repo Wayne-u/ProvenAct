@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.features.chat.context.models import ContextArtifact
 from app.features.chat.runs.models import ConversationRun, ToolExecution
 from app.features.projects.models import Project
@@ -20,6 +21,11 @@ from app.runtime.tools.artifacts import (
 from app.runtime.tools.contracts import ToolContext
 from app.runtime.tools.errors import ToolFailure
 from tests.context_test_utils import activate_conversation, message_pair
+
+
+def test_tool_output_page_uses_context_sized_default():
+    value = ReadToolOutputInput(execution_id="x")
+    assert value.max_chars == get_settings().agent_tool_output_page_chars
 
 
 def _runs(tmp_path: Path) -> tuple[str, str, str, str]:

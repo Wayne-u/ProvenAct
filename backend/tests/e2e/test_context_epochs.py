@@ -23,6 +23,7 @@ from app.persistence.startup import init_database
 from app.persistence.models import Conversation, Message, ModelProfile
 from app.runtime.context import context_limits, serialized_tokens
 from app.runtime.tools.prompt_lineage import tool_schema_hash
+from app.runtime.tools.state import FINAL_ANSWER_STREAM_MARKER
 from app.runtime.workspace.paths import Workspace
 
 
@@ -133,7 +134,10 @@ class _LongBusinessClient:
             assert MILESTONE_ONE in prompt
             assert MILESTONE_TWO in prompt
             assert FACT_ONLY in prompt
-            return {"content": FINAL_ANSWER, "tool_calls": []}, {
+            return {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}{FINAL_ANSWER}",
+                "tool_calls": [],
+            }, {
                 "input_tokens": visible_tokens,
                 "output_tokens": 30,
                 "cached_input_tokens": visible_tokens // 2,

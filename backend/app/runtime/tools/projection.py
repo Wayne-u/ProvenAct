@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.core.config import get_settings
 from app.ingestion.chunking import token_count
 from app.runtime.tools.artifacts import render_tool_payload
 from app.runtime.tools.audit import tool_execution_id
@@ -92,7 +93,7 @@ def project_tool_result(
                 "arguments": {
                     "execution_id": execution_id,
                     "offset": 0,
-                    "max_chars": 8_000,
+                    "max_chars": get_settings().agent_tool_output_page_chars,
                 },
             }
     return render_tool_payload(

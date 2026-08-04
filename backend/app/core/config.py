@@ -10,6 +10,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 AGENT_MAX_OUTPUT_TOKENS = 32_000
 AGENT_TOOL_HARD_LIMIT = 1_024
+AGENT_TOOL_OUTPUT_PAGE_CHARS = 16_000
+AGENT_TOOL_OUTPUT_PAGE_MAX_CHARS = 64_000
 TokenBudget = Annotated[int, Field(ge=256)]
 
 DEPRECATED_ENV_RENAMES = {
@@ -130,7 +132,12 @@ class Settings(BaseSettings):
     shell_foreground_yield_seconds: int = Field(default=25, ge=1, le=300)
     agent_tool_result_max_tokens: TokenBudget = 12_000
     agent_tool_result_batch_max_tokens: TokenBudget = 48_000
-    agent_tool_artifact_preview_chars: int = Field(default=2_000, ge=256, le=8_000)
+    agent_tool_artifact_preview_chars: int = Field(default=8_000, ge=256, le=8_000)
+    agent_tool_output_page_chars: int = Field(
+        default=AGENT_TOOL_OUTPUT_PAGE_CHARS,
+        ge=1_000,
+        le=AGENT_TOOL_OUTPUT_PAGE_MAX_CHARS,
+    )
     agent_tool_min_tokens: TokenBudget = 10_000
     agent_context_compaction_trigger_reserve_tokens: TokenBudget = 20_000
     agent_context_compaction_target_ratio: float = Field(default=0.30, ge=0.20, le=0.60)

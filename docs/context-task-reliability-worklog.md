@@ -755,3 +755,44 @@ the Shell inside chat either showed the stale summary or failed to resolve the c
 - Task completion, output API, restart interruption, task registry, cursor output, and Shell exit-status suites
   passed 30 focused tests.
 - Full backend regression passed 553 tests. Ruff, line-count review, and `git diff --check` passed.
+
+## Step 24 — Keep progress-only model turns running and enlarge paged tool evidence
+
+### Why
+
+Run `b1663fb3-793b-4119-a4c8-47a896667e04` stopped successfully after a long reasoning call even though the
+only visible text was a stage announcement. The progress-stream split correctly kept that text out of the final
+answer, but the tool loop still treated every non-empty, no-tool response as completion. Separately, the local
+environment still overrode the single-tool projection budget to 8K tokens, while Artifact previews and output
+pages exposed only 2K and 8K characters. Those character limits were unnecessarily tight for large Shell output
+in 200K+ context profiles.
+
+### Changes
+
+- The stream parser carries its `pending`, `progress`, or `answer` classification into the tool-loop decision.
+  A no-tool progress response closes only the ephemeral progress stream; it cannot complete the Run.
+- The next decision after progress is required to call a provided tool. A second no-tool response is an explicit
+  protocol error instead of another silent success. Formal answers still require the existing
+  `<provenact-final-answer>` marker.
+- The continuation changes only the request's tool choice and local loop state. It does not append the progress
+  note to model messages or alter the Run's static-prefix content, ordering, or hash.
+- Tool capacity is now consistently configurable as 12K tokens per projected result, 48K per batch, 8K
+  characters for an inline Artifact preview, and 16K characters per `read_tool_output` page. Pagination tells the
+  model to continue from the returned `next_offset`; the read tool retains a 64K hard page limit.
+- `.env.example` documents all four settings, and the local `.env` uses the same values so the running backend no
+  longer silently differs from code defaults.
+
+### Review
+
+- Large results still become Artifacts and are read page by page; no whole-output injection or context-size-based
+  fallback was added.
+- Empty responses, reasoning-only output exhaustion, tool-budget limits, cancellation, and boundary steering keep
+  their existing terminal behavior.
+- Production files remain below 600 lines. No frontend or CLI file changed.
+
+### Verification
+
+- A full-loop regression reproduces the failure sequence: unmarked progress with no tool, a required continuation
+  tool call, then a marked final answer. It also verifies tool choices `auto -> required -> auto`.
+- Configuration binding, Artifact projection, paged output, tool loop, and chat recovery passed 63 focused tests.
+- The full backend regression passed 557 tests. Ruff and `git diff --check` passed.

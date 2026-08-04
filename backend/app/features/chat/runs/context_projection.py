@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.ingestion.chunking import token_count
 from app.persistence.database import SessionLocal
 from app.runtime.context import serialized_tokens
@@ -73,7 +74,7 @@ def _projection(execution: ToolExecution, content: str) -> str:
                 "arguments": {
                     "execution_id": execution.id,
                     "offset": 0,
-                    "max_chars": 8_000,
+                    "max_chars": get_settings().agent_tool_output_page_chars,
                 },
             },
             "context_projection": "artifact" if artifact_path else "execution",

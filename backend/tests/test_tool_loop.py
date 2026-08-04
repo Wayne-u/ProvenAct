@@ -5,6 +5,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 import app.runtime.tools.round_execution as tool_execution_module
+from app.core.config import get_settings
 from app.runtime.tools.artifacts import render_tool_payload
 from app.runtime.tools.audit import tool_execution_id
 from app.runtime.tools.context import ToolContextBuffer
@@ -153,10 +154,86 @@ async def test_tool_decision_routes_unmarked_snapshots_as_progress():
     )
 
     assert decision["content"] == "正在检查工作区"
+    assert decision["_content_route"] == "progress"
     assert updates == [
         AssistantStreamUpdate("started"),
         AssistantStreamUpdate("delta", "正在检查工作区", "streaming"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_tool_loop_continues_after_unmarked_progress_without_tools():
+    class Registry:
+        has_budget_exempt_tools = False
+
+        @staticmethod
+        def definitions(**_kwargs):
+            return [{"type": "function", "function": {"name": "work"}}]
+
+        @staticmethod
+        def get(_name):
+            return fake_spec()
+
+    class Invoker:
+        registry = Registry()
+
+        @staticmethod
+        async def invoke_many(_session_factory, _context, _calls):
+            return [InvokedTool("work", "执行工作", [], ToolResult({}, "完成一步"))]
+
+    class Client:
+        choices = []
+
+        async def tool_decision_with_usage(self, *_args, **kwargs):
+            self.choices.append(kwargs["tool_choice"])
+            if len(self.choices) == 1:
+                await kwargs["on_text_snapshot"]("现在开始实现")
+                return {"content": "现在开始实现", "tool_calls": []}, {
+                    "finish_reason": "stop"
+                }
+            if len(self.choices) == 2:
+                return {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-work",
+                            "function": {"name": "work", "arguments": "{}"},
+                        }
+                    ],
+                }, {"finish_reason": "tool_calls"}
+            return {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}任务完成",
+                "tool_calls": [],
+            }, {"finish_reason": "stop"}
+
+    updates = []
+
+    async def observe_stream(update: AssistantStreamUpdate):
+        updates.append(update)
+
+    async def observe_tool(_activity):
+        return None
+
+    client = Client()
+    outcome = await run_tool_loop(
+        client,
+        ToolLoopState([{"role": "user", "content": "完成任务"}]),
+        FakeRuntime(Invoker()),
+        tool_context(),
+        max_rounds=4,
+        max_tool_calls=2,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=10_000,
+        thinking_effort="off",
+        observer=observe_tool,
+        assistant_stream=observe_stream,
+    )
+
+    assert outcome.content == "任务完成"
+    assert outcome.tool_calls_used == 1
+    assert client.choices == ["auto", "required", "auto"]
+    assert AssistantStreamUpdate("finished", "现在开始实现", "continued") in updates
 
 
 @pytest.mark.asyncio
@@ -194,7 +271,11 @@ async def test_boundary_input_supersedes_an_uncommitted_model_answer():
         async def tool_decision_with_usage(self, messages, _tools, **_kwargs):
             self.calls += 1
             self.prompts.append(messages)
-            content = "旧回答" if self.calls == 1 else "按新消息回答"
+            content = (
+                f"{FINAL_ANSWER_STREAM_MARKER}旧回答"
+                if self.calls == 1
+                else f"{FINAL_ANSWER_STREAM_MARKER}按新消息回答"
+            )
             return {"content": content, "tool_calls": []}, {"finish_reason": "stop"}
 
     boundary_calls = 0
@@ -299,7 +380,7 @@ async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
                     ],
                 }, {}
             self.final_messages = messages
-            return {"content": "完成", "tool_calls": []}, {}
+            return {"content": f"{FINAL_ANSWER_STREAM_MARKER}完成", "tool_calls": []}, {}
 
     async def observe(_activity):
         return None
@@ -327,7 +408,7 @@ async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
         "arguments": {
             "execution_id": payload["execution_id"],
             "offset": 0,
-            "max_chars": 8_000,
+            "max_chars": get_settings().agent_tool_output_page_chars,
         },
     }
     assert all(
@@ -385,7 +466,7 @@ async def test_repeated_read_executes_again_and_consumes_budget():
                     ],
                 }, {}
             self.final_messages = messages
-            return {"content": "完成", "tool_calls": []}, {}
+            return {"content": f"{FINAL_ANSWER_STREAM_MARKER}完成", "tool_calls": []}, {}
 
     async def observe(_activity):
         return None
@@ -459,7 +540,10 @@ async def test_truncated_tool_json_gets_one_smaller_retry():
         async def tool_decision_with_usage(self, *_args, **_kwargs):
             self.calls += 1
             if self.calls == 2:
-                return {"content": "已拆成较小文件。", "tool_calls": []}, {"finish_reason": "stop"}
+                return {
+                    "content": f"{FINAL_ANSWER_STREAM_MARKER}已拆成较小文件。",
+                    "tool_calls": [],
+                }, {"finish_reason": "stop"}
             return {
                 "content": "准备写入完整文件。",
                 "tool_calls": [
@@ -873,7 +957,7 @@ async def test_chat_result_limit_does_not_divide_the_first_read_by_all_future_ca
                         }
                     ],
                 }, {}
-            return {"content": "完成", "tool_calls": []}, {}
+            return {"content": f"{FINAL_ANSWER_STREAM_MARKER}完成", "tool_calls": []}, {}
 
     async def observe(_activity):
         return None
@@ -944,7 +1028,7 @@ async def test_context_epoch_uses_expanded_buffer_for_new_tool_result(monkeypatc
                         }
                     ],
                 }, {}
-            return {"content": "完成", "tool_calls": []}, {}
+            return {"content": f"{FINAL_ANSWER_STREAM_MARKER}完成", "tool_calls": []}, {}
 
     async def observe(_activity):
         return None
@@ -1131,7 +1215,10 @@ async def test_one_model_round_executes_parallel_batch_in_original_result_order(
                 "完成 A",
                 "完成 B",
             ]
-            return {"content": "全部完成", "tool_calls": []}, {}
+            return {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}全部完成",
+                "tool_calls": [],
+            }, {}
 
     activities = []
     narratives = []
@@ -1236,7 +1323,10 @@ async def test_non_parallel_tool_is_a_barrier_between_parallel_batches(
         async def tool_decision_with_usage(self, *_args, **_kwargs):
             self.calls += 1
             if self.calls > 1:
-                return {"content": "完成", "tool_calls": []}, {}
+                return {
+                    "content": f"{FINAL_ANSWER_STREAM_MARKER}完成",
+                    "tool_calls": [],
+                }, {}
             return {
                 "content": "",
                 "tool_calls": [
@@ -1346,7 +1436,10 @@ async def test_exclusive_skill_executes_and_defers_mixed_siblings():
                 if item["role"] == "tool"
             ]
             assert results[1]["status"] == "deferred"
-            return {"content": "已按 Skill 上下文重新规划", "tool_calls": []}, {}
+            return {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}已按 Skill 上下文重新规划",
+                "tool_calls": [],
+            }, {}
 
     activities = []
 
@@ -1421,7 +1514,7 @@ async def test_tool_round_without_visible_model_content_emits_no_note():
                         },
                     ],
                 }, {}
-            return {"content": "完成", "tool_calls": []}, {}
+            return {"content": f"{FINAL_ANSWER_STREAM_MARKER}完成", "tool_calls": []}, {}
 
     narratives = []
 
