@@ -1,6 +1,7 @@
 import { Archive, ChevronRight, CircleAlert, CornerDownRight, LoaderCircle, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { MarkdownContent } from '../../shared/MarkdownContent'
+import { apiTimestamp } from '../../shared/time'
 import type { ConversationRun, Message, RunEvent } from '../../shared/types'
 import { ToolExecutionDetails } from './ToolExecutionDetails'
 import { citationKey } from './citations'
@@ -10,8 +11,8 @@ const syntheticEmptyNotePrefix = '模型本轮未返回可见说明；'
 
 function elapsed(run: ConversationRun) {
   if (!run.started_at) return ''
-  const end = run.finished_at ? Date.parse(run.finished_at) : Date.now()
-  return `${Math.max(0, (end - Date.parse(run.started_at)) / 1000).toFixed(1)} 秒`
+  const end = run.finished_at ? apiTimestamp(run.finished_at) : Date.now()
+  return `${Math.max(0, (end - apiTimestamp(run.started_at)) / 1000).toFixed(1)} 秒`
 }
 
 function evidenceCount(events: RunEvent[]) {

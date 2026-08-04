@@ -7,6 +7,7 @@ import {
   getConversationTasks,
   stopConversationTask,
 } from '../../shared/api'
+import { apiTimestamp } from '../../shared/time'
 import type { RuntimeTask, RuntimeTaskOutput } from '../../shared/types'
 import './taskDetails.css'
 
@@ -29,8 +30,8 @@ const effectLabels: Record<RuntimeTask['effect'], string> = {
 function duration(task: RuntimeTask) {
   if (task.elapsed_ms !== null) return `${Math.round(task.elapsed_ms / 1000)} 秒`
   if (!task.started_at) return '尚未开始'
-  const end = task.finished_at ? Date.parse(task.finished_at) : Date.now()
-  return `${Math.max(0, Math.round((end - Date.parse(task.started_at)) / 1000))} 秒`
+  const end = task.finished_at ? apiTimestamp(task.finished_at) : Date.now()
+  return `${Math.max(0, Math.round((end - apiTimestamp(task.started_at)) / 1000))} 秒`
 }
 
 function taskKind(task: RuntimeTask) {
@@ -40,7 +41,7 @@ function taskKind(task: RuntimeTask) {
 }
 
 function timestamp(value: string | null) {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
+  return value ? new Date(apiTimestamp(value)).toLocaleString('zh-CN', { hour12: false }) : '—'
 }
 
 function exitStatus(task: RuntimeTask) {

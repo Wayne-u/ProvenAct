@@ -124,4 +124,18 @@ describe('ConversationTasks', () => {
     fireEvent.click(await screen.findByRole('button', { name: '后台任务' }))
     expect(screen.getByText('等待通知模型')).toBeInTheDocument()
   })
+
+  it('treats timezone-less API timestamps as UTC for live durations', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-08-04T11:00:08Z'))
+    vi.mocked(getConversationTasks).mockResolvedValue([{
+      ...task,
+      started_at: '2026-08-04T11:00:00',
+    }])
+    render(<ConversationTasks conversationId="chat-4" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /后台任务 1/ }))
+    expect(screen.getByText('8 秒')).toBeInTheDocument()
+    expect(screen.queryByText('28808 秒')).not.toBeInTheDocument()
+    now.mockRestore()
+  })
 })

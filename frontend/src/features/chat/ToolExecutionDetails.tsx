@@ -1,6 +1,7 @@
 import { CircleAlert, Download, FilePenLine, FileSearch, Globe2, LoaderCircle, Search, SquareTerminal, Wrench } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ApiError, getToolOutput } from '../../shared/api'
+import { apiTimestamp } from '../../shared/time'
 import type { DisplayField, ToolExecution } from '../../shared/types'
 import { citationGroupKey, citationHref, citationKey, citationLabel } from './citations'
 
@@ -45,8 +46,7 @@ function toolPresentation(toolName: string) {
 
 function elapsedLabel(tool: ToolExecution, startedAt: string, now: number) {
   if (tool.status === 'running' && startedAt) {
-    const timestamp = /(?:Z|[+-]\d{2}:\d{2})$/i.test(startedAt) ? startedAt : `${startedAt}Z`
-    return `已运行 ${Math.max(0, Math.floor((now - Date.parse(timestamp)) / 1000))} 秒`
+    return `已运行 ${Math.max(0, Math.floor((now - apiTimestamp(startedAt)) / 1000))} 秒`
   }
   if (!tool.elapsed_ms) return ''
   return tool.elapsed_ms < 1000 ? '<1 秒' : `${Math.round(tool.elapsed_ms / 1000)} 秒`
