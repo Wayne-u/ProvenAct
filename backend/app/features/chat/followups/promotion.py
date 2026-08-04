@@ -30,6 +30,7 @@ def _pending_candidates(limit: int) -> list[str]:
                     Conversation.archived_at.is_(None),
                     ConversationFollowUp.mode == "queue",
                     ConversationFollowUp.status == "pending",
+                    ConversationFollowUp.target_run_id.is_(None),
                     ~ConversationFollowUp.conversation_id.in_(
                         select(ConversationFollowUp.conversation_id).where(
                             ConversationFollowUp.status == "editing"
@@ -60,6 +61,7 @@ def _oldest_pending(session, conversation_id: str) -> ConversationFollowUp | Non
             ConversationFollowUp.conversation_id == conversation_id,
             ConversationFollowUp.mode == "queue",
             ConversationFollowUp.status == "pending",
+            ConversationFollowUp.target_run_id.is_(None),
         )
         .order_by(ConversationFollowUp.queue_position)
         .limit(1)
@@ -73,6 +75,9 @@ def _run_body(item: ConversationFollowUp) -> RunCreate:
             "chat_profile_id": item.model_profile_id,
             "thinking_effort": item.thinking_effort,
             "permission_mode": item.permission_mode,
+            "agent_mode": item.agent_mode,
+            "requested_skill": item.requested_skill,
+            "skill_arguments": item.skill_arguments,
             "references": json.loads(item.references_json),
         }
     )
@@ -95,6 +100,8 @@ async def _promote_conversation(conversation_id: str) -> bool:
         current_content=current_content,
         references=body.references,
         profile_id=body.chat_profile_id,
+        requested_skill=body.requested_skill,
+        skill_arguments=body.skill_arguments,
     )
     with SessionLocal() as session:
         conversation = lock_conversation(session, conversation_id)

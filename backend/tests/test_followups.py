@@ -11,6 +11,7 @@ from app.features.chat.attachments import StagedAttachment
 from app.features.chat.context.store import initialize_conversation_context
 from app.features.chat.context.history import run_history_turn
 from app.features.chat.followups.guidance import run_boundary_inputs
+from app.features.chat.followups.guidance import recover_orphaned_guidance
 from app.features.chat.followups.api import list_followups, steer_run
 from app.features.chat.followups.models import ConversationFollowUp
 from app.features.chat.followups.promotion import _pending_candidates, _promote_conversation, _run_body
@@ -394,6 +395,47 @@ def test_steer_interrupts_a_running_model_request(tmp_path, monkeypatch):
         assert run.status == "queued"
         assert run.current_activity == "已收到用户引导，等待继续"
     assert interrupted == [run_id]
+
+
+def test_terminal_run_returns_unapplied_guidance_to_queue(tmp_path):
+    conversation_id, run_id, profile_id = _active_conversation(tmp_path)
+    with SessionLocal() as session:
+        item = create_followup(
+            session,
+            conversation_id,
+            _body(profile_id, "preserve this message"),
+            [],
+        )
+        item.mode = "steer"
+        item.target_run_id = run_id
+        item.target_generation_id = item.generation_id
+        session.get(ConversationRun, run_id).status = "failed"
+        session.commit()
+        item_id = item.id
+
+    with SessionLocal() as session:
+        recover_orphaned_guidance(session)
+        session.commit()
+        item = session.get(ConversationFollowUp, item_id)
+        assert item.mode == "queue"
+        assert item.status == "pending"
+        assert item.target_run_id == run_id
+        assert item.target_generation_id == item.generation_id
+    assert conversation_id not in _pending_candidates(10)
+    with SessionLocal() as session:
+        begin_edit(session, conversation_id, item_id)
+        save_edit(
+            session,
+            conversation_id,
+            item_id,
+            _body(profile_id, "confirmed message"),
+            [],
+        )
+        session.commit()
+        item = session.get(ConversationFollowUp, item_id)
+        assert item.target_run_id is None
+        assert item.target_generation_id is None
+    assert conversation_id in _pending_candidates(10)
 
 
 def test_edit_reuses_uploaded_attachment_and_only_stores_new_file(tmp_path):

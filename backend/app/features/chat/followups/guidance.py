@@ -19,6 +19,39 @@ from app.persistence.models import ModelProfile, utcnow
 from app.runtime.tools.state import BoundaryUpdate, ToolLoopState
 
 
+def requeue_pending_guidance(session: Session, run_id: str) -> None:
+    session.execute(
+        update(ConversationFollowUp)
+        .where(
+            ConversationFollowUp.mode == "steer",
+            ConversationFollowUp.status == "pending",
+            ConversationFollowUp.target_run_id == run_id,
+        )
+        .values(
+            mode="queue",
+            updated_at=utcnow(),
+        )
+    )
+
+
+def recover_orphaned_guidance(session: Session) -> None:
+    terminal_runs = select(ConversationRun.id).where(
+        ConversationRun.status.in_({"canceled", "succeeded", "failed"})
+    )
+    session.execute(
+        update(ConversationFollowUp)
+        .where(
+            ConversationFollowUp.mode == "steer",
+            ConversationFollowUp.status == "pending",
+            ConversationFollowUp.target_run_id.in_(terminal_runs),
+        )
+        .values(
+            mode="queue",
+            updated_at=utcnow(),
+        )
+    )
+
+
 def _guidance_items(session: Session, run: ConversationRun) -> list[ConversationFollowUp]:
     return list(
         session.scalars(

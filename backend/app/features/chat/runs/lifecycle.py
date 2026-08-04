@@ -370,6 +370,9 @@ def mark_run_canceled(
     if assistant:
         assistant.status = "canceled"
         assistant.error = None
+    from app.features.chat.followups.guidance import requeue_pending_guidance
+
+    requeue_pending_guidance(session, run.id)
     add_event(session, run.id, "done", "运行已取消", status="canceled")
 
 
@@ -424,6 +427,9 @@ def mark_run_failed(
     if assistant:
         assistant.status = "failed"
         assistant.error = detail
+    from app.features.chat.followups.guidance import requeue_pending_guidance
+
+    requeue_pending_guidance(session, run.id)
     add_event(session, run.id, "error", "运行失败", status="failed", detail=detail)
 
 

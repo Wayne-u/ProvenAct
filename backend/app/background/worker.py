@@ -13,6 +13,7 @@ from ..features.chat.runs.lifecycle import (
 from ..features.chat.runs.dispatcher import process_conversation_run
 from ..features.chat.runs.supervisor import ConversationRunSupervisor
 from ..features.chat.followups.promotion import promote_followups
+from ..features.chat.followups.guidance import recover_orphaned_guidance
 from ..features.files.service import cancel_document_ingestion
 from ..features.files.storage_operations import (
     cleanup_expired_import_sessions,
@@ -64,6 +65,7 @@ class JobWorker:
             )
             recover_interrupted_chat_runs(session)
             recover_canceling_runs(session)
+            recover_orphaned_guidance(session)
             session.execute(
                 update(StorageOperation)
                 .where(StorageOperation.status == "running")

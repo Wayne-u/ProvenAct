@@ -55,6 +55,9 @@ def followup_read(session: Session, item: ConversationFollowUp) -> FollowUpRead:
         model_profile_id=item.model_profile_id,
         thinking_effort=item.thinking_effort,
         permission_mode=item.permission_mode,
+        agent_mode=item.agent_mode,
+        requested_skill=item.requested_skill,
+        skill_arguments=item.skill_arguments,
         target_run_id=item.target_run_id,
         promoted_run_id=item.promoted_run_id,
         attachments=followup_attachments(session, item.id),
@@ -111,6 +114,9 @@ def _write_fields(
     item.model_profile_id = profile_id
     item.thinking_effort = body.thinking_effort
     item.permission_mode = body.permission_mode or conversation.permission_mode
+    item.agent_mode = body.agent_mode or conversation.agent_mode
+    item.requested_skill = body.requested_skill
+    item.skill_arguments = body.skill_arguments
     item.updated_at = utcnow()
 
 
@@ -254,6 +260,8 @@ def save_edit(
     _add_staged_attachments(session, item.id, staged)
     _write_fields(item, conversation, body, _profile_id(session, conversation, body.chat_profile_id))
     item.status = "pending"
+    item.target_run_id = None
+    item.target_generation_id = None
     session.flush()
     return item, removed_keys
 
