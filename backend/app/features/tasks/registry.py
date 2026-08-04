@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 
 from app.features.chat.runs.models import ConversationRun
 from app.features.tasks.models import RuntimeTask
+from app.features.tasks.observations import TaskObservation, TaskWatch, TaskWatchPolicy
 from app.persistence.database import SessionLocal
 from app.persistence.models import utcnow
 from app.runtime.tools.errors import ToolFailure
@@ -44,15 +45,20 @@ class TaskCompletion:
 class _ActiveTask:
     task: asyncio.Task[None]
     finished: asyncio.Event
+    watch: TaskWatch | None = None
 
 
 class TaskRegistry:
     def __init__(self) -> None:
         self._active: dict[str, _ActiveTask] = {}
+        self._observations: dict[str, TaskObservation] = {}
+        self._last_observed_at: dict[str, float] = {}
         self._stopping = False
 
     async def start(self) -> None:
         self._stopping = False
+        self._observations.clear()
+        self._last_observed_at.clear()
         with SessionLocal.begin() as session:
             session.execute(
                 update(RuntimeTask)
@@ -73,6 +79,8 @@ class TaskRegistry:
             *(item.task for item in active),
             return_exceptions=True,
         )
+        self._observations.clear()
+        self._last_observed_at.clear()
         with SessionLocal.begin() as session:
             session.execute(
                 update(RuntimeTask)
@@ -127,6 +135,7 @@ class TaskRegistry:
         finished.set()
         active = self._active.get(task_id)
         if active and active.task is task:
+            self._cancel_watch(active)
             self._active.pop(task_id, None)
 
     async def _run(
@@ -167,9 +176,157 @@ class TaskRegistry:
                 finished=True,
             )
         finally:
+            active = self._active.get(task_id)
+            if active:
+                self._cancel_watch(active)
             self._active.pop(task_id, None)
+            self._drop_task_observations(task_id)
+            self._last_observed_at.pop(task_id, None)
             self.requeue_waiting_run_for_task(task_id)
             finished.set()
+
+    @staticmethod
+    def _cancel_watch(active: _ActiveTask) -> None:
+        if active.watch:
+            if active.watch.silence_timer:
+                active.watch.silence_timer.cancel()
+            if active.watch.milestone_timer:
+                active.watch.milestone_timer.cancel()
+        active.watch = None
+
+    def watch(
+        self,
+        run_id: str,
+        task_id: str,
+        policy: TaskWatchPolicy,
+    ) -> bool:
+        self._authorize(run_id, task_id)
+        active = self._active.get(task_id)
+        if not active:
+            return False
+        self._cancel_watch(active)
+        active.watch = TaskWatch(policy)
+        self._schedule_silence(task_id, active.watch)
+        return True
+
+    async def observe_output(self, task_id: str, channel: str, text: str) -> None:
+        active = self._active.get(task_id)
+        watch = active.watch if active else None
+        if not active or not watch or not text:
+            return
+        watch.last_output_at = asyncio.get_running_loop().time()
+        self._schedule_silence(task_id, watch)
+        matched = watch.match(text)
+        if not matched:
+            return
+        reason, term = matched
+        last_observed = self._last_observed_at.get(task_id, 0)
+        if (
+            reason == "milestone"
+            and watch.last_output_at - last_observed
+            < watch.policy.min_interval_seconds
+        ):
+            if not watch.milestone_timer:
+                remaining = watch.policy.min_interval_seconds - (
+                    watch.last_output_at - last_observed
+                )
+                watch.milestone_timer = asyncio.get_running_loop().call_later(
+                    remaining,
+                    self._record_deferred_milestone,
+                    task_id,
+                    watch,
+                    channel,
+                    term,
+                )
+            return
+        self._record_observation(task_id, reason, channel=channel, matched_term=term)
+
+    def _record_deferred_milestone(
+        self,
+        task_id: str,
+        expected: TaskWatch,
+        channel: str,
+        term: str,
+    ) -> None:
+        active = self._active.get(task_id)
+        if active and active.watch is expected:
+            self._record_observation(
+                task_id,
+                "milestone",
+                channel=channel,
+                matched_term=term,
+            )
+
+    def _schedule_silence(self, task_id: str, watch: TaskWatch) -> None:
+        if watch.silence_timer:
+            watch.silence_timer.cancel()
+        if watch.policy.silence_seconds is None:
+            return
+        watch.silence_timer = asyncio.get_running_loop().call_later(
+            watch.policy.silence_seconds,
+            self._record_silence,
+            task_id,
+            watch,
+        )
+
+    def _record_silence(self, task_id: str, expected: TaskWatch) -> None:
+        active = self._active.get(task_id)
+        if active and active.watch is expected:
+            self._record_observation(task_id, "silence")
+
+    def _record_observation(
+        self,
+        task_id: str,
+        reason: str,
+        *,
+        channel: str = "",
+        matched_term: str = "",
+    ) -> None:
+        active = self._active.get(task_id)
+        if not active or not active.watch:
+            return
+        with SessionLocal() as session:
+            task = session.get(RuntimeTask, task_id)
+            if not task:
+                return
+            observation = TaskObservation.create(
+                task.run_id,
+                task_id,
+                reason,
+                channel=channel,
+                matched_term=matched_term,
+            )
+        self._cancel_watch(active)
+        self._observations[observation.id] = observation
+        self._last_observed_at[task_id] = observation.created_at
+        self.requeue_waiting_run_for_observation(observation.run_id)
+
+    def pending_observations(self, run_id: str) -> tuple[TaskObservation, ...]:
+        return tuple(
+            item for item in self._observations.values() if item.run_id == run_id
+        )
+
+    def acknowledge_observations(self, observation_ids: tuple[str, ...]) -> None:
+        for observation_id in observation_ids:
+            self._observations.pop(observation_id, None)
+
+    def _drop_task_observations(self, task_id: str) -> None:
+        self._observations = {
+            key: item
+            for key, item in self._observations.items()
+            if item.task_id != task_id
+        }
+
+    @staticmethod
+    def requeue_waiting_run_for_observation(run_id: str) -> bool:
+        with SessionLocal.begin() as session:
+            run = session.get(ConversationRun, run_id)
+            if not run or run.status != "waiting_task":
+                return False
+            run.status = "queued"
+            run.stage = "queued"
+            run.current_activity = "Shell 任务有新进展，等待继续"
+            return True
 
     @staticmethod
     def _update(

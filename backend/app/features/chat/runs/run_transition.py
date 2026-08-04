@@ -5,6 +5,9 @@ from app.runtime.tools.state import AfterToolTransition, ToolLoopState
 from .skill_transition import skill_after_tool
 
 
+TASK_WAIT_DETAIL = "task_wait_requested"
+
+
 def run_after_tool(run_id: str):
     skill_transition = skill_after_tool(run_id)
 
@@ -25,7 +28,7 @@ def run_after_tool(run_id: str):
         if skill_result:
             return skill_result
         if invoked.name == "task_status" and invoked.result.data.get("wait_requested"):
-            return AfterToolTransition(detail="模型选择等待 Shell 任务终态")
+            return AfterToolTransition(detail=TASK_WAIT_DETAIL)
         return None
 
     return transition

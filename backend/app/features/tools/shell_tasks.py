@@ -3,12 +3,13 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.core.config import get_settings
 from app.features.tasks.output import read_output_delta, task_output_path
+from app.features.tasks.observations import TaskWatchPolicy
 from app.features.tasks.registry import TaskCompletion, task_registry
 from app.runtime.execution.powershell_analyzer import verify_shell_plan
 from app.runtime.execution.powershell_effects import is_strictly_read_only
@@ -187,10 +188,19 @@ async def start_join_shell_task(
         "access": profile.access,
         "detached": False,
     }
+    task_id_ref: str | None = None
+
+    async def observe_output(channel: str, text: str) -> None:
+        if task_id_ref:
+            await task_registry.observe_output(task_id_ref, channel, text)
 
     async def execute_work() -> TaskCompletion:
         async def execute() -> tuple[ShellExecutionResult, str]:
-            async with ShellOutputCapture(context.run_id, context.call_id) as capture:
+            async with ShellOutputCapture(
+                context.run_id,
+                context.call_id,
+                progress_sink=observe_output,
+            ) as capture:
                 result = await PowerShellExecutor().run(
                     workspace,
                     plan,
@@ -244,20 +254,63 @@ async def start_join_shell_task(
     async def join_work(_task_id: str) -> TaskCompletion:
         return await execution
 
-    task_id = task_registry.submit(
+    task_id_ref = task_registry.submit(
         context.run_id,
         context.call_id,
         "shell_join",
         execution_plan,
         join_work,
     )
-    return task_id, await task_registry.read(context.run_id, task_id)
+    return task_id_ref, await task_registry.read(context.run_id, task_id_ref)
+
+
+WatchTerm = Annotated[str, Field(min_length=1, max_length=80)]
+
+
+class TaskWatchInput(BaseModel):
+    milestone_terms: tuple[WatchTerm, ...] = Field(default=(), max_length=8)
+    urgent_terms: tuple[WatchTerm, ...] = Field(default=(), max_length=8)
+    min_interval_seconds: int = Field(default=120, ge=60, le=900)
+    silence_seconds: int | None = Field(default=None, ge=120, le=3600)
+
+    @field_validator("milestone_terms", "urgent_terms")
+    @classmethod
+    def normalize_terms(cls, terms: tuple[str, ...]) -> tuple[str, ...]:
+        normalized = tuple(term.strip().casefold() for term in terms)
+        if any(not term for term in normalized):
+            raise ValueError("观察关键词不能为空")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("观察关键词不能重复")
+        return normalized
+
+    @model_validator(mode="after")
+    def require_condition(self) -> "TaskWatchInput":
+        if not self.milestone_terms and not self.urgent_terms and not self.silence_seconds:
+            raise ValueError("选择性观察至少需要一个关键词或静默时间")
+        if set(self.milestone_terms) & set(self.urgent_terms):
+            raise ValueError("同一关键词不能同时作为里程碑和紧急条件")
+        return self
+
+    def policy(self) -> TaskWatchPolicy:
+        return TaskWatchPolicy(
+            self.milestone_terms,
+            self.urgent_terms,
+            self.min_interval_seconds,
+            self.silence_seconds,
+        )
 
 
 class TaskStatusInput(BaseModel):
     task_id: str = Field(min_length=36, max_length=36)
     action: Literal["inspect", "wait"] = "inspect"
     cursor: int = Field(default=0, ge=0)
+    watch: TaskWatchInput | None = None
+
+    @model_validator(mode="after")
+    def validate_watch_action(self) -> "TaskStatusInput":
+        if self.watch and self.action != "wait":
+            raise ValueError("选择性观察只能与 wait 动作一起使用")
+        return self
 
 
 class TaskCancelInput(BaseModel):
@@ -274,6 +327,10 @@ async def task_status(context: ToolContext, value: BaseModel) -> ToolResult:
             code="TASK_NOT_JOINABLE",
             retryable=False,
         )
+    if params.action == "wait" and active and params.watch:
+        if not task_registry.watch(context.run_id, params.task_id, params.watch.policy()):
+            data = await task_registry.read(context.run_id, params.task_id)
+            active = data["status"] in {"queued", "running", "canceling"}
     output_path = task_output_path(data["run_id"], data["call_id"])
     try:
         output = read_output_delta(
@@ -311,9 +368,14 @@ async def task_status(context: ToolContext, value: BaseModel) -> ToolResult:
             "observation_reason": (
                 "terminal"
                 if not active
-                else ("terminal_wait" if params.action == "wait" else "inspection")
+                else (
+                    "selective_wait"
+                    if params.watch
+                    else ("terminal_wait" if params.action == "wait" else "inspection")
+                )
             ),
             "wait_requested": params.action == "wait" and active,
+            "observation_policy": params.watch.model_dump() if params.watch else None,
         }
     )
     result = data["result"]
@@ -371,7 +433,7 @@ def shell_task_tools() -> list[ToolSpec]:
         ToolSpec(
             "task_status",
             "查看后台任务",
-            "按输出游标立即查看 Shell 任务增量，或明确暂停当前回答等待关联任务终态。",
+            "按输出游标立即查看 Shell 增量；需要停止当前工作时，可等待终态或一次有价值的输出事件。",
             TaskStatusInput,
             task_status,
             _status_fields,

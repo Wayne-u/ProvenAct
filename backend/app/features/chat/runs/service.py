@@ -55,7 +55,7 @@ from app.features.chat.runs.tool_session import (
     set_loop_usage,
     store_call_usages,
 )
-from app.features.chat.runs.run_transition import run_after_tool
+from app.features.chat.runs.run_transition import TASK_WAIT_DETAIL, run_after_tool
 from app.features.tasks.registry import task_registry
 from app.features.chat.followups.guidance import has_pending_guidance, run_boundary_inputs
 
@@ -181,7 +181,11 @@ def _park_run_for_join_tasks(
     loop: ToolLoopOutcome,
 ) -> bool:
     task_ids = task_registry.active_join_task_ids(run_id)
-    if not task_ids:
+    explicit_wait = (
+        loop.stop_reason == "policy_stop"
+        and loop.stop_detail == TASK_WAIT_DETAIL
+    )
+    if not task_ids and not explicit_wait:
         return False
     with SessionLocal() as session:
         run = session.get(ConversationRun, run_id)
@@ -199,21 +203,28 @@ def _park_run_for_join_tasks(
         run.tool_calls_used = max(run.tool_calls_used, loop.tool_calls_used)
         run.context_tail_tokens = loop.active_tool_context_tokens
         run.tool_checkpoint_json = tool_session.checkpoint_json(loop.state)
-        run.status = "waiting_task"
-        run.stage = "waiting_task"
-        run.current_activity = f"等待 {len(task_ids)} 个 Shell 任务完成"
-        assistant.status = "running"
-        add_event(
-            session,
-            run.id,
-            "waiting_task",
-            "Shell 命令继续在后台执行",
-            status="running",
-            detail="任务完成后将自动恢复当前运行。",
-            fields=[{"label": "任务", "value": list(task_ids)}],
+        run.status = "waiting_task" if task_ids else "queued"
+        run.stage = run.status
+        run.current_activity = (
+            f"等待 {len(task_ids)} 个 Shell 任务完成"
+            if task_ids
+            else "Shell 任务已完成，等待继续"
         )
+        assistant.status = "running"
+        if task_ids:
+            add_event(
+                session,
+                run.id,
+                "waiting_task",
+                "Shell 命令继续在后台执行",
+                status="running",
+                detail="任务完成后将自动恢复当前运行。",
+                fields=[{"label": "任务", "value": list(task_ids)}],
+            )
         session.commit()
     task_registry.requeue_waiting_run_if_ready(run_id)
+    if task_registry.pending_observations(run_id):
+        task_registry.requeue_waiting_run_for_observation(run_id)
     return True
 
 

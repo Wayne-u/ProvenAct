@@ -11,9 +11,11 @@ from app.features.chat.runs.models import (
     ToolExecution,
     WorkspacePatch,
 )
+from app.features.chat.runs.run_transition import TASK_WAIT_DETAIL
 from app.features.chat.runs.service import _park_run_for_join_tasks
 from app.features.chat.workspace.mutations import WorkspaceMutationRecorder
 from app.features.tasks.models import RuntimeTask
+from app.features.tasks.observations import TaskWatchPolicy
 from app.features.tasks.registry import TaskCompletion, TaskRegistry, task_registry
 from app.features.tools.shell_tasks import start_join_shell_task, start_shell_task
 from app.features.tools.shell import shell_tool
@@ -136,6 +138,42 @@ async def test_join_completion_before_waiting_transition_is_rechecked():
     assert registry.requeue_waiting_run_if_ready(run_id) is True
     with SessionLocal() as session:
         assert session.get(ConversationRun, run_id).status == "queued"
+
+
+def test_explicit_wait_requeues_when_task_finishes_before_park():
+    run_id = _conversation_runs()[0]
+    with SessionLocal.begin() as session:
+        run = session.get(ConversationRun, run_id)
+        run.status = "running"
+        run.stage = "chatting"
+    state = ToolLoopState([], tool_calls_used=1)
+    outcome = ToolLoopOutcome(
+        state,
+        "",
+        [],
+        stop_reason="policy_stop",
+        stop_detail=TASK_WAIT_DETAIL,
+    )
+    tool_session = SimpleNamespace(
+        checkpoint_json=lambda current: json.dumps(
+            {
+                "state": current.to_dict(),
+                "tool_names": [],
+                "tool_policy": "auto",
+                "max_rounds": 8,
+                "max_tool_calls": 8,
+                "max_output_tokens": 1024,
+                "max_tool_result_tokens": 1024,
+                "max_context_tokens": 4096,
+            }
+        )
+    )
+
+    assert _park_run_for_join_tasks(run_id, tool_session, outcome) is True
+    with SessionLocal() as session:
+        run = session.get(ConversationRun, run_id)
+        assert run.status == "queued"
+        assert run.tool_checkpoint_json != "{}"
 
 
 @pytest.mark.asyncio
@@ -394,10 +432,16 @@ async def test_foreground_shell_yields_without_restarting_and_keeps_its_lock(
     plan = await PowerShellAnalyzer().analyze(workspace, "Get-ChildItem")
     started = asyncio.Event()
     release = asyncio.Event()
+    output_seen = asyncio.Event()
+    finish = asyncio.Event()
 
-    async def controlled_run(_executor, _workspace, current_plan, **_kwargs):
+    async def controlled_run(_executor, _workspace, current_plan, **kwargs):
         started.set()
         await release.wait()
+        await asyncio.sleep(0.3)
+        await kwargs["output_sink"]("stdout", b"MILESTONE reached\n")
+        output_seen.set()
+        await finish.wait()
         return ShellExecutionResult(
             current_plan.command,
             str(_workspace.root),
@@ -428,6 +472,11 @@ async def test_foreground_shell_yields_without_restarting_and_keeps_its_lock(
     assert started.is_set() is True
     assert task_id
     assert state["status"] in {"queued", "running"}
+    assert task_registry.watch(
+        run_id,
+        task_id,
+        TaskWatchPolicy(urgent_terms=("milestone",)),
+    )
     writer_acquired = asyncio.Event()
 
     async def acquire_writer():
@@ -438,6 +487,11 @@ async def test_foreground_shell_yields_without_restarting_and_keeps_its_lock(
     await asyncio.sleep(0.05)
     assert writer_acquired.is_set() is False
     release.set()
+    await asyncio.wait_for(output_seen.wait(), timeout=2)
+    observations = task_registry.pending_observations(run_id)
+    assert observations[0].reason == "urgent"
+    task_registry.acknowledge_observations((observations[0].id,))
+    finish.set()
     completed = await task_registry.read(run_id, task_id, wait_seconds=2)
     await asyncio.wait_for(writer, timeout=2)
 

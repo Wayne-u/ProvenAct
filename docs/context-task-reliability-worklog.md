@@ -587,3 +587,38 @@ decision to stop doing unrelated work and wait for completion was not represente
 - Cursor decoding, UTF-8 boundaries, tail omission, invalid cursors, incremental status output, explicit waiting,
   and after-tool transition are covered by regression tests.
 - The focused runtime-task and chat suites passed 38 tests. Ruff and `git diff --check` passed.
+
+## Step 19 — One-shot selective Shell observation
+
+### Why
+
+Raw Shell output is useful to the user but most chunks are not worth another model request. Terminal-only waiting
+also gives the model no way to ask for a meaningful milestone, an urgent error, or a prolonged silent period.
+
+### Changes
+
+- A `wait` request may attach milestone terms, urgent terms, a milestone cooldown, and a silence timeout. Terms
+  use bounded case-insensitive substring matching rather than executable regular expressions.
+- The active `shell_join` owns one in-memory watch. Urgent terms wake immediately; milestones wake once and honor
+  the previous observation cooldown; silence timers reset on output. Each watch is consumed by its first event.
+- The existing coalesced Shell output callback feeds the observer after the exact bytes have already been written
+  to the artifact. The Web UI continues to read every raw chunk independently.
+- A selected observation requeues an already parked Run. Events arriving in the narrow interval before parking
+  are retained and rechecked after the checkpoint commit. If the process reaches terminal state in that interval,
+  the Run is queued to consume the stronger terminal notification instead.
+
+### Review
+
+- Observation state is intentionally in memory: active processes do not survive a backend restart, and startup
+  already converts their database records to `interrupted` terminal tasks.
+- Pending intermediate observations are discarded when the task becomes terminal, so the model receives one
+  terminal fact instead of a stale milestone followed by completion.
+- Timers, cooldown state, and pending observations are removed at task termination or registry shutdown.
+- No generic event bus, database migration, new Run state/type, frontend polling change, fallback, or CLI code was
+  added.
+
+### Verification
+
+- Tests cover urgent one-shot wakeup, milestone cooldown, silence wakeup, invalid watch contracts, pre-park and
+  terminal races, and real Shell-capture-to-observer wiring.
+- Runtime task, notification, and observer regressions passed 23 tests; Ruff and `git diff --check` passed.
