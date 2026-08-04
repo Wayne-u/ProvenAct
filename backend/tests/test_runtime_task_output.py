@@ -11,7 +11,7 @@ from app.features.tasks.output import (
 )
 from app.features.tasks.registry import TaskCompletion, task_registry
 from app.features.tasks.observations import TaskWatchPolicy
-from app.features.tools.shell_tasks import TaskStatusInput, task_status
+from app.features.tools.shell_tasks import TaskStatusInput, TaskWatchInput, task_status
 from app.features.chat.runs.run_transition import run_after_tool
 from app.runtime.tools.contracts import InvokedTool, ToolContext, ToolResult
 from app.runtime.tools.artifacts import delete_run_artifacts
@@ -79,6 +79,12 @@ async def test_task_status_reads_incremental_output_and_requests_terminal_wait()
     path = task_output_path(run_id, call_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"first\n")
+    for _ in range(100):
+        state = await task_registry.read(run_id, task_id)
+        if state["started_at"]:
+            break
+        await asyncio.sleep(0.01)
+    assert state["started_at"]
 
     inspected = await task_status(
         ToolContext(run_id),
@@ -95,14 +101,23 @@ async def test_task_status_reads_incremental_output_and_requests_terminal_wait()
             task_id=task_id,
             action="wait",
             cursor=inspected.data["output_cursor"],
+            watch=TaskWatchInput(milestone_terms=("second",)),
         ),
     )
     assert waiting.data["output_delta"] == "second\n"
     assert waiting.data["wait_requested"] is True
-    assert waiting.data["observation_reason"] == "terminal_wait"
+    assert waiting.data["observation_reason"] == "selective_wait"
+    assert waiting.data["elapsed_seconds"] >= 0
 
     release.set()
     await task_registry.read(run_id, task_id, wait_seconds=2)
+    finished = await task_status(
+        ToolContext(run_id),
+        TaskStatusInput(task_id=task_id, cursor=waiting.data["output_cursor"]),
+    )
+    assert finished.data["status"] == "succeeded"
+    assert finished.data["observation_reason"] == "terminal"
+    assert finished.data["elapsed_seconds"] >= 0
     delete_run_artifacts(run_id)
 
 

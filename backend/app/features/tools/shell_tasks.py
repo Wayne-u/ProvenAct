@@ -317,6 +317,13 @@ class TaskCancelInput(BaseModel):
     task_id: str = Field(min_length=36, max_length=36)
 
 
+def _utc_datetime(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    parsed = datetime.fromisoformat(value)
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+
+
 async def task_status(context: ToolContext, value: BaseModel) -> ToolResult:
     params = TaskStatusInput.model_validate(value)
     data = await task_registry.read(context.run_id, params.task_id)
@@ -336,28 +343,9 @@ async def task_status(context: ToolContext, value: BaseModel) -> ToolResult:
         )
     except ValueError as exc:
         raise ToolFailure(str(exc), code="TASK_CURSOR_INVALID", retryable=False) from exc
-    if params.action == "wait" and active and params.watch:
-        if not task_registry.watch(
-            context.run_id,
-            params.task_id,
-            params.watch.policy(),
-            cursor=output.end,
-        ):
-            raise ToolFailure(
-                "Shell 任务已经结束，无法注册输出观察",
-                code="TASK_NOT_ACTIVE",
-                retryable=True,
-            )
-
-    started_at = (
-        datetime.fromisoformat(data["started_at"]) if data["started_at"] else None
-    )
+    started_at = _utc_datetime(data["started_at"])
     now = datetime.now(UTC)
-    elapsed_end = (
-        datetime.fromisoformat(data["finished_at"])
-        if data["finished_at"]
-        else now
-    )
+    elapsed_end = _utc_datetime(data["finished_at"]) or now
     data.update(
         {
             "output_delta": output.content,
@@ -386,6 +374,18 @@ async def task_status(context: ToolContext, value: BaseModel) -> ToolResult:
             "observation_policy": params.watch.model_dump() if params.watch else None,
         }
     )
+    if params.action == "wait" and active and params.watch:
+        if not task_registry.watch(
+            context.run_id,
+            params.task_id,
+            params.watch.policy(),
+            cursor=output.end,
+        ):
+            raise ToolFailure(
+                "Shell 任务已经结束，无法注册输出观察",
+                code="TASK_NOT_ACTIVE",
+                retryable=True,
+            )
     result = data["result"]
     terminal = not active
     return ToolResult(
