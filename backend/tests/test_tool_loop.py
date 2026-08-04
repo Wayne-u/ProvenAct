@@ -194,11 +194,6 @@ async def test_tool_loop_continues_after_unmarked_progress_without_tools():
         async def tool_decision_with_usage(self, *_args, **kwargs):
             self.choices.append(kwargs["tool_choice"])
             if len(self.choices) == 1:
-                await kwargs["on_text_snapshot"]("现在开始实现")
-                return {"content": "现在开始实现", "tool_calls": []}, {
-                    "finish_reason": "stop"
-                }
-            if len(self.choices) == 2:
                 return {
                     "content": "",
                     "tool_calls": [
@@ -208,6 +203,11 @@ async def test_tool_loop_continues_after_unmarked_progress_without_tools():
                         }
                     ],
                 }, {"finish_reason": "tool_calls"}
+            if len(self.choices) == 2:
+                await kwargs["on_text_snapshot"]("工作已经完成，现在汇总")
+                return {"content": "工作已经完成，现在汇总", "tool_calls": []}, {
+                    "finish_reason": "stop"
+                }
             return {
                 "content": f"{FINAL_ANSWER_STREAM_MARKER}任务完成",
                 "tool_calls": [],
@@ -239,8 +239,11 @@ async def test_tool_loop_continues_after_unmarked_progress_without_tools():
 
     assert outcome.content == "任务完成"
     assert outcome.tool_calls_used == 1
-    assert client.choices == ["auto", "required", "auto"]
-    assert AssistantStreamUpdate("finished", "现在开始实现", "continued") in updates
+    assert client.choices == ["auto", "auto", "auto"]
+    assert (
+        AssistantStreamUpdate("finished", "工作已经完成，现在汇总", "continued")
+        in updates
+    )
 
 
 @pytest.mark.asyncio

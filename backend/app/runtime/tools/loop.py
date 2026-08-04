@@ -81,7 +81,6 @@ async def run_tool_loop(
         )
     buffer.ensure_within_limits()
     finish_reason = ""
-    require_tool_after_progress = False
     while True:
         usage: dict[str, Any] = {}
         resuming_pending_batch = bool(state.pending_calls)
@@ -116,8 +115,7 @@ async def run_tool_loop(
             raise RuntimeError("禁用工具的运行不应包含工具定义")
         current_choice = (
             "required"
-            if require_tool_after_progress
-            or (tool_policy == "required" and state.round_index == 0)
+            if tool_policy == "required" and state.round_index == 0
             else tool_choice
         )
         if resuming_pending_batch:
@@ -170,12 +168,9 @@ async def run_tool_loop(
                 usage,
                 finish_reason=finish_reason,
                 tool_required=(
-                    require_tool_after_progress
-                    or (
-                        not current_limit
-                        and tool_policy == "required"
-                        and state.round_index == 0
-                    )
+                    not current_limit
+                    and tool_policy == "required"
+                    and state.round_index == 0
                 ),
                 resuming_pending_batch=resuming_pending_batch,
                 assistant_stream=assistant_stream,
@@ -184,10 +179,8 @@ async def run_tool_loop(
                 return finished
             if not definitions or tool_policy == "disabled":
                 raise RuntimeError("模型返回阶段进展但当前运行没有可继续调用的工具")
-            require_tool_after_progress = True
             state.round_index += 1
             continue
-        require_tool_after_progress = False
         if assistant_stream and not resuming_pending_batch:
             await assistant_stream(
                 AssistantStreamUpdate(

@@ -830,3 +830,29 @@ the saved assistant message.
 - The full backend regression passed 558 tests. Ruff and `git diff --check` passed.
 - The affected completed Run's saved assistant message and two trailing answer snapshots were repaired in place by
   removing only the runtime closing-marker suffix; its answer text was unchanged.
+
+## Step 26 — Do not force a tool after a progress-only completion attempt
+
+### Why
+
+Run `10d570ae-c7ca-430e-8b5b-3be34580e941` had already completed ten tools and produced the requested fixture.
+Its fifth model decision returned an unmarked completion summary, so the runtime correctly kept the Run open. The
+continuation was then incorrectly sent with `tool_choice=required`; when the sixth decision returned a properly
+marked final answer without another tool, the shared first-round guard raised `模型未按要求在首轮调用工具` before
+the answer route was evaluated. This produced a failed Run alongside a complete visible answer.
+
+### Changes
+
+- A progress-only, no-tool decision now continues with the Run's normal tool choice. The model may either call a
+  useful tool or return a properly marked final answer on the next decision.
+- `required` remains limited to the actual first decision of scopes that explicitly require a knowledge lookup or
+  workspace reread. Progress continuation no longer shares that state or its first-round error.
+- The regression now reproduces the real sequence: successful tool execution, unmarked completion summary, then
+  a marked no-tool final answer. It verifies `auto -> auto -> auto` and successful completion.
+
+### Review
+
+- No prompt, message, tool Schema, static-prefix content, frontend, or CLI code changed.
+- Repeated unmarked summaries still cannot complete a Run; normal round limits remain the bounded stop condition.
+- Focused tool-loop, required-tool, stop, and direct-chat tests passed 33 cases.
+- The full backend regression passed 558 tests. Ruff and the scoped diff check passed.
