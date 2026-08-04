@@ -88,6 +88,7 @@ class ToolLoopState:
     task_observation_ids: list[str] = field(default_factory=list)
     head_inputs: list[dict[str, Any]] = field(default_factory=list)
     guidance_ids: list[str] = field(default_factory=list)
+    guidance_response_pending: bool = False
     input_limit: int = 0
     tool_schema_tokens: int = 0
     tool_schema_hash: str = ""

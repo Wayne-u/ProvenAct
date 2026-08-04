@@ -91,8 +91,9 @@ def has_pending_guidance(session: Session, run: ConversationRun) -> bool:
 def _label_content(content: str | list[dict[str, object]]) -> str | list[dict[str, object]]:
     label = (
         "请把下列新要求立即纳入当前工作。下一次响应必须自然说明调整后的工作范围"
-        "或方向，使用户能看出要求已被采纳；不要输出独立的状态标题，也不得留空或"
-        "直接跳到工具调用。"
+        "或方向，使用户能看出要求已被采纳。需要继续工作时，必须在同一次响应中调用"
+        "工具；不需要继续时直接给出正式答复。不要输出独立的状态标题，也不得留空或"
+        "只给阶段说明后留到下一轮决定。"
     )
     if isinstance(content, str):
         return f"{label}\n\n{content}"
@@ -124,6 +125,7 @@ async def run_boundary_inputs(
             state.guidance_ids.append(item.id)
         if messages:
             state.round_index = 0
+            state.guidance_response_pending = True
         pending_ids = [item.id for item in items]
     task_batch = await task_boundary_inputs(run_id, state)
     messages.extend(task_batch.messages)

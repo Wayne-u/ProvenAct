@@ -161,6 +161,10 @@ async def run_tool_loop(
         if tool_policy == "disabled" and calls:
             raise RuntimeError("模型调用了本轮未提供的工具")
         if not calls:
+            settles_guidance = state.guidance_response_pending
+            if settles_guidance:
+                decision["_content_route"] = "answer"
+                state.guidance_response_pending = False
             finished = await finish_without_tools(
                 state,
                 buffer,
@@ -169,6 +173,7 @@ async def run_tool_loop(
                 finish_reason=finish_reason,
                 tool_required=(
                     not current_limit
+                    and not settles_guidance
                     and tool_policy == "required"
                     and state.round_index == 0
                 ),
@@ -181,6 +186,7 @@ async def run_tool_loop(
                 raise RuntimeError("模型返回阶段进展但当前运行没有可继续调用的工具")
             state.round_index += 1
             continue
+        state.guidance_response_pending = False
         if assistant_stream and not resuming_pending_batch:
             await assistant_stream(
                 AssistantStreamUpdate(
