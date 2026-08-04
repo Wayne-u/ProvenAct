@@ -34,8 +34,10 @@ from app.features.skills.runtime import (
     SkillSnapshot,
     activation_context_message,
     catalog_system_message,
+    read_project_skill_material,
 )
 from app.features.skills.storage import SkillContentBlob
+from app.features.chat.context.compaction import maintain_context
 from app.features.projects.models import ProjectDisabledSkill
 from app.features.projects.shell_policy import default_shell_policy, policy_hash
 from app.ingestion.chunking import token_count
@@ -721,6 +723,57 @@ def test_explicit_skill_is_snapshotted_before_first_model_call(tmp_path: Path):
                 .where(SkillContentBlob.sha256 == active["skill"]["sha256"])
             )
             assert count == 1
+
+
+@pytest.mark.asyncio
+async def test_skill_context_measurement_is_read_only_until_run_creation(tmp_path: Path):
+    project_root = tmp_path / "read-only-skill-context"
+    _write_skill(project_root / ".claude" / "skills", "review")
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, project_root)
+        conversation = client.post(
+            f"/api/projects/{project['id']}/conversations",
+            json={},
+        ).json()
+        with SessionLocal() as session:
+            material = read_project_skill_material(session, project["id"])
+            skill = material.catalog.get("review")
+            assert skill is not None
+            assert session.get(SkillContentBlob, skill.sha256) is None
+
+        preview = client.post(
+            f"/api/projects/{project['id']}/context-preview",
+            json={
+                "profile_id": conversation["chat_profile_id"],
+                "conversation_id": conversation["id"],
+            },
+        )
+        assert preview.status_code == 200
+        await maintain_context(
+            conversation["id"],
+            current_content="/review backend",
+            references=[],
+            requested_skill="review",
+            skill_arguments="backend",
+        )
+        with SessionLocal() as session:
+            assert session.get(SkillContentBlob, skill.sha256) is None
+
+        accepted = post_run(
+            client,
+            conversation["id"],
+            {
+                "content": "/review backend",
+                "requested_skill": "review",
+                "skill_arguments": "backend",
+            },
+        )
+        assert accepted.status_code == 202
+        with SessionLocal() as session:
+            blob = session.get(SkillContentBlob, skill.sha256)
+            assert blob is not None
+            assert blob.content == "按顺序检查当前代码。"
 
 
 def test_large_manual_skill_is_admitted_by_context_budget(tmp_path: Path):

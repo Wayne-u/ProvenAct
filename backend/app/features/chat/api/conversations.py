@@ -47,7 +47,7 @@ from app.features.skills.runtime import (
     SkillCatalogSnapshot,
     activation_system_message,
     catalog_system_message,
-    snapshot_project_skills,
+    read_project_skill_material,
 )
 from app.features.skills.storage import load_skill_content
 from app.features.skills.tools import skill_tools
@@ -232,7 +232,7 @@ def get_context_preview(
         skill_catalog = (
             SkillCatalogSnapshot.model_validate_json(active_run.skill_catalog_json)
             if active_run
-            else snapshot_project_skills(session, project_id)
+            else read_project_skill_material(session, project_id).catalog
         )
         active_skill = (
             SkillActivation.model_validate_json(active_run.active_skill_json)

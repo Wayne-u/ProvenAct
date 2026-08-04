@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -79,20 +80,50 @@ class SkillActivation(BaseModel):
     arguments: str = Field(default="", max_length=10_000)
 
 
-def snapshot_project_skills(session: Session, project_id: str) -> SkillCatalogSnapshot:
+@dataclass(frozen=True)
+class ProjectSkillMaterial:
+    catalog: SkillCatalogSnapshot
+    records: tuple[SkillRecord, ...]
+
+    def content_for(self, sha256: str) -> str:
+        for record in self.records:
+            if record.sha256 == sha256 and record.content is not None:
+                return record.content
+        raise RuntimeError("Skill 正文材料不存在")
+
+
+def read_project_skill_material(session: Session, project_id: str) -> ProjectSkillMaterial:
     from .service import project_skills
 
+    records = tuple(
+        record
+        for record in project_skills(session, project_id).values()
+        if record.enabled and record.valid and record.content is not None
+    )
     snapshots = []
-    for record in project_skills(session, project_id).values():
-        if record.enabled and record.valid:
-            snapshots.append(
-                SkillSnapshot.from_record(
-                    record,
-                    content_tokens=store_skill_content(session, record),
-                )
+    for record in records:
+        snapshots.append(
+            SkillSnapshot.from_record(
+                record,
+                content_tokens=token_count(record.content),
             )
+        )
+    return ProjectSkillMaterial(
+        catalog=SkillCatalogSnapshot(
+            skills=tuple(sorted(snapshots, key=lambda item: item.name))
+        ),
+        records=records,
+    )
+
+
+def snapshot_project_skills(session: Session, project_id: str) -> SkillCatalogSnapshot:
+    material = read_project_skill_material(session, project_id)
+    expected_tokens = {skill.sha256: skill.content_tokens for skill in material.catalog.skills}
+    for record in material.records:
+        if store_skill_content(session, record) != expected_tokens[record.sha256]:
+            raise RuntimeError("Skill 正文快照 Token 统计不一致")
     session.flush()
-    return SkillCatalogSnapshot(skills=tuple(sorted(snapshots, key=lambda item: item.name)))
+    return material.catalog
 
 
 def catalog_system_message(

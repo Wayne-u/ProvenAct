@@ -19,9 +19,8 @@ from app.features.skills.runtime import (
     SkillActivation,
     activation_system_message,
     catalog_system_message,
-    snapshot_project_skills,
+    read_project_skill_material,
 )
-from app.features.skills.storage import load_skill_content
 from app.features.skills.tools import skill_tools
 from app.features.chat.context.pressure import ContextPressure, measure_chat_context_pressure
 from app.features.chat.context.models import ContextFact, ContextGeneration
@@ -68,7 +67,8 @@ def _request_context(
     network_specs = tuple(
         network_tools(create_run_network_snapshot(session, conversation.project_id))
     )
-    catalog = snapshot_project_skills(session, conversation.project_id)
+    skill_material = read_project_skill_material(session, conversation.project_id)
+    catalog = skill_material.catalog
     requested = catalog.get(requested_skill) if requested_skill else None
     if requested_skill and (not requested or not requested.user_invocable):
         raise ValueError("Skill 不存在、已禁用或不允许用户调用")
@@ -122,7 +122,7 @@ def _request_context(
         active_skill_message=(
             activation_system_message(
                 active_skill,
-                load_skill_content(session, active_skill.skill.sha256),
+                skill_material.content_for(active_skill.skill.sha256),
             )["content"]
             if active_skill
             else ""
