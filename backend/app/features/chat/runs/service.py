@@ -370,6 +370,7 @@ async def process_chat_run(run_id: str) -> None:
             state_observer=loop_state_observer(
                 run_id,
                 client,
+                tool_session.checkpoint_json,
             ),
             boundary_input=lambda state: run_boundary_inputs(run_id, state),
         )

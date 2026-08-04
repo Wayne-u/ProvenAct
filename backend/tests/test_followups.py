@@ -13,7 +13,7 @@ from app.features.chat.context.history import run_history_turn
 from app.features.chat.followups.guidance import run_boundary_inputs
 from app.features.chat.followups.api import list_followups, steer_run
 from app.features.chat.followups.models import ConversationFollowUp
-from app.features.chat.followups.promotion import _pending_candidates, _promote_conversation
+from app.features.chat.followups.promotion import _pending_candidates, _promote_conversation, _run_body
 from app.features.chat.followups.schemas import (
     ComposerMention,
     FollowUpWrite,
@@ -128,10 +128,17 @@ def _staged(tmp_path, ordinal: int, value: bytes) -> StagedAttachment:
 def test_followup_slot_keeps_config_snapshot_and_rejects_a_second_message(tmp_path):
     conversation_id, _run_id, profile_id = _active_conversation(tmp_path)
     with SessionLocal() as session:
-        item = create_followup(session, conversation_id, _body(profile_id, "first"), [])
+        body = _body(profile_id, "first").model_copy(update={
+            "agent_mode": "plan", "requested_skill": "review-code", "skill_arguments": "first",
+        })
+        item = create_followup(session, conversation_id, body, [])
         session.commit()
         assert item.thinking_effort == "low"
         assert item.permission_mode == "full_access"
+        assert item.agent_mode == "plan"
+        assert item.requested_skill == "review-code"
+        assert _run_body(item).requested_skill == "review-code"
+        assert followup_read(session, item).skill_arguments == "first"
         with pytest.raises(FollowUpConflict) as raised:
             create_followup(session, conversation_id, _body(profile_id, "second"), [])
         assert raised.value.code == "FOLLOWUP_SLOT_OCCUPIED"
@@ -358,6 +365,35 @@ async def test_steer_resumes_waiting_run_and_uses_current_run_config(tmp_path):
         )
         session.commit()
         assert next_item.status == "pending"
+
+
+def test_steer_interrupts_a_running_model_request(tmp_path, monkeypatch):
+    from app.background.worker import worker
+
+    conversation_id, run_id, profile_id = _active_conversation(tmp_path)
+    interrupted = []
+    monkeypatch.setattr(
+        worker,
+        "interrupt_conversation_run_for_guidance",
+        lambda target: interrupted.append(target) or True,
+    )
+    with SessionLocal() as session:
+        item = create_followup(
+            session,
+            conversation_id,
+            _body(profile_id, "stop current work"),
+            [],
+        )
+        session.commit()
+        steer_run(
+            run_id,
+            SteerCreate(followup_id=item.id, generation_id=item.generation_id),
+            session,
+        )
+        run = session.get(ConversationRun, run_id)
+        assert run.status == "queued"
+        assert run.current_activity == "已收到用户引导，等待继续"
+    assert interrupted == [run_id]
 
 
 def test_edit_reuses_uploaded_attachment_and_only_stores_new_file(tmp_path):

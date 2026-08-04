@@ -289,9 +289,12 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
                 "cached_input_tokens": 0,
             }
 
-    await loop_state_observer(ids[0], Client())(state, 0)
+    checkpoint = '{"checkpoint":"saved"}'
+    await loop_state_observer(ids[0], Client(), lambda _state: checkpoint)(state, 0)
 
     assert Client.calls == 1
+    with SessionLocal() as session:
+        assert session.get(ConversationRun, ids[0]).tool_checkpoint_json == checkpoint
     assert state.context_epoch == 1
     assert state.prefix_hash == prefix_hash
     assert state.group_seq == 2

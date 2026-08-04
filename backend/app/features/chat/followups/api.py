@@ -254,6 +254,7 @@ def steer_run(
             409,
             {"code": "STEER_TARGET_CHANGED", "message": "当前运行或排队消息状态已变化"},
         )
+    interrupt_running = run.status == "running"
     item.mode = "steer"
     item.target_run_id = run.id
     item.target_generation_id = run.generation_id
@@ -265,7 +266,7 @@ def steer_run(
             .values(status="canceled", decision="superseded", decided_at=utcnow())
         )
         run.tool_checkpoint_json = supersede_pending_tool_batch(run.tool_checkpoint_json)
-    if run.status in {"waiting_task", "awaiting_approval"}:
+    if run.status in {"running", "waiting_task", "awaiting_approval"}:
         run.status = "queued"
         run.stage = "chatting"
         run.current_activity = "已收到用户引导，等待继续"
@@ -279,4 +280,8 @@ def steer_run(
     )
     session.commit()
     session.refresh(item)
+    if interrupt_running:
+        from app.background.worker import worker
+
+        worker.interrupt_conversation_run_for_guidance(run.id)
     return followup_read(session, item)

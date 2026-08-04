@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -215,12 +216,19 @@ def persist_loop_metrics(
 def loop_state_observer(
     run_id: str,
     client: ModelClient,
+    checkpoint_json: Callable[[ToolLoopState], str] | None = None,
 ):
     async def observe(state: ToolLoopState, _current_tokens: int) -> None:
         persist_active_context(run_id, state)
         persist_loop_metrics(run_id, state)
         await advance_context_epoch(run_id, client, state)
         persist_loop_metrics(run_id, state)
+        if checkpoint_json:
+            with SessionLocal() as session:
+                run = session.get(ConversationRun, run_id)
+                if run and run.status not in {"canceling", "canceled"}:
+                    run.tool_checkpoint_json = checkpoint_json(state)
+                    session.commit()
 
     return observe
 

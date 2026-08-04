@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.features.chat.runs.lifecycle import request_run_cancellation
 from app.features.chat.runs.models import ConversationRun
 from app.persistence.database import SessionLocal
+from app.runtime.tools.model_stream import GUIDANCE_INTERRUPT
 
 
 logger = logging.getLogger(__name__)
@@ -103,6 +104,15 @@ class ConversationRunSupervisor:
             if not task or task.done() or not loop:
                 return False
         loop.call_soon_threadsafe(task.cancel)
+        return True
+
+    def interrupt_for_guidance(self, run_id: str) -> bool:
+        with self._lock:
+            task = self._tasks.get(run_id)
+            loop = self._loop
+            if not task or task.done() or not loop:
+                return False
+        loop.call_soon_threadsafe(task.cancel, GUIDANCE_INTERRUPT)
         return True
 
     async def wait_for_idle(self) -> None:

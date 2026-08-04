@@ -356,6 +356,40 @@ async def test_tool_loop_closes_partial_stream_when_canceled():
 
 
 @pytest.mark.asyncio
+async def test_tool_loop_marks_guidance_interruption_as_continued():
+    class Client:
+        async def tool_decision_with_usage(self, *_args, **kwargs):
+            await kwargs["on_text_snapshot"]("尚未完成")
+            raise asyncio.CancelledError("guidance")
+
+    updates = []
+
+    async def observe_stream(update: AssistantStreamUpdate):
+        updates.append(update)
+
+    async def observe_tool(_activity):
+        return None
+
+    with pytest.raises(asyncio.CancelledError, match="guidance"):
+        await run_tool_loop(
+            Client(),
+            ToolLoopState([{"role": "user", "content": "回答"}]),
+            ToolRuntime(ToolRegistry([])),
+            tool_context(),
+            max_rounds=1,
+            max_tool_calls=1,
+            max_output_tokens=1_000,
+            max_tool_result_tokens=1_000,
+            max_context_tokens=10_000,
+            thinking_effort="off",
+            observer=observe_tool,
+            assistant_stream=observe_stream,
+        )
+
+    assert updates[-1] == AssistantStreamUpdate("finished", disposition="continued")
+
+
+@pytest.mark.asyncio
 async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
     class EmptyInput(BaseModel):
         pass
