@@ -544,6 +544,8 @@ row instead of its scrollable row.
 
 - Task data, polling, status delivery, detail modal, and stop behavior are unchanged.
 - No JavaScript measurement, duplicate list, fallback layout, or CLI change was added.
+- Post-review correction keeps every task card at its full three-row summary height. Only the list viewport
+  shrinks when tasks accumulate; cards never collapse to make the list fit.
 
 ### Verification
 
