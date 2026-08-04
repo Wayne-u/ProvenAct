@@ -425,11 +425,21 @@ async def task_cancel(context: ToolContext, value: BaseModel) -> ToolResult:
 
 def _status_fields(value: BaseModel) -> list[DisplayField]:
     params = TaskStatusInput.model_validate(value)
-    return [
+    fields = [
         DisplayField("任务", params.task_id),
         DisplayField("动作", "等待任务" if params.action == "wait" else "查看增量"),
         DisplayField("游标", str(params.cursor)),
     ]
+    if not params.watch:
+        return fields
+    if params.watch.milestone_terms:
+        fields.append(DisplayField("里程碑关键词", list(params.watch.milestone_terms)))
+    if params.watch.urgent_terms:
+        fields.append(DisplayField("紧急关键词", list(params.watch.urgent_terms)))
+    fields.append(DisplayField("最小观察间隔", f"{params.watch.min_interval_seconds} 秒"))
+    if params.watch.silence_seconds is not None:
+        fields.append(DisplayField("静默唤醒", f"{params.watch.silence_seconds} 秒"))
+    return fields
 
 
 def _cancel_fields(value: BaseModel) -> list[DisplayField]:

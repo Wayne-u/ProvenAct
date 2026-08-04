@@ -11,7 +11,12 @@ from app.features.tasks.output import (
 )
 from app.features.tasks.registry import TaskCompletion, task_registry
 from app.features.tasks.observations import TaskWatchPolicy
-from app.features.tools.shell_tasks import TaskStatusInput, TaskWatchInput, task_status
+from app.features.tools.shell_tasks import (
+    TaskStatusInput,
+    TaskWatchInput,
+    shell_task_tools,
+    task_status,
+)
 from app.features.chat.runs.run_transition import run_after_tool
 from app.runtime.tools.contracts import InvokedTool, ToolContext, ToolResult
 from app.runtime.tools.artifacts import delete_run_artifacts
@@ -30,6 +35,34 @@ def test_task_watch_canonicalizes_duplicate_terms_and_prefers_urgent():
 
     assert watch.milestone_terms == ("done.",)
     assert watch.urgent_terms == ("error", "fatal")
+
+
+def test_task_status_audit_displays_selected_watch_policy():
+    spec = next(tool for tool in shell_task_tools() if tool.name == "task_status")
+    task_id = str(uuid4())
+    fields = spec.format_parameters(
+        TaskStatusInput(
+            task_id=task_id,
+            action="wait",
+            cursor=128,
+            watch=TaskWatchInput(
+                milestone_terms=("release_ok", "verdict"),
+                urgent_terms=("fatal",),
+                min_interval_seconds=60,
+                silence_seconds=240,
+            ),
+        )
+    )
+
+    assert [(field.label, field.value) for field in fields] == [
+        ("任务", task_id),
+        ("动作", "等待任务"),
+        ("游标", "128"),
+        ("里程碑关键词", ["release_ok", "verdict"]),
+        ("紧急关键词", ["fatal"]),
+        ("最小观察间隔", "60 秒"),
+        ("静默唤醒", "240 秒"),
+    ]
 
 
 def test_output_delta_uses_byte_cursor_and_reports_omission(tmp_path: Path):
