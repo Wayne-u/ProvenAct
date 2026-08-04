@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 from app.features.models.client import (
@@ -429,6 +430,105 @@ async def test_tool_decision_stops_after_five_empty_stream_reconnects(monkeypatc
         )
 
     assert openai_client.chat.completions.create.await_count == 6
+
+
+@pytest.mark.asyncio
+async def test_tool_decision_reconnects_interrupted_body_before_visible_text(monkeypatch):
+    profile = ModelProfile(
+        name="streaming chat",
+        kind="chat",
+        provider="openai",
+        base_url="https://api.example.com/v1",
+        model="stream-model",
+    )
+
+    async def interrupted_chunks():
+        if False:
+            yield None
+        raise httpx.RemoteProtocolError(
+            "peer closed connection without sending complete message body"
+        )
+
+    async def answer_chunks():
+        yield SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=5, completion_tokens=2),
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    delta=SimpleNamespace(
+                        content="完成",
+                        reasoning_content=None,
+                        tool_calls=[],
+                    ),
+                )
+            ],
+        )
+
+    openai_client = AsyncMock()
+    openai_client.chat.completions.create.side_effect = [
+        interrupted_chunks(),
+        answer_chunks(),
+    ]
+    context = AsyncMock()
+    context.__aenter__.return_value = openai_client
+    monkeypatch.setattr(ModelClient, "_client", lambda _self: context)
+
+    decision, usage = await ModelClient(profile).tool_decision_with_usage(
+        [{"role": "user", "content": "执行"}],
+        [],
+        thinking_effort="off",
+        on_text_snapshot=AsyncMock(),
+    )
+
+    assert decision["content"] == "完成"
+    assert usage["empty_stream_reconnects"] == 0
+    assert usage["transport_stream_reconnects"] == 1
+    assert openai_client.chat.completions.create.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_tool_decision_does_not_reconnect_after_visible_text(monkeypatch):
+    profile = ModelProfile(
+        name="streaming chat",
+        kind="chat",
+        provider="openai",
+        base_url="https://api.example.com/v1",
+        model="stream-model",
+    )
+
+    async def interrupted_chunks():
+        yield SimpleNamespace(
+            usage=None,
+            choices=[
+                SimpleNamespace(
+                    finish_reason=None,
+                    delta=SimpleNamespace(
+                        content="已开始",
+                        reasoning_content=None,
+                        tool_calls=[],
+                    ),
+                )
+            ],
+        )
+        raise httpx.RemoteProtocolError(
+            "peer closed connection without sending complete message body"
+        )
+
+    openai_client = AsyncMock()
+    openai_client.chat.completions.create.return_value = interrupted_chunks()
+    context = AsyncMock()
+    context.__aenter__.return_value = openai_client
+    monkeypatch.setattr(ModelClient, "_client", lambda _self: context)
+
+    with pytest.raises(httpx.RemoteProtocolError):
+        await ModelClient(profile).tool_decision_with_usage(
+            [{"role": "user", "content": "执行"}],
+            [],
+            thinking_effort="off",
+            on_text_snapshot=AsyncMock(),
+        )
+
+    assert openai_client.chat.completions.create.await_count == 1
 
 
 @pytest.mark.asyncio

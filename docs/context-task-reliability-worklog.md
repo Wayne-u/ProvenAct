@@ -488,3 +488,36 @@ Expanded Shell output grew with the complete command log and could occupy most o
 ### Verification
 
 - The 15 RunDisclosure tests, full frontend ESLint, and the production build passed.
+
+## Step 16 — Safe reconnect for interrupted model response bodies
+
+### Why
+
+Run `b6f1145d-88ce-4ed1-891a-a4ef26fc61fb` completed its Shell discovery and four file edits, then the next
+model stream ended before its first visible delta with `peer closed connection without sending complete
+message body (incomplete chunked read)`. OpenAI client retries cover request establishment, while the existing
+stream loop only reconnected streams that ended normally but contained no response data.
+
+### Changes
+
+- A prematurely closed HTTP response body now shares the existing five-reconnect budget with empty streams.
+- Reconnection is allowed only before any visible model text has been emitted. No tool decision is returned or
+  executed until a stream completes, so the retry cannot duplicate a Shell command or file edit.
+- Usage telemetry distinguishes `transport_stream_reconnects` from `empty_stream_reconnects`.
+
+### Review
+
+- The fix handles the concrete `httpx.RemoteProtocolError` from the failed Run. It does not broadly retry model,
+  authentication, rate-limit, observer, or arbitrary application errors.
+- Once visible response text exists, interruption remains an explicit failure instead of replaying a possibly
+  different answer over content the user has already seen.
+- Static-prefix construction, Run context, tool execution, Web streaming behavior, and CLI code are unchanged.
+- Full regression exposed and fixed a stale benchmark call that still passed `base_url` to the now provider-only
+  `provider_adapter` factory. This is a direct interface correction, not a benchmark fallback.
+
+### Verification
+
+- Model-client regressions cover a pre-delta interrupted body reconnect and the no-reconnect boundary after a
+  visible delta.
+- The focused model-client suite passed 14 tests; chat and tool-loop regression passed 51 tests.
+- Final backend and benchmark regression passed 567 tests. Ruff and `git diff --check` passed.

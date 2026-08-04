@@ -13,7 +13,7 @@ def resolve_thinking(profile: dict, effort: str) -> dict:
         sys.path.insert(0, backend)
     from app.features.models.providers import provider_adapter
 
-    adapter = provider_adapter(profile["provider"], profile["base_url"])
+    adapter = provider_adapter(profile["provider"])
     options = adapter.thinking_options_for_model(
         profile["model"],
         effort != "off",
