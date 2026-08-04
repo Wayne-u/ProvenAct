@@ -193,20 +193,24 @@ button,.button-link { display: inline-flex; align-items: center; justify-content
 .project-topbar-scope { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
 .conversation-tasks-control { position: relative; flex: none; }
 .conversation-tasks-control > .button-link.active { color: #87503f; border-color: #d6b5a9; background: #fff6f1; }
-.conversation-task-panel { position: absolute; z-index: 30; top: calc(100% + 8px); right: 0; width: min(580px,calc(100vw - 32px)); max-height: min(560px,72vh); display: grid; grid-template-rows: auto auto minmax(0,1fr); gap: 9px; padding: 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 13px; background: #fffdfa; box-shadow: 0 18px 48px rgba(42,37,31,.2); }
-.conversation-task-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #4d5854; }
+.conversation-task-panel { position: absolute; z-index: 30; top: calc(100% + 8px); right: 0; width: min(580px,calc(100vw - 32px)); max-height: min(560px,72vh); display: flex; flex-direction: column; gap: 9px; padding: 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 13px; background: #fffdfa; box-shadow: 0 18px 48px rgba(42,37,31,.2); }
+.conversation-task-panel > header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #4d5854; }
 .conversation-task-panel > header > div { display: grid; gap: 1px; }
 .conversation-task-panel > header small,.conversation-task-panel > p { margin: 0; color: var(--muted); font-size: 10px; }
 .conversation-task-panel > p[role="alert"],.task-error { color: #a94f39; }
-.conversation-task-list { min-height: 0; display: grid; align-content: start; gap: 7px; overflow-y: auto; }
-.conversation-task-card { width: 100%; min-height: 0; display: grid; gap: 7px; padding: 10px 11px; border: 1px solid #e2e7e4; border-radius: 9px; background: #f8faf9; text-align: left; }
+.conversation-task-list { min-width: 0; min-height: 0; flex: 1 1 auto; display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 7px; padding-right: 4px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: #aaa49d rgba(112,104,96,.08); }
+.conversation-task-list::-webkit-scrollbar { width: 10px; }
+.conversation-task-list::-webkit-scrollbar-track { border-radius: 99px; background: rgba(112,104,96,.08); }
+.conversation-task-list::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 99px; background: #aaa49d; background-clip: padding-box; }
+.conversation-task-card { width: 100%; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr); justify-content: stretch; align-items: stretch; gap: 7px; padding: 10px 11px; overflow: hidden; border: 1px solid #e2e7e4; border-radius: 9px; background: #f8faf9; text-align: left; }
 .conversation-task-card:hover { border-color: #c9d0cc; background: #fff; }
 .conversation-task-card-head,.conversation-task-card-meta,.task-details-summary,.task-output-section header,.task-command-section header { display: flex; align-items: center; gap: 8px; }
-.conversation-task-card-head { justify-content: space-between; }
-.conversation-task-card-head > span:first-child { display: inline-flex; align-items: center; gap: 5px; color: #53615c; font-weight: 700; }
-.conversation-task-card code { min-width: 0; overflow: hidden; color: #302f2d; font: 11px/1.45 "Cascadia Code",Consolas,monospace; text-overflow: ellipsis; white-space: nowrap; }
-.conversation-task-card-meta { color: #8a918e; font-size: 10px; }
-.conversation-task-card-meta span { display: inline-flex; align-items: center; gap: 3px; }
+.conversation-task-card-head { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr) auto; justify-content: stretch; }
+.conversation-task-card-head > span:first-child { min-width: 0; display: inline-flex; align-items: center; gap: 5px; overflow: hidden; color: #53615c; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-task-card-head .task-status { flex: none; }
+.conversation-task-card code { min-width: 0; width: 100%; display: block; overflow: hidden; color: #302f2d; font: 11px/1.45 "Cascadia Code",Consolas,monospace; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-task-card-meta { min-width: 0; overflow: hidden; color: #8a918e; font-size: 10px; white-space: nowrap; }
+.conversation-task-card-meta span { flex: none; display: inline-flex; align-items: center; gap: 3px; }
 .task-status { width: fit-content; display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 99px; color: #68736f; background: #ecefed; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .task-status.running,.task-status.queued,.task-status.canceling { color: #895c26; background: #f7ead7; }
 .task-status.succeeded { color: #3d7358; background: #e2f1e8; }

@@ -521,3 +521,33 @@ stream loop only reconnected streams that ended normally but contained no respon
   visible delta.
 - The focused model-client suite passed 14 tests; chat and tool-loop regression passed 51 tests.
 - Final backend and benchmark regression passed 567 tests. Ruff and `git diff --check` passed.
+
+## Step 17 — Stable task-panel layout and bounded scrolling
+
+### Why
+
+Task cards retained the global button `justify-content: center`; short commands therefore centered each card's
+internal grid while long commands stretched it, producing inconsistent alignment. The panel also declared a
+three-row grid even though its error row is optional, so the task list could occupy an unconstrained automatic
+row instead of its scrollable row.
+
+### Changes
+
+- The panel now uses a vertical flex layout: its header and optional message keep natural height while the task
+  list alone shrinks and scrolls within the existing panel height limit.
+- Every card explicitly stretches one `minmax(0, 1fr)` content column. Its heading, command, and metadata have
+  bounded widths; long text is clipped with the existing single-line ellipsis instead of leaving the card.
+- The task list hides horizontal overflow and uses the same thin, contained vertical scrollbar styling as the
+  workspace picker.
+
+### Review
+
+- Task data, polling, status delivery, detail modal, and stop behavior are unchanged.
+- No JavaScript measurement, duplicate list, fallback layout, or CLI change was added.
+
+### Verification
+
+- ConversationTasks regression passed 3 tests; the full frontend suite passed 139 tests.
+- ESLint, Knip, `git diff --check`, and the production build passed.
+- Automated in-app visual inspection was not claimed because the required browser-control entry point was not
+  available in this session; the reported page remains the explicit manual visual check.
