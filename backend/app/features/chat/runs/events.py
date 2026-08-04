@@ -20,6 +20,7 @@ from app.features.chat.context.models import ContextArtifact
 from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
 from app.features.chat.runs.locking import claim_run_project_write
 from app.features.chat.runs.audit import tool_argument_audit_json
+from app.features.tasks.tool_sync import sync_terminal_shell_call
 
 
 _DISPLAY_VALUE_MAX = 2_000
@@ -290,6 +291,7 @@ def tool_observer(
             return True
 
     async def observe(activity: ToolActivity) -> None:
+        sync_shell = activity.phase == "finished" and activity.tool_name == "shell"
         with SessionLocal() as session:
             if not claim_run_project_write(session, run_id):
                 return
@@ -522,5 +524,7 @@ def tool_observer(
                     tool_execution_id=execution.id,
                 )
             session.commit()
+        if sync_shell:
+            sync_terminal_shell_call(run_id, activity.call_id)
 
     return observe

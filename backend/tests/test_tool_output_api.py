@@ -183,6 +183,20 @@ def test_shell_output_endpoint_returns_the_complete_log(tmp_path: Path):
         assert response.text.splitlines() == ['first line', 'last line']
         assert response.headers['content-type'].startswith('text/plain')
 
+        with SessionLocal.begin() as session:
+            session.get(ToolExecution, execution_id).result_json = '{}'
+            session.add(
+                RuntimeTask(
+                    run_id=run['id'],
+                    call_id='shell-output-test',
+                    kind='shell_join',
+                    status='succeeded',
+                )
+            )
+        task_response = client.get(f'/api/tool-executions/{execution_id}/output')
+        assert task_response.status_code == 200
+        assert task_response.text.splitlines() == ['first line', 'last line']
+
         assert client.post(f"/api/projects/{project['id']}/archive").status_code == 200
         assert client.delete(f"/api/projects/{project['id']}").status_code == 204
 

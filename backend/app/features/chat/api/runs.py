@@ -42,6 +42,8 @@ from app.features.chat.api.presenters import (
     run_read,
 )
 from app.features.tasks.registry import task_registry
+from app.features.tasks.models import RuntimeTask
+from app.features.tasks.output import task_output_path
 from app.features.chat.runs.lifecycle import create_conversation_run
 from app.features.chat.runs.lifecycle import mark_run_canceled
 from app.features.chat.scope import (
@@ -187,6 +189,17 @@ def get_tool_output(execution_id: str, session: Session = Depends(get_session)):
     )
     if not execution:
         raise HTTPException(404, "工具输出不存在")
+    task = session.scalar(
+        select(RuntimeTask).where(
+            RuntimeTask.run_id == execution.run_id,
+            RuntimeTask.call_id == execution.call_id,
+        )
+    )
+    if task:
+        path = task_output_path(task.run_id, task.call_id)
+        if not path.is_file():
+            raise HTTPException(404, "工具输出不存在")
+        return FileResponse(path, media_type="text/plain; charset=utf-8")
     artifact_path = json_value(execution.result_json, {}).get("artifact_path")
     if not artifact_path:
         raise HTTPException(404, "工具输出不存在")

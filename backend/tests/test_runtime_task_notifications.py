@@ -5,7 +5,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from app.features.chat.runs.models import ConversationRun, RunEvent
+from app.features.chat.context.models import ContextArtifact
+from app.features.chat.runs.models import ConversationRun, RunEvent, ToolExecution
 from app.features.projects.models import Project
 from app.features.tasks.model_updates import (
     acknowledge_task_notifications,
@@ -15,10 +16,12 @@ from app.features.tasks.models import RuntimeTask
 from app.features.tasks.observations import TaskWatchPolicy
 from app.features.tasks.output import task_output_path
 from app.features.tasks.registry import TaskCompletion, task_registry
+from app.features.tasks.tool_sync import sync_terminal_shell_call
 from app.persistence.database import SessionLocal
 from app.persistence.startup import init_database
 from app.persistence.models import Conversation, ModelProfile
 from app.runtime.context import stable_prefix_hash
+from app.runtime.tools.artifacts import tool_log_artifact_path
 from app.runtime.tools.state import ToolLoopState
 from tests.context_test_utils import activate_conversation, message_pair
 
@@ -91,6 +94,96 @@ def _terminal_task(run_id: str) -> str:
         session.add(task)
         session.flush()
         return task.id
+
+
+@pytest.mark.asyncio
+async def test_terminal_task_syncs_output_to_original_shell_execution():
+    run_id = _runs(1)[0]
+    call_id = f"shell-sync-{uuid4().hex}"
+    with SessionLocal.begin() as session:
+        execution = ToolExecution(
+            run_id=run_id,
+            call_id=call_id,
+            tool_name="shell",
+            status="completed",
+            result_json=json.dumps(
+                {
+                    "display_name": "运行 Shell 命令",
+                    "summary": "Shell 命令仍在运行",
+                    "fields": [],
+                    "data": {"status": "running"},
+                }
+            ),
+        )
+        session.add(execution)
+        session.flush()
+        execution_id = execution.id
+
+    output_path = task_output_path(run_id, call_id)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    async def work(_task_id):
+        output_path.write_text("build complete\n", encoding="utf-8")
+        return TaskCompletion(
+            "succeeded",
+            {
+                "exit_code": 0,
+                "elapsed_ms": 2500,
+                "artifact_path": tool_log_artifact_path(run_id, call_id),
+            },
+        )
+
+    task_id = task_registry.submit(run_id, call_id, "shell_join", {}, work)
+    result = await task_registry.read(run_id, task_id, wait_seconds=2)
+
+    assert result["status"] == "succeeded"
+    with SessionLocal() as session:
+        execution = session.get(ToolExecution, execution_id)
+        payload = json.loads(execution.result_json)
+        artifact = session.scalar(
+            select(ContextArtifact).where(
+                ContextArtifact.storage_key == tool_log_artifact_path(run_id, call_id)
+            )
+        )
+        event = session.scalar(
+            select(RunEvent).where(
+                RunEvent.tool_execution_id == execution_id,
+                RunEvent.event_type == "runtime_task_finished",
+            )
+        )
+        assert execution.elapsed_ms == 2500
+        assert payload["summary"] == "Shell 命令退出码 0"
+        assert payload["artifact_path"] == tool_log_artifact_path(run_id, call_id)
+        assert payload["data"]["task_id"] == task_id
+        assert artifact is not None
+        assert event is not None
+        assert event.detail == "Shell 命令退出码 0"
+
+    with SessionLocal.begin() as session:
+        execution = session.get(ToolExecution, execution_id)
+        execution.result_json = json.dumps(
+            {"display_name": "运行 Shell 命令", "summary": "Shell 命令仍在运行"}
+        )
+        session.add(
+            RunEvent(
+                run_id=run_id,
+                event_type="tool_finished",
+                title="运行 Shell 命令",
+                tool_execution_id=execution_id,
+            )
+        )
+
+    sync_terminal_shell_call(run_id, call_id)
+
+    with SessionLocal() as session:
+        execution = session.get(ToolExecution, execution_id)
+        latest = session.scalar(
+            select(RunEvent)
+            .where(RunEvent.tool_execution_id == execution_id)
+            .order_by(RunEvent.id.desc())
+        )
+        assert json.loads(execution.result_json)["summary"] == "Shell 命令退出码 0"
+        assert latest.event_type == "runtime_task_finished"
 
 
 @pytest.mark.asyncio

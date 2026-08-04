@@ -231,9 +231,17 @@ async def test_runtime_task_cancel_and_restart_are_terminal():
             kind="shell",
             status="running",
         )
-        session.add(interrupted)
+        execution = ToolExecution(
+            run_id=run_id,
+            call_id="restart-call",
+            tool_name="shell",
+            status="completed",
+            result_json=json.dumps({"summary": "Shell 命令仍在运行"}),
+        )
+        session.add_all([interrupted, execution])
         session.flush()
         interrupted_id = interrupted.id
+        execution_id = execution.id
 
     await registry.start()
     with SessionLocal() as session:
@@ -242,6 +250,9 @@ async def test_runtime_task_cancel_and_restart_are_terminal():
         )
         assert recovered.status == "interrupted"
         assert "服务重启" in recovered.error
+        synced = session.get(ToolExecution, execution_id)
+        assert synced.status == "error"
+        assert "服务重启" in json.loads(synced.result_json)["summary"]
 
 
 @pytest.mark.asyncio

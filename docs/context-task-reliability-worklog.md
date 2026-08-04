@@ -722,3 +722,36 @@ user decide where context is being spent or whether compaction is approaching.
 
 - Active-context backend tests passed 3 cases; the full frontend suite passed 139 tests.
 - Frontend lint, production build, Ruff, and `git diff --check` passed.
+
+## Step 23 — Synchronize completed background Shells into tool history
+
+### Why
+
+When a long Shell yielded to a `RuntimeTask`, the task owned the final exit code and log while the original
+`ToolExecution` permanently retained its initial “still running” result. The task panel was correct, but opening
+the Shell inside chat either showed the stale summary or failed to resolve the complete output.
+
+### Changes
+
+- Terminal tasks now update their original Shell execution with the real summary, duration, exit code, task
+  identity, and log artifact. The log is registered once as the execution's context artifact.
+- A terminal event referencing the same tool ID is appended, so the existing timeline replacement logic updates
+  the visible Shell without a second frontend polling path.
+- The initial-tool/terminal-task commit race is closed by rechecking the task after the initial Shell event is
+  durable. If that event arrived later, a new terminal event becomes the final presentation.
+- Restart and shutdown interruption use the same synchronization path. The tool-output endpoint resolves
+  RuntimeTask logs by their owned run/call pair, so existing conversations created before this change can read
+  their output without rewriting old rows.
+
+### Review
+
+- Nonzero command exits retain normal Shell semantics: the exit code is visible but is not misclassified as a
+  tool-protocol failure. Timeouts, interruption, cancellation, and execution failures remain errors.
+- RuntimeTask remains the source of truth for asynchronous execution; no UI output copy, extra interval, event
+  bus, compatibility table, or CLI code was added.
+
+### Verification
+
+- Task completion, output API, restart interruption, task registry, cursor output, and Shell exit-status suites
+  passed 30 focused tests.
+- Full backend regression passed 553 tests. Ruff, line-count review, and `git diff --check` passed.

@@ -12,6 +12,7 @@ from sqlalchemy import select, update
 from app.features.chat.runs.models import ConversationRun
 from app.features.tasks.models import RuntimeTask
 from app.features.tasks.observations import TaskObservation, TaskWatch, TaskWatchPolicy
+from app.features.tasks.tool_sync import sync_terminal_task_tool
 from app.persistence.database import SessionLocal
 from app.persistence.models import utcnow
 from app.runtime.tools.errors import ToolFailure
@@ -55,20 +56,28 @@ class TaskRegistry:
         self._last_observed_at: dict[str, float] = {}
         self._stopping = False
 
+    @staticmethod
+    def _interrupt_persisted_tasks(error: str) -> None:
+        active_statuses = {"queued", "running", "canceling"}
+        with SessionLocal.begin() as session:
+            interrupted_ids = tuple(
+                session.scalars(
+                    select(RuntimeTask.id).where(RuntimeTask.status.in_(active_statuses))
+                )
+            )
+            session.execute(
+                update(RuntimeTask)
+                .where(RuntimeTask.status.in_(active_statuses))
+                .values(status="interrupted", error=error, finished_at=utcnow())
+            )
+        for task_id in interrupted_ids:
+            sync_terminal_task_tool(task_id)
+
     async def start(self) -> None:
         self._stopping = False
         self._observations.clear()
         self._last_observed_at.clear()
-        with SessionLocal.begin() as session:
-            session.execute(
-                update(RuntimeTask)
-                .where(RuntimeTask.status.in_({"queued", "running", "canceling"}))
-                .values(
-                    status="interrupted",
-                    error="服务重启，后台任务已中断",
-                    finished_at=utcnow(),
-                )
-            )
+        self._interrupt_persisted_tasks("服务重启，后台任务已中断")
 
     async def stop(self) -> None:
         self._stopping = True
@@ -81,16 +90,7 @@ class TaskRegistry:
         )
         self._observations.clear()
         self._last_observed_at.clear()
-        with SessionLocal.begin() as session:
-            session.execute(
-                update(RuntimeTask)
-                .where(RuntimeTask.status.in_({"queued", "running", "canceling"}))
-                .values(
-                    status="interrupted",
-                    error="服务停止，后台任务已中断",
-                    finished_at=utcnow(),
-                )
-            )
+        self._interrupt_persisted_tasks("服务停止，后台任务已中断")
 
     def submit(
         self,
@@ -352,6 +352,8 @@ class TaskRegistry:
             session.execute(
                 update(RuntimeTask).where(RuntimeTask.id == task_id).values(**values)
             )
+        if finished:
+            sync_terminal_task_tool(task_id)
 
     def update_running_result(self, task_id: str, result: dict[str, Any]) -> None:
         self._update(task_id, status="running", result=result)
