@@ -700,3 +700,25 @@ milestones would only test instruction following and would hide whether the harn
   against the same immutable Run evidence produced a 1.0 oracle score without another model call.
 - Benchmark unit tests passed 10 focused cases; full backend/benchmark regression passed 584 tests. Ruff,
   line-count review, and `git diff --check` passed.
+
+## Step 22 — Clear compaction wording and focused context details
+
+### Why
+
+The completed compaction event exposed the internal Epoch implementation as if creation of an Epoch were the
+user-facing outcome. The context popover also repeated totals and exposed tuning constants that do not help a
+user decide where context is being spent or whether compaction is approaching.
+
+### Changes
+
+- Completed compaction events are titled `上下文压缩完成`; the Epoch remains internal metadata.
+- Context details were reduced from 18 rows to eight useful values: system/tool definitions, Skills, semantic
+  state, dialogue, historical tools, current tools, the plain-language compaction trigger, and main-Agent cache
+  hit rate.
+- Removed duplicate limits, safety/tool reserves, current-input totals, L3 target terminology, Generation, and
+  Context Epoch from the popover. The existing used/remaining header and three-category summary stay unchanged.
+
+### Verification
+
+- Active-context backend tests passed 3 cases; the full frontend suite passed 139 tests.
+- Frontend lint, production build, Ruff, and `git diff --check` passed.

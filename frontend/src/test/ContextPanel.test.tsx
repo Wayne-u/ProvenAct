@@ -74,7 +74,7 @@ describe('ContextPanel', () => {
     vi.mocked(previewProjectContext).mockResolvedValue(preview)
   })
 
-  it('shows true remaining tokens and keeps mutually exclusive details collapsed', async () => {
+  it('shows true remaining tokens and keeps only useful details collapsed', async () => {
     const view = render(<Harness references={[]} />)
     await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1))
     const reference: RunReference = { kind: 'knowledge_folder', knowledge_base_id: 'kb-1', folder_id: 'folder-1' }
@@ -86,18 +86,15 @@ describe('ContextPanel', () => {
     expect(screen.getByText('固定指令与 Skill')).toBeInTheDocument()
     expect(screen.getByText('会话上下文')).toBeInTheDocument()
     expect(screen.getByText('工具上下文')).toBeInTheDocument()
-    expect(screen.getByText('系统指令')).not.toBeVisible()
+    expect(screen.getByText('系统与工具定义')).not.toBeVisible()
     fireEvent.click(screen.getByText('详情'))
-    expect(screen.getByText('系统指令')).toBeVisible()
-    expect(screen.getByText('模型输出上限').closest('.context-budget-row')).toHaveTextContent('16K')
-    expect(screen.getByText('工具启动最低余量').closest('.context-budget-row')).toHaveTextContent('10K')
-    expect(screen.getByText('当前模型输入').closest('.context-budget-row')).toHaveTextContent('5.1K')
-    expect(screen.getByText('L3 触发线（剩余 20K）').closest('.context-budget-row')).toHaveTextContent('88K')
-    expect(screen.getByText('L3 回落硬上限').closest('.context-budget-row')).toHaveTextContent('32K')
-    expect(screen.getByText('Context Epoch').closest('.context-budget-row')).toHaveTextContent('0')
-    expect(screen.getByText('Skill 目录')).toBeInTheDocument()
-    expect(screen.queryByText('Session Memory')).not.toBeInTheDocument()
+    expect(screen.getByText('系统与工具定义')).toBeVisible()
+    expect(screen.getByText('Skill').closest('.context-budget-row')).toHaveTextContent('500')
+    expect(screen.getByText('压缩触发线（剩余 20K）').closest('.context-budget-row')).toHaveTextContent('88K')
     expect(screen.getByText('主 Agent 缓存命中率')).toBeInTheDocument()
+    for (const removed of ['输入上限', '模型输出上限', '安全预留', '工具启动最低余量', '当前模型输入', 'L3 回落硬上限', 'Generation', 'Context Epoch']) {
+      expect(screen.queryByText(removed)).not.toBeInTheDocument()
+    }
     fireEvent.click(screen.getByRole('button', { name: '刷新上下文预算' }))
 
     await waitFor(() => expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(2))
@@ -112,9 +109,9 @@ describe('ContextPanel', () => {
 
     expect(screen.getByText('8.1K 已用')).toBeInTheDocument()
     expect(screen.getByText('100K 剩余')).toBeInTheDocument()
-    expect(screen.getByText('Skill 目录').closest('.context-budget-row')).toHaveTextContent('0')
-    expect(screen.getByText('显式 Skill').closest('.context-budget-row')).toHaveTextContent('900')
-    expect(screen.getByText('Context Epoch').closest('.context-budget-row')).toHaveTextContent('1')
+    fireEvent.click(screen.getByText('详情'))
+    expect(screen.getByText('Skill').closest('.context-budget-row')).toHaveTextContent('900')
+    expect(screen.getByText('当前工具').closest('.context-budget-row')).toHaveTextContent('2.5K')
     expect(vi.mocked(previewProjectContext)).toHaveBeenCalledTimes(1)
   })
 

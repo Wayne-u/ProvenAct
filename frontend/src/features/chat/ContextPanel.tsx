@@ -115,23 +115,13 @@ export function ContextPanel({ projectId, conversationId, profileId, references,
             <details className="context-budget-details">
               <summary>详情</summary>
               <div className="context-budget-list">
-                <BudgetRow label="系统指令" value={budget.system_tokens} />
-                <BudgetRow label="工具 Schema" value={budget.tool_schema_tokens} />
-                <BudgetRow label="Skill 目录" value={budget.skill_catalog_tokens} />
-                <BudgetRow label="显式 Skill" value={budget.active_skill_tokens} />
+                <BudgetRow label="系统与工具定义" value={budget.system_tokens + budget.tool_schema_tokens} />
+                <BudgetRow label="Skill" value={budget.skill_catalog_tokens + budget.active_skill_tokens} />
                 <BudgetRow label="语义状态" value={budget.semantic_tokens} />
                 <BudgetRow label="对话" value={budget.dialogue_tokens} />
                 <BudgetRow label="历史工具" value={budget.historical_tool_context_tokens} />
                 <BudgetRow label="当前工具" value={budget.active_tool_context_tokens} />
-                <BudgetRow label="输入上限" value={budget.input_limit} />
-                <BudgetRow label="模型输出上限" value={budget.output_tokens} />
-                <BudgetRow label="安全预留" value={budget.safety_tokens} />
-                <BudgetRow label="工具启动最低余量" value={budget.tool_min_tokens} />
-                <BudgetRow label="当前模型输入" value={budget.model_visible_tokens} />
-                <BudgetRow label={`L3 触发线（剩余 ${tokenLabel(budget.input_limit - budget.compaction_trigger_tokens)}）`} value={budget.compaction_trigger_tokens} />
-                <BudgetRow label="L3 回落硬上限" value={budget.compaction_target_tokens} />
-                <BudgetRow label="Generation" value={budget.generation} />
-                <BudgetRow label="Context Epoch" value={budget.context_epoch} />
+                <BudgetRow label={`压缩触发线（剩余 ${tokenLabel(budget.input_limit - budget.compaction_trigger_tokens)}）`} value={budget.compaction_trigger_tokens} />
                 <BudgetRow label="主 Agent 缓存命中率" value={total ? Math.round(cached / total * 100) : 0} percent />
               </div>
             </details>

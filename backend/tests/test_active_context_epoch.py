@@ -368,6 +368,7 @@ async def test_active_l3_switches_generation_without_switching_run(monkeypatch, 
             )
         )
         assert finished is not None
+        assert finished.title == "上下文压缩完成"
         session.execute(delete(RunEvent).where(RunEvent.run_id == run.id))
         session.execute(delete(ToolExecution).where(ToolExecution.run_id == run.id))
         session.delete(run)

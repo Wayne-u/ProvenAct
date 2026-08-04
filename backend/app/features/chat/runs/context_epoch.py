@@ -492,7 +492,7 @@ def _commit_epoch(
             session,
             plan.run_id,
             "context_compaction_finished",
-            f"上下文 Epoch {plan.context_epoch + 1} 已创建",
+            "上下文压缩完成",
             detail=(
                 f"模型可见输入 {plan.before_tokens} -> {after_tokens} tokens；"
                 f"触发线 {plan.trigger_tokens}，目标线 {plan.target_tokens}；"
