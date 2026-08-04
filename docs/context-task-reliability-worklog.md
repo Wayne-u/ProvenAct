@@ -466,3 +466,25 @@ could not hide every Shell row.
   also passed.
 - A minimal real OpenCode DeepSeek V4 Flash xhigh probe produced seven streamed snapshots, all routed as
   `answer`; the stored/returned text contained no internal marker and the model requested no tools.
+
+## Step 15 — Bounded Shell output viewport
+
+### Why
+
+Expanded Shell output grew with the complete command log and could occupy most of the conversation viewport.
+
+### Changes
+
+- The output `pre` keeps its existing wrapped terminal text but is capped at `min(320px, 40vh)`.
+- Longer output scrolls inside the Shell card with contained overscroll, a stable scrollbar gutter, and the
+  existing thin-scrollbar visual language.
+
+### Review
+
+- Only the output viewport scrolls; the Shell heading, outer tool disclosure, output loading, and artifact
+  behavior are unchanged.
+- No JavaScript state, output truncation, fallback layout, or CLI code was added.
+
+### Verification
+
+- The 15 RunDisclosure tests, full frontend ESLint, and the production build passed.
