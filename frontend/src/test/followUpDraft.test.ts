@@ -31,6 +31,8 @@ describe('followUpRequest', () => {
       profileId: 'profile-2',
       thinking: 'high',
       permissionMode: 'full_access',
+      agentMode: 'plan',
+      selectedSkill: 'review',
     })
 
     expect(request.input).toMatchObject({
@@ -40,6 +42,9 @@ describe('followUpRequest', () => {
       chat_profile_id: 'profile-2',
       thinking_effort: 'high',
       permission_mode: 'full_access',
+      agent_mode: 'plan',
+      requested_skill: 'review',
+      skill_arguments: text,
       attachment_ordinals: [3],
       retained_attachments: [{ id: 'stored-1', ordinal: 2 }],
     })

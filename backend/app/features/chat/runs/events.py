@@ -124,7 +124,28 @@ def add_event(
 
 _NARRATIVE_MAX_CHARS = 4_000
 _NARRATIVE_SUCCESS_INTERVAL = 10
-_STREAM_FLUSH_SECONDS = 0.1
+_STREAM_FLUSH_SECONDS = 0.04
+_stream_waiters: dict[str, set[asyncio.Event]] = {}
+
+
+def subscribe_run_stream(run_id: str) -> asyncio.Event:
+    signal = asyncio.Event()
+    _stream_waiters.setdefault(run_id, set()).add(signal)
+    return signal
+
+
+def unsubscribe_run_stream(run_id: str, signal: asyncio.Event) -> None:
+    waiters = _stream_waiters.get(run_id)
+    if not waiters:
+        return
+    waiters.discard(signal)
+    if not waiters:
+        _stream_waiters.pop(run_id, None)
+
+
+def notify_run_stream(run_id: str) -> None:
+    for signal in tuple(_stream_waiters.get(run_id, ())):
+        signal.set()
 
 
 def assistant_stream_observer(run_id: str):
@@ -160,6 +181,7 @@ def assistant_stream_observer(run_id: str):
                 detail=text,
             )
             session.commit()
+            notify_run_stream(run_id)
             persisted = text
             last_flush = time.perf_counter()
 

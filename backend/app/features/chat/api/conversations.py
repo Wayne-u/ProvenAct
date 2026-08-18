@@ -255,6 +255,7 @@ def get_context_preview(
         extra_tools = [
             *chat_workspace_tools(
                 resolved.workspace,
+                supports_vision=profile.supports_vision,
             ),
             *network_tools(network_snapshot),
             *skill_tools(active_run.id if active_run else "", resolved.workspace),

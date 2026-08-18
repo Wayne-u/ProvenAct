@@ -101,9 +101,6 @@ class JobWorker:
     def cancel_conversation_run(self, run_id: str) -> bool:
         return self.run_supervisor.cancel(run_id)
 
-    def interrupt_conversation_run_for_guidance(self, run_id: str) -> bool:
-        return self.run_supervisor.interrupt_for_guidance(run_id)
-
     async def run(self) -> None:
         while not self.stopping:
             await promote_followups(

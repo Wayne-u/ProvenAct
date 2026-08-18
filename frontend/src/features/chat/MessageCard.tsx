@@ -1,12 +1,14 @@
 import { GitFork, RotateCcw, Sparkles } from 'lucide-react'
 import { useState } from 'react'
-import { MarkdownContent } from '../../shared/MarkdownContent'
+import { MarkdownContent, StreamingMarkdownContent } from '../../shared/MarkdownContent'
 import type { ConversationRun, Message, MessageReference, RunEvent } from '../../shared/types'
 import { RunDisclosure } from './RunDisclosure'
 import { CodeChangesCard } from './CodeChangesCard'
 import { citationHref, citationKey, citationLabel } from './citations'
 import { MessageAttachments } from './MessageAttachments'
 import { projectAssistantStream } from './assistantStream'
+import { isActiveRunStatus } from './conversationHistory'
+import { usePacedText } from './usePacedText'
 
 function messageText(message: Message, run?: ConversationRun) {
   if (message.content) return message.content
@@ -59,6 +61,8 @@ export function MessageCard({
   const text = stream
     ? stream.text || (run && ['failed', 'canceled'].includes(run.status) ? messageText(message, run) : '')
     : messageText(message, run)
+  const streaming = Boolean(stream && run && isActiveRunStatus(run.status))
+  const visibleText = usePacedText(text, streaming)
   const citations = message.citations.length > 0 && (
     <div className="citation-chips">{message.citations.map((citation) => (
       citationHref(citation)
@@ -83,8 +87,10 @@ export function MessageCard({
         )}
         {message.role === 'user' && <MessageAttachments attachments={message.attachments || []} />}
         {message.role === 'user' && run?.active_skill?.invocation === 'manual' ? (
-          <div className="message-user-prompt"><span className="message-user-skill"><Sparkles size={14} /><strong>{run.active_skill.name}</strong></span>{text && <MarkdownContent enabled={false} text={text} />}</div>
-        ) : text && <div><MarkdownContent enabled={message.role === 'assistant'} text={text} /></div>}
+          <div className="message-user-prompt"><span className="message-user-skill"><Sparkles size={14} /><strong>{run.active_skill.name}</strong></span>{visibleText && <MarkdownContent enabled={false} text={visibleText} />}</div>
+        ) : visibleText && <div>{streaming
+          ? <StreamingMarkdownContent text={visibleText} />
+          : <MarkdownContent enabled={message.role === 'assistant'} text={visibleText} />}</div>}
         {message.role === 'user' && message.references.length ? (
           <small className="message-scope">
             {message.references.map(referenceLabel).join('、')}

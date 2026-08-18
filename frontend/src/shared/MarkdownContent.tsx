@@ -1,4 +1,5 @@
-import { isValidElement, type ReactNode } from 'react'
+import { isValidElement, memo, type ReactNode } from 'react'
+import { marked } from 'marked'
 import ReactMarkdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
@@ -15,11 +16,33 @@ function MarkdownPre({ children }: { children?: ReactNode }) {
   return <pre>{children}</pre>
 }
 
+const remarkPlugins = [remarkGfm, remarkMath]
+const rehypePlugins = [rehypeKatex]
+const components = { pre: MarkdownPre }
+
+const MarkdownBody = memo(function MarkdownBody({ text }: { text: string }) {
+  return <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>{text}</ReactMarkdown>
+})
+
 export function MarkdownContent({ text, enabled }: { text: string; enabled: boolean }) {
   if (!enabled) return <div className="answer-text">{text}</div>
   return (
     <div className="answer-text markdown-content">
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{ pre: MarkdownPre }}>{text}</ReactMarkdown>
+      <MarkdownBody text={text} />
+    </div>
+  )
+}
+
+export function StreamingMarkdownContent({ text }: { text: string }) {
+  const tokens = marked.lexer(text, { gfm: true })
+  let lastContent = tokens.length - 1
+  while (lastContent >= 0 && tokens[lastContent]?.type === 'space') lastContent -= 1
+  const stable = tokens.slice(0, Math.max(0, lastContent)).map((token) => token.raw).join('')
+  const pending = text.slice(stable.length)
+  return (
+    <div className="answer-text markdown-content">
+      {stable && <MarkdownBody text={stable} />}
+      {pending && <MarkdownBody text={pending} />}
     </div>
   )
 }

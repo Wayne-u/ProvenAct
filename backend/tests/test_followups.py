@@ -5,6 +5,7 @@ import hashlib
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 
 from app.features.chat.context.models import ContextGeneration
 from app.features.chat.attachments import StagedAttachment
@@ -14,7 +15,11 @@ from app.features.chat.followups.guidance import run_boundary_inputs
 from app.features.chat.followups.guidance import recover_orphaned_guidance
 from app.features.chat.followups.api import list_followups, steer_run
 from app.features.chat.followups.models import ConversationFollowUp
-from app.features.chat.followups.promotion import _pending_candidates, _promote_conversation, _run_body
+from app.features.chat.followups.promotion import (
+    _pending_candidates,
+    _promote_conversation,
+    _run_body,
+)
 from app.features.chat.followups.schemas import (
     ComposerMention,
     FollowUpWrite,
@@ -129,9 +134,13 @@ def _staged(tmp_path, ordinal: int, value: bytes) -> StagedAttachment:
 def test_followup_slot_keeps_config_snapshot_and_rejects_a_second_message(tmp_path):
     conversation_id, _run_id, profile_id = _active_conversation(tmp_path)
     with SessionLocal() as session:
-        body = _body(profile_id, "first").model_copy(update={
-            "agent_mode": "plan", "requested_skill": "review-code", "skill_arguments": "first",
-        })
+        body = _body(profile_id, "first").model_copy(
+            update={
+                "agent_mode": "plan",
+                "requested_skill": "review-code",
+                "skill_arguments": "first",
+            }
+        )
         item = create_followup(session, conversation_id, body, [])
         session.commit()
         assert item.thinking_effort == "low"
@@ -143,6 +152,13 @@ def test_followup_slot_keeps_config_snapshot_and_rejects_a_second_message(tmp_pa
         with pytest.raises(FollowUpConflict) as raised:
             create_followup(session, conversation_id, _body(profile_id, "second"), [])
         assert raised.value.code == "FOLLOWUP_SLOT_OCCUPIED"
+
+
+def test_followup_skill_fields_match_run_creation_constraints():
+    with pytest.raises(ValueError):
+        FollowUpWrite.model_validate({"content": "run", "requested_skill": "Invalid Skill"})
+    with pytest.raises(ValueError):
+        FollowUpWrite.model_validate({"content": "run", "skill_arguments": "x" * 10_001})
 
 
 def test_editing_pauses_promotion_and_preserves_slot_position(tmp_path):
@@ -218,9 +234,10 @@ def test_followup_rejects_invalid_scope_before_entering_queue(tmp_path):
         with pytest.raises(ScopeError) as raised:
             create_followup(session, conversation_id, body, [])
         assert raised.value.code == "invalid_workspace_path"
-        assert session.query(ConversationFollowUp).filter_by(
-            conversation_id=conversation_id
-        ).count() == 0
+        assert (
+            session.query(ConversationFollowUp).filter_by(conversation_id=conversation_id).count()
+            == 0
+        )
 
 
 @pytest.mark.asyncio
@@ -241,9 +258,7 @@ async def test_guidance_is_consumed_once_without_changing_prefix(tmp_path):
     second = await run_boundary_inputs(run_id, state)
     assert len(first.messages) == 1
     assert "change course" in str(first.messages[0]["content"])
-    assert "下一次响应必须自然说明调整后的工作范围或方向" in str(
-        first.messages[0]["content"]
-    )
+    assert "下一次响应必须自然说明调整后的工作范围或方向" in str(first.messages[0]["content"])
     assert second.messages == []
     assert state.prefix_hash == "stable-prefix"
 
@@ -264,10 +279,14 @@ async def test_first_narrative_after_guidance_is_visible_in_message_history(tmp_
     await narrative_observer(run_id)("范围已经调整，接下来把实现扩展到 Transformer。")
 
     with SessionLocal() as session:
-        note = session.query(RunEvent).filter_by(
-            run_id=run_id,
-            event_type="assistant_note",
-        ).one()
+        note = (
+            session.query(RunEvent)
+            .filter_by(
+                run_id=run_id,
+                event_type="assistant_note",
+            )
+            .one()
+        )
         assert note.title == ""
         messages = list_messages(conversation_id, session)
         assistant = next(message for message in messages if message.role == "assistant")
@@ -368,16 +387,8 @@ async def test_steer_resumes_waiting_run_and_uses_current_run_config(tmp_path):
         assert next_item.status == "pending"
 
 
-def test_steer_interrupts_a_running_model_request(tmp_path, monkeypatch):
-    from app.background.worker import worker
-
+def test_steer_keeps_a_running_task_alive_until_the_next_boundary(tmp_path):
     conversation_id, run_id, profile_id = _active_conversation(tmp_path)
-    interrupted = []
-    monkeypatch.setattr(
-        worker,
-        "interrupt_conversation_run_for_guidance",
-        lambda target: interrupted.append(target) or True,
-    )
     with SessionLocal() as session:
         item = create_followup(
             session,
@@ -392,9 +403,32 @@ def test_steer_interrupts_a_running_model_request(tmp_path, monkeypatch):
             session,
         )
         run = session.get(ConversationRun, run_id)
-        assert run.status == "queued"
-        assert run.current_activity == "已收到用户引导，等待继续"
-    assert interrupted == [run_id]
+        assert run.status == "running"
+        assert run.current_activity != "已收到用户引导，等待继续"
+
+
+def test_manual_shell_run_rejects_steer(tmp_path):
+    conversation_id, run_id, profile_id = _active_conversation(tmp_path)
+    with SessionLocal() as session:
+        item = create_followup(
+            session,
+            conversation_id,
+            _body(profile_id, "do something else"),
+            [],
+        )
+        run = session.get(ConversationRun, run_id)
+        run.run_kind = "manual_shell"
+        session.commit()
+
+        with pytest.raises(HTTPException) as raised:
+            steer_run(
+                run_id,
+                SteerCreate(followup_id=item.id, generation_id=item.generation_id),
+                session,
+            )
+
+    assert raised.value.status_code == 409
+    assert raised.value.detail["code"] == "STEER_UNSUPPORTED"
 
 
 def test_terminal_run_returns_unapplied_guidance_to_queue(tmp_path):
@@ -441,9 +475,7 @@ def test_edit_reuses_uploaded_attachment_and_only_stores_new_file(tmp_path):
     conversation_id, _run_id, profile_id = _active_conversation(tmp_path)
     first_file = _staged(tmp_path, 1, b"first")
     with SessionLocal() as session:
-        body = _body(profile_id, "with files").model_copy(
-            update={"attachment_ordinals": [1]}
-        )
+        body = _body(profile_id, "with files").model_copy(update={"attachment_ordinals": [1]})
         item = create_followup(session, conversation_id, body, [first_file])
         session.commit()
         existing = followup_attachments(session, item.id)[0]
@@ -455,14 +487,10 @@ def test_edit_reuses_uploaded_attachment_and_only_stores_new_file(tmp_path):
         body = _body(profile_id, "edited files").model_copy(
             update={
                 "attachment_ordinals": [1],
-                "retained_attachments": [
-                    RetainedAttachment(id=attachment_id, ordinal=2)
-                ],
+                "retained_attachments": [RetainedAttachment(id=attachment_id, ordinal=2)],
             }
         )
-        item, _removed = save_edit(
-            session, conversation_id, item_id, body, [second_file]
-        )
+        item, _removed = save_edit(session, conversation_id, item_id, body, [second_file])
         session.commit()
         attachments = followup_attachments(session, item.id)
         assert [entry.ordinal for entry in attachments] == [1, 2]

@@ -7,7 +7,7 @@ import type {CollectionData, CollectionKind, ManagerData, ManagerKind} from '../
 import {ApprovalPrompt} from './ApprovalPrompt.js'
 import {BackgroundTasksPanel} from './BackgroundTasksPanel.js'
 import {Composer} from './Composer.js'
-import {FollowUpPanel, FollowUpStrip} from './FollowUpQueue.js'
+import {FollowUpStrip} from './FollowUpQueue.js'
 import {commandsForSkills} from './CommandMenu.js'
 import {ContextPanel} from './ContextPanel.js'
 import {Picker, type PickerItem} from './Picker.js'
@@ -21,6 +21,7 @@ import {WelcomePanel} from './WelcomePanel.js'
 import {buildPickerItems, helpText, pickerTitle, selectedPickerId, visiblePickerItems} from './appView.js'
 import {ManagementPanel} from './ManagementPanel.js'
 import {CollectionPicker} from './CollectionPicker.js'
+import {LiveProcessBar} from './LiveProcessBar.js'
 import {composerHistory, messageItems, optimisticUserMessage, retainedEvent} from './appTimeline.js'
 import type {AppContext, AppProps, ApprovalRequest, ApprovalResolution, RollbackMode, StreamUpdate} from './AppContracts.js'
 import {useComposerScope} from './useComposerScope.js'
@@ -30,12 +31,12 @@ import {useKeyInput} from './useKeyInput.js'
 import {handleAppCommand} from './appCommands.js'
 type RunAction = {stage: 'target'; selectedRunId?: string} | {stage: 'rollback'; checkpoint: RevertCheckpoint}
 const nextDetailLevel = (current: 0 | 1 | 2): 0 | 1 | 2 => current === 0 ? 1 : current === 1 ? 2 : 0
-const detailHint = (level: 0 | 1 | 2): string => level === 0 ? '展开工具详情' : level === 1 ? '展开 Shell 输出' : '折叠工具详情'
+const detailHint = (level: 0 | 1 | 2): string => level === 0 ? '摘要' : level === 1 ? '详情' : '收起'
 export function App({
   initial, themeMode, toolDetails, alternateScroll = false, mouseScroll = false, onScrollMode,
   onProject, onConversation, onProfile, onNewConversation, onHome, onPreference, onRename, onClear,
   onCompact, onFork, onRollback, onOpenRevert, onOpenManager, onManageAction, onOpenCollection, onCollectionAction,
-  onTasks, onTaskOutput, onStopTask, followUpActions, onPrompt, onShell, onResume, onCancel,
+  onTasks, onTaskOutput, onToolOutput, onStopTask, followUpActions, onPrompt, onShell, onResume, onCancel,
 }: AppProps) {
   const {exit} = useApp()
   const {columns, rows} = useWindowSize()
@@ -44,7 +45,7 @@ export function App({
   const [items, setItems] = useState(() => messageItems(initial.messages, initial.events,
     initial.navigation.conversation?.agent_mode ?? initial.agentMode))
   const [resumeRunId, setResumeRunId] = useState(initial.activeRunId)
-  const [mode, setMode] = useState<'chat' | 'picker' | 'help' | 'manage' | 'collection' | 'tasks' | 'queue'>('chat')
+  const [mode, setMode] = useState<'chat' | 'picker' | 'help' | 'manage' | 'collection' | 'tasks'>('chat')
   const [contextVisible, setContextVisible] = useState(false)
   const [managerData, setManagerData] = useState<ManagerData>()
   const [collectionData, setCollectionData] = useState<CollectionData>()
@@ -75,7 +76,7 @@ export function App({
   const queue = useAppFollowUps({
     initial: initial.followUps ?? [], conversationId: navigation.conversation?.id,
     runActive: Boolean(active?.runId || resumeRunId), actions: followUpActions,
-    profileId: navigation.profile?.id, thinkingEffort, permissionMode, files, references,
+    profileId: navigation.profile?.id, thinkingEffort, permissionMode, agentMode, files, references, selectedSkill,
     setDraft, setFiles, setReferences, setSelectedSkill, clearScope: clearContext,
   })
   const narrow = columns < 80
@@ -83,6 +84,7 @@ export function App({
   const approvalResolver = useRef<(decision: ApprovalResolution) => void>(undefined)
   const resuming = useRef(false)
   const preferenceSaving = useRef(false)
+  const canceling = useRef(false)
   const agentPreference = useAgentModePreference({
     initial: agentMode,
     ...(onPreference ? {save: (value: string) => onPreference('agent', value)} : {}),
@@ -96,6 +98,7 @@ export function App({
   const shownPickerItems = visiblePickerItems(pickerKind, pickerItems)
   const currentPickerId = selectedPickerId(pickerKind, navigation, permissionMode, thinkingEffort, agentMode)
   const historyRuns = useMemo(() => runChoices(items), [items])
+  const hasTools = useMemo(() => items.some((item) => item.kind === 'event' && item.event.tool) || Boolean(active?.event?.tool), [active?.event, items])
   const promptHistory = useMemo(() => composerHistory(items, inputMode), [inputMode, items])
   const commandOptions = useMemo(() => commandsForSkills(skills), [skills])
   const help = useMemo(() => helpText(commandOptions), [commandOptions])
@@ -120,7 +123,8 @@ export function App({
     resolve?.(decision)
   }
   const updateStream: StreamUpdate = (state) => {
-    setActive((current) => state.generationId || !current?.generationId
+    const finished = state.event?.event_type === 'done'
+    setActive((current) => finished ? undefined : state.generationId || !current?.generationId
       ? state : {...state, generationId: current.generationId})
     if (state.contextUsedTokens !== undefined) {
       setContextBudget((current) => current && ({
@@ -134,24 +138,44 @@ export function App({
     }
     const retained = retainedEvent(state)
     if (retained) setItems((current) => current.some((item) => item.id === retained.id) ? current : [...current, retained])
+    if (state.event?.event_type === 'guidance_applied') void queue.reload()
+  }
+  const supersedeApproval = () => {
+    if (!approval) return
+    const resolve = approvalResolver.current
+    approvalResolver.current = undefined; setApproval(undefined); setApprovalFocused(true); resolve?.('superseded')
+  }
+  const guideCurrent = async () => {
+    if (inputMode !== 'chat' || !active?.generationId || active.status === 'canceling') {
+      setNotice('当前没有可引导的活动运行'); return
+    }
+    if (!draft.trim() && !queue.items.length) { setNotice('输入引导内容后按 Alt+G'); return }
+    if (await queue.guide(draft, active.runId, active.generationId)) { setNotice(''); supersedeApproval() }
+  }
+  const cancelRun = async (runId: string) => {
+    if (!onCancel || canceling.current) return
+    const previous = active
+    const pendingApproval = approval
+    canceling.current = true; setNotice('')
+    if (pendingApproval) setApprovalFocused(false)
+    setActive((current) => current?.runId === runId ? {...current, status: 'canceling', activity: '正在取消运行…'} : current)
+    try { await onCancel(runId); if (pendingApproval) supersedeApproval() }
+    catch (error) {
+      setActive((current) => current?.runId === runId ? previous : current)
+      if (pendingApproval) setApprovalFocused(true)
+      setNotice((error as Error).message)
+    } finally { canceling.current = false }
   }
   const applyContext = (context: AppContext) => {
     setNavigation(context.navigation)
     setItems(messageItems(
       context.messages, context.events, context.navigation.conversation?.agent_mode ?? context.agentMode,
     ))
-    setResumeRunId(context.activeRunId)
-    setResources(context.resources ?? [])
-    setSkills(context.skills ?? [])
-    setGitBranch(context.gitBranch)
-    setContextPercent(context.contextPercent)
-    setContextBudget(context.contextBudget)
-    setThinkingEffort(context.thinkingEffort ?? 'medium')
-    setPermissionMode(context.permissionMode ?? 'ask')
+    setResumeRunId(context.activeRunId); setResources(context.resources ?? []); setSkills(context.skills ?? [])
+    setGitBranch(context.gitBranch); setContextPercent(context.contextPercent); setContextBudget(context.contextBudget)
+    setThinkingEffort(context.thinkingEffort ?? 'medium'); setPermissionMode(context.permissionMode ?? 'ask')
     const nextAgentMode = context.agentMode ?? 'default'
-    agentPreference.sync(nextAgentMode)
-    setSelectedSkill(undefined)
-    queue.replace(context.followUps ?? [])
+    agentPreference.sync(nextAgentMode); setSelectedSkill(undefined); queue.replace(context.followUps ?? [])
   }
   const applyPreference = (context: PreferenceContext) => {
     setNavigation(context.navigation)
@@ -160,14 +184,9 @@ export function App({
     agentPreference.accept(context.agentMode)
   }
   const applyRunContext = (context: AppContext) => {
-    setNavigation(context.navigation)
-    setResources(context.resources ?? [])
-    setSkills(context.skills ?? [])
-    setGitBranch(context.gitBranch)
-    setContextPercent(context.contextPercent)
-    setContextBudget(context.contextBudget)
-    setThinkingEffort(context.thinkingEffort ?? 'medium')
-    setPermissionMode(context.permissionMode ?? 'ask')
+    setNavigation(context.navigation); setResources(context.resources ?? []); setSkills(context.skills ?? [])
+    setGitBranch(context.gitBranch); setContextPercent(context.contextPercent); setContextBudget(context.contextBudget)
+    setThinkingEffort(context.thinkingEffort ?? 'medium'); setPermissionMode(context.permissionMode ?? 'ask')
     const nextAgentMode = context.agentMode ?? 'default'
     agentPreference.accept(nextAgentMode)
   }
@@ -193,13 +212,27 @@ export function App({
       setBusy(false)
     })
   }, [busy, resumeRunId, onResume])
-  const menuScroll = composerMenu || ['picker', 'manage', 'collection', 'tasks', 'queue'].includes(mode)
+  const menuScroll = composerMenu || ['picker', 'manage', 'collection', 'tasks'].includes(mode)
   const scrollMode = menuScroll ? 'alternate' : mouseScroll && mode === 'chat' ? 'mouse' : alternateScroll ? 'alternate' : 'off'
   useEffect(() => { onScrollMode?.(scrollMode) }, [onScrollMode, scrollMode])
   useKeyInput((input, key) => {
+    if (key.meta && input.toLowerCase() === 'g') { if (!composerMenu) void guideCurrent(); return }
     if (key.ctrl && input.toLowerCase() === 'o') {
-      setDetailLevel(nextDetailLevel)
+      const next = nextDetailLevel(detailLevel)
+      setDetailLevel(next === 2 && !hasTools ? 0 : next)
       return
+    }
+    if (key.ctrl && input.toLowerCase() === 'c') {
+      const runId = active?.runId ?? resumeRunId
+      if (runId && onCancel) void cancelRun(runId)
+      else if (draft) setDraft('')
+      else if (!busy) exit()
+      return
+    }
+    const pending = queue.items[0]
+    if (pending?.mode === 'queue' && pending.status === 'pending' && !draft && !contextItems.length && !queue.retainedContext.length) {
+      if (key.meta && input.toLowerCase() === 'e') { void queue.beginEdit(pending.id); return }
+      if (key.meta && input.toLowerCase() === 'd') { void queue.remove(pending.id); return }
     }
     if (approval && key.tab) { setApprovalFocused((current) => !current); return }
     if (runAction || (approval && approvalFocused)) return
@@ -229,13 +262,6 @@ export function App({
       return
     }
     if (key.ctrl && input === 'p' && !busy) { setPickerKind(undefined); setMode('picker') }
-    if (key.ctrl && input === 'c') {
-      if (active?.runId && onCancel) {
-        setNotice('正在取消运行…')
-        void onCancel(active.runId).catch((error: unknown) => setNotice((error as Error).message))
-      } else if (draft) setDraft('')
-      else if (!busy) exit()
-    }
     if (key.ctrl && input === 'd' && !draft && !busy) exit()
   }, {isActive: mode === 'chat'})
   useKeyInput((_input, key) => key.escape && setMode('chat'), {isActive: mode === 'help'})
@@ -358,6 +384,10 @@ export function App({
   const runActive = Boolean(active?.runId || resumeRunId)
   const startPrompt = (value: string, requestedSkill = selectedSkill) => {
     if ((runActive || queue.editing) && followUpActions) { void queue.submit(value); return }
+    if (queue.items.length) {
+      setNotice(queue.items[0]?.mode === 'steer' ? '当前引导尚未生效，输入已保留' : '待处理消息即将开始，输入已保留')
+      return
+    }
     if (!onPrompt || busy) {
       if (busy) setNotice('当前回答仍在生成，输入已保留')
       return
@@ -388,7 +418,13 @@ export function App({
         {kind: 'message', id: `message-${result.assistantMessage.id}`, message: result.assistantMessage},
       ])
       setNotice('')
-    }).catch((error: unknown) => {
+    }).catch(async (error: unknown) => {
+      const recovered = !runStarted ? await queue.recoverRunConflict(error, value, requestedSkill) : undefined
+      if (recovered && !(recovered instanceof Error)) {
+        setItems((current) => current.filter((item) => item.id !== `message-${optimisticId}`))
+        applyContext(recovered); setNotice(recovered.notice ?? ''); return
+      }
+      if (recovered instanceof Error) error = recovered
       if (!runStarted) {
         setItems((current) => current.filter((item) => item.id !== `message-${optimisticId}`))
         setDraft(value); setFiles(submittedFiles); setReferences(submittedReferences); setSelectedSkill(requestedSkill)
@@ -471,10 +507,9 @@ export function App({
     }
     if (handleAppCommand(value, {
       hasConversation: Boolean(navigation.conversation), busy, detailLevel,
-      ...(active?.runId ? {activeRunId: active.runId} : {}), historyRunIds: historyRuns.map((item) => item.id),
+      ...((active?.runId ?? resumeRunId) ? {activeRunId: active?.runId ?? resumeRunId} : {}), historyRunIds: historyRuns.map((item) => item.id),
       exit, draft: setDraft, notice: setNotice, help: () => setMode('help'),
       context: () => setContextVisible((current) => !current),
-      queue: () => { queue.clearError(); setMode('queue') },
       manager: openManager, collection: openCollection,
       clear: () => { setPickerKind('clear'); setMode('picker') },
       rename: (title) => runConversationAction('重命名会话', onRename ? () => onRename(title) : undefined),
@@ -482,20 +517,14 @@ export function App({
       picker: (kind) => { setPickerKind(kind); setMode('picker') }, create: createConversation, home: returnHome,
       fork: forkConversation, revert: openRevert,
       details: (next) => {
-        setDetailLevel(next); setNotice(next === 0 ? '全部工具详情已折叠' : next === 1 ? '全部工具详情已展开' : 'Shell 详细输出已展开')
+        const resolved = next === 2 && !hasTools ? 0 : next
+        setDetailLevel(resolved)
+        setNotice(resolved === 0 ? '工具详情已折叠' : resolved === 1 ? '工具摘要已展开' : '')
       },
-      ...(onCancel ? {cancel: onCancel} : {}), attach: setResumeRunId,
+      ...(onCancel ? {cancel: cancelRun} : {}), attach: setResumeRunId,
       reference: (reference) => setReferences((current) => [...current, reference]), clearScope: clearContext,
     })) return
     startPrompt(value)
-  }
-  const steerQueued = async (id: string, runId: string, generationId: string) => {
-    const guided = await queue.steer(id, runId, generationId)
-    if (guided && approval) {
-      const resolve = approvalResolver.current
-      approvalResolver.current = undefined; setApproval(undefined); setApprovalFocused(true); resolve?.('superseded')
-    }
-    return guided
   }
   const composerContext = [...contextItems, ...queue.retainedContext]
   const conversationLayer = mode === 'chat' || mode === 'tasks'
@@ -509,9 +538,9 @@ export function App({
             thinkingEffort={thinkingEffort} permissionMode={permissionMode} agentMode={agentMode}
           /></Box>}
         <TranscriptViewport enabled={mode === 'chat'} items={items} theme={theme} details={detailLevel > 0}
-          shellOutput={detailLevel === 2} alternateScroll={!mouseScroll && alternateScroll && !composerMenu}
+          fullDetails={detailLevel === 2} {...(onToolOutput ? {onToolOutput} : {})}
+          alternateScroll={!mouseScroll && alternateScroll && !composerMenu}
           mouseScroll={mouseScroll && !composerMenu} {...(active ? {active} : {})} />
-        {navigation.conversation && <Text dimColor>Ctrl+O {detailHint(detailLevel)}</Text>}
         {contextVisible && <ContextPanel {...(contextBudget ? {budget: contextBudget} : {})} theme={theme} />}
       </Box>}
       {approval && approvalFocused && mode === 'chat'
@@ -538,11 +567,6 @@ export function App({
           )} onClose={() => setMode('chat')} />
       ) : mode === 'tasks' && onTasks && onTaskOutput && onStopTask ? (
         <BackgroundTasksPanel theme={theme} onLoad={onTasks} onOutput={onTaskOutput} onStop={onStopTask} onClose={() => setMode('chat')} />
-      ) : mode === 'queue' ? (
-        <FollowUpPanel items={queue.items} busyId={queue.busyId} error={queue.error}
-          canEdit={!draft && !composerContext.length} theme={theme}
-          {...(active?.generationId ? {activeRun: {id: active.runId, generationId: active.generationId}} : {})}
-          onEdit={queue.beginEdit} onSteer={steerQueued} onDelete={queue.remove} onClose={() => setMode('chat')} />
       ) : !approval && !runAction && hasStatus && (
         <Box flexDirection="column" marginTop={1}>
           {!active && !navigation.project && <Text {...inkColor(theme.warning)}>当前目录尚未创建项目，发送第一条消息时会自动创建。</Text>}
@@ -552,13 +576,19 @@ export function App({
         </Box>
       )}
       {mode === 'chat' && !runAction && <Box flexDirection="column">
+        {active && <LiveProcessBar state={active} theme={theme} />}
         <FollowUpStrip items={queue.items} error={queue.error} theme={theme} />
         {queue.editing && <Text {...inkColor(theme.warning)}>编辑排队消息 · Ctrl+X 取消编辑</Text>}
         {approval && <Text dimColor>{approvalFocused
           ? 'Tab 切换批准选项 / 排队输入 · 当前：批准选项'
           : '批准请求已收起 · Tab 返回批准选项 · 当前：排队输入'}</Text>}
-        <Composer theme={theme} active={Boolean(inputMode === 'shell' ? onShell : onPrompt)} focused={!approval || !approvalFocused}
-          queueing={runActive} value={draft} inputMode={inputMode} alternateScroll={!mouseScroll && alternateScroll}
+        {navigation.conversation && <Text wrap="truncate-end" dimColor>
+          {active?.generationId && active.status !== 'canceling' ? 'Alt+G 引导 · Ctrl+C 取消 · ' : ''}Ctrl+O {detailHint(detailLevel)} · Ctrl+B 后台 · Ctrl+E 多行 · Ctrl+P 切换
+        </Text>}
+        <Composer key={queue.editing?.id ?? 'composer'} theme={theme} active={Boolean(inputMode === 'shell' ? onShell : onPrompt)}
+          focused={!approval || !approvalFocused}
+          followUpMode={queue.editing ? 'editing' : queue.items.length ? 'blocked' : runActive ? 'enqueue' : undefined}
+          value={draft} inputMode={inputMode} alternateScroll={!mouseScroll && alternateScroll}
           allowEmpty={files.length > 0 || queue.retainedContext.length > 0} commands={commandOptions} resources={resources} status={composerStatus}
           contextItems={composerContext} history={promptHistory} onChange={changeDraft} onSubmit={submit}
           onResource={(resource) => addResource(resource, queue.fileLimit)}

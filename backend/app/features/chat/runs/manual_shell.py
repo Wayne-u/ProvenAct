@@ -176,6 +176,8 @@ async def process_manual_shell_run(run_id: str) -> None:
         assistant = session.get(Message, run.assistant_message_id) if run else None
         if not run or run.run_kind != "manual_shell" or not user_message or not assistant:
             raise RuntimeError("手动 Shell 运行数据无效")
+        if run.status != "queued":
+            return
         command = user_message.content.removeprefix("!")
         run.status = "running"
         run.stage = "shell"

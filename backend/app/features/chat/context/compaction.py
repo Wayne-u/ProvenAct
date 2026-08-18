@@ -63,7 +63,12 @@ def _request_context(
     project = session.get(Project, conversation.project_id)
     if not project:
         raise ContextCompactionError("项目不存在")
-    workspace_specs = tuple(chat_workspace_tools(resolved.workspace))
+    workspace_specs = tuple(
+        chat_workspace_tools(
+            resolved.workspace,
+            supports_vision=profile.supports_vision,
+        )
+    )
     network_specs = tuple(
         network_tools(create_run_network_snapshot(session, conversation.project_id))
     )

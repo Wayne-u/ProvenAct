@@ -64,6 +64,7 @@ class ToolResult:
     fields: list[DisplayField] = field(default_factory=list)
     citations: list[dict[str, Any]] = field(default_factory=list)
     model_payload: dict[str, Any] | None = None
+    model_content: list[dict[str, Any]] = field(default_factory=list)
     terminal_content: str = ""
     terminal: bool = False
     context_key: str = ""

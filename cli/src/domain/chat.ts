@@ -187,6 +187,8 @@ const runtimeTaskSchema = z.object({
   timed_out: z.boolean(),
   artifact_available: z.boolean(),
   error: z.string(),
+  notification_run_id: z.string().nullable(),
+  notification_consumed_at: z.string().nullable(),
   created_at: z.string(),
   started_at: z.string().nullable(),
   finished_at: z.string().nullable(),
@@ -208,6 +210,7 @@ export type RunReference =
 export type Message = z.infer<typeof messageSchema>
 export type ConversationRun = z.infer<typeof runSchema>
 export type RunEvent = z.infer<typeof runEventSchema>
+export type ToolExecution = z.infer<typeof toolExecutionSchema>
 export type ToolApproval = z.infer<typeof approvalSchema>
 export type ApprovalDecision = 'once' | 'conversation' | 'reject'
 export type ContextBudget = z.infer<typeof contextBudgetSchema>
@@ -294,6 +297,13 @@ export class ChatClient {
 
   stopTask(conversationId: string, taskId: string): Promise<RuntimeTask> {
     return this.api.request(`/conversations/${conversationId}/tasks/${taskId}/stop`, runtimeTaskSchema, {method: 'POST'})
+  }
+
+  async toolOutput(executionId: string): Promise<string> {
+    const response = await this.api.fetch(`/tool-executions/${executionId}/output`, {
+      headers: {Accept: 'text/plain'},
+    })
+    return response.text()
   }
 
   skills(projectId: string): Promise<SkillSummary[]> {

@@ -169,33 +169,8 @@ async def test_run_supervisor_cancel_is_exact_and_stop_requests_all(
     assert canceled == set(run_ids)
     assert supervisor.active_run_ids == ()
     with SessionLocal() as session:
-        statuses = {
-            session.get(ConversationRun, run_id).status for run_id in run_ids[1:]
-        }
+        statuses = {session.get(ConversationRun, run_id).status for run_id in run_ids[1:]}
     assert statuses == {"canceling"}
-
-
-@pytest.mark.asyncio
-async def test_run_supervisor_marks_guidance_interrupt(tmp_path: Path):
-    run_id = _queued_runs(tmp_path, 1)[0]
-    started = asyncio.Event()
-    reason = []
-
-    async def process(_run_id: str) -> None:
-        started.set()
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError as exc:
-            reason.extend(exc.args)
-            raise
-
-    supervisor = ConversationRunSupervisor(process, parallelism=1)
-    await supervisor.start()
-    assert supervisor.launch(run_id)
-    await started.wait()
-    assert supervisor.interrupt_for_guidance(run_id)
-    await supervisor.wait_for_idle()
-    assert reason == ["guidance"]
 
 
 @pytest.mark.asyncio
@@ -233,9 +208,7 @@ async def test_approval_and_failure_release_slots_without_blocking_other_runs(
     release_third.set()
     await supervisor.wait_for_idle()
     with SessionLocal() as session:
-        statuses = [
-            session.get(ConversationRun, run_id).status for run_id in run_ids
-        ]
+        statuses = [session.get(ConversationRun, run_id).status for run_id in run_ids]
     assert statuses == ["awaiting_approval", "failed", "succeeded"]
 
 

@@ -216,6 +216,9 @@ export interface FollowUp {
   model_profile_id: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   permission_mode: PermissionMode
+  agent_mode: AgentMode
+  requested_skill: string | null
+  skill_arguments: string
   attachments: MessageAttachment[]
   created_at: string
   updated_at: string
@@ -228,6 +231,9 @@ export interface FollowUpWriteInput {
   chat_profile_id: string
   thinking_effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   permission_mode: PermissionMode
+  agent_mode?: AgentMode
+  requested_skill?: string
+  skill_arguments?: string
   references: RunReference[]
   attachment_ordinals: number[]
   retained_attachments: Array<{ id: string; ordinal: number }>

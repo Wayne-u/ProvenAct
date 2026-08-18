@@ -296,6 +296,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       runId: accepted.run.id,
       cursor: 0,
       text: '',
+      progressText: '',
       status: accepted.run.status,
       activity: accepted.run.current_activity,
       ...(accepted.run.generation_id ? {generationId: accepted.run.generation_id} : {}),
@@ -319,6 +320,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       runId: accepted.run.id,
       cursor: 0,
       text: '',
+      progressText: '',
       status: accepted.run.status,
       activity: accepted.run.current_activity,
       ...(accepted.run.generation_id ? {generationId: accepted.run.generation_id} : {}),
@@ -340,7 +342,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
       throw new Error('只能在当前对话中续接运行，请先用 Ctrl+P 切换对话')
     }
     onUpdate({
-      runId, cursor: 0, text: '', status: existing.status, activity: existing.current_activity,
+      runId, cursor: 0, text: '', progressText: '', status: existing.status, activity: existing.current_activity,
       ...(existing.generation_id ? {generationId: existing.generation_id} : {}),
     })
     const run = await followRun(chat, runId, onUpdate, {
@@ -434,6 +436,7 @@ export async function launchInteractive(runtime: CliRuntime): Promise<void> {
         if (!snapshot.conversation) throw new Error('当前没有会话')
         return chat.taskOutput(snapshot.conversation.id, taskId, before)
       }}
+      onToolOutput={(executionId) => chat.toolOutput(executionId)}
       onStopTask={(taskId) => {
         if (!snapshot.conversation) throw new Error('当前没有会话')
         return chat.stopTask(snapshot.conversation.id, taskId)

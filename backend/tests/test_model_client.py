@@ -185,9 +185,7 @@ async def test_successful_local_unload_releases_the_model_lease(monkeypatch):
     context = AsyncMock()
     context.__aenter__.return_value = client
     released = []
-    monkeypatch.setattr(
-        "app.features.models.client.httpx.AsyncClient", lambda **_kwargs: context
-    )
+    monkeypatch.setattr("app.features.models.client.httpx.AsyncClient", lambda **_kwargs: context)
     monkeypatch.setattr(
         "app.features.models.client.release_local_model",
         lambda base_url, model: released.append((base_url, model)),
@@ -216,9 +214,7 @@ async def test_failed_local_unload_keeps_the_model_lease(monkeypatch):
     context = AsyncMock()
     context.__aenter__.return_value = client
     release = Mock()
-    monkeypatch.setattr(
-        "app.features.models.client.httpx.AsyncClient", lambda **_kwargs: context
-    )
+    monkeypatch.setattr("app.features.models.client.httpx.AsyncClient", lambda **_kwargs: context)
     monkeypatch.setattr("app.features.models.client.release_local_model", release)
 
     with pytest.raises(RuntimeError, match="unload failed"):
@@ -359,7 +355,7 @@ async def test_tool_decision_stream_accumulates_text_tools_and_usage(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_tool_decision_reconnects_an_incomplete_stream_once(monkeypatch):
+async def test_tool_decision_accepts_a_reasoning_only_completed_stream(monkeypatch):
     profile = ModelProfile(
         name="streaming chat",
         kind="chat",
@@ -373,7 +369,7 @@ async def test_tool_decision_reconnects_an_incomplete_stream_once(monkeypatch):
             usage=SimpleNamespace(prompt_tokens=5, completion_tokens=3),
             choices=[
                 SimpleNamespace(
-                    finish_reason="stop",
+                    finish_reason="length",
                     delta=SimpleNamespace(
                         content="",
                         reasoning_content="只有隐藏推理",
@@ -383,26 +379,8 @@ async def test_tool_decision_reconnects_an_incomplete_stream_once(monkeypatch):
             ],
         )
 
-    async def answer_chunks():
-        yield SimpleNamespace(
-            usage=SimpleNamespace(prompt_tokens=5, completion_tokens=2),
-            choices=[
-                SimpleNamespace(
-                    finish_reason="stop",
-                    delta=SimpleNamespace(
-                        content="完成",
-                        reasoning_content=None,
-                        tool_calls=[],
-                    ),
-                )
-            ],
-        )
-
     openai_client = AsyncMock()
-    openai_client.chat.completions.create.side_effect = [
-        incomplete_chunks(),
-        answer_chunks(),
-    ]
+    openai_client.chat.completions.create.return_value = incomplete_chunks()
     context = AsyncMock()
     context.__aenter__.return_value = openai_client
     monkeypatch.setattr(ModelClient, "_client", lambda _self: context)
@@ -414,9 +392,11 @@ async def test_tool_decision_reconnects_an_incomplete_stream_once(monkeypatch):
         on_text_snapshot=AsyncMock(),
     )
 
-    assert decision["content"] == "完成"
-    assert usage["incomplete_stream_reconnects"] == 1
-    assert openai_client.chat.completions.create.await_count == 2
+    assert decision["content"] == ""
+    assert decision["reasoning_content"] == "只有隐藏推理"
+    assert usage["finish_reason"] == "length"
+    assert usage["incomplete_stream_reconnects"] == 0
+    assert openai_client.chat.completions.create.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -579,7 +559,21 @@ async def test_opencode_go_sends_required_tool_choice_when_thinking_is_off(monke
     assert call["tool_choice"] == "required"
 
     await ModelClient(profile).tool_decision_with_usage(
-        [{"role": "user", "content": "查资料"}],
+        [
+            {"role": "user", "content": "查资料"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call-search",
+                        "type": "function",
+                        "function": {"name": "search", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call-search", "content": "结果"},
+        ],
         [{"type": "function", "function": {"name": "search"}}],
         thinking_effort="medium",
         tool_choice="required",
@@ -588,3 +582,4 @@ async def test_opencode_go_sends_required_tool_choice_when_thinking_is_off(monke
     thinking_call = openai_client.chat.completions.create.await_args.kwargs
     assert "tool_choice" not in thinking_call
     assert thinking_call["extra_body"]["thinking"]["type"] == "enabled"
+    assert thinking_call["messages"][1]["reasoning_content"] == ""

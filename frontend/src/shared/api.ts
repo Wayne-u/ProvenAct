@@ -39,8 +39,13 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export class ApiError extends Error {
+  readonly code: string | undefined
+
   constructor(message: string, public status: number, public detail?: unknown) {
     super(message)
+    this.code = detail && typeof detail === 'object' && 'code' in detail
+      ? String(detail.code)
+      : undefined
   }
 }
 

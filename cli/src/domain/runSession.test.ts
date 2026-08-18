@@ -23,11 +23,11 @@ function completedRun(): ConversationRun {
 }
 
 describe('run session', () => {
-  it('refreshes live context from run snapshots 75ms after streamed events', async () => {
+  it('refreshes live context from run snapshots 75ms after state-changing events', async () => {
     vi.useFakeTimers()
     let finishStream!: () => void
     const stream = vi.fn((_runId, _afterId, onEvent: (item: RunEvent) => void) => {
-      onEvent(event(1, '处理中'))
+      onEvent({...event(1, '压缩完成'), event_type: 'context_compaction_finished'})
       return new Promise<number>((resolve) => { finishStream = () => resolve(1) })
     })
     const run = vi.fn()
@@ -46,6 +46,24 @@ describe('run session', () => {
     vi.useRealTimers()
   })
 
+  it('does not refetch the full run for assistant text deltas', async () => {
+    vi.useFakeTimers()
+    let finishStream!: () => void
+    const stream = vi.fn((_runId, _afterId, onEvent: (item: RunEvent) => void) => {
+      onEvent(event(1, '正在逐字生成回答'))
+      return new Promise<number>((resolve) => { finishStream = () => resolve(1) })
+    })
+    const run = vi.fn(async () => completedRun())
+    const following = followRun({stream, run} as unknown as ChatClient, 'run-1', () => undefined)
+
+    await vi.advanceTimersByTimeAsync(200)
+    expect(run).not.toHaveBeenCalled()
+    finishStream()
+    await following
+    expect(run).toHaveBeenCalledOnce()
+    vi.useRealTimers()
+  })
+
   it('reconnects with the last durable event cursor', async () => {
     const cursors: number[] = []
     const stream = vi.fn(async (_runId, afterId: number, onEvent: (item: RunEvent) => void) => {
@@ -60,7 +78,7 @@ describe('run session', () => {
     const client = {stream, run: vi.fn(async () => completedRun())} as unknown as ChatClient
     const snapshots: string[] = []
 
-    const run = await followRun(client, 'run-1', (state) => snapshots.push(state.text))
+    const run = await followRun(client, 'run-1', (state) => snapshots.push(state.progressText))
 
     expect(run.status).toBe('succeeded')
     expect(cursors).toEqual([0, 1])

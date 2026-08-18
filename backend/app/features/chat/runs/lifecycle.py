@@ -158,6 +158,7 @@ def create_conversation_run(
     available_skill_tools = skill_tools("", resolved.workspace)
     workspace_tools = chat_workspace_tools(
         resolved.workspace,
+        supports_vision=profile.supports_vision,
     )
     network_specs = network_tools(network_snapshot)
     tool_allowlist = frozenset(

@@ -3,7 +3,7 @@ import {stat} from 'node:fs/promises'
 import {basename} from 'node:path'
 import {z} from 'zod'
 
-import type {PermissionMode, ThinkingEffort} from '../core/config.js'
+import type {AgentMode, PermissionMode, ThinkingEffort} from '../core/config.js'
 import type {ApiClient} from '../core/api.js'
 import type {RunReference} from './chat.js'
 
@@ -25,6 +25,7 @@ const followUpSchema = z.object({
   references: z.array(referenceSchema), model_profile_id: z.string(),
   thinking_effort: z.enum(['off', 'low', 'medium', 'high', 'xhigh', 'max']),
   permission_mode: z.enum(['ask', 'auto', 'full_access']),
+  agent_mode: z.enum(['default', 'plan']), requested_skill: z.string().nullable(), skill_arguments: z.string(),
   target_run_id: z.string().nullable(), promoted_run_id: z.string().nullable(),
   attachments: z.array(followUpAttachmentSchema), created_at: z.string(), updated_at: z.string(),
 })
@@ -38,6 +39,8 @@ export interface FollowUpInput {
   profileId: string
   thinkingEffort: ThinkingEffort
   permissionMode: PermissionMode
+  agentMode: AgentMode
+  requestedSkill?: string
   references: RunReference[]
   files: string[]
   retainedAttachments: FollowUpAttachment[]
@@ -53,6 +56,8 @@ async function form(input: FollowUpInput): Promise<FormData> {
     chat_profile_id: input.profileId,
     thinking_effort: input.thinkingEffort,
     permission_mode: input.permissionMode,
+    agent_mode: input.agentMode,
+    ...(input.requestedSkill ? {requested_skill: input.requestedSkill, skill_arguments: input.content} : {}),
     references: input.references,
     attachment_ordinals: input.files.map((_file, index) => nextOrdinal + index),
     retained_attachments: input.retainedAttachments.map((item) => ({id: item.id, ordinal: item.ordinal})),

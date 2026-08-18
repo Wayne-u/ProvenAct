@@ -203,9 +203,7 @@ async def test_assistant_stream_events_keep_increasing_cursor(monkeypatch, tmp_p
                 RunEvent.event_type == "assistant_stream_delta",
             )
         ).all()
-        assert [(item.detail, item.status) for item in progress] == [
-            ("先检查工作区", "streaming")
-        ]
+        assert [(item.detail, item.status) for item in progress] == [("先检查工作区", "streaming")]
         assert session.get(Message, ids[1]).content == ""
 
     await observe(AssistantStreamUpdate("finished", "先检查工作区", "continued"))
@@ -232,10 +230,12 @@ async def test_assistant_stream_events_keep_increasing_cursor(monkeypatch, tmp_p
     with SessionLocal() as session:
         assert session.get(Message, ids[1]).content == "你好"
         stream_events = session.scalars(
-            select(RunEvent).where(
+            select(RunEvent)
+            .where(
                 RunEvent.run_id == ids[0],
                 RunEvent.event_type.like("assistant_stream_%"),
-            ).order_by(RunEvent.id)
+            )
+            .order_by(RunEvent.id)
         ).all()
         assert [item.event_type for item in stream_events] == [
             "assistant_stream_started",
@@ -246,9 +246,7 @@ async def test_assistant_stream_events_keep_increasing_cursor(monkeypatch, tmp_p
             "assistant_stream_delta",
             "assistant_stream_finished",
         ]
-        assert [item.id for item in stream_events] == sorted(
-            {item.id for item in stream_events}
-        )
+        assert [item.id for item in stream_events] == sorted({item.id for item in stream_events})
         session.execute(delete(RunEvent).where(RunEvent.run_id == ids[0]))
         session.delete(session.get(ConversationRun, ids[0]))
         session.execute(delete(Message).where(Message.conversation_id == ids[2]))
@@ -663,10 +661,7 @@ async def test_chat_run_can_answer_without_invoking_tools(monkeypatch, tmp_path)
             captured_messages.extend(messages)
             tool_definitions.append(tools)
             return {
-                "content": (
-                    f"{FINAL_ANSWER_STREAM_MARKER}你好！\n"
-                    "</provenact-final-answer>"
-                ),
+                "content": (f"{FINAL_ANSWER_STREAM_MARKER}你好！\n</provenact-final-answer>"),
                 "tool_calls": [],
             }, {
                 "input_tokens": 12,
@@ -781,10 +776,10 @@ async def test_chat_run_keeps_pre_milestone_narrative_ephemeral(monkeypatch, tmp
                         }
                     ],
                 },
-                    {
-                        "content": f"{FINAL_ANSWER_STREAM_MARKER}项目结构已确认，回答完毕。",
-                        "tool_calls": [],
-                    },
+                {
+                    "content": f"{FINAL_ANSWER_STREAM_MARKER}项目结构已确认，回答完毕。",
+                    "tool_calls": [],
+                },
             ]
 
         async def tool_decision_with_usage(self, _messages, tools, **kwargs):
@@ -1050,14 +1045,19 @@ async def test_chat_run_rejects_internal_tool_protocol_without_retry(monkeypatch
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("writer_output", "saved"),
+    ("writer_output", "saved", "stop_reason"),
     [
-        ("任务尚未完成；已检查项目，但还需要继续修复。", True),
-        ('<tool_calls><invoke name="shell"></invoke></tool_calls>', False),
+        ("任务尚未完成；已检查项目，但还需要继续修复。", True, "budget_exhausted"),
+        ("思考输出已耗尽；任务仍需继续。", True, "output_exhausted"),
+        (
+            '<tool_calls><invoke name="shell"></invoke></tool_calls>',
+            False,
+            "budget_exhausted",
+        ),
     ],
 )
 async def test_chat_stop_writes_once_from_projected_ledger(
-    monkeypatch, tmp_path, writer_output, saved
+    monkeypatch, tmp_path, writer_output, saved, stop_reason
 ):
     init_database()
     captured_messages = []
@@ -1087,7 +1087,7 @@ async def test_chat_stop_writes_once_from_projected_ledger(
             state,
             "",
             [],
-            stop_reason="budget_exhausted",
+            stop_reason=stop_reason,
             stop_detail="tool_budget_filtered",
         )
 
@@ -1127,7 +1127,10 @@ async def test_chat_stop_writes_once_from_projected_ledger(
         assert run.model_calls == 2
         assert assistant.content == (writer_output if saved else "")
         if saved:
-            assert "budget_exhausted" in run.error
+            assert stop_reason in run.error
+            if stop_reason == "output_exhausted":
+                assert "任务没有完成" in captured_messages[0]["content"]
+                assert "本轮工具阶段已完成" not in captured_messages[0]["content"]
             assert session.scalar(
                 select(RunEvent).where(
                     RunEvent.run_id == run.id,
@@ -1162,9 +1165,7 @@ async def test_chat_shell_approval_resumes_checkpoint_without_replanning(
 
     async def fake_shell(_executor, _workspace, plan, **_kwargs):
         marker.write_text("done", encoding="utf-8")
-        return ShellExecutionResult(
-            plan.command, str(_workspace.root), 0, "", "", 1, False, False
-        )
+        return ShellExecutionResult(plan.command, str(_workspace.root), 0, "", "", 1, False, False)
 
     monkeypatch.setattr(
         "app.features.tools.shell_tasks.PowerShellExecutor.run",

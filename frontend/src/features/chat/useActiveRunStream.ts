@@ -18,7 +18,7 @@ export function useActiveRunStream({
   reloadFollowUps,
 }: {
   activeRunId?: string
-  loadMessages: (conversationId: string) => Promise<void>
+  loadMessages: (conversationId: string) => Promise<unknown>
   refreshConversations: () => Promise<void>
   eventCursor: MutableRefObject<Record<string, number>>
   refreshedTerminalRuns: MutableRefObject<Set<string>>
@@ -93,6 +93,7 @@ export function useActiveRunStream({
           } : current
         })
       }
+      if (event.event_type === 'assistant_stream_started' || event.event_type === 'assistant_stream_delta') return
       if (event.event_type.startsWith('tool_') && event.event_type !== 'tool_finished') return
       window.clearTimeout(snapshotTimer)
       snapshotTimer = window.setTimeout(() => {

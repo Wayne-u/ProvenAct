@@ -7,6 +7,7 @@ export interface StreamState {
   runId: string
   cursor: number
   text: string
+  progressText: string
   status: string
   activity: string
   contextEpoch?: number
@@ -28,11 +29,27 @@ export class ApprovalRequiredError extends Error {
 
 export class RunFailedError extends Error {}
 
-export function projectAssistantText(current: string, event: RunEvent): string {
-  if (event.event_type === 'assistant_stream_started') return ''
-  if (event.event_type === 'assistant_stream_delta') return event.detail
+function shouldRefreshRun(event: RunEvent): boolean {
+  if (event.event_type === 'assistant_stream_started' || event.event_type === 'assistant_stream_delta') return false
+  return !event.event_type.startsWith('tool_') || event.event_type === 'tool_finished'
+}
+
+export interface AssistantStreamText {
+  text: string
+  progressText: string
+}
+
+export function projectAssistantText(current: AssistantStreamText, event: RunEvent): AssistantStreamText {
+  if (event.event_type === 'assistant_stream_started') return {text: '', progressText: current.progressText}
+  if (event.event_type === 'assistant_stream_delta') {
+    return event.status === 'answer'
+      ? {text: event.detail, progressText: ''}
+      : {text: '', progressText: event.detail}
+  }
   if (event.event_type === 'assistant_stream_finished') {
-    return event.status === 'continued' ? '' : event.detail
+    if (event.status === 'answer') return {text: event.detail, progressText: ''}
+    if (event.status === 'continued') return {text: '', progressText: event.detail}
+    return {text: '', progressText: ''}
   }
   return current
 }
@@ -45,7 +62,7 @@ export async function followRun(
 ): Promise<ConversationRun> {
   const {signal, onApproval} = options
   let cursor = 0
-  let text = ''
+  let assistant: AssistantStreamText = {text: '', progressText: ''}
   let reconnects = 0
   while (!signal?.aborted) {
     const previousCursor = cursor
@@ -59,19 +76,21 @@ export async function followRun(
     try {
       const streamedCursor = await client.stream(runId, cursor, (event) => {
         cursor = Math.max(cursor, event.id)
-        text = projectAssistantText(text, event)
+        assistant = projectAssistantText(assistant, event)
         approvalEvent ||= event.event_type === 'awaiting_approval'
-        onUpdate({runId, cursor: event.id, text, status: event.status, activity: event.title, event})
-        clearTimeout(snapshotTimer)
-        snapshotTimer = setTimeout(() => {
-          void client.run(runId).then((run) => {
-            if (acceptSnapshot) onUpdate({
-              runId, cursor, text, status: run.status, activity: run.current_activity,
-              contextEpoch: run.context_epoch, contextUsedTokens: run.context_used_tokens,
-              ...(run.generation_id ? {generationId: run.generation_id} : {}),
-            })
-          }).catch(() => { if (acceptSnapshot) streamController.abort() })
-        }, 75)
+        onUpdate({runId, cursor: event.id, ...assistant, status: event.status, activity: event.title, event})
+        if (shouldRefreshRun(event)) {
+          clearTimeout(snapshotTimer)
+          snapshotTimer = setTimeout(() => {
+            void client.run(runId).then((run) => {
+              if (acceptSnapshot) onUpdate({
+                runId, cursor, ...assistant, status: run.status, activity: run.current_activity,
+                contextEpoch: run.context_epoch, contextUsedTokens: run.context_used_tokens,
+                ...(run.generation_id ? {generationId: run.generation_id} : {}),
+              })
+            }).catch(() => { if (acceptSnapshot) streamController.abort() })
+          }, 75)
+        }
         if (approvalEvent) streamController.abort()
       }, streamController.signal)
       cursor = Math.max(cursor, streamedCursor)
@@ -104,7 +123,7 @@ export async function followRun(
       continue
     }
     onUpdate({
-      runId, cursor, text, status: run.status, activity: run.current_activity,
+      runId, cursor, ...assistant, status: run.status, activity: run.current_activity,
       contextEpoch: run.context_epoch, contextUsedTokens: run.context_used_tokens,
       ...(run.generation_id ? {generationId: run.generation_id} : {}),
     })

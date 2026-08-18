@@ -62,9 +62,7 @@ class ToolCallPlan:
             return self.arguments
         return {
             "invalid_request": (
-                {"code": self.failure.code, "message": str(self.failure)}
-                if self.failure
-                else None
+                {"code": self.failure.code, "message": str(self.failure)} if self.failure else None
             ),
             "argument_fields": sorted(self.arguments),
         }
@@ -99,9 +97,7 @@ async def keep_required_plans(
     rejected_error: str,
 ) -> list[ToolCallPlan]:
     required = [
-        plan
-        for plan in plans
-        if plan.prepared and not plan.failure and plan.name in required_names
+        plan for plan in plans if plan.prepared and not plan.failure and plan.name in required_names
     ]
     if not required:
         for plan in plans:
@@ -175,9 +171,7 @@ def plan_tool_call(
             failure = ToolFailure("工具参数必须是 JSON 对象")
     except (json.JSONDecodeError, TypeError):
         arguments = {}
-        failure = ToolFailure(
-            "工具参数不是有效 JSON；请按当前工具 schema 重新生成完整 JSON 对象"
-        )
+        failure = ToolFailure("工具参数不是有效 JSON；请按当前工具 schema 重新生成完整 JSON 对象")
     prepared = None
     if not failure:
         try:
@@ -224,8 +218,7 @@ def epoch_resume_error(
         return ""
     return (
         "压缩后必须先从 active_files 中尚未处理的路径恢复任务；"
-        "本批只允许对以下路径调用 read_file 或 edit_file："
-        + "、".join(pending_paths)
+        "本批只允许对以下路径调用 read_file 或 edit_file：" + "、".join(pending_paths)
     )
 
 
@@ -258,9 +251,7 @@ async def rejected_tool_group(
             {
                 "role": "tool",
                 "tool_call_id": plan.call_id,
-                "content": render_failure_payload(
-                    ToolFailure(error, code=error_code)
-                ),
+                "content": render_failure_payload(ToolFailure(error, code=error_code)),
             }
         )
     return assistant, results

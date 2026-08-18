@@ -211,6 +211,10 @@ async def execute_tool_round(
         internal_messages.extend(transition_messages)
         if transition_failed:
             continue
+        if invoked.result.model_content:
+            internal_messages.append(
+                {"role": "user", "content": invoked.result.model_content}
+            )
         path = str(plan.arguments.get("path") or "")
         if plan.name in {"read_file", "edit_file"} and path in state.epoch_resume_paths:
             state.epoch_resume_paths.remove(path)

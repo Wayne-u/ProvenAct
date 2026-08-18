@@ -253,6 +253,7 @@ def prepare_chat_tool_session(
     workspace_specs = chat_workspace_tools(
         workspace,
         mutation_recorder=mutation_recorder,
+        supports_vision=profile.supports_vision,
     )
     network_specs = network_tools(parse_run_network_snapshot(run.network_snapshot_json))
     catalog = SkillCatalogSnapshot.model_validate_json(run.skill_catalog_json)

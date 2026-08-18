@@ -10,7 +10,6 @@ from app.features.chat.runs.checkpoints import create_terminal_checkpoint
 from app.features.chat.runs.lifecycle import fail_run, finish_run_cancellation
 from app.features.chat.runs.service import process_chat_run
 from app.features.chat.runs.manual_shell import process_manual_shell_run
-from app.runtime.tools.model_stream import GUIDANCE_INTERRUPT
 
 
 logger = logging.getLogger(__name__)
@@ -32,9 +31,8 @@ async def process_conversation_run(run_id: str) -> None:
             await process_manual_shell_run(run_id)
         elif run.run_kind == "agent":
             await process_chat_run(run_id)
-    except asyncio.CancelledError as exc:
-        if exc.args != (GUIDANCE_INTERRUPT,):
-            finish_run_cancellation(run_id)
+    except asyncio.CancelledError:
+        finish_run_cancellation(run_id)
     except Exception as exc:
         logger.exception("Conversation run failed", extra={"run_id": run_id})
         fail_run(run_id, exc)

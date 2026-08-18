@@ -27,7 +27,7 @@ _CREDENTIAL_ARGUMENT = re.compile(
 )
 _POLICY_PATH = re.compile(r"(?i)(?:^|[\\/])\.provenact[\\/]permissions\.json(?:$|[\s'\"])")
 _POLICY_READ_COMMANDS = {"cat", "gc", "get-content", "get-item", "gi", "test-path"}
-_PATH_TOOLS = {"read_file", "search_code", "find_files", "edit_file"}
+_PATH_TOOLS = {"read_file", "search_code", "find_files", "edit_file", "view_image"}
 _NETWORK_COMMANDS = {
     "curl",
     "ftp",

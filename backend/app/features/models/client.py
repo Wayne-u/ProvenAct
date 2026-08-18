@@ -79,7 +79,13 @@ def normalize_model_usage(usage: Any) -> dict[str, int]:
 
 def _has_actionable_stream_payload(streamed) -> bool:
     message = streamed.message
-    return bool(str(message.get("content") or "").strip() or message.get("tool_calls"))
+    return bool(
+        str(message.get("content") or "").strip()
+        or message.get("tool_calls")
+        or streamed.reasoning_content
+        or streamed.finish_reason
+        or streamed.usage is not None
+    )
 
 
 def _incomplete_stream_detail(streamed) -> str:
@@ -300,17 +306,23 @@ class ModelClient:
         max_tokens: int = 1600,
         on_text_snapshot: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        enabled = thinking_effort != "off"
         kwargs: dict[str, Any] = {
             "model": self.profile.model,
-            "messages": messages,
+            "messages": self.provider.prepare_messages_for_model(
+                messages,
+                self.profile.model,
+                enabled,
+            ),
             "temperature": 0.1,
             "max_tokens": max_tokens,
         }
         if tools:
             kwargs["tools"] = tools
-        enabled = thinking_effort != "off"
-        if tools and self.provider.supports_tool_choice and not (
-            enabled and self.provider.rejects_tool_choice_with_thinking
+        if (
+            tools
+            and self.provider.supports_tool_choice
+            and not (enabled and self.provider.rejects_tool_choice_with_thinking)
         ):
             kwargs["tool_choice"] = tool_choice
         kwargs.update(

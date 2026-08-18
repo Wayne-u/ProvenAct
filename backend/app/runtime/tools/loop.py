@@ -28,6 +28,7 @@ from app.runtime.tools.state import (
     AssistantStreamObserver,
     AssistantStreamUpdate,
     BoundaryInput,
+    FINAL_ANSWER_STREAM_MARKER,
     NarrativeObserver,
     PendingPreflight,
     StateObserver,
@@ -36,6 +37,60 @@ from app.runtime.tools.state import (
     ToolObserver,
 )
 from app.runtime.usage import add_model_usage
+
+
+_PROGRESS_CONTINUATION = (
+    "<runtime_progress_continuation>上一条 assistant 内容是过程说明。继续当前任务；"
+    f"下一次响应必须调用工具，或以 {FINAL_ANSWER_STREAM_MARKER} 开头给出正式最终答复。"
+    "</runtime_progress_continuation>"
+)
+
+_OUTPUT_LIMIT_RECOVERY_MAX = 3
+_OUTPUT_LIMIT_CONTINUATION = (
+    "<runtime_output_limit_continuation>上一模型回合因输出上限中断。不要道歉或复述；"
+    "立即继续当前任务。需要工具时现在调用工具，并将大操作拆成更小调用；"
+    f"可以直接回答时，以 {FINAL_ANSWER_STREAM_MARKER} 开头给出正式答复。"
+    "</runtime_output_limit_continuation>"
+)
+
+
+def _append_internal_message(state: ToolLoopState, content: str) -> None:
+    message = {"role": "user", "content": content}
+    if state.groups:
+        state.groups[-1].setdefault("internal_messages", []).append(message)
+    else:
+        state.head_inputs.append(message)
+
+
+def _record_progress(state: ToolLoopState, content: str) -> None:
+    _append_internal_message(
+        state,
+        f"{_PROGRESS_CONTINUATION}\n\n上一条过程说明：\n{content}",
+    )
+
+
+def _record_output_limit_recovery(state: ToolLoopState, content: str) -> None:
+    suffix = f"\n\n已生成的截断片段：\n{content}" if content else ""
+    _append_internal_message(state, f"{_OUTPUT_LIMIT_CONTINUATION}{suffix}")
+
+
+def _output_exhausted_detail(
+    usage: dict[str, Any],
+    *,
+    partial_answer: bool,
+    truncated_tool_call: bool = False,
+) -> str:
+    output_tokens = max(0, int(usage.get("output_tokens", 0) or 0))
+    reasoning_tokens = max(0, int(usage.get("reasoning_tokens", 0) or 0))
+    kind = (
+        "truncated_tool_call"
+        if truncated_tool_call
+        else ("partial_answer" if partial_answer else "reasoning_only")
+    )
+    return (
+        f"{kind}:recoveries={_OUTPUT_LIMIT_RECOVERY_MAX}"
+        f":output_tokens={output_tokens}:reasoning_tokens={reasoning_tokens}"
+    )
 
 
 async def run_tool_loop(
@@ -81,6 +136,11 @@ async def run_tool_loop(
         )
     buffer.ensure_within_limits()
     finish_reason = ""
+    consecutive_progress = 0
+    output_limit_recoveries = 0
+    thinking_recovery_active = False
+    partial_answer = ""
+    required_tool_pending = tool_policy == "required" and state.round_index == 0
     while True:
         usage: dict[str, Any] = {}
         resuming_pending_batch = bool(state.pending_calls)
@@ -113,11 +173,7 @@ async def run_tool_loop(
         definitions = runtime.definitions()
         if tool_policy == "disabled" and definitions:
             raise RuntimeError("禁用工具的运行不应包含工具定义")
-        current_choice = (
-            "required"
-            if tool_policy == "required" and state.round_index == 0
-            else tool_choice
-        )
+        current_choice = "required" if required_tool_pending else tool_choice
         if resuming_pending_batch:
             decision = state.pending_assistant or {"role": "assistant", "content": ""}
             calls = state.pending_calls
@@ -129,7 +185,7 @@ async def run_tool_loop(
                 client,
                 request_messages,
                 definitions,
-                thinking_effort=thinking_effort,
+                thinking_effort=("off" if thinking_recovery_active else thinking_effort),
                 tool_choice=current_choice,
                 max_tokens=max_output_tokens,
                 observer=assistant_stream,
@@ -156,14 +212,48 @@ async def run_tool_loop(
             )
             if refreshed:
                 buffer = refreshed
+                output_limit_recoveries = 0
+                partial_answer = ""
                 state.round_index += 1
                 continue
         if tool_policy == "disabled" and calls:
             raise RuntimeError("模型调用了本轮未提供的工具")
         if not calls:
-            settles_guidance = state.guidance_response_pending
+            content = (decision.get("content") or "").strip()
+            content_route = decision.get("_content_route")
+            if finish_reason == "length":
+                thinking_recovery_active = True
+                if content_route == "answer" and content:
+                    partial_answer += content
+                if output_limit_recoveries >= _OUTPUT_LIMIT_RECOVERY_MAX:
+                    if assistant_stream and not resuming_pending_batch:
+                        await assistant_stream(AssistantStreamUpdate("finished", content, "failed"))
+                    return _outcome(
+                        state,
+                        buffer,
+                        content=partial_answer,
+                        finish_reason=finish_reason,
+                        stop_reason="output_exhausted",
+                        stop_detail=_output_exhausted_detail(
+                            usage,
+                            partial_answer=bool(partial_answer),
+                        ),
+                    )
+                output_limit_recoveries += 1
+                if assistant_stream and not resuming_pending_batch:
+                    await assistant_stream(AssistantStreamUpdate("finished", content, "continued"))
+                _record_output_limit_recovery(state, content)
+                if state_observer:
+                    await state_observer(state, buffer.tool_tokens)
+                buffer = build_context_buffer(
+                    state,
+                    max_context_tokens=state_context_capacity(state, max_context_tokens),
+                    max_tool_tokens=max_tool_result_tokens,
+                )
+                buffer.ensure_within_limits()
+                continue
+            settles_guidance = state.guidance_response_pending and content_route == "answer"
             if settles_guidance:
-                decision["_content_route"] = "answer"
                 state.guidance_response_pending = False
             finished = await finish_without_tools(
                 state,
@@ -172,21 +262,33 @@ async def run_tool_loop(
                 usage,
                 finish_reason=finish_reason,
                 tool_required=(
-                    not current_limit
-                    and not settles_guidance
-                    and tool_policy == "required"
-                    and state.round_index == 0
+                    not current_limit and not settles_guidance and required_tool_pending
                 ),
                 resuming_pending_batch=resuming_pending_batch,
                 assistant_stream=assistant_stream,
             )
             if finished:
+                if partial_answer:
+                    finished.content = partial_answer + finished.content
                 return finished
-            if not definitions or tool_policy == "disabled":
-                raise RuntimeError("模型返回阶段进展但当前运行没有可继续调用的工具")
+            consecutive_progress += 1
+            if consecutive_progress >= 3:
+                raise RuntimeError("模型连续返回未标记的过程说明，未调用工具或给出正式答复")
+            _record_progress(state, (decision.get("content") or "").strip())
             state.round_index += 1
+            if state_observer:
+                await state_observer(state, buffer.tool_tokens)
+            buffer = build_context_buffer(
+                state,
+                max_context_tokens=state_context_capacity(state, max_context_tokens),
+                max_tool_tokens=max_tool_result_tokens,
+            )
+            buffer.ensure_within_limits()
             continue
         state.guidance_response_pending = False
+        consecutive_progress = 0
+        partial_answer = ""
+        required_tool_pending = False
         if assistant_stream and not resuming_pending_batch:
             await assistant_stream(
                 AssistantStreamUpdate(
@@ -203,6 +305,36 @@ async def run_tool_loop(
         plans = [plan_tool_call(call, runtime) for call in calls]
         original_plans = list(plans)
         overflow_plans = [plan_tool_call(call, runtime) for call in overflow_calls]
+        truncated_tool_output = finish_reason == "length" and any(
+            plan.failure or not plan.prepared for plan in plans
+        )
+        if truncated_tool_output:
+            content = (decision.get("content") or "").strip()
+            if output_limit_recoveries >= _OUTPUT_LIMIT_RECOVERY_MAX:
+                return _outcome(
+                    state,
+                    buffer,
+                    finish_reason=finish_reason,
+                    stop_reason="output_exhausted",
+                    stop_detail=_output_exhausted_detail(
+                        usage,
+                        partial_answer=False,
+                        truncated_tool_call=True,
+                    ),
+                )
+            output_limit_recoveries += 1
+            _record_output_limit_recovery(state, content)
+            if state_observer:
+                await state_observer(state, buffer.tool_tokens)
+            buffer = build_context_buffer(
+                state,
+                max_context_tokens=state_context_capacity(state, max_context_tokens),
+                max_tool_tokens=max_tool_result_tokens,
+            )
+            buffer.ensure_within_limits()
+            continue
+        output_limit_recoveries = 0
+        thinking_recovery_active = False
         exclusive = [plan for plan in plans if plan.spec and plan.spec.exclusive_round]
         if len(exclusive) > 1:
             assistant, results = await rejected_tool_group(
@@ -273,9 +405,7 @@ async def run_tool_loop(
             )
 
         included_ids = {plan.call_id for plan in [*allowed, *deferred_plans]}
-        assistant_plans = [
-            plan for plan in original_plans if plan.call_id in included_ids
-        ]
+        assistant_plans = [plan for plan in original_plans if plan.call_id in included_ids]
         assistant_message = assistant_tool_message(decision, assistant_plans)
         preflight = await evaluate_preflight_batch(
             runtime,

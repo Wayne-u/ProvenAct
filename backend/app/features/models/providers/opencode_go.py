@@ -6,7 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from ....runtime.internal_protocol import contains_internal_tool_protocol
-from .base import ProviderAdapter
+from .base import ProviderAdapter, require_tool_reasoning_content
 
 
 _DSML = r"\s*[|｜]\s*[|｜]\s*DSML\s*[|｜]\s*[|｜]\s*"
@@ -23,6 +23,8 @@ _PARAMETER = re.compile(
     rf'string\s*=\s*"(true|false)"\s*>(.*?)</{_DSML}parameter>',
     re.DOTALL | re.IGNORECASE,
 )
+
+
 def _only_whitespace_between(value: str, matches: list[re.Match[str]]) -> bool:
     cursor = 0
     for match in matches:
@@ -60,6 +62,18 @@ class OpenCodeGoAdapter(ProviderAdapter):
             options["reasoning_effort"] = _effective_reasoning_effort(model, effort)
         return options
 
+    def prepare_messages_for_model(
+        self,
+        messages: list[dict[str, Any]],
+        model: str,
+        thinking_enabled: bool,
+    ) -> list[dict[str, Any]]:
+        return (
+            require_tool_reasoning_content(messages)
+            if thinking_enabled and model.startswith("deepseek-v4")
+            else messages
+        )
+
     def normalize_tool_decision(self, decision: dict[str, Any]) -> dict[str, Any]:
         if decision.get("tool_calls"):
             return decision
@@ -88,9 +102,7 @@ class OpenCodeGoAdapter(ProviderAdapter):
                         else json.loads(raw_value)
                     )
                 except json.JSONDecodeError as exc:
-                    raise ValueError(
-                        f"OpenCode Go 的 DSML 参数不是有效 JSON：{name}"
-                    ) from exc
+                    raise ValueError(f"OpenCode Go 的 DSML 参数不是有效 JSON：{name}") from exc
             calls.append(
                 {
                     "id": f"call_dsml_{uuid4().hex}",
@@ -101,7 +113,7 @@ class OpenCodeGoAdapter(ProviderAdapter):
                     },
                 }
             )
-        outside = f"{content[:block.start()]}{content[block.end():]}".strip()
+        outside = f"{content[: block.start()]}{content[block.end() :]}".strip()
         if contains_internal_tool_protocol(outside):
             raise ValueError("OpenCode Go 的 DSML 工具调用块之外仍包含内部协议")
         return {**decision, "content": outside, "tool_calls": calls}

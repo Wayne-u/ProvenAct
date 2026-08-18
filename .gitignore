@@ -15,6 +15,7 @@ coverage/
 .env
 data/
 tmp/
+docs/
 benchmarks/
 frontend/playwright-report/
 frontend/test-results/

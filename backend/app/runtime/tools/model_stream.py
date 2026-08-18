@@ -13,7 +13,6 @@ from app.runtime.tools.state import (
 
 
 _FINAL_ANSWER_STREAM_END_MARKER = "</provenact-final-answer>"
-GUIDANCE_INTERRUPT = "guidance"
 
 
 def _without_final_answer_end_marker(text: str) -> str:
@@ -21,7 +20,7 @@ def _without_final_answer_end_marker(text: str) -> str:
     start = candidate.rfind("<")
     if start < 0 or not _FINAL_ANSWER_STREAM_END_MARKER.startswith(candidate[start:]):
         return text
-    if candidate[start:] == "<" and start and not candidate[start - 1].isspace():
+    if candidate[start:] == "<":
         return text
     return candidate[:start].rstrip()
 
@@ -77,15 +76,13 @@ async def request_tool_decision(
         )
         route, content = _stream_content(str(decision.get("content") or ""))
         return {**decision, "content": content, "_content_route": route}, usage
-    except asyncio.CancelledError as exc:
+    except asyncio.CancelledError:
         if observer:
             await observe_assistant_stream_durably(
                 observer,
                 AssistantStreamUpdate(
                     "finished",
-                    disposition=(
-                        "continued" if exc.args == (GUIDANCE_INTERRUPT,) else "canceled"
-                    ),
+                    disposition="canceled",
                 ),
             )
         raise

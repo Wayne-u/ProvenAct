@@ -1,4 +1,4 @@
-import type {ReactNode} from 'react'
+import {memo, type ReactNode} from 'react'
 import {Box, Text} from 'ink'
 import {marked, type Token, type Tokens} from 'marked'
 
@@ -78,7 +78,21 @@ function block(token: Token, index: number, theme: Theme): ReactNode {
   return <Text key={key} dimColor>{token.raw.trim()}</Text>
 }
 
-export function TerminalMarkdown({text, theme}: {text: string; theme: Theme}) {
+const MarkdownText = memo(function MarkdownText({text, theme}: {text: string; theme: Theme}) {
   const tokens = marked.lexer(text, {gfm: true})
   return <Box flexDirection="column" gap={1}>{tokens.map((token, index) => block(token, index, theme))}</Box>
+})
+
+export function TerminalMarkdown({text, theme, streaming = false}: {text: string; theme: Theme; streaming?: boolean}) {
+  if (!streaming) return <MarkdownText text={text} theme={theme} />
+
+  const tokens = marked.lexer(text, {gfm: true})
+  let lastContent = tokens.length - 1
+  while (lastContent >= 0 && tokens[lastContent]?.type === 'space') lastContent -= 1
+  const stable = tokens.slice(0, Math.max(0, lastContent)).map((token) => token.raw).join('')
+  const pending = text.slice(stable.length)
+  return <Box flexDirection="column" gap={1}>
+    {stable && <MarkdownText text={stable} theme={theme} />}
+    {pending && <MarkdownText text={pending} theme={theme} />}
+  </Box>
 }

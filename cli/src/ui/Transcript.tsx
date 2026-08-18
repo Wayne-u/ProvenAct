@@ -1,22 +1,18 @@
 import {memo} from 'react'
-import {Box, Text, useAnimation} from 'ink'
+import {Box, Text} from 'ink'
 
 import type {AgentMode} from '../core/config.js'
 import type {Message, RunEvent} from '../domain/chat.js'
 import type {StreamState} from '../domain/runSession.js'
 import {TerminalMarkdown} from './TerminalMarkdown.js'
+import {InlineToolDetails} from './ToolDetailsPanel.js'
 import {inkColor, type Theme} from './theme.js'
+import {toolSummaryLines} from './toolPresentation.js'
+import {usePacedText} from './usePacedText.js'
 
 export type TranscriptItem =
   | {kind: 'message'; id: string; message: Message; mode?: AgentMode | 'shell'}
   | {kind: 'event'; id: string; event: RunEvent}
-
-const activityFrames = ['◐', '◓', '◑', '◒'] as const
-
-function ActivityIndicator({label, theme}: {label: string; theme: Theme}) {
-  const {frame} = useAnimation({interval: 120})
-  return <Text {...inkColor(theme.accent)}>{activityFrames[frame % activityFrames.length]} {label}</Text>
-}
 
 function referenceLabel(reference: Record<string, unknown>): string {
   if (typeof reference.display_name === 'string') return `@${reference.display_name}`
@@ -47,19 +43,16 @@ function MessageView({message, mode = 'default', theme}: {message: Message; mode
   )
 }
 
-function duration(milliseconds: number): string {
-  return milliseconds >= 1_000 ? `${(milliseconds / 1_000).toFixed(1)}s` : `${milliseconds}ms`
+function SummaryRows({values}: {values: string[]}) {
+  return values.map((value, index) => <Text wrap="truncate-end" dimColor key={`${index}-${value}`}>
+    {index === values.length - 1 ? '  └' : '  ├'} {value}
+  </Text>)
 }
 
-function FieldRows({label, values}: {label: string; values: {label: string; value: string | string[]}[]}) {
-  return values.map((item, index) => (
-    <Text wrap="truncate-end" dimColor key={`${label}-${item.label}-${index}`}>
-      {index === values.length - 1 ? '  └' : '  ├'} {label} · {item.label}: {Array.isArray(item.value) ? item.value.join('、') : item.value}
-    </Text>
-  ))
-}
-
-function EventView({event, theme, details, shellOutput}: {event: RunEvent; theme: Theme; details: boolean; shellOutput: boolean}) {
+function EventView({event, theme, details, fullDetails, onToolOutput}: {
+  event: RunEvent; theme: Theme; details: boolean; fullDetails: boolean
+  onToolOutput?: (executionId: string) => Promise<string>
+}) {
   if (event.event_type.startsWith('manual_shell_')) {
     const command = event.tool?.parameters.find((item) => item.label === '命令')?.value
     const commandText = Array.isArray(command) ? command.join(' ') : command || 'PowerShell'
@@ -67,41 +60,41 @@ function EventView({event, theme, details, shellOutput}: {event: RunEvent; theme
     const failed = event.status === 'failed'
     const summary = finished ? event.tool?.summary || event.title : '运行中'
     const statusColor = failed ? theme.danger : finished ? theme.success : theme.shell
-    return <Box
-      flexDirection="column" marginTop={1} borderStyle={details ? 'single' : undefined}
-      borderLeft={details} borderRight={false} borderTop={false} borderBottom={false}
-      borderLeftColor={failed ? theme.danger : theme.shell} paddingLeft={details ? 1 : 0}
-    >
+    return <Box flexDirection="column" marginTop={1}>
       <Text>
         <Text {...inkColor(statusColor)}>{failed ? '×' : finished ? '✓' : '●'} </Text>
         <Text {...inkColor(theme.shell)}>! </Text>{commandText}
         <Text dimColor> · {summary}</Text>
-        {finished && event.tool && event.tool.elapsed_ms > 0 && <Text dimColor> · {duration(event.tool.elapsed_ms)}</Text>}
         {!details && event.detail && <Text dimColor> · 输出已折叠</Text>}
       </Text>
-      {details && event.tool && <FieldRows label="参数" values={event.tool.parameters} />}
-      {details && event.tool && <FieldRows label="结果" values={event.tool.results} />}
-      {details && !shellOutput && event.detail && <Text dimColor>  └ 输出 · 已折叠</Text>}
-      {details && shellOutput && event.detail && <Text>{event.detail}</Text>}
+      {details && !fullDetails && event.tool && <SummaryRows values={toolSummaryLines(event.tool).filter((line) => line !== commandText)} />}
+      {fullDetails && event.tool && <InlineToolDetails event={event} theme={theme} {...(onToolOutput ? {onOutput: onToolOutput} : {})} />}
     </Box>
   }
   if (event.event_type === 'assistant_note') {
     return <Box marginTop={1}><TerminalMarkdown text={event.detail} theme={theme} /></Box>
+  }
+  if (event.event_type === 'guidance_applied') {
+    return <Box
+      flexDirection="column" marginTop={1} borderStyle="single"
+      borderLeft={false} borderRight={false} borderTop borderBottom borderColor={theme.warning}
+    >
+      <Box><Text bold {...inkColor(theme.warning)}>引导 </Text><TerminalMarkdown text={event.detail} theme={theme} /></Box>
+    </Box>
   }
   if (event.tool) {
     const failed = event.status === 'failed' || ['failed', 'error'].includes(event.tool.status)
     const running = event.tool.status === 'running'
     const name = event.tool.display_name === event.tool.tool_name ? event.title : event.tool.display_name
     return (
-      <Box flexDirection="column" borderStyle={details ? 'single' : undefined} borderLeft={details} borderRight={false} borderTop={false} borderBottom={false} borderLeftColor={failed ? theme.danger : theme.secondary} paddingLeft={details ? 1 : 0}>
+      <Box flexDirection="column">
         <Text wrap="truncate-end" {...inkColor(failed ? theme.danger : running ? theme.warning : theme.secondary)}>
           {failed ? '×' : running ? '●' : '✓'} <Text bold>{name}</Text>
           {(event.tool.summary || event.detail) && <Text dimColor> · {event.tool.summary || event.detail}</Text>}
-          {event.tool.elapsed_ms > 0 && <Text dimColor> · {duration(event.tool.elapsed_ms)}</Text>}
         </Text>
-        {details && <FieldRows label="参数" values={event.tool.parameters} />}
-        {details && <FieldRows label="结果" values={event.tool.results} />}
-        {details && event.tool.error && <Text wrap="truncate-end" {...inkColor(theme.danger)}>  错误 · {event.tool.error}</Text>}
+        {details && !fullDetails && <SummaryRows values={toolSummaryLines(event.tool)} />}
+        {details && !fullDetails && event.tool.error && <Text wrap="truncate-end" {...inkColor(theme.danger)}>  错误 · {event.tool.error}</Text>}
+        {fullDetails && <InlineToolDetails event={event} theme={theme} {...(onToolOutput ? {onOutput: onToolOutput} : {})} />}
       </Box>
     )
   }
@@ -109,10 +102,13 @@ function EventView({event, theme, details, shellOutput}: {event: RunEvent; theme
   return <Text {...inkColor(color)}>· {event.title}{event.detail ? ` · ${event.detail}` : ''}</Text>
 }
 
-function ItemView({item, theme, details, shellOutput}: {item: TranscriptItem; theme: Theme; details: boolean; shellOutput: boolean}) {
+function ItemView({item, theme, details, fullDetails, onToolOutput}: {
+  item: TranscriptItem; theme: Theme; details: boolean; fullDetails: boolean
+  onToolOutput?: (executionId: string) => Promise<string>
+}) {
   return item.kind === 'message'
     ? <MessageView message={item.message} {...(item.mode ? {mode: item.mode} : {})} theme={theme} />
-    : <EventView event={item.event} theme={theme} details={details} shellOutput={shellOutput} />
+    : <EventView event={item.event} theme={theme} details={details} fullDetails={fullDetails} {...(onToolOutput ? {onToolOutput} : {})} />
 }
 
 export interface TranscriptProps {
@@ -120,21 +116,23 @@ export interface TranscriptProps {
   active?: StreamState
   theme: Theme
   details: boolean
-  shellOutput?: boolean
+  fullDetails?: boolean
+  onToolOutput?: (executionId: string) => Promise<string>
 }
 
-export const Transcript = memo(function Transcript({items, active, theme, details, shellOutput = false}: TranscriptProps) {
-  const activeEvent = active?.event
-  const showActiveEvent = activeEvent?.tool && activeEvent.event_type !== 'tool_finished'
+function ActiveResponse({text, theme}: {text: string; theme: Theme}) {
+  const visibleText = usePacedText(text, true)
+  if (!visibleText) return null
+  return <Box flexDirection="column" marginTop={1}><TerminalMarkdown text={visibleText} theme={theme} streaming /></Box>
+}
+
+export const Transcript = memo(function Transcript({items, active, theme, details, fullDetails = false, onToolOutput}: TranscriptProps) {
   return (
     <Box flexDirection="column">
-      {items.map((item) => <ItemView key={item.id} item={item} theme={theme} details={details} shellOutput={shellOutput} />)}
-      {showActiveEvent && <EventView event={activeEvent} theme={theme} details={details} shellOutput={shellOutput} />}
-      {active && (
-        <Box flexDirection="column" marginTop={active.text ? 1 : 0}>
-          {active.text ? <TerminalMarkdown text={active.text} theme={theme} /> : !showActiveEvent && <ActivityIndicator label={active.activity || '思考中…'} theme={theme} />}
-        </Box>
-      )}
+      {items.map((item) => <ItemView key={item.id} item={item} theme={theme} details={details} fullDetails={fullDetails} {...(onToolOutput ? {onToolOutput} : {})} />)}
+      {fullDetails && active?.event?.tool && active.event.event_type !== 'tool_finished'
+        && <EventView event={active.event} theme={theme} details fullDetails {...(onToolOutput ? {onToolOutput} : {})} />}
+      {active && <ActiveResponse text={active.text} theme={theme} />}
     </Box>
   )
 })

@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useRef} from 'react'
 
-import type {PermissionMode, ThinkingEffort} from '../core/config.js'
+import {ApiError} from '../core/api.js'
+import type {AgentMode, PermissionMode, ThinkingEffort} from '../core/config.js'
 import type {RunReference} from '../domain/chat.js'
 import type {FollowUp} from '../domain/followUps.js'
 import type {ComposerContextItem} from './Composer.js'
@@ -9,7 +10,7 @@ import {useFollowUpQueue} from './useFollowUpQueue.js'
 
 export function useAppFollowUps({
   initial, conversationId, runActive, actions, profileId, thinkingEffort, permissionMode,
-  files, references, setDraft, setFiles, setReferences, setSelectedSkill, clearScope,
+  agentMode, files, references, selectedSkill, setDraft, setFiles, setReferences, setSelectedSkill, clearScope,
 }: {
   initial: FollowUp[]
   conversationId: string | undefined
@@ -18,12 +19,14 @@ export function useAppFollowUps({
   profileId: string | undefined
   thinkingEffort: ThinkingEffort
   permissionMode: PermissionMode
+  agentMode: AgentMode
   files: string[]
   references: RunReference[]
+  selectedSkill: string | undefined
   setDraft: (value: string) => void
   setFiles: (value: string[]) => void
   setReferences: (value: RunReference[]) => void
-  setSelectedSkill: (value: undefined) => void
+  setSelectedSkill: (value: string | undefined) => void
   clearScope: () => void
 }) {
   const queue = useFollowUpQueue({initial, conversationId, runActive, actions})
@@ -31,7 +34,8 @@ export function useAppFollowUps({
   useEffect(() => {
     if (!queue.editing || restored.current === queue.editing.id) return
     restored.current = queue.editing.id
-    setDraft(queue.editing.composer_text); setFiles([]); setReferences(queue.editing.references); setSelectedSkill(undefined)
+    setDraft(queue.editing.composer_text); setFiles([]); setReferences(queue.editing.references)
+    setSelectedSkill(queue.editing.requested_skill ?? undefined)
   }, [queue.editing, setDraft, setFiles, setReferences, setSelectedSkill])
 
   const retainedContext = useMemo<ComposerContextItem[]>(() => (queue.editing?.attachments ?? []).map((item) => ({
@@ -39,13 +43,29 @@ export function useAppFollowUps({
   })), [queue.editing?.attachments])
   const fileLimit = 10 - retainedContext.length
 
-  const submit = async (value: string) => {
+  const submit = async (value: string, requestedSkill = selectedSkill) => {
     if (!profileId || files.length + retainedContext.length > 10) return false
     const saved = await queue.enqueueOrSave({
-      content: value, composerText: value, profileId, thinkingEffort, permissionMode,
+      content: value, composerText: value, profileId, thinkingEffort, permissionMode, agentMode,
+      ...(requestedSkill ? {requestedSkill} : {}),
       references, files, retainedAttachments: queue.editing?.attachments ?? [],
     })
     if (!saved) return false
+    setDraft(''); clearScope(); restored.current = undefined
+    return saved
+  }
+  const guide = async (value: string, runId: string, generationId: string) => {
+    if (!profileId || files.length + retainedContext.length > 10) return false
+    const item = value.trim() || queue.editing
+      ? await queue.enqueueOrSave({
+          content: value, composerText: value, profileId, thinkingEffort, permissionMode, agentMode,
+          ...(selectedSkill ? {requestedSkill: selectedSkill} : {}),
+          references, files, retainedAttachments: queue.editing?.attachments ?? [],
+        })
+      : queue.items[0]
+    if (!item) return false
+    const guided = await queue.steer(item.id, runId, generationId)
+    if (!guided) return false
     setDraft(''); clearScope(); restored.current = undefined
     return true
   }
@@ -53,7 +73,7 @@ export function useAppFollowUps({
     const item = await queue.beginEdit(id)
     if (!item) return false
     restored.current = item.id
-    setDraft(item.composer_text); setFiles([]); setReferences(item.references); setSelectedSkill(undefined)
+    setDraft(item.composer_text); setFiles([]); setReferences(item.references); setSelectedSkill(item.requested_skill ?? undefined)
     return true
   }
   const cancelEdit = async () => {
@@ -72,5 +92,22 @@ export function useAppFollowUps({
     else base(item)
   }
 
-  return {...queue, submit, beginEdit, cancelEdit, remove, retainedContext, fileLimit, removeContext}
+  const recoverRunConflict = async (error: unknown, value: string, requestedSkill?: string) => {
+    if (!(error instanceof ApiError) || error.code !== 'run_already_active' || !actions) return undefined
+    try {
+      const context = await actions.refresh()
+      if (!context.activeRunId) return undefined
+      if (context.followUps?.length) {
+        setDraft(value); setFiles(files); setReferences(references); setSelectedSkill(requestedSkill)
+        return {...context, notice: '当前已有一条待处理消息，输入已保留'}
+      }
+      queue.replace([])
+      const saved = await submit(value, requestedSkill)
+      if (saved) return {...context, followUps: [saved], notice: '已接入当前运行，输入已加入待处理'}
+      setDraft(value); setFiles(files); setReferences(references); setSelectedSkill(requestedSkill)
+      return {...context, notice: '待处理消息创建失败，输入已保留'}
+    } catch (reason) { return reason as Error }
+  }
+
+  return {...queue, submit, guide, beginEdit, cancelEdit, remove, recoverRunConflict, retainedContext, fileLimit, removeContext}
 }

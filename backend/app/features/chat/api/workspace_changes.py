@@ -113,7 +113,7 @@ async def list_run_checkpoints(
             .join(Message, Message.id == ConversationRun.user_message_id)
             .where(
                 RunCheckpoint.conversation_id == conversation_id,
-                RunCheckpoint.branch_id == conversation.current_branch_id,
+                ConversationRun.branch_id == conversation.current_branch_id,
                 ConversationRun.status.in_(TERMINAL_STATUSES),
             )
             .order_by(Message.seq.desc())

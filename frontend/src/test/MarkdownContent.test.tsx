@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import mermaid from 'mermaid'
 
-import { MarkdownContent } from "../shared/MarkdownContent";
+import { MarkdownContent, StreamingMarkdownContent } from "../shared/MarkdownContent";
 
 vi.mock('mermaid', () => ({
   default: {
@@ -29,6 +29,16 @@ describe("MarkdownContent", () => {
     expect(screen.getByRole("table")).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "很长的说明文本" })).toBeInTheDocument();
   });
+
+  it('keeps completed Markdown blocks stable while rendering the live tail', () => {
+    const { rerender } = render(<StreamingMarkdownContent text={'# 标题\n\n正在生成'} />)
+    const heading = screen.getByRole('heading', { name: '标题' })
+
+    rerender(<StreamingMarkdownContent text={'# 标题\n\n正在生成后续内容'} />)
+
+    expect(screen.getByRole('heading', { name: '标题' })).toBe(heading)
+    expect(screen.getByText('正在生成后续内容')).toBeInTheDocument()
+  })
 
   it("renders inline and display LaTeX with KaTeX", () => {
     const { container } = render(

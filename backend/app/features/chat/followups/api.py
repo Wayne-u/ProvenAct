@@ -223,6 +223,14 @@ def steer_run(
 ):
     if not claim_run_project_write(session, run_id):
         raise HTTPException(404, "运行不存在")
+    run = session.get(ConversationRun, run_id)
+    if not run:
+        raise HTTPException(404, "运行不存在")
+    if run.run_kind != "agent":
+        raise HTTPException(
+            409,
+            {"code": "STEER_UNSUPPORTED", "message": "当前运行类型不支持用户引导"},
+        )
     claimed_run = session.execute(
         update(ConversationRun)
         .where(
@@ -240,7 +248,6 @@ def steer_run(
             409,
             {"code": "STEER_TARGET_CHANGED", "message": "当前运行已结束或 generation 已变化"},
         )
-    run = session.get(ConversationRun, run_id)
     lock_conversation(session, run.conversation_id)
     item = session.get(ConversationFollowUp, body.followup_id)
     if not run or not item or item.conversation_id != run.conversation_id:
@@ -254,7 +261,6 @@ def steer_run(
             409,
             {"code": "STEER_TARGET_CHANGED", "message": "当前运行或排队消息状态已变化"},
         )
-    interrupt_running = run.status == "running"
     item.mode = "steer"
     item.target_run_id = run.id
     item.target_generation_id = run.generation_id
@@ -266,7 +272,7 @@ def steer_run(
             .values(status="canceled", decision="superseded", decided_at=utcnow())
         )
         run.tool_checkpoint_json = supersede_pending_tool_batch(run.tool_checkpoint_json)
-    if run.status in {"running", "waiting_task", "awaiting_approval"}:
+    if run.status in {"waiting_task", "awaiting_approval"}:
         run.status = "queued"
         run.stage = "chatting"
         run.current_activity = "已收到用户引导，等待继续"
@@ -280,8 +286,4 @@ def steer_run(
     )
     session.commit()
     session.refresh(item)
-    if interrupt_running:
-        from app.background.worker import worker
-
-        worker.interrupt_conversation_run_for_guidance(run.id)
     return followup_read(session, item)

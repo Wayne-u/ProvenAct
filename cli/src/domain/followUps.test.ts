@@ -10,7 +10,8 @@ describe('follow-up client', () => {
 
     await client.enqueue('conversation-1', {
       content: '继续检查', composerText: '继续检查', profileId: 'profile-1',
-      thinkingEffort: 'high', permissionMode: 'full_access', files: [], retainedAttachments: [],
+      thinkingEffort: 'high', permissionMode: 'full_access', agentMode: 'plan', requestedSkill: 'review-code',
+      files: [], retainedAttachments: [],
       references: [{kind: 'workspace_path', path: 'src'}],
     })
 
@@ -18,7 +19,8 @@ describe('follow-up client', () => {
     expect(request.mock.calls[0]?.[0]).toBe('/conversations/conversation-1/follow-ups')
     expect(JSON.parse(body.get('payload') as string)).toMatchObject({
       content: '继续检查', composer_text: '继续检查', chat_profile_id: 'profile-1',
-      thinking_effort: 'high', permission_mode: 'full_access',
+      thinking_effort: 'high', permission_mode: 'full_access', agent_mode: 'plan',
+      requested_skill: 'review-code', skill_arguments: '继续检查',
       references: [{kind: 'workspace_path', path: 'src'}], attachment_ordinals: [], retained_attachments: [],
     })
   })
@@ -28,7 +30,7 @@ describe('follow-up client', () => {
     const client = new FollowUpClient({request} as unknown as ApiClient)
     const input = {
       content: '修改后', composerText: '修改后', profileId: 'profile-1', thinkingEffort: 'medium' as const,
-      permissionMode: 'ask' as const, references: [], files: [],
+      permissionMode: 'ask' as const, agentMode: 'default' as const, references: [], files: [],
       retainedAttachments: [{
         id: 'attachment-1', ordinal: 2, display_name: 'old.txt', mime_type: 'text/plain',
         size_bytes: 3, is_image: false,

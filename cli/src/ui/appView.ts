@@ -55,7 +55,8 @@ export function helpText(commands: SlashCommand[]): string {
   const shortcuts = [
     'Ctrl+P：切换项目、对话或模型',
     'Shift+Tab：切换 Build / Plan 模式',
-    'Ctrl+O：逐级展开工具详情、Shell 输出或全部折叠',
+    'Alt+G：运行期间将当前输入或待处理消息直接转为引导',
+    'Ctrl+O：在原位展开工具摘要、完整详情或全部收起',
     'Ctrl+B：查看当前会话的后台任务、输出和停止操作',
     'PgUp / PgDn：滚动会话视口',
     'Ctrl+E：使用系统编辑器编写多行提示',

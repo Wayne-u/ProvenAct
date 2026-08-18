@@ -27,7 +27,7 @@ def test_historical_task_status_reprojects_watch_policy():
     audit = parse_tool_argument_audit(
         '{"version":1,"arguments":{"task_id":"e5ba3d50-ca4a-4ef0-8377-a2621841c130",'
         '"action":"wait","cursor":0,"watch":{"milestone_terms":["verdict",'
-        '"release_ok","fatal"],"urgent_terms":[],"min_interval_seconds":60,'
+        '"release_ok","fatal"],"urgent_terms":[],"min_interval_seconds":30,'
         '"silence_seconds":null}},"display":[{"label":"任务","value":'
         '"e5ba3d50-ca4a-4ef0-8377-a2621841c130"},{"label":"动作","value":'
         '"等待任务"},{"label":"游标","value":"0"}]}'
@@ -38,7 +38,7 @@ def test_historical_task_status_reprojects_watch_policy():
     assert fields[3].label == "里程碑关键词"
     assert fields[3].value == ["verdict", "release_ok", "fatal"]
     assert fields[4].label == "最小观察间隔"
-    assert fields[4].value == "60 秒"
+    assert fields[4].value == "30 秒"
 
 
 def test_shell_audit_fields_redact_credential_arguments(tmp_path):

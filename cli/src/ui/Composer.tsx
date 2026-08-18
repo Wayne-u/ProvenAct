@@ -39,8 +39,8 @@ function ComposerTextInput({value, placeholder, active, onChange, onSubmit}: {
   useKeyInput((input, key) => {
     const currentCharacters = charactersRef.current
     const currentCursor = cursorRef.current
-    if (key.ctrl || key.upArrow || key.downArrow || key.tab) return
-    if (key.return) { onSubmit(); return }
+    if (key.ctrl || key.meta || key.upArrow || key.downArrow || key.tab) return
+    if (key.return && !key.ctrl) { onSubmit(); return }
     if (key.leftArrow) { moveCursor(Math.max(0, currentCursor - 1)); return }
     if (key.rightArrow) { moveCursor(Math.min(currentCharacters.length, currentCursor + 1)); return }
     if (key.home) { moveCursor(0); return }
@@ -60,11 +60,11 @@ function ComposerTextInput({value, placeholder, active, onChange, onSubmit}: {
   }, {isActive: active})
   if (!value) {
     const [first = ' ', ...rest] = Array.from(placeholder)
-    return <Text><Text inverse>{first}</Text><Text dimColor>{rest.join('')}</Text></Text>
+    return <Text><Text inverse={active}>{first}</Text><Text dimColor>{rest.join('')}</Text></Text>
   }
   return <Text>
-    {characters.map((character, index) => <Text key={`${index}-${character}`} inverse={index === cursor}>{character}</Text>)}
-    {cursor === characters.length && <Text inverse> </Text>}
+    {characters.map((character, index) => <Text key={`${index}-${character}`} inverse={active && index === cursor}>{character}</Text>)}
+    {active && cursor === characters.length && <Text inverse> </Text>}
   </Text>
 }
 
@@ -105,12 +105,12 @@ function runEditor(command: string, file: string): Promise<void> {
 export function Composer({
   theme, active, value, allowEmpty = false, commands: allCommands, resources, status,
   contextItems, history, onChange, onSubmit, onResource, onPasteFiles, onRemoveContext,
-  onMenuVisible, inputMode = 'chat', alternateScroll = false, focused = true, queueing = false,
+  onMenuVisible, inputMode = 'chat', alternateScroll = false, focused = true, followUpMode,
 }: {
   theme: Theme
   active: boolean
   focused?: boolean
-  queueing?: boolean
+  followUpMode?: 'enqueue' | 'blocked' | 'editing' | undefined
   value: string
   allowEmpty?: boolean
   inputMode?: 'chat' | 'shell'
@@ -132,6 +132,7 @@ export function Composer({
   const [selectedCommand, setSelectedCommand] = useState(0)
   const [selectedResource, setSelectedResource] = useState(0)
   const [selectedContext, setSelectedContext] = useState(0)
+  const [contextFocused, setContextFocused] = useState(false)
   const [dismissedValue, setDismissedValue] = useState<string>()
   const [historyIndex, setHistoryIndex] = useState<number>()
   const historyIndexRef = useRef<number | undefined>(undefined)
@@ -149,7 +150,11 @@ export function Composer({
     setSelectedCommand(0); setSelectedResource(0)
     if (dismissedValue !== undefined && dismissedValue !== value) setDismissedValue(undefined)
   }, [dismissedValue, value])
-  useEffect(() => setSelectedContext(Math.max(0, contextItems.length - 1)), [contextItems.length])
+  useEffect(() => {
+    setSelectedContext(Math.max(0, contextItems.length - 1))
+    if (!contextItems.length) setContextFocused(false)
+  }, [contextItems.length])
+  useEffect(() => { if (!focused) setContextFocused(false) }, [focused])
   useEffect(() => {
     onMenuVisible?.(menuVisible || resourceMenuVisible)
     return () => onMenuVisible?.(false)
@@ -169,7 +174,7 @@ export function Composer({
   }
   usePaste((text) => {
     void onPasteFiles(text).then((handled) => { if (!handled) changeValue(value + text) })
-  }, {isActive: active && focused && !editing && inputMode === 'chat'})
+  }, {isActive: active && focused && !editing && !contextFocused && inputMode === 'chat'})
   useKeyInput((input, key) => {
     if (!active || editing) return
     if (resourceMenuVisible && key.upArrow) {
@@ -180,7 +185,7 @@ export function Composer({
       setSelectedResource((current) => (current + 1) % matchingResources.length)
       return
     }
-    if (resourceMenuVisible && (key.return || (key.tab && !key.shift))) {
+    if (resourceMenuVisible && ((key.return && !key.ctrl) || (key.tab && !key.shift))) {
       const resource = matchingResources[selectedResource]
       if (resource && resourceQuery) {
         onResource(resource)
@@ -203,6 +208,26 @@ export function Composer({
     }
     if ((menuVisible || resourceMenuVisible) && key.escape) {
       setDismissedValue(value)
+      return
+    }
+    if (contextFocused) {
+      if (key.leftArrow) {
+        setSelectedContext((current) => (current - 1 + contextItems.length) % contextItems.length)
+        return
+      }
+      if (key.rightArrow) {
+        setSelectedContext((current) => (current + 1) % contextItems.length)
+        return
+      }
+      if ((key.backspace || key.delete) && contextItems[selectedContext]) {
+        onRemoveContext(contextItems[selectedContext])
+        return
+      }
+      if (key.tab || key.escape || key.return) { setContextFocused(false); return }
+      return
+    }
+    if (inputMode === 'chat' && contextItems.length && key.tab && !key.shift) {
+      setContextFocused(true)
       return
     }
     if (alternateScroll && key.eventType === undefined && (key.upArrow || key.downArrow)) return
@@ -267,16 +292,31 @@ export function Composer({
         borderTop borderBottom borderColor={modeColor}
       >
         {inputMode === 'chat' && contextItems.length > 0 && <Box flexWrap="wrap">
-          {contextItems.map((item, index) => <Text bold={index === selectedContext} key={item.id} {...inkColor(item.kind === 'skill' ? theme.mode : item.kind === 'file' ? theme.info : theme.secondary)}>
+          {contextItems.map((item, index) => <Text
+            bold={index === selectedContext} inverse={contextFocused && index === selectedContext}
+            key={item.id} {...inkColor(item.kind === 'skill' ? theme.mode : item.kind === 'file' ? theme.info : theme.secondary)}
+          >
             [{item.kind === 'skill' ? '✦' : '@'} {item.label} ×]{' '}
           </Text>)}
-          <Text dimColor>←→ 选择 · Backspace 删除</Text>
+          <Text dimColor>{contextFocused
+            ? '上下文选择 · ←→ 切换 · Backspace/Delete 删除 · Tab/Esc 返回输入'
+            : value
+              ? 'Tab 选择上下文'
+              : 'Tab 选择上下文 · ←→ 快速选择 · Backspace 删除'}</Text>
         </Box>}
         <Box>
           <Text bold {...inkColor(modeColor)}>› </Text>
           {active
             ? focused
-              ? <ComposerTextInput key={`history-${historyIndex ?? 'draft'}`} active value={value} onChange={changeValue} onSubmit={submit} placeholder={inputMode === 'shell' ? '输入 PowerShell 命令，Backspace/Esc 返回对话' : queueing ? '输入消息，回车加入队列，/ 使用命令' : '输入消息，@ 添加上下文，/ 使用命令'} />
+              ? <ComposerTextInput key={`history-${historyIndex ?? 'draft'}`} active={!contextFocused} value={value} onChange={changeValue} onSubmit={submit} placeholder={inputMode === 'shell'
+                ? '输入 PowerShell 命令，Backspace/Esc 返回对话'
+                : followUpMode === 'enqueue'
+                  ? '输入消息，回车加入待处理，/ 使用命令'
+                  : followUpMode === 'blocked'
+                    ? '可继续编辑，待处理槽位已占用，/ 使用命令'
+                    : followUpMode === 'editing'
+                      ? '编辑待处理消息，回车保存'
+                      : '输入消息，@ 添加上下文，/ 使用命令'} />
               : <Text dimColor>{value || 'Tab 切换到排队输入'}</Text>
             : <Text dimColor>Ctrl+P 选择项目、对话和模型</Text>}
         </Box>

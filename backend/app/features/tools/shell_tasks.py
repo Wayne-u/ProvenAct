@@ -424,21 +424,30 @@ async def task_cancel(context: ToolContext, value: BaseModel) -> ToolResult:
 
 
 def task_status_fields(value: BaseModel | dict[str, Any]) -> list[DisplayField]:
-    params = TaskStatusInput.model_validate(value)
+    if isinstance(value, BaseModel):
+        params = TaskStatusInput.model_validate(value).model_dump()
+    else:
+        params = value
     fields = [
-        DisplayField("任务", params.task_id),
-        DisplayField("动作", "等待任务" if params.action == "wait" else "查看增量"),
-        DisplayField("游标", str(params.cursor)),
+        DisplayField("任务", str(params.get("task_id") or "")),
+        DisplayField(
+            "动作",
+            "等待任务" if params.get("action", "inspect") == "wait" else "查看增量",
+        ),
+        DisplayField("游标", str(params.get("cursor", 0))),
     ]
-    if not params.watch:
+    watch = params.get("watch")
+    if not isinstance(watch, dict):
         return fields
-    if params.watch.milestone_terms:
-        fields.append(DisplayField("里程碑关键词", list(params.watch.milestone_terms)))
-    if params.watch.urgent_terms:
-        fields.append(DisplayField("紧急关键词", list(params.watch.urgent_terms)))
-    fields.append(DisplayField("最小观察间隔", f"{params.watch.min_interval_seconds} 秒"))
-    if params.watch.silence_seconds is not None:
-        fields.append(DisplayField("静默唤醒", f"{params.watch.silence_seconds} 秒"))
+    milestone_terms = [str(item) for item in watch.get("milestone_terms") or []]
+    urgent_terms = [str(item) for item in watch.get("urgent_terms") or []]
+    if milestone_terms:
+        fields.append(DisplayField("里程碑关键词", milestone_terms))
+    if urgent_terms:
+        fields.append(DisplayField("紧急关键词", urgent_terms))
+    fields.append(DisplayField("最小观察间隔", f"{watch.get('min_interval_seconds', 120)} 秒"))
+    if watch.get("silence_seconds") is not None:
+        fields.append(DisplayField("静默唤醒", f"{watch['silence_seconds']} 秒"))
     return fields
 
 

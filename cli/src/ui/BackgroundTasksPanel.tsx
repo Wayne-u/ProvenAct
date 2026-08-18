@@ -26,12 +26,24 @@ function duration(task: RuntimeTask): string {
 }
 
 function exitStatus(task: RuntimeTask): string {
+  if (task.timed_out) return '超时'
   if (task.status === 'queued') return '尚未开始'
   if (task.status === 'running') return '运行中'
   if (task.status === 'canceling') return '正在终止'
   if (task.status === 'canceled') return '用户停止（无正常退出码）'
   if (task.status === 'interrupted') return '服务中断'
   return task.exit_code === null ? '未产生退出码' : `退出码 ${task.exit_code}`
+}
+
+function displayStatus(task: RuntimeTask): string {
+  return task.timed_out ? '超时' : statusLabels[task.status]
+}
+
+function deliveryStatus(task: RuntimeTask): string {
+  if (activeStatuses.has(task.status) || task.notification_consumed_at) {
+    return task.notification_run_id ? '已通知模型' : ''
+  }
+  return '等待通知模型'
 }
 
 function statusColor(status: RuntimeTask['status'], theme: Theme): string | undefined {
@@ -99,7 +111,7 @@ export function BackgroundTasksPanel({theme, onLoad, onOutput, onStop, onClose}:
   const openDetails = (task: RuntimeTask) => {
     setDetailId(task.id); setOutput(undefined); setOutputScroll(0); setConfirmingStop(false); setError('')
   }
-  const visibleCount = Math.max(1, Math.floor((rows - 7) / 5))
+  const visibleCount = Math.max(1, Math.floor((rows - 7) / 4))
   useKeyInput((input, key) => {
     if (key.ctrl && input.toLowerCase() === 'b') { onClose(); return }
     if (confirmingStop) {
@@ -142,10 +154,10 @@ export function BackgroundTasksPanel({theme, onLoad, onOutput, onStop, onClose}:
     return <Box flexDirection="column" borderStyle="round" borderColor={theme.accent} paddingX={1} marginTop={1}>
       <Text bold {...inkColor(theme.accentStrong)}>后台任务详情</Text>
       <Text>
-        <Text bold {...inkColor(statusColor(selectedTask.status, theme))}>{active ? '◐ ' : ''}{statusLabels[selectedTask.status]}</Text>
-        <Text dimColor> · {taskKind(selectedTask)} · {selectedTask.effect === 'read_only' ? '只读命令' : '修改工作区'}{selectedTask.pid !== null ? ` · PID ${selectedTask.pid}` : ''}</Text>
+        <Text bold {...inkColor(statusColor(selectedTask.status, theme))}>{active ? '◐ ' : ''}{displayStatus(selectedTask)}</Text>
+        <Text dimColor> · {taskKind(selectedTask)} · {selectedTask.effect === 'read_only' ? '只读命令' : '修改工作区'}{selectedTask.pid !== null ? ` · PID ${selectedTask.pid}` : ''}{deliveryStatus(selectedTask) ? ` · ${deliveryStatus(selectedTask)}` : ''}</Text>
       </Text>
-      <Text bold>命令 <Text dimColor>· PowerShell {selectedTask.shell_version}</Text></Text>
+      <Text bold>命令</Text>
       <Text wrap="truncate-end">! {selectedTask.command}</Text>
       <Text dimColor wrap="truncate-end">工作目录 · {selectedTask.cwd}</Text>
       <Text dimColor>运行时长 · {duration(selectedTask)} · 退出状态 · {exitStatus(selectedTask)}</Text>
@@ -163,19 +175,32 @@ export function BackgroundTasksPanel({theme, onLoad, onOutput, onStop, onClose}:
   }
 
   const start = Math.max(0, Math.min(selected - Math.floor(visibleCount / 2), tasks.length - visibleCount))
+  const railHeight = Math.min(visibleCount, tasks.length) * 4
+  const thumbHeight = tasks.length ? Math.max(1, Math.round(railHeight * Math.min(visibleCount, tasks.length) / tasks.length)) : 0
+  const maxStart = Math.max(0, tasks.length - visibleCount)
+  const thumbTop = maxStart ? Math.round(start / maxStart * (railHeight - thumbHeight)) : 0
   return <Box flexDirection="column" borderStyle="round" borderColor={theme.accent} paddingX={1} marginTop={1}>
     <Box justifyContent="space-between">
       <Text><Text bold {...inkColor(theme.accentStrong)}>后台任务</Text><Text dimColor> · 仅显示当前会话</Text></Text>
-      <Text dimColor>{loading ? '读取中' : `最近 ${tasks.length} 个`}</Text>
+      <Text dimColor>{loading ? '读取中' : tasks.length ? `${selected + 1}/${tasks.length}` : '0 个'}</Text>
     </Box>
-    {tasks.slice(start, start + visibleCount).map((task, offset) => {
-      const active = start + offset === selected
-      return <Box key={task.id} flexDirection="column" borderStyle="round" borderColor={active ? theme.accentStrong : theme.secondary} paddingX={1}>
-        <Text><Text bold={active}>{active ? '❯ ' : '  '}{taskKind(task)}</Text><Text {...inkColor(statusColor(task.status, theme))}> · {statusLabels[task.status]}</Text></Text>
-        <Text wrap="truncate-end">{task.command}</Text>
-        <Text dimColor>{task.pid !== null ? `PID ${task.pid} · ` : ''}{duration(task)}{task.exit_code !== null ? ` · 退出码 ${task.exit_code}` : ''}</Text>
-      </Box>
-    })}
+    <Box flexDirection="column" position="relative" paddingRight={tasks.length > visibleCount ? 1 : 0}>
+      {tasks.slice(start, start + visibleCount).map((task, offset) => {
+        const active = start + offset === selected
+        const delivery = deliveryStatus(task)
+        return <Box key={task.id} flexDirection="column" borderStyle="round"
+          borderColor={active ? theme.accentStrong : theme.secondary} paddingX={1}>
+          <Text><Text bold={active} {...inkColor(active ? theme.accentStrong : undefined)}>{active ? '❯ ' : '  '}{taskKind(task)}</Text><Text {...inkColor(statusColor(task.status, theme))}> · {displayStatus(task)}</Text><Text dimColor> · {duration(task)}{task.exit_code !== null ? ` · 退出码 ${task.exit_code}` : ''}{delivery ? ` · ${delivery}` : ''}</Text></Text>
+          <Text wrap="truncate-end" dimColor>{task.command}</Text>
+        </Box>
+      })}
+      {tasks.length > visibleCount && <Box position="absolute" top={0} right={0} flexDirection="column">
+        {Array.from({length: railHeight}, (_, row) => {
+          const thumb = row >= thumbTop && row < thumbTop + thumbHeight
+          return <Text key={row} {...inkColor(thumb ? theme.accentStrong : theme.secondary)}>{thumb ? '┃' : '│'}</Text>
+        })}
+      </Box>}
+    </Box>
     {!tasks.length && !loading && !error && <Text dimColor>当前会话没有后台任务。</Text>}
     {error && <Text {...inkColor(theme.danger)}>! {error}</Text>}
     <Text dimColor>↑↓ 循环 · PgUp/PgDn 翻页 · Home/End 首尾 · Enter 查看详情 · Esc/Ctrl+B 关闭</Text>

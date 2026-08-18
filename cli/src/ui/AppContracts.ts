@@ -83,6 +83,7 @@ export interface AppProps {
   onCollectionAction?: (action: CollectionAction) => Promise<{data: CollectionData; context: AppContext}>
   onTasks?: () => Promise<RuntimeTask[]>
   onTaskOutput?: (taskId: string, before?: number) => Promise<RuntimeTaskOutput>
+  onToolOutput?: (executionId: string) => Promise<string>
   onStopTask?: (taskId: string) => Promise<RuntimeTask>
   followUpActions?: FollowUpActions
   onPrompt?: (

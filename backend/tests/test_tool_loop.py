@@ -18,7 +18,7 @@ from app.runtime.tools.contracts import (
     ToolSpec,
 )
 from app.runtime.tools.loop import run_tool_loop
-from app.runtime.tools.model_stream import request_tool_decision
+from app.runtime.tools.model_stream import _without_final_answer_end_marker, request_tool_decision
 from app.runtime.tools.execution_profile import (
     serial_profile,
     workspace_read_profile,
@@ -92,14 +92,9 @@ async def test_tool_loop_projects_model_snapshots_and_final_disposition():
             await observe("<provenact-final")
             await observe(f"{FINAL_ANSWER_STREAM_MARKER}正在")
             await observe(f"{FINAL_ANSWER_STREAM_MARKER}正在回答")
-            await observe(
-                f"{FINAL_ANSWER_STREAM_MARKER}正在回答\n\n</provenact-final-"
-            )
+            await observe(f"{FINAL_ANSWER_STREAM_MARKER}正在回答\n\n</provenact-final-")
             return {
-                "content": (
-                    f"{FINAL_ANSWER_STREAM_MARKER}正在回答\n\n"
-                    "</provenact-final-answer>"
-                ),
+                "content": (f"{FINAL_ANSWER_STREAM_MARKER}正在回答\n\n</provenact-final-answer>"),
                 "tool_calls": [],
             }, {"finish_reason": "stop"}
 
@@ -141,9 +136,7 @@ async def test_tool_decision_routes_unmarked_snapshots_as_progress():
     class Client:
         async def tool_decision_with_usage(self, *_args, **kwargs):
             await kwargs["on_text_snapshot"]("正在检查工作区")
-            return {"content": "正在检查工作区", "tool_calls": []}, {
-                "finish_reason": "stop"
-            }
+            return {"content": "正在检查工作区", "tool_calls": []}, {"finish_reason": "stop"}
 
     updates = []
 
@@ -169,7 +162,7 @@ async def test_tool_decision_routes_unmarked_snapshots_as_progress():
 
 
 @pytest.mark.asyncio
-async def test_tool_loop_continues_after_unmarked_progress_without_tools():
+async def test_tool_loop_records_unmarked_progress_before_continuing():
     class Registry:
         has_budget_exempt_tools = False
 
@@ -190,9 +183,11 @@ async def test_tool_loop_continues_after_unmarked_progress_without_tools():
 
     class Client:
         choices = []
+        prompts = []
 
-        async def tool_decision_with_usage(self, *_args, **kwargs):
+        async def tool_decision_with_usage(self, messages, *_args, **kwargs):
             self.choices.append(kwargs["tool_choice"])
+            self.prompts.append(messages)
             if len(self.choices) == 1:
                 return {
                     "content": "",
@@ -240,10 +235,88 @@ async def test_tool_loop_continues_after_unmarked_progress_without_tools():
     assert outcome.content == "任务完成"
     assert outcome.tool_calls_used == 1
     assert client.choices == ["auto", "auto", "auto"]
-    assert (
-        AssistantStreamUpdate("finished", "工作已经完成，现在汇总", "continued")
-        in updates
+    assert "工作已经完成，现在汇总" in client.prompts[2][-1]["content"]
+    assert "runtime_progress_continuation" in client.prompts[2][-1]["content"]
+    assert AssistantStreamUpdate("finished", "工作已经完成，现在汇总", "continued") in updates
+
+
+def test_final_answer_marker_parser_preserves_a_literal_trailing_less_than_sign():
+    assert _without_final_answer_end_marker("最终比例 3 <") == "最终比例 3 <"
+    assert _without_final_answer_end_marker("<") == "<"
+
+
+@pytest.mark.asyncio
+async def test_unmarked_guidance_progress_is_not_forced_into_a_final_answer():
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, messages, *_args, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return {"content": "我先检查一下当前状态", "tool_calls": []}, {
+                    "finish_reason": "stop"
+                }
+            assert "runtime_progress_continuation" in messages[-1]["content"]
+            return {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}已按引导完成",
+                "tool_calls": [],
+            }, {"finish_reason": "stop"}
+
+    state = ToolLoopState([{"role": "user", "content": "调整任务"}])
+    state.guidance_response_pending = True
+
+    async def observe_tool(_activity):
+        return None
+
+    client = Client()
+    outcome = await run_tool_loop(
+        client,
+        state,
+        ToolRuntime(ToolRegistry([])),
+        tool_context(),
+        max_rounds=3,
+        max_tool_calls=1,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=10_000,
+        thinking_effort="off",
+        observer=observe_tool,
     )
+
+    assert outcome.content == "已按引导完成"
+    assert client.calls == 2
+    assert state.guidance_response_pending is False
+
+
+@pytest.mark.asyncio
+async def test_repeated_unmarked_progress_fails_without_spinning_to_the_round_limit():
+    class Client:
+        calls = 0
+
+        async def tool_decision_with_usage(self, *_args, **_kwargs):
+            self.calls += 1
+            return {"content": "仍在处理", "tool_calls": []}, {"finish_reason": "stop"}
+
+    async def observe_tool(_activity):
+        return None
+
+    client = Client()
+    with pytest.raises(RuntimeError, match="连续返回未标记的过程说明"):
+        await run_tool_loop(
+            client,
+            ToolLoopState([{"role": "user", "content": "继续"}]),
+            ToolRuntime(ToolRegistry([])),
+            tool_context(),
+            max_rounds=100,
+            max_tool_calls=1,
+            max_output_tokens=1_000,
+            max_tool_result_tokens=1_000,
+            max_context_tokens=10_000,
+            thinking_effort="off",
+            observer=observe_tool,
+        )
+
+    assert client.calls == 3
 
 
 @pytest.mark.asyncio
@@ -356,40 +429,6 @@ async def test_tool_loop_closes_partial_stream_when_canceled():
 
 
 @pytest.mark.asyncio
-async def test_tool_loop_marks_guidance_interruption_as_continued():
-    class Client:
-        async def tool_decision_with_usage(self, *_args, **kwargs):
-            await kwargs["on_text_snapshot"]("尚未完成")
-            raise asyncio.CancelledError("guidance")
-
-    updates = []
-
-    async def observe_stream(update: AssistantStreamUpdate):
-        updates.append(update)
-
-    async def observe_tool(_activity):
-        return None
-
-    with pytest.raises(asyncio.CancelledError, match="guidance"):
-        await run_tool_loop(
-            Client(),
-            ToolLoopState([{"role": "user", "content": "回答"}]),
-            ToolRuntime(ToolRegistry([])),
-            tool_context(),
-            max_rounds=1,
-            max_tool_calls=1,
-            max_output_tokens=1_000,
-            max_tool_result_tokens=1_000,
-            max_context_tokens=10_000,
-            thinking_effort="off",
-            observer=observe_tool,
-            assistant_stream=observe_stream,
-        )
-
-    assert updates[-1] == AssistantStreamUpdate("finished", disposition="continued")
-
-
-@pytest.mark.asyncio
 async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
     class EmptyInput(BaseModel):
         pass
@@ -456,9 +495,77 @@ async def test_artifact_result_exposes_its_real_execution_id_to_the_model():
         },
     }
     assert all(
-        "read-receipt" not in group.get("context_keys", [])
-        for group in outcome.state.groups
+        "read-receipt" not in group.get("context_keys", []) for group in outcome.state.groups
     )
+
+
+@pytest.mark.asyncio
+async def test_tool_result_can_add_visual_content_to_the_next_model_call():
+    class EmptyInput(BaseModel):
+        pass
+
+    visual_content = [
+        {"type": "text", "text": "查看图片"},
+        {
+            "type": "image_url",
+            "image_url": {"url": "data:image/png;base64,aW1hZ2U="},
+        },
+    ]
+
+    async def view(_context, _value):
+        return ToolResult(
+            {"path": "screen.png"},
+            "已查看图片",
+            model_content=visual_content,
+        )
+
+    runtime = ToolRuntime(
+        ToolRegistry(
+            [ToolSpec("view_image", "查看图片", "查看", EmptyInput, view, lambda _value: [])]
+        )
+    )
+
+    class Client:
+        calls = 0
+        final_messages = []
+
+        async def tool_decision_with_usage(self, messages, _tools, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "tool_calls": [
+                        {
+                            "id": "image-call",
+                            "function": {"name": "view_image", "arguments": "{}"},
+                        }
+                    ],
+                }, {}
+            self.final_messages = messages
+            return {"content": f"{FINAL_ANSWER_STREAM_MARKER}完成", "tool_calls": []}, {}
+
+    async def observe(_activity):
+        return None
+
+    client = Client()
+    outcome = await run_tool_loop(
+        client,
+        ToolLoopState([{"role": "user", "content": "检查截图"}]),
+        runtime,
+        tool_context(),
+        max_rounds=2,
+        max_tool_calls=2,
+        max_output_tokens=1_000,
+        max_tool_result_tokens=10_000,
+        max_context_tokens=100_000,
+        thinking_effort="off",
+        observer=observe,
+    )
+
+    assert client.final_messages[-1] == {
+        "role": "user",
+        "content": visual_content,
+    }
+    assert outcome.state.groups[0]["internal_messages"] == [client.final_messages[-1]]
 
 
 @pytest.mark.asyncio
@@ -544,10 +651,129 @@ async def test_repeated_read_executes_again_and_consumes_budget():
 
 
 @pytest.mark.asyncio
-async def test_empty_reasoning_limit_returns_auditable_finalization_outcome():
+async def test_truncated_final_answer_continues_without_thinking():
     class Client:
+        efforts = []
+        prompts = []
+
+        async def tool_decision_with_usage(self, messages, *_args, **kwargs):
+            self.efforts.append(kwargs["thinking_effort"])
+            self.prompts.append(messages)
+            if len(self.efforts) == 1:
+                return {
+                    "content": f"{FINAL_ANSWER_STREAM_MARKER}前半段",
+                    "tool_calls": [],
+                }, {"finish_reason": "length", "output_tokens": 10_000}
+            return {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}后半段",
+                "tool_calls": [],
+            }, {"finish_reason": "stop", "output_tokens": 10}
+
+    async def observe(_activity):
+        return None
+
+    client = Client()
+    result = await run_tool_loop(
+        client,
+        ToolLoopState([{"role": "user", "content": "回答问题"}]),
+        ToolRuntime(ToolRegistry([])),
+        tool_context(),
+        max_rounds=1,
+        max_tool_calls=1,
+        max_output_tokens=10_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=100_000,
+        thinking_effort="high",
+        observer=observe,
+    )
+
+    assert result.stop_reason == "completed"
+    assert result.content == "前半段后半段"
+    assert client.efforts == ["high", "off"]
+    assert "runtime_output_limit_continuation" in client.prompts[1][-1]["content"]
+    assert "前半段" in client.prompts[1][-1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_reasoning_limit_keeps_required_tool_choice_for_action_retry():
+    class Registry:
+        has_budget_exempt_tools = False
+
         @staticmethod
-        async def tool_decision_with_usage(*_args, **_kwargs):
+        def definitions(**_kwargs):
+            return [{"type": "function", "function": {"name": "work"}}]
+
+        @staticmethod
+        def get(_name):
+            return fake_spec()
+
+    class Invoker:
+        registry = Registry()
+
+        @staticmethod
+        async def invoke_many(_session_factory, _context, _calls):
+            return [InvokedTool("work", "执行工作", [], ToolResult({}, "完成一步"))]
+
+    class Client:
+        choices = []
+        efforts = []
+
+        async def tool_decision_with_usage(self, *_args, **kwargs):
+            self.choices.append(kwargs["tool_choice"])
+            self.efforts.append(kwargs["thinking_effort"])
+            if len(self.choices) == 1:
+                return {"content": "", "tool_calls": []}, {
+                    "finish_reason": "length",
+                    "output_tokens": 10_000,
+                    "reasoning_tokens": 10_000,
+                }
+            if len(self.choices) == 2:
+                return {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-work",
+                            "function": {"name": "work", "arguments": "{}"},
+                        }
+                    ],
+                }, {"finish_reason": "tool_calls"}
+            return {
+                "content": f"{FINAL_ANSWER_STREAM_MARKER}任务完成",
+                "tool_calls": [],
+            }, {"finish_reason": "stop"}
+
+    async def observe(_activity):
+        return None
+
+    client = Client()
+    result = await run_tool_loop(
+        client,
+        ToolLoopState([{"role": "user", "content": "执行任务"}]),
+        FakeRuntime(Invoker()),
+        tool_context(),
+        max_rounds=2,
+        max_tool_calls=2,
+        max_output_tokens=10_000,
+        max_tool_result_tokens=1_000,
+        max_context_tokens=100_000,
+        thinking_effort="max",
+        tool_policy="required",
+        observer=observe,
+    )
+
+    assert result.stop_reason == "completed"
+    assert result.tool_calls_used == 1
+    assert client.choices == ["required", "required", "auto"]
+    assert client.efforts == ["max", "off", "max"]
+
+
+@pytest.mark.asyncio
+async def test_repeated_reasoning_limits_return_auditable_incomplete_outcome():
+    class Client:
+        efforts = []
+
+        async def tool_decision_with_usage(self, *_args, **kwargs):
+            self.efforts.append(kwargs["thinking_effort"])
             return {"content": "", "tool_calls": []}, {
                 "finish_reason": "length",
                 "output_tokens": 10_000,
@@ -557,8 +783,9 @@ async def test_empty_reasoning_limit_returns_auditable_finalization_outcome():
     async def observe(_activity):
         return None
 
+    client = Client()
     result = await run_tool_loop(
-        Client(),
+        client,
         ToolLoopState([{"role": "user", "content": "构建项目"}]),
         ToolRuntime(ToolRegistry([])),
         tool_context(),
@@ -573,16 +800,23 @@ async def test_empty_reasoning_limit_returns_auditable_finalization_outcome():
 
     assert result.finish_reason == "length"
     assert result.stop_reason == "output_exhausted"
-    assert result.stop_detail == "reasoning_only:output_tokens=10000:reasoning_tokens=10000"
+    assert result.stop_detail == (
+        "reasoning_only:recoveries=3:output_tokens=10000:reasoning_tokens=10000"
+    )
+    assert client.efforts == ["high", "off", "off", "off"]
 
 
 @pytest.mark.asyncio
 async def test_truncated_tool_json_gets_one_smaller_retry():
     class Client:
         calls = 0
+        efforts = []
+        requests = []
 
         async def tool_decision_with_usage(self, *_args, **_kwargs):
             self.calls += 1
+            self.efforts.append(_kwargs["thinking_effort"])
+            self.requests.append(_args[0])
             if self.calls == 2:
                 return {
                     "content": f"{FINAL_ANSWER_STREAM_MARKER}已拆成较小文件。",
@@ -624,14 +858,17 @@ async def test_truncated_tool_json_gets_one_smaller_retry():
     assert client.calls == 2
     assert result.stop_reason == "completed"
     assert result.content == "已拆成较小文件。"
-    assert result.tool_calls_used == 1
-    assert activities[0] == ("planned", "")
-    assert activities[1][0] == "failed"
-    assert "输出达到上限" in activities[1][1]
+    assert result.tool_calls_used == 0
+    assert client.efforts == ["medium", "medium"]
+    assert activities == []
+    assert any(
+        "runtime_output_limit_continuation" in message.get("content", "")
+        for message in client.requests[1]
+    )
 
 
 @pytest.mark.asyncio
-async def test_two_consecutive_truncated_tool_calls_stop_the_loop():
+async def test_repeated_truncated_tool_calls_exhaust_recovery_budget():
     class Client:
         calls = 0
 
@@ -668,9 +905,12 @@ async def test_two_consecutive_truncated_tool_calls_stop_the_loop():
         observer=observe,
     )
 
-    assert client.calls == 2
-    assert result.stop_reason == "policy_stop"
-    assert result.stop_detail == "repeated_truncated_tool_call"
+    assert client.calls == 4
+    assert result.stop_reason == "output_exhausted"
+    assert result.tool_calls_used == 0
+    assert result.stop_detail == (
+        "truncated_tool_call:recoveries=3:output_tokens=16000:reasoning_tokens=0"
+    )
 
 
 @pytest.mark.asyncio
@@ -878,9 +1118,7 @@ async def test_required_first_tool_keeps_valid_knowledge_call_from_a_mixed_batch
     )
 
     assert result.stop_reason == "round_limit"
-    assert any(
-        item.phase == "failed" and item.tool_name == "find_files" for item in activities
-    )
+    assert any(item.phase == "failed" and item.tool_name == "find_files" for item in activities)
     assert any(
         item.phase == "finished" and item.tool_name == "search_knowledge" for item in activities
     )
@@ -1474,11 +1712,7 @@ async def test_exclusive_skill_executes_and_defers_mixed_siblings():
                         },
                     ]
                 }, {}
-            results = [
-                json.loads(item["content"])
-                for item in messages
-                if item["role"] == "tool"
-            ]
+            results = [json.loads(item["content"]) for item in messages if item["role"] == "tool"]
             assert results[1]["status"] == "deferred"
             return {
                 "content": f"{FINAL_ANSWER_STREAM_MARKER}已按 Skill 上下文重新规划",
@@ -1507,10 +1741,7 @@ async def test_exclusive_skill_executes_and_defers_mixed_siblings():
     assert result.content == "已按 Skill 上下文重新规划"
     assert executed == ["office"]
     assert ("read", "deferred") in activities
-    assert not any(
-        call_id == "read" and phase == "failed"
-        for call_id, phase in activities
-    )
+    assert not any(call_id == "read" and phase == "failed" for call_id, phase in activities)
 
 
 @pytest.mark.asyncio
@@ -1622,6 +1853,7 @@ async def test_tool_limit_preserves_evidence_for_isolated_finalization():
 
     class Client:
         decisions = 0
+
         async def tool_decision_with_usage(self, _messages, _tools, **_kwargs):
             self.decisions += 1
             return (

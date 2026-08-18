@@ -2,10 +2,12 @@ import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import get_settings
 from app.features.chat.context.tail import ContextTail, TailGroup, tail_token_count
 from app.features.chat.runs.models import ConversationRun
+from app.features.chat.api.runs import _is_active_run_conflict
 from app.features.chat.context.models import ContextGeneration, ModelCallUsage
 from app.features.chat.context.state import ContextState, SourceText
 from app.main import app
@@ -14,6 +16,40 @@ from app.ingestion.chunking import token_count
 from app.persistence.models import Conversation, Message
 from app.features.rag.runtime import rag_runtime
 from tests.api_client import authenticate, create_project, post_run
+
+
+def test_active_run_conflict_detection_does_not_mask_other_integrity_errors():
+    active = IntegrityError(
+        "insert",
+        {},
+        Exception("UNIQUE constraint failed: conversation_runs.conversation_id"),
+    )
+    unrelated = IntegrityError(
+        "insert",
+        {},
+        Exception("UNIQUE constraint failed: messages.conversation_id, messages.seq"),
+    )
+
+    assert _is_active_run_conflict(active)
+    assert not _is_active_run_conflict(unrelated)
+
+
+def test_second_active_run_returns_structured_conflict(tmp_path: Path):
+    with TestClient(app) as client:
+        authenticate(client)
+        project = create_project(client, tmp_path / "active-run-conflict")
+        conversation = client.post(f"/api/projects/{project['id']}/conversations", json={}).json()
+        first = post_run(client, conversation["id"], {"content": "first"})
+        assert first.status_code == 202
+
+        conflict = post_run(client, conversation["id"], {"content": "second"})
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"]["code"] == "run_already_active"
+        assert conflict.json()["detail"]["message"] == "当前会话已有运行中的任务"
+        messages = client.get(f"/api/conversations/{conversation['id']}/messages").json()
+        assert [message["content"] for message in messages if message["role"] == "user"] == [
+            "first"
+        ]
 
 
 def test_plan_mode_preference_and_run_snapshot_are_independent(tmp_path: Path):
@@ -25,9 +61,7 @@ def test_plan_mode_preference_and_run_snapshot_are_independent(tmp_path: Path):
             json={},
         ).json()
         assert conversation["agent_mode"] == "default"
-        assert client.get(
-            f"/api/conversations/{conversation['id']}/messages"
-        ).json() == []
+        assert client.get(f"/api/conversations/{conversation['id']}/messages").json() == []
 
         switched = client.patch(
             f"/api/conversations/{conversation['id']}",
@@ -35,9 +69,7 @@ def test_plan_mode_preference_and_run_snapshot_are_independent(tmp_path: Path):
         )
         assert switched.status_code == 200
         assert switched.json()["agent_mode"] == "plan"
-        assert client.get(
-            f"/api/conversations/{conversation['id']}/messages"
-        ).json() == []
+        assert client.get(f"/api/conversations/{conversation['id']}/messages").json() == []
 
         accepted = post_run(
             client,
@@ -108,18 +140,13 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
             {"content": "读取项目"},
         ).json()
         assert accepted["run"]["generation_id"]
-        assert (
-            accepted["run"]["initial_generation_id"]
-            == accepted["run"]["generation_id"]
-        )
+        assert accepted["run"]["initial_generation_id"] == accepted["run"]["generation_id"]
         assert accepted["run"]["context_epoch"] == 0
         assert accepted["run"]["context_used_tokens"] == 0
         assert len(accepted["run"]["tool_schema_hash"]) == 64
         assert accepted["run"]["tool_protocol_version"] == 5
         run_id = accepted["run"]["id"]
-        listed = {
-            item["id"]: item for item in client.get("/api/conversations").json()
-        }
+        listed = {item["id"]: item for item in client.get("/api/conversations").json()}
         assert listed[conversation["id"]]["active_run_status"] == "queued"
         call_id = "read-1"
         assistant_tool = {
@@ -185,17 +212,14 @@ def test_context_budget_transfers_completed_tool_tail_to_conversation(tmp_path: 
             assistant.content = "读取完成。"
             session.commit()
 
-        listed = {
-            item["id"]: item for item in client.get("/api/conversations").json()
-        }
+        listed = {item["id"]: item for item in client.get("/api/conversations").json()}
         assert listed[conversation["id"]]["active_run_status"] is None
         completed = client.post(preview_url, json=preview_body).json()
         assert completed["active_tool_context_tokens"] == 0
         assert completed["historical_tool_context_tokens"] > 0
         assert completed["dialogue_tokens"] > 0
         assert (
-            completed["historical_tool_context_tokens"]
-            + completed["dialogue_tokens"]
+            completed["historical_tool_context_tokens"] + completed["dialogue_tokens"]
         ) >= active_tokens
 
 
@@ -349,10 +373,7 @@ def test_conversation_management(tmp_path: Path):
         assert accepted.status_code == 202
         run_id = accepted.json()["run"]["id"]
         user_message_id = accepted.json()["user_message_id"]
-        assert (
-            accepted.json()["run"]["max_tool_calls"]
-            == get_settings().agent_tool_max_calls
-        )
+        assert accepted.json()["run"]["max_tool_calls"] == get_settings().agent_tool_max_calls
         assert accepted.json()["run"]["cached_input_tokens"] == 0
         assert accepted.json()["run"]["model_calls"] == 0
         assert accepted.json()["run"]["peak_input_tokens"] == 0
@@ -402,19 +423,21 @@ def test_conversation_management(tmp_path: Path):
         assert archived.status_code == 200
         assert archived.json()["archived_at"] is not None
         assert all(
-            item["id"] != conversation["id"]
-            for item in client.get("/api/conversations").json()
+            item["id"] != conversation["id"] for item in client.get("/api/conversations").json()
         )
         assert any(
             item["id"] == conversation["id"]
             for item in client.get("/api/conversations", params={"archived": True}).json()
         )
         assert client.get(f"/api/conversations/{conversation['id']}/messages").status_code == 404
-        assert post_run(
-            client,
-            conversation["id"],
-            {"content": "归档后不能运行", "thinking_effort": "off"},
-        ).status_code == 409
+        assert (
+            post_run(
+                client,
+                conversation["id"],
+                {"content": "归档后不能运行", "thinking_effort": "off"},
+            ).status_code
+            == 409
+        )
         restored = client.post(f"/api/conversations/{conversation['id']}/restore")
         assert restored.status_code == 200
         assert restored.json()["archived_at"] is None
@@ -423,9 +446,7 @@ def test_conversation_management(tmp_path: Path):
         assert client.delete(f"/api/conversations/{conversation['id']}").status_code == 204
         assert all(
             item["id"] != conversation["id"]
-            for item in client.get(
-                "/api/conversations", params={"archived": True}
-            ).json()
+            for item in client.get("/api/conversations", params={"archived": True}).json()
         )
         with SessionLocal() as session:
             assert session.get(Conversation, conversation["id"]) is None

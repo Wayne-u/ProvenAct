@@ -41,12 +41,14 @@ describe('chat stream protocol', () => {
   })
 
   it('replaces assistant snapshots instead of appending them', () => {
-    const first = projectAssistantText('', event(1, 'assistant_stream_delta', '你'))
-    const second = projectAssistantText(first, event(2, 'assistant_stream_delta', '你好'))
+    const first = projectAssistantText({text: '', progressText: ''}, event(1, 'assistant_stream_delta', '你', 'streaming'))
+    const second = projectAssistantText(first, event(2, 'assistant_stream_delta', '你好', 'streaming'))
     const continued = projectAssistantText(second, event(3, 'assistant_stream_finished', '你好', 'continued'))
-    expect(first).toBe('你')
-    expect(second).toBe('你好')
-    expect(continued).toBe('')
+    const answer = projectAssistantText(continued, event(4, 'assistant_stream_delta', '最终回答', 'answer'))
+    expect(first).toEqual({text: '', progressText: '你'})
+    expect(second).toEqual({text: '', progressText: '你好'})
+    expect(continued).toEqual({text: '', progressText: '你好'})
+    expect(answer).toEqual({text: '最终回答', progressText: ''})
   })
 
   it('parses workspace and knowledge references explicitly', () => {
@@ -147,5 +149,14 @@ describe('chat stream protocol', () => {
     expect(request).toHaveBeenNthCalledWith(1, '/conversations/conversation-1/tasks', expect.anything())
     expect(request).toHaveBeenNthCalledWith(2, '/conversations/conversation-1/tasks/task-1/output?before=128', expect.anything())
     expect(request).toHaveBeenNthCalledWith(3, '/conversations/conversation-1/tasks/task-1/stop', expect.anything(), {method: 'POST'})
+  })
+
+  it('loads complete tool output only when details request it', async () => {
+    const fetch = vi.fn(async () => new Response('完整输出'))
+    const client = new ChatClient({fetch} as unknown as ApiClient)
+
+    await expect(client.toolOutput('tool-1')).resolves.toBe('完整输出')
+
+    expect(fetch).toHaveBeenCalledWith('/tool-executions/tool-1/output', {headers: {Accept: 'text/plain'}})
   })
 })

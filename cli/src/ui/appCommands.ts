@@ -15,7 +15,6 @@ export interface AppCommandActions {
   notice: (value: string) => void
   help: () => void
   context: () => void
-  queue: () => void
   manager: (kind: ManagerKind) => void
   collection: (kind: CollectionKind) => void
   clear: () => void
@@ -43,7 +42,6 @@ export function handleAppCommand(value: string, actions: AppCommandActions): boo
   if (command === '/exit') { actions.exit(); return true }
   if (command === '/help') { actions.draft(''); actions.help(); return true }
   if (command === '/context') { actions.draft(''); actions.context(); return true }
-  if (command === '/queue') { actions.draft(''); actions.queue(); return true }
   const manager = ({'/skills': 'skills', '/knowledge': 'knowledge'} as const)[command as '/skills' | '/knowledge']
   if (manager) { actions.manager(manager); return true }
   const collection = ({'/project': 'project', '/session': 'conversation', '/conversation': 'conversation'} as const)[

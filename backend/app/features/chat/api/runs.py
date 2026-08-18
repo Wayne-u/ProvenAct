@@ -52,7 +52,11 @@ from app.features.chat.scope import (
     snapshot_references,
     validate_persisted_scope,
 )
-from app.features.chat.runs.events import add_event
+from app.features.chat.runs.events import (
+    add_event,
+    subscribe_run_stream,
+    unsubscribe_run_stream,
+)
 from app.features.chat.runs.locking import claim_run_project_write
 from app.features.skills.runtime import SkillActivation
 from app.features.chat.attachments import (
@@ -64,6 +68,10 @@ from app.features.chat.attachments import (
 )
 
 router = APIRouter(tags=["conversation-runs"])
+
+
+def _is_active_run_conflict(exc: IntegrityError) -> bool:
+    return "UNIQUE constraint failed: conversation_runs.conversation_id" in str(exc.orig)
 
 
 @router.post("/conversations/{conversation_id}/runs", response_model=RunAccepted, status_code=202)
@@ -119,6 +127,7 @@ async def create_run(
             session.expire_all()
             conversation = session.get(Conversation, conversation_id)
             run = create_conversation_run(session, conversation, body, staged)
+            session.commit()
         except ContextCompactionConflict as exc:
             raise HTTPException(409, str(exc)) from exc
         except ContextCompactionError as exc:
@@ -130,11 +139,14 @@ async def create_run(
             ) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        try:
-            session.commit()
         except IntegrityError as exc:
             session.rollback()
-            raise HTTPException(409, "当前会话已有运行中的任务") from exc
+            if not _is_active_run_conflict(exc):
+                raise
+            raise HTTPException(
+                409,
+                {"code": "run_already_active", "message": "当前会话已有运行中的任务"},
+            ) from exc
         committed = True
         session.refresh(run)
         profile = session.get(ModelProfile, run.model_profile_id)
@@ -222,30 +234,38 @@ def _sse(event: str, payload: object, event_id: int | None = None) -> str:
 async def _stream(run_id: str, after_id: int):
     last_id = after_id
     last_write = time.monotonic()
-    while True:
-        with SessionLocal() as session:
-            run = session.get(ConversationRun, run_id)
-            if not run:
-                yield _sse("error", {"message": "运行不存在"})
-                return
-            events = list(
-                session.scalars(
-                    select(RunEvent)
-                    .where(RunEvent.run_id == run_id, RunEvent.id > last_id)
-                    .order_by(RunEvent.id)
+    signal = subscribe_run_stream(run_id)
+    try:
+        while True:
+            signal.clear()
+            with SessionLocal() as session:
+                run = session.get(ConversationRun, run_id)
+                if not run:
+                    yield _sse("error", {"message": "运行不存在"})
+                    return
+                events = list(
+                    session.scalars(
+                        select(RunEvent)
+                        .where(RunEvent.run_id == run_id, RunEvent.id > last_id)
+                        .order_by(RunEvent.id)
+                    )
                 )
-            )
-            for item in events:
-                event = event_read(session, item)
-                last_id = item.id
+                for item in events:
+                    event = event_read(session, item)
+                    last_id = item.id
+                    last_write = time.monotonic()
+                    yield _sse(item.event_type, event.model_dump(mode="json"), item.id)
+                if run.status in TERMINAL_STATUSES and not events:
+                    return
+            if time.monotonic() - last_write >= 10:
                 last_write = time.monotonic()
-                yield _sse(item.event_type, event.model_dump(mode="json"), item.id)
-            if run.status in TERMINAL_STATUSES and not events:
-                return
-        if time.monotonic() - last_write >= 10:
-            last_write = time.monotonic()
-            yield ": heartbeat\n\n"
-        await asyncio.sleep(0.1)
+                yield ": heartbeat\n\n"
+            try:
+                await asyncio.wait_for(signal.wait(), timeout=0.1)
+            except TimeoutError:
+                pass
+    finally:
+        unsubscribe_run_stream(run_id, signal)
 
 
 @router.get("/runs/{run_id}/stream")

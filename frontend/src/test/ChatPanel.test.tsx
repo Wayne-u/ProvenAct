@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatPanel } from '../features/chat/ChatPanel'
 import {
-  api, cancelFollowUpEdit, createRun, enqueueFollowUp, getFollowUps, getRun,
+  ApiError, api, cancelFollowUpEdit, createRun, enqueueFollowUp, getFollowUps, getRun,
   getRunEvents, steerRun, streamRun, updateFollowUp,
 } from '../shared/api'
 import type {
@@ -11,7 +11,8 @@ import type {
   RunAccepted, RunEvent, SkillSummary,
 } from '../shared/types'
 
-vi.mock('../shared/api', () => ({
+vi.mock('../shared/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../shared/api')>(),
   api: vi.fn(() => Promise.resolve([])),
   previewProjectContext: vi.fn(() => Promise.resolve({
     context_window: 128000, input_limit: 108000, remaining_tokens: 107000,
@@ -95,7 +96,7 @@ const queuedFollowUp: FollowUp = {
   id: 'followup-1', conversation_id: conversation.id,
   mode: 'queue', status: 'pending', composer_text: '下一步',
   mentions: [], model_profile_id: profile.id, thinking_effort: 'off',
-  permission_mode: 'auto', attachments: [],
+  permission_mode: 'auto', agent_mode: 'default', requested_skill: null, skill_arguments: '', attachments: [],
   created_at: '2026-07-14T00:00:00Z', updated_at: '2026-07-14T00:00:00Z',
 }
 
@@ -163,6 +164,31 @@ describe('ChatPanel model selection', () => {
 
     expect(await screen.findByText('最终答案已持久化')).toBeInTheDocument()
     expect(messageLoads).toBe(2)
+  })
+
+  it('does not refetch the full run for assistant text deltas', async () => {
+    const message: Message = { id: 'assistant-1', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
+    let emit!: (event: RunEvent) => void
+    vi.mocked(api).mockImplementation((path) => Promise.resolve(path.includes('/messages') ? [message] : []) as never)
+    vi.mocked(getRun).mockResolvedValue(activeRun)
+    vi.mocked(streamRun).mockImplementation((_runId, _afterId, onEvent) => {
+      emit = onEvent
+      return new Promise(() => undefined)
+    })
+
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+    await waitFor(() => expect(streamRun).toHaveBeenCalledOnce())
+    expect(getRun).toHaveBeenCalledOnce()
+
+    act(() => emit({
+      id: 1, event_type: 'assistant_stream_delta', status: 'answer', title: '生成回答',
+      detail: '正在实时生成回答', fields: [], citations: [], tool: null,
+      created_at: '2026-07-14T00:00:01Z',
+    }))
+    await new Promise((resolve) => window.setTimeout(resolve, 120))
+
+    expect(getRun).toHaveBeenCalledOnce()
+    expect(await screen.findByText('正在实时生成回答')).toBeInTheDocument()
   })
 
   it('restores the latest completed model stage after refreshing an active run', async () => {
@@ -353,6 +379,48 @@ describe('ChatPanel model selection', () => {
     expect(screen.getByText('review')).toBeInTheDocument()
   })
 
+  it('joins a run started in another client and queues the original Skill request', async () => {
+    const webUser: Message = { id: 'web-user', role: 'user', content: 'Web 正在处理', citations: [], references: [], attachments: [], run_id: activeRun.id }
+    const webAssistant: Message = { id: 'web-assistant', role: 'assistant', content: '', citations: [], references: [], attachments: [], run_id: activeRun.id }
+    let messageLoads = 0
+    vi.mocked(api).mockImplementation((path) => {
+      if (!path.includes('/messages')) return Promise.resolve([] as never)
+      messageLoads += 1
+      return Promise.resolve((messageLoads > 1 ? [webUser, webAssistant] : []) as never)
+    })
+    vi.mocked(createRun).mockRejectedValue(new ApiError(
+      '当前会话已有运行中的任务', 409,
+      { code: 'run_already_active', message: '当前会话已有运行中的任务' },
+    ))
+    vi.mocked(getRun).mockResolvedValue(activeRun)
+    vi.mocked(streamRun).mockImplementation(() => new Promise(() => undefined))
+    vi.mocked(enqueueFollowUp).mockResolvedValue({
+      ...queuedFollowUp,
+      composer_text: '检查并发',
+      requested_skill: 'review', skill_arguments: '检查并发',
+    })
+    const refreshConversations = vi.fn().mockResolvedValue(undefined)
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[reviewSkill]} refreshConversations={refreshConversations} upsertConversation={vi.fn()} /></MemoryRouter>)
+    const composer = await screen.findByRole('textbox')
+    await waitFor(() => expect(composer).toBeEnabled())
+
+    fireEvent.change(composer, { target: { value: '/review 检查并发' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => expect(enqueueFollowUp).toHaveBeenCalledWith(
+      conversation.id,
+      expect.objectContaining({
+        content: '检查并发', composer_text: '检查并发',
+        requested_skill: 'review', skill_arguments: '检查并发',
+      }),
+      [],
+    ))
+    expect(await screen.findByText('已接入当前运行，输入已加入待处理。')).toBeInTheDocument()
+    expect(screen.getByLabelText('排队消息')).toHaveTextContent('检查并发')
+    expect(composer).toHaveValue('')
+    await waitFor(() => expect(streamRun).toHaveBeenCalledWith(activeRun.id, 0, expect.any(Function), expect.any(AbortSignal)))
+  })
+
   it('shows the user message before run creation finishes', async () => {
     const userMessage: Message = { id: 'user-1', role: 'user', content: '立即显示', citations: [], references: [], attachments: [] }
     let messageLoads = 0
@@ -473,21 +541,25 @@ describe('ChatPanel model selection', () => {
       mentions: [{ start: 3, end: 7, label: 'src', reference: { kind: 'workspace_path', path: 'src' } }],
       thinking_effort: 'high',
       permission_mode: 'full_access',
+      requested_skill: 'review',
+      skill_arguments: '检查 @src',
       attachments: [{ id: 'attachment-1', ordinal: 1, display_name: 'old.txt', mime_type: 'text/plain', size_bytes: 3, is_image: false }],
     }
     vi.mocked(getFollowUps).mockResolvedValue([editing])
     vi.mocked(updateFollowUp).mockResolvedValue({ ...editing, status: 'pending', composer_text: '修改后' })
-    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
+    render(<MemoryRouter><ChatPanel project={project} knowledgeBases={[]} conversationId={conversation.id} conversations={[conversation]} profiles={[profile]} skills={[reviewSkill]} refreshConversations={vi.fn().mockResolvedValue(undefined)} upsertConversation={vi.fn()} /></MemoryRouter>)
 
     const composer = await screen.findByRole('textbox')
     await waitFor(() => expect(composer).toHaveValue('检查 @src'))
     expect(screen.getByText('old.txt')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '移除 Skill review' })).toBeInTheDocument()
     fireEvent.change(composer, { target: { value: '修改后' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
     await waitFor(() => expect(updateFollowUp).toHaveBeenCalledWith(conversation.id, editing.id, expect.objectContaining({
       composer_text: '修改后', content: '修改后', thinking_effort: 'off',
-      permission_mode: 'auto', retained_attachments: [{ id: 'attachment-1', ordinal: 1 }],
+      permission_mode: 'auto', requested_skill: 'review', skill_arguments: '修改后',
+      retained_attachments: [{ id: 'attachment-1', ordinal: 1 }],
     }), []))
     expect(composer).toHaveValue('')
   })

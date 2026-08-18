@@ -3,7 +3,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../../shared/Dialog'
 import { MarkdownContent } from '../../shared/MarkdownContent'
-import { api, createRun, getRunEvents } from '../../shared/api'
+import { ApiError, api, createRun, getRunEvents } from '../../shared/api'
 import type {
   AgentMode, ContextCompact, Conversation, ConversationRun, DocumentFolder, KnowledgeBase,
   Message, ModelProfile, Project, RollbackResult, RunEvent, RunReference,
@@ -89,7 +89,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
   const loadMessages = useCallback(async (conversationId: string) => {
     const request = ++requestSequence.current
     const snapshot = await loadConversationHistory(conversationId)
-    if (request !== requestSequence.current) return
+    if (request !== requestSequence.current) return undefined
     snapshot.activeEvents.forEach((item) => {
       eventCursor.current[item.run.id] = Math.max(0, ...item.events.map((event) => event.id))
       loadedRunEvents.current.add(item.run.id)
@@ -97,6 +97,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     setMessages(snapshot.messages)
     setRuns((current) => ({ ...current, ...Object.fromEntries(snapshot.runs.map((run) => [run.id, run])) }))
     setEvents((current) => ({ ...current, ...Object.fromEntries(snapshot.activeEvents.map((item) => [item.run.id, item.events])) }))
+    return snapshot
   }, [])
   const indexedConversation = conversationId ? conversations.find((item) => item.id === conversationId) : undefined
   const indexedConversationId = indexedConversation?.id
@@ -182,7 +183,7 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     setInput(editing.composer_text)
     setMentionTokens(editing.mentions)
     restoreAttachments(editing.attachments)
-    setSelectedSkill(null)
+    setSelectedSkill(editing.requested_skill)
     restoredEditingId.current = editing.id
   }, [currentConversationId, followUps.editing, restoreAttachments])
   const createConversation = async (title = newConversationTitle, agentMode: AgentMode) => {
@@ -233,6 +234,8 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       profileId,
       thinking,
       permissionMode,
+      agentMode,
+      selectedSkill,
     })
     if (!request.input.content && !attachments.length) return
     setSubmitting(true)
@@ -245,12 +248,18 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
     }
     setSubmitting(false)
   }
-  const startRun = async (content: string, references: RunReference[], requestedSkill = selectedSkill) => {
+  const startRun = async (
+    content: string,
+    references: RunReference[],
+    requestedSkill = selectedSkill,
+    composerDraft = { text: input, mentions: mentionTokens },
+  ) => {
     if (submitLock.current) return
     if (!profileId) { setCommandFeedback('请先在模型设置中启用对话模型。'); return }
     if (!content.trim() && !attachments.length) { setCommandFeedback('请输入内容或添加附件。'); return }
     submitLock.current = true; pinLatest(); setSubmitting(true); setCommandFeedback('')
-    const pendingId = `pending-${Date.now()}`; const draftInput = input; const draftTokens = mentionTokens
+    const pendingId = `pending-${Date.now()}`
+    const { text: draftInput, mentions: draftTokens } = composerDraft
     setMessages((current) => [...current, { id: pendingId, role: 'user', content: content.trim(), citations: [], references: [], attachments: [], status: 'queued' }])
     setInput(''); setMentionTokens([])
     try {
@@ -286,6 +295,36 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       ]
       if (notices.length) setCommandFeedback(notices.join('\n\n'))
     } catch (error) {
+      if (error instanceof ApiError && error.code === 'run_already_active' && conversation) {
+        const snapshot = await loadMessages(conversation.id)
+        const active = snapshot?.runs.find((run) => isActiveRunStatus(run.status))
+        if (active) {
+          const queued = await followUps.reload()
+          if (queued.length) {
+            setMessages((current) => current.filter((message) => message.id !== pendingId))
+            setInput(draftInput); setMentionTokens(draftTokens)
+            setCommandFeedback('当前已有一条待处理消息，输入已保留。')
+            return
+          }
+          const request = followUpRequest({
+            text: draftInput, mentions: draftTokens, attachments, profileId,
+            thinking, permissionMode, agentMode, selectedSkill: requestedSkill,
+          })
+          const saved = await followUps.enqueue({
+            ...request.input,
+            content,
+            ...(requestedSkill ? { requested_skill: requestedSkill, skill_arguments: content } : {}),
+          }, request.uploads)
+          setMessages((current) => current.filter((message) => message.id !== pendingId))
+          if (saved) {
+            clearDraft()
+            setCommandFeedback('已接入当前运行，输入已加入待处理。')
+          } else {
+            setInput(draftInput); setMentionTokens(draftTokens)
+          }
+          return
+        }
+      }
       setMessages((current) => current.filter((message) => message.id !== pendingId)); setInput(draftInput); setMentionTokens(draftTokens)
       setCommandFeedback(`创建运行失败：${(error as Error).message}`)
     } finally {
@@ -310,7 +349,10 @@ export function ChatPanel({ project, knowledgeBases, conversationId, conversatio
       const skillCommand = commandOptions.find((command) => command.name === slash.name && command.skill)
       if (skillCommand?.skill) {
         setSelectedSkill(skillCommand.skill); setInput(slash.argument)
-        if (slash.argument) await startRun(slash.argument, references, skillCommand.skill)
+        if (slash.argument) await startRun(
+          slash.argument, references, skillCommand.skill,
+          { text: slash.argument, mentions: [] },
+        )
         return
       }
       if (slash.name === '/clear') { setClearError(''); setConfirmClear(true); return }

@@ -41,6 +41,7 @@ from app.features.chat.runs.events import (
     tool_observer,
 )
 from app.features.chat.runs.lifecycle import mark_run_canceled, mark_run_failed
+from app.features.chat.runs.locking import claim_run_project_write
 from app.features.chat.context.reconciliation import complete_workspace_reread
 from app.features.chat.scope import (
     RunScopeSnapshot,
@@ -181,10 +182,7 @@ def _park_run_for_join_tasks(
     loop: ToolLoopOutcome,
 ) -> bool:
     task_ids = task_registry.active_join_task_ids(run_id)
-    explicit_wait = (
-        loop.stop_reason == "policy_stop"
-        and loop.stop_detail == TASK_WAIT_DETAIL
-    )
+    explicit_wait = loop.stop_reason == "policy_stop" and loop.stop_detail == TASK_WAIT_DETAIL
     if not task_ids and not explicit_wait:
         return False
     with SessionLocal() as session:
@@ -206,9 +204,7 @@ def _park_run_for_join_tasks(
         run.status = "waiting_task" if task_ids else "queued"
         run.stage = run.status
         run.current_activity = (
-            f"等待 {len(task_ids)} 个 Shell 任务完成"
-            if task_ids
-            else "Shell 任务已完成，等待继续"
+            f"等待 {len(task_ids)} 个 Shell 任务完成" if task_ids else "Shell 任务已完成，等待继续"
         )
         assistant.status = "running"
         if task_ids:
@@ -442,6 +438,7 @@ async def process_chat_run(run_id: str) -> None:
             "round_limit",
             "budget_exhausted",
             "policy_stop",
+            "output_exhausted",
         }
         if incomplete_stop:
             with SessionLocal() as session:
@@ -456,17 +453,6 @@ async def process_chat_run(run_id: str) -> None:
             )
         if contains_internal_tool_protocol(loop.content):
             raise RuntimeError("聊天回答包含内部工具协议")
-        if loop.finish_reason == "length":
-            with SessionLocal() as session:
-                ledger = build_execution_ledger(session, run_id, user_goal, loop)
-            loop = await write_ledger_answer(
-                client,
-                loop,
-                ledger,
-                tool_session.max_output_tokens,
-                completed=True,
-                assistant_stream=stream_observer,
-            )
         answer, citations = used_citations(loop.content, loop.citations)
         if not answer.strip():
             raise RuntimeError("聊天回答在引用校验后为空")
@@ -490,6 +476,8 @@ async def process_chat_run(run_id: str) -> None:
         )
         return
     with SessionLocal() as session:
+        if not claim_run_project_write(session, run_id):
+            return
         run = session.get(ConversationRun, run_id)
         assistant = session.get(Message, run.assistant_message_id) if run else None
         if not run or not assistant:
