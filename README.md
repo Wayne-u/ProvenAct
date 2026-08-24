@@ -133,21 +133,143 @@ flowchart LR
     Scope --> SQLite --> Search --> Fuse --> Rank --> Evidence --> Answer
 ~~~
 
-### 设计图
+### 详细设计图
 
-仓库已经生成了更完整的工程图，可直接查看：
+以下图表直接使用项目技术报告中的 Mermaid 源码，不依赖 <code>output/</code> 下生成的 PNG。完整图源和设计说明见 [ProvenAct 后端 Agent 技术报告](output/reports/local-rag-backend-agent-technical-report.md)。
 
-![Agent 分层架构](output/reports/figures/agent-architecture-v2.png)
+#### ConversationRun 状态机
 
-![一次 Run 的端到端时序](output/reports/figures/run-end-to-end.png)
+~~~mermaid
+flowchart TB
+  START(("创建、恢复<br/>或事件唤醒")) --> QUEUED["queued"]
+  QUEUED -->|Supervisor 获取执行槽| RUNNING["running"]
 
-![工具循环与审批、检查点](output/reports/figures/tool-loop-v2.png)
+  RUNNING -->|需要审批| APPROVAL["awaiting_approval"]
+  APPROVAL -->|批准、拒绝或 steer| QUEUED
 
-![Context Epoch 与上下文压缩](output/reports/figures/context-epoch-v2.png)
+  RUNNING -->|等待 shell_join| WAITING["waiting_task"]
+  WAITING -->|任务事件或 steer| QUEUED
 
-![知识库检索流水线](output/reports/figures/rag-pipeline-v2.png)
+  RUNNING -->|取消请求| CANCELING["canceling"]
+  CANCELING -->|执行协程结束| CANCELED["canceled"]
+  QUEUED -->|启动前取消| CANCELED
+  APPROVAL -->|关闭待审批调用| CANCELED
+  WAITING -->|取消关联任务| CANCELED
 
-图源和设计说明见 [ProvenAct 后端 Agent 技术报告](output/reports/local-rag-backend-agent-technical-report.md)。
+  RUNNING -->|最终回答已保存| SUCCEEDED["succeeded"]
+  RUNNING -->|异常或不完整停止| FAILED["failed"]
+
+  SUCCEEDED --> END(("终态"))
+  FAILED --> END
+  CANCELED --> END
+~~~
+
+#### 拆分后的 Tool Loop
+
+~~~mermaid
+flowchart TB
+  subgraph S1["1  准备当前轮次"]
+    direction LR
+    START["构造 ContextBuffer"] --> INPUT["接收 steer 与 RuntimeTask 通知"]
+    INPUT --> LIMIT{"预算或轮次已到上限？"}
+  end
+  subgraph S2["2  获取模型决策"]
+    direction LR
+    RESUME{"是否恢复审批批次？"} -->|否| MODEL["请求流式模型决策"]
+    RESUME -->|是| RESTORE["恢复 pending tool calls"]
+    MODEL --> RESPONSE{"模型返回什么？"}
+  end
+  subgraph S3["3  解析与预检"]
+    direction LR
+    PLAN["解析 JSON<br/>校验 Schema 与预算"] --> RULES["检查 Skill、恢复与重复调用约束"]
+    RULES --> PREFLIGHT["Guard + Tool Policy"]
+    PREFLIGHT --> ACTION{"预检结论"}
+  end
+  subgraph S4["4  执行与提交"]
+    direction LR
+    EXEC["按资源冲突关系分组执行"] --> RESULT["保存执行、Artifact、引用与文件变更"]
+    RESULT --> APPEND["追加完整 Assistant-Tool 结果组"]
+    APPEND --> EPOCH["更新状态并检查 Context Epoch"]
+    EPOCH --> STOP{"是否停止？"}
+  end
+  subgraph S5["暂停或结束"]
+    direction LR
+    PARK["保存 Checkpoint<br/>approval_required"]
+    COMPLETE["保存最终回答<br/>completed"]
+    INCOMPLETE["生成真实的不完整说明<br/>Run 标记为 failed"]
+  end
+
+  LIMIT -->|否| RESUME
+  LIMIT -->|是| INCOMPLETE
+  RESPONSE -->|出现新的运行中输入| INPUT
+  RESPONSE -->|最终回答| COMPLETE
+  RESPONSE -->|工具调用| PLAN
+  RESTORE --> PLAN
+  ACTION -->|需要审批| PARK
+  ACTION -->|拒绝| INCOMPLETE
+  ACTION -->|允许| EXEC
+  STOP -->|否| INPUT
+  STOP -->|是| INCOMPLETE
+~~~
+
+#### 双层上下文压缩与 Context Epoch
+
+~~~mermaid
+flowchart TB
+  FORMULA["触发线：input budget - 20,000<br/>目标：min(输入预算的 30%, 48,000)"]
+  subgraph CROSS["跨 Run：创建新消息前"]
+    direction LR
+    C1["测量系统提示、历史、工具 Schema 与当前消息"] --> C2{"达到触发线？"}
+    C2 -->|否| C3["继续使用当前 Generation"]
+    C2 -->|是| C4["保留最近 6 个完整轮次<br/>最多 16k tokens"]
+    C4 --> C5["生成 state、rollup 与 facts"]
+    C5 --> C6["校验来源与 Token<br/>CAS 提交新 ContextGeneration"]
+  end
+  subgraph ACTIVE1["Run 内第一步：确定性压缩"]
+    direction LR
+    A1["保存 ContextTail 与 usage"] --> A2{"达到触发线？"}
+    A2 -->|否| A3["继续工具循环"]
+    A2 -->|是| A4["把较早的大结果改为 Artifact 引用"]
+    A4 --> A5["保留最近 16k tokens 的完整工具组"]
+  end
+  subgraph ACTIVE2["Run 内第二步：语义压缩与提交"]
+    direction LR
+    A6["生成新的结构化上下文状态"] --> A7{"更小、低于目标且静态前缀未变？"}
+    A7 -->|是| A8["CAS 提交新 Generation<br/>context_epoch + 1"]
+    A7 -->|否| A9["保留原上下文并记录失败"]
+    A9 --> A10["连续 3 次失败后<br/>本 Run 不再进行语义压缩"]
+  end
+  FORMULA -.-> C1
+  C6 ~~~ A1
+  A5 --> A6
+~~~
+
+#### RAG 证据工具流水线
+
+~~~mermaid
+flowchart TB
+  subgraph R1["1  在冻结范围内召回候选"]
+    direction LR
+    Q["查询文本与知识范围"] --> EMBED["Embedding 检索"]
+    Q --> FTS["全文检索 FTS"]
+    EMBED --> V30["Vector Top-30 / query"]
+    FTS --> F30["FTS Top-30 / query"]
+  end
+  subgraph R2["2  融合、重排与过滤"]
+    direction LR
+    RRF["RRF 融合<br/>k = 60，最多 80 个候选"] --> RERANK["Reranker Top-30"]
+    RERANK --> THRESHOLD["evidence_threshold"]
+  end
+  subgraph R3["3  组织证据并校验引用"]
+    direction LR
+    ORGANIZE["扩展父块、去除近重复<br/>应用文档配额与 Token 预算"] --> EVIDENCE["SelectedEvidence"]
+    EVIDENCE --> CITATION["分配 Evidence ID<br/>校验模型使用的引用"]
+    CITATION --> ANSWER["只返回正文实际使用的来源"]
+  end
+  V30 --> RRF
+  F30 --> RRF
+  THRESHOLD --> ORGANIZE
+~~~
 
 ## 技术栈
 
