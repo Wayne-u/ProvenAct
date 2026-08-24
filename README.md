@@ -1,190 +1,389 @@
 # ProvenAct
 
-单用户、本地优先的项目 Agent 与 RAG 知识库。项目以本地文件夹为工作区，知识库作为可选的全局模块挂载；文档、索引、聊天记录和评测结果保存在本机。支持本地 Ollama 与 DeepSeek 等 OpenAI 兼容模型，不依赖 Docker。
+ProvenAct 是一个本地优先的项目 Agent 工作台。它以本地文件夹作为项目边界，把项目对话、代码阅读与修改、命令执行、后台任务、模型配置和可选知识库放在同一个工作流中。
 
-## 功能
+ProvenAct 适合用来：
 
-- 多知识库、资料文件夹、持久化对话与可追溯原文引用
-- PDF、Office、Markdown、HTML、图片和常见源码导入
-- Zotero 文献库与 PDF 附件增量同步
-- 类型感知父子索引：章节、表格、代码符号和页码/行号定位
-- Docling OCR 与复杂版面解析；可提取文字的 PDF 使用低内存结构化路径
-- LanceDB Vector + FTS、RRF、多查询与 Qwen3 Reranker
-- `@项目/...` 与 `@知识库/...` 使用结构化引用限定当前轮关注范围
-- 本地/远程模型切换、Thinking 强度控制和系统凭据库 API Key
-- 项目工作区 Agent：检查、搜索、读取、精确补丁、diff 与 PowerShell 7；外部路径和高风险命令按策略审批
-- 检索调试及 Recall、MRR、nDCG 等评测
+- 理解和维护本地代码库
+- 运行测试、分析结果并提交精确修改
+- 管理长期项目对话、计划和后台任务
+- 将文档、研究资料和项目文件交给模型进行有依据的问答
+- 在 Web 界面与终端 CLI 之间共享同一套项目、对话和运行记录
 
-## 环境要求
+项目当前面向 Windows 10/11 的单用户本地部署。默认数据保存在本机，不要求 Docker；知识库和本地模型都是可选能力。
 
-- Windows 10/11
-- Python 3.12+
-- Node.js 22.12+（CLI 使用 Ink 7）
-- [Ollama](https://ollama.com/download)（仅使用本地模型时需要）
+## 目录
 
-首次安装会下载 Python 与前端依赖，耗时取决于网络速度。本地模型不会自动安装或启动。
+- [核心能力](#核心能力)
+- [总体架构](#总体架构)
+- [技术栈](#技术栈)
+- [安装与部署](#安装与部署)
+- [配置](#配置)
+- [数据与备份](#数据与备份)
+- [代码结构](#代码结构)
+- [测试与构建](#测试与构建)
+- [当前边界](#当前边界)
+- [设计文档](#设计文档)
 
-## 首次安装
+## 核心能力
+
+### 项目 Agent
+
+- 选择本地文件夹创建项目，项目拥有独立的对话、配置、Skills 和后台任务。
+- 通过 <code>find_files</code>、代码搜索、文件读取、图片查看和 Git 读取工具理解工作区。
+- 使用精确文本替换修改文件，带 SHA-256 版本校验，避免覆盖外部编辑造成的变更。
+- 使用 PowerShell 7 执行测试、构建和其他项目命令；长时间命令可以作为可观察、可取消的任务运行。
+- 支持 Build/Default 与只读 Plan 模式，支持运行取消、重启、分叉、检查点和工作区回退。
+- 通过项目根目录的 <code>AGENTS.md</code> 声明代码、架构、测试和工作流约束；每次运行会固定一份内容快照。
+
+### 模型与网络
+
+- 通过模型设置管理对话模型和 Embedding 模型，可在本地 Ollama 与远程服务之间切换。
+- 内置 DeepSeek、OpenCode Go、Ollama 适配器，并支持 OpenAI、SiliconFlow 和其他 OpenAI 兼容接口。
+- 支持 Thinking 强度、视觉输入、模型连通性测试和系统凭据库中的 API Key。
+- 可按项目启用联网能力，支持 Tavily 或 Brave 搜索，以及受策略限制的网页抓取。
+
+### 可选知识库
+
+知识库是独立的全局资料模块，可以挂载到一个或多个项目；不使用知识库时，普通项目 Agent 不需要启动检索运行时。
+
+- 导入 PDF、Office、Markdown、HTML、文本、代码和常见图片格式；扫描 PDF 和图片可使用 OCR。
+- 从文件夹、网页或 Zotero collection 导入资料，并保留版本、目录、标签和原文定位。
+- 使用向量检索与全文检索融合、RRF、多查询、重排和父级上下文扩展。
+- 回答附带页码、章节或行号引用；检索调试页可分别查看候选召回与实际进入模型的证据。
+- 支持 Recall、MRR、nDCG 等检索评测，用于检查资料解析、召回和排序质量。
+- 在对话中使用 <code>@项目/...</code>、<code>@知识库/...</code> 或知识库文件夹引用，限定当前轮的工作范围。
+
+## 总体架构
+
+~~~mermaid
+flowchart TB
+    Web["Web UI<br/>React + Vite"]
+    CLI["CLI<br/>Node.js + Ink"]
+    API["FastAPI API<br/>Auth · Chat · Projects · Tasks"]
+    Feature["Feature Modules<br/>Models · Network · Knowledge · Tools · Skills"]
+    Runtime["Agent Runtime<br/>Run Supervisor · Context · Tool Loop<br/>Policy · Approval · Workspace · Shell"]
+    Store["Persistence<br/>SQLite metadata · LanceDB indexes<br/>Uploads · Artifacts · Run events"]
+    Models["Model Providers<br/>OpenAI-compatible · DeepSeek<br/>OpenCode Go · Ollama"]
+
+    Web --> API
+    CLI --> API
+    API --> Feature
+    Feature --> Runtime
+    Runtime --> Store
+    Runtime --> Models
+    Feature --> Store
+~~~
+
+后端按产品功能、运行时和持久化分层：
+
+| 层 | 主要职责 |
+| --- | --- |
+| Web / CLI | 项目、对话、任务、模型和知识库的交互入口 |
+| FastAPI API | 认证、HTTP API、流式事件和前端静态页面 |
+| Feature Modules | 项目、对话、任务、模型、联网、知识库、工具和 Skills |
+| Agent Runtime | 运行调度、上下文管理、工具调用、权限预检、工作区和 Shell |
+| Persistence | SQLite 元数据、LanceDB 索引、上传文件、Artifact 和运行事件 |
+| Model Providers | 远程 OpenAI-compatible 接口、DeepSeek、OpenCode Go 和 Ollama |
+
+一次 Agent 运行的主要路径是：
+
+~~~mermaid
+sequenceDiagram
+    participant U as 用户
+    participant R as Run Supervisor
+    participant M as 模型
+    participant P as Tool Policy
+    participant T as 工具
+    participant D as 持久化
+
+    U->>R: 提交消息、附件、引用和运行模式
+    R->>D: 固定项目、权限和上下文快照
+    R->>M: 发送当前上下文与工具 Schema
+    M-->>R: 回答或工具调用
+    R->>P: 预检路径、权限、锁和审批
+    P->>T: 执行已批准的工具
+    T->>D: 保存事件、审计、产物和工作区变更
+    D-->>R: 返回稳定的工具结果投影
+    R->>M: 继续当前运行或压缩上下文
+    M-->>U: 流式回答、引用、变更和任务状态
+~~~
+
+核心设计包括：
+
+- **项目优先**：工作区是 Agent 的主要上下文，知识库按项目挂载，而不是所有请求都先经过检索。
+- **本地优先**：项目文件、对话、运行事件、上传资料和索引默认留在本机；调用远程模型时只发送当前运行所需上下文。
+- **可恢复运行**：运行、工具调用、审批、长任务和上下文代际都写入持久化状态，服务重启后可以继续处理。
+- **最小授权**：工作区路径使用规范化后的相对路径；外部路径、写操作和高风险命令按策略请求审批。
+- **可验证变更**：文件编辑使用版本凭证和精确匹配，工作区变更有审计记录，并支持按运行回退。
+- **模块化后端**：产品功能位于 <code>features/</code>，通用执行能力位于 <code>runtime/</code>，持久化和解析分别由独立模块负责。
+
+知识库内部的检索路径为：
+
+~~~mermaid
+flowchart LR
+    Scope["文件夹 / 标签范围"]
+    SQLite["SQLite<br/>确定有效文档"]
+    Search["LanceDB<br/>向量 + 全文检索"]
+    Fuse["RRF 融合<br/>多查询"]
+    Rank["重排"]
+    Evidence["父级上下文<br/>证据预算"]
+    Answer["带原文定位的回答"]
+
+    Scope --> SQLite --> Search --> Fuse --> Rank --> Evidence --> Answer
+~~~
+
+### 设计图
+
+仓库已经生成了更完整的工程图，可直接查看：
+
+![Agent 分层架构](output/reports/figures/agent-architecture-v2.png)
+
+![一次 Run 的端到端时序](output/reports/figures/run-end-to-end.png)
+
+![工具循环与审批、检查点](output/reports/figures/tool-loop-v2.png)
+
+![Context Epoch 与上下文压缩](output/reports/figures/context-epoch-v2.png)
+
+![知识库检索流水线](output/reports/figures/rag-pipeline-v2.png)
+
+图源和设计说明见 [ProvenAct 后端 Agent 技术报告](output/reports/local-rag-backend-agent-technical-report.md)。
+
+## 技术栈
+
+| 层 | 技术 |
+| --- | --- |
+| Web | React 19、TypeScript、Vite、React Router |
+| API | FastAPI、SQLAlchemy、Uvicorn、Pydantic |
+| 元数据 | SQLite |
+| 向量与全文索引 | LanceDB、Jieba |
+| 文档解析 | Docling、PDF 文本解析、RapidOCR |
+| 模型接口 | OpenAI Python SDK、OpenAI-compatible API、Ollama |
+| CLI | Node.js、TypeScript、Ink |
+| 测试 | Pytest、Vitest、Playwright |
+
+## 安装与部署
+
+### 环境要求
+
+- Windows 10 或 Windows 11
+- Python 3.12 或更高版本
+- Node.js 22.12 或更高版本
+- PowerShell 7（Agent 的 <code>shell</code> 工具使用 PowerShell 7）
+- [Ollama](https://ollama.com/download)（仅在使用本地模型或本地 Embedding 时需要）
+
+### 安装
 
 在项目根目录打开 PowerShell：
 
-```powershell
+~~~powershell
 Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\setup.ps1
-```
+~~~
 
-需要同时安装默认 Ollama 模型时：
+安装脚本会：
 
-```powershell
+1. 创建 <code>.venv</code> Python 虚拟环境。
+2. 安装后端及其运行依赖。
+3. 安装并构建 Web 前端。
+4. 构建并注册 <code>provenact</code> CLI。
+
+如果需要让脚本同时准备默认 Ollama 模型：
+
+~~~powershell
 .\scripts\setup.ps1 -InstallModels
-```
+~~~
 
-## 启动方式
+该选项需要预先安装并启动 Ollama，会下载 <code>qwen3.5:4b</code>、<code>qwen3-embedding:0.6b</code>，并创建 <code>qwen3.5:4b-rag</code>。模型是否启用以及具体使用哪个模型，仍在应用的“模型设置”中选择。
 
 ### 开发模式
 
-一条命令同时启动后端和前端开发服务器：
+同时启动 Vite 前端和带 reload 的 FastAPI 后端：
 
-```powershell
+~~~powershell
 .\scripts\dev.ps1
-```
+~~~
 
-脚本会先停止本项目遗留的前后端进程，再以单实例后台启动，不要求 Ollama 正在运行。访问 `http://127.0.0.1:5173`；日志和 PID 都保存在 `logs` 目录。
+访问 <http://127.0.0.1:5173>。后端运行在 <http://127.0.0.1:8000>，日志和受管进程信息保存在 <code>logs/</code>。
 
-### 生产模式
+### 本机生产模式
 
-```powershell
+构建前端，并由 FastAPI 提供构建后的静态页面：
+
+~~~powershell
 .\scripts\start.ps1
-```
+~~~
 
-脚本会先停止开发服务、执行前端生产构建，再以单实例后台运行 FastAPI。访问 `http://127.0.0.1:8000`。
+访问 <http://127.0.0.1:8000>。该脚本默认只监听本机回环地址，适合个人电脑上的本地使用。
+
+停止所有由项目管理的服务：
+
+~~~powershell
+.\scripts\stop.ps1
+~~~
 
 ### CLI
 
-首次安装后可直接进入共享同一后端、项目和对话的终端 Agent：
+完整安装会自动注册 CLI。首次使用：
 
-```powershell
+~~~powershell
+provenact doctor
 provenact auth login
 provenact
-```
+~~~
 
-无头调用支持流式文本、NDJSON、stdin、附件和结构化引用：
+CLI 与 Web 端共享同一个后端、项目、对话、模型配置和运行记录。无头调用示例：
 
-```powershell
-provenact ask "概括当前项目"
+~~~powershell
+provenact ask "检查当前项目结构并说明如何运行"
 Get-Content .\prompt.md | provenact ask --quiet
 provenact ask "检查报告" --file .\report.pdf --ref src --json
-```
+~~~
 
-CLI 默认使用暖色品牌主题、终端原生滚屏和折叠工具摘要；危险命令会在终端内明确审批。完整安装、快捷键、管理命令和退出码见 [CLI 使用文档](docs/cli.md)。
+CLI 的快捷键、管理命令、审批和退出码见 [CLI 使用文档](docs/cli.md)。
 
-## 停止和重启
+### 通过 Cloudflare Tunnel 暴露
 
-统一停止前后端及其 reload 子进程：
+如果需要从外部访问，可使用项目提供的 Cloudflare Tunnel 启动脚本。需要先安装 <code>cloudflared</code>，创建命名 Tunnel 并将 token 写入环境变量：
 
-```powershell
-.\scripts\stop.ps1
-```
+~~~powershell
+$env:TUNNEL_TOKEN = "<your-tunnel-token>"
+.\scripts\start-public.ps1 -PublicHost app.example.com
+~~~
 
-重新运行 `dev.ps1` 或 `start.ps1` 会先清理同端口旧实例，不会复用已经加载旧代码的后端。
+脚本会启用安全 Cookie、HTTPS 标记和指定 Host 校验，并通过 <code>cloudflared</code> 将流量转发到本机后端。公开部署前应先配置 Tunnel 的 DNS 路由，并确认项目数据目录和模型凭据的访问权限。
 
-检查端口占用：
+### 首次登录
 
-```powershell
-Get-NetTCPConnection -LocalPort 8000,5173 -State Listen -ErrorAction SilentlyContinue |
-  Select-Object LocalPort, OwningProcess
-```
+首次启动会创建 <code>admin</code> 管理员账户，随机密码写入：
 
-日志位于 `logs/`，常用文件包括 `backend.log`、`backend.error.log`、`frontend-dev.log` 和 `ollama.error.log`。
+~~~text
+data/initial-admin.txt
+~~~
 
-## 本地模型与上下文
+打开 Web 页面后使用该凭据登录。首次登录必须设置至少 12 位的新密码；修改完成后，初始凭据文件会被删除。请不要把 <code>data/initial-admin.txt</code> 或 <code>.env</code> 提交到 Git。
 
-- 对话：本地 Chat 默认禁用；启用时按模型 Profile 配置上下文窗口，与 API 模型使用同一工作流
-- Embedding：`qwen3-embedding:0.6b-rag`，1024 维，2048 上下文，默认禁用
-- Reranker：`Qwen/Qwen3-Reranker-0.6B`，仅在启用 RAG 后加载
+## 配置
 
-内置的 Ollama Chat 和 Embedding 配置都默认禁用，RAG 也默认关闭。可在“模型设置”中启停当前进程的 RAG；`RAG_AUTO_START=true` 可改为随服务启动。默认启动不会探测 Ollama，未安装 Ollama 也不影响远程模型聊天、项目和工作区工具。禁用的对话模型不会出现在聊天模型列表中。
+应用默认可以直接启动。需要自定义配置时，在根目录创建 <code>.env</code>：
 
-RAG 模型配置位于 `scripts/qwen3.5-rag.Modelfile`。修改 `num_ctx` 后需要重新创建模型并停止旧实例：
+~~~powershell
+Copy-Item .env.example .env
+~~~
 
-```powershell
-ollama create qwen3.5:4b-rag -f .\scripts\qwen3.5-rag.Modelfile
-ollama stop qwen3.5:4b-rag
-```
+常用配置如下：
 
-下一次对话会按新上下文重新加载模型。检查实际加载值：
+| 变量 | 作用 |
+| --- | --- |
+| <code>DATA_DIR</code> | SQLite、上传资料、索引和解析产物的根目录 |
+| <code>OLLAMA_BASE_URL</code> | Ollama 的 OpenAI-compatible 地址 |
+| <code>LOCAL_CHAT_ENABLED</code> | 是否允许使用本地 Ollama 对话模型 |
+| <code>RAG_LOCAL_EMBEDDING_ENABLED</code> | 是否启用本地 Embedding 配置 |
+| <code>RAG_AUTO_START</code> | 服务启动时是否自动启动知识库运行时；默认关闭 |
+| <code>ALLOWED_HOSTS</code> | FastAPI 接受的 Host 列表 |
+| <code>SECURE_COOKIES</code> | HTTPS 部署时启用安全 Cookie |
+| <code>PUBLIC_HTTPS</code> | HTTPS 部署时启用 HSTS 和公开访问相关行为 |
+| <code>BACKGROUND_WORKER_ENABLED</code> | 是否启用资料解析、清理和运行消费者 |
 
-```powershell
-ollama ps
-.\scripts\check-models.ps1
-```
+完整配置和默认值见 [.env.example](.env.example)。检索、解析和重排配置使用 <code>RAG_</code> 命名空间；Agent 运行和上下文配置使用 <code>AGENT_</code>，Shell 使用 <code>SHELL_</code>。旧版全局 <code>RAG_</code> 配置名不会被静默兼容，配置错误时服务会直接提示替换名称。
 
-启用 RAG 后 Embedding 和 Reranker 会预热并常驻；关闭 RAG 会卸载二者。`RAG_RERANKER_IDLE_TIMEOUT_SECONDS=0` 表示启用期间不按空闲时间卸载。本地生成模型不会触发 Reranker 卸载；启用本地 Chat 前应确认显存与系统提交额度足够。Windows 建议启用系统管理的页文件；修改页文件后需要重启系统才会生效。
+API Key 通过应用设置保存到系统凭据库，不写入模型配置表或 CLI 配置文件。无 GPU 时，应将 <code>RAG_RERANKER_DEVICE</code> 设为 <code>cpu</code>，或在模型设置中不启用本地重排模型。
 
-## Zotero
+## 数据与备份
 
-在知识库“资料”页点击“同步 Zotero”，先选择要同步的 collection。同步期间需保持 Zotero Desktop 运行，并在 Zotero 设置中启用本地 API。
+默认数据目录为项目根目录下的 <code>data/</code>：
 
-Zotero 按所选 collection 手动增量同步；内容未变化时不会重新解析或重建索引。
+~~~text
+data/
+├─ metadata.db    # 项目、对话、运行、模型配置和用户元数据
+├─ lance/         # 知识库向量及全文索引
+├─ uploads/       # 导入资料和聊天附件
+└─ artifacts/     # Docling 解析结果和工具产物
+~~~
 
-每份资料有一个主文件夹，并可附加多个标签。目录同步会保留相对层级并在应用前展示新增、更新、改名和删除差异。项目可同时挂载多个全局知识库；聊天输入 `@` 可选择项目目录、整个知识库或知识库文件夹，该范围只作用于当前轮。
+其他本地目录：
 
-## 上下文预算
+- <code>model_cache/</code>：Hugging Face、PyTorch、Docling 和 Jieba 缓存。
+- <code>ollama_models/</code>：项目脚本使用的 Ollama 模型目录。
+- <code>%LOCALAPPDATA%\LocalRAG\private-state\</code>：用户 Skills、上下文产物等应用私有状态。
+- <code>%LOCALAPPDATA%\LocalRAG\workspace-snapshots\</code>：工作区快照。
+- <code>logs/</code>：后端、前端、解析和受管服务日志。
 
-模型的能力窗口默认记录为 200K，但检索不会填满窗口：事实、标准和复杂问题的证据预算默认上限分别为 12K、32K 和 64K。Ollama 仅在用户手动选择时使用，不会在远程模型失败时自动切换。
+备份时至少保存 <code>data/</code>；如果需要保留工作区快照和用户 Skills，也应保存 <code>%LOCALAPPDATA%\LocalRAG\</code> 下对应目录。API Key 位于 Windows Credential Manager，需要单独按系统凭据策略备份或重新配置。
 
-智能聊天不运行固定前置 RAG 或知识库查询规划器：普通消息由模型判断是否调用知识工具，普通闲聊和基于上文的改写可以直接回答；显式引用知识库或知识库文件夹时首轮必须调用知识工具。
+更换 Embedding 模型会改变向量维度和索引语义；已有知识库不要直接复用不兼容的 Embedding 配置，建议创建新的知识库并重新导入资料。
 
-同一 Context Epoch 内的模型消息只追加，工具 Schema 保持固定。大型工具结果第一次进入模型前确定稳定投影，超出上限的完整内容写入可校验 Artifact。只有 L3 Generation 压缩会降低可见输入：默认在实际输入预算仅剩 20K 时触发，压缩后不超过输入预算的 30% 与 48K 中的较低值；放不进硬上限的最近完整工具组会并入本次语义摘要。同一 Run 可继续执行并产生多个 Epoch。长期目标、约束、决策、进度和精确事实由 L3 state、rollup 与 facts 共同维护，不另行周期调用 Session Memory 或 Handoff。
+## 代码结构
 
-项目根目录可放置精确命名的 `AGENTS.md`，作为该项目的代码、架构、测试和工作流约束。每个 Run 创建时会固定一份内容快照，后续恢复和 L3 压缩继续使用同一版本；嵌套目录、其他大小写或单数文件名不会被自动加载。文件必须是普通 UTF-8 文本且不超过 32 KiB。
-
-## OpenCode Go
-
-在“模型设置”中选择 `OpenCode Go`，填写订阅 API Key，并从模型建议中选择 GLM、Kimi、DeepSeek 或 MiMo 的 OpenAI Chat Completions 兼容型号。Base URL 固定为：
-
-```text
-https://opencode.ai/zen/go/v1
-```
-
-当前应用接入 `/chat/completions` 接口；使用 Anthropic `/messages` 的 MiniMax M3、Qwen3.7 等型号不在此入口中。可用模型列表以 OpenCode Go 官方页面为准。
-
-## 数据目录
-
-运行数据保存在 `data/`：
-
-- `metadata.db`：项目、知识库、对话、运行、模型配置和评测元数据
-- `lance/`：向量及全文索引
-- `uploads/`：原始资料
-- `artifacts/`：Docling 结构化解析结果
-
-应用启动时会校验 `metadata.db` 是否符合当前结构；全新数据库直接建立当前结构，已处于上一受支持版本的数据库只追加当前基线标记，不再重复执行历史迁移。升级前仍应备份 `metadata.db`，过旧或结构不完整的数据库会明确拒绝启动。
-
-`data/` 已加入 `.gitignore`。资料和文件夹删除后进入回收站，保留 30 天后由后台任务清理文件和索引。
-
-Hugging Face、Docling 和 PyTorch 模型缓存保存在项目内的 `model_cache/`，Ollama 模型保存在 `ollama_models/`；两者均不会写入 Git。
+~~~text
+backend/
+└─ app/
+   ├─ features/       # auth、projects、chat、tasks、models、network、knowledge、tools、skills
+   ├─ runtime/        # Tool Loop、策略、上下文、Shell、工作区和模型执行原语
+   ├─ persistence/    # SQLite、SQLAlchemy、LanceDB 和启动校验
+   └─ ingestion/      # 文档解析、OCR 和分块
+frontend/
+└─ src/
+   ├─ app/            # 应用壳和路由装配
+   ├─ features/       # 按产品功能组织的页面与状态
+   └─ shared/         # API 传输、类型和通用组件
+cli/                  # 终端界面、管理命令和无头调用
+scripts/              # 安装、启动、停止、模型和验收脚本
+docs/                 # CLI、网络、上下文和实现说明
+benchmarks/           # Harness-Bench 与 Skill-Harness
+~~~
 
 ## 测试与构建
 
-```powershell
+安装开发依赖：
+
+~~~powershell
+.\.venv\Scripts\python.exe -m pip install -e ".\backend[dev]"
+~~~
+
+运行后端测试：
+
+~~~powershell
 .\.venv\Scripts\python.exe -m pytest backend\tests
-.\.venv\Scripts\python.exe -m pytest backend\tests\e2e
-.\.venv\Scripts\python.exe -m pytest backend\tests\platform
-cd frontend
+~~~
+
+运行前端测试和构建：
+
+~~~powershell
+Push-Location frontend
 npm test
+npm run lint
 npm run build
-cd ..\cli
+Pop-Location
+~~~
+
+运行 CLI 测试和构建：
+
+~~~powershell
+Push-Location cli
 npm test
 npm run typecheck
 npm run lint
-npm run lint:dead-code
 npm run build
-```
+Pop-Location
+~~~
 
-`backend/tests/e2e/` 保留完整跨层业务流程，`backend/tests/platform/` 保留真实 PowerShell 与进程树集成；其余测试按业务模块运行。提交前仍执行完整 `backend/tests`，分层目录用于本地定向回归。
-
-生产环境关闭了 `/docs`。主要 API 均位于 `/api/` 下。
+长流程验收和基准测试见 [benchmarks/README.md](benchmarks/README.md)。
 
 ## 当前边界
 
-当前为单用户本地部署，包含登录、智能聊天和知识库检索，但不包含多租户、云盘连接器、音视频处理、目录实时监听或整站爬取。普通 Chat 的代码工具访问外部绝对路径，以及 `shell` 的外部 `cwd`、静态路径参数，均按读取/写入路径请求“仅本次”或“当前聊天”审批；聊天授权随权限策略哈希变化失效。`shell` 固定使用 PowerShell 7，只支持前台、非交互命令；它提供命令与显式路径的策略边界，但不构成操作系统级沙箱，无法约束脚本内部未在命令中声明的文件访问。Embedding 模型维度与知识库索引绑定；更换 Embedding 模型时应新建知识库并重新导入资料。
+- 当前版本是单用户本地应用，不提供多租户、团队权限或云端数据同步。
+- 不包含云盘连接器、音视频处理、目录实时监听或整站爬取。
+- Agent 的 Shell 是受策略和审批约束的 PowerShell 7 前台执行能力，不是操作系统级沙箱；脚本内部的动态文件访问仍应按不受信代码处理。
+- 项目工作区必须是本机固定磁盘上的普通目录；敏感目录、私钥和常见凭据文件不会作为普通工作区内容读取。
+- 生产脚本默认绑定 <code>127.0.0.1</code>。需要公开访问时，应使用 HTTPS、正确的 Host 配置和受控的 Tunnel/反向代理。
+
+## 设计文档
+
+- [ARCHITECTURE.md](ARCHITECTURE.md)：后端分层、工具运行时、上下文管理和检索架构
+- [docs/cli.md](docs/cli.md)：CLI 安装、交互快捷键、无头模式和管理命令
+- [docs/context-management-refactor-worklog.md](docs/context-management-refactor-worklog.md)：上下文代际、压缩和检查点设计记录
+- [docs/skill-system-implementation.md](docs/skill-system-implementation.md)：Skills 的加载、校验、安装和运行时边界
+- [docs/network-tools-implementation.md](docs/network-tools-implementation.md)：联网搜索、网页抓取和项目策略
+- [benchmarks/README.md](benchmarks/README.md)：长流程验收与基准测试
+- [.env.example](.env.example)：配置变量和默认值
